@@ -3,6 +3,63 @@
 import numpy as np
 
 
+def collider_sample(mesh, transform):
+    """Fit primitives in object space. A rotated cube also has equidistant corners."""
+    data = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", data)
+    v = data.reshape(-1, 3)
+    lo, hi = v.min(0), v.max(0)
+    local = (hi + lo) / 2
+    half = (hi - lo) / 2
+    matrix = np.asarray(transform.to_3x3())
+    sizes = np.linalg.norm(matrix, axis=0)
+    if min(sizes * half) < 1e-6 or not np.allclose(
+        matrix.T @ matrix, np.diag(sizes**2), atol=1e-5
+    ):
+        return None
+    center = matrix @ local + np.asarray(transform.translation)
+    points = (v - local) * sizes
+    extents = half * sizes
+    if len(v) == 8 and np.allclose(abs(points), extents, atol=1e-5):
+        shape = "box"
+    else:
+        radius = np.linalg.norm(points, axis=1)
+        if (
+            len(v) < 12
+            or radius.min() < 0.98 * radius.max()
+            or min(extents) < 0.94 * max(extents)
+        ):
+            return None
+        shape = "sphere"
+        extents = np.repeat(radius.max(), 3)
+    return shape, [*center, *transform.to_quaternion(), *extents]
+
+
+def collider_tracks(samples, center, scale, count, issues):
+    result = []
+    for name, rows in samples.items():
+        if (
+            len(rows) != count
+            or not all(rows)
+            or any(row[0] != rows[0][0] for row in rows)
+        ):
+            issues.append({"code": "unsupported_collider", "object": name})
+            continue
+        keys = []
+        for _, p in rows:
+            keys.append(
+                [
+                    *((np.array(p[:3]) - center) * scale),
+                    *p[3:7],
+                    *(np.array(p[7:]) * scale),
+                ]
+            )
+        if all(row == keys[0] for row in keys):
+            keys = keys[:1]
+        result.append({"name": name, "shape": rows[0][0], "keys": keys})
+    return result
+
+
 def matrix(value):
     return [round(x, 8) for row in list(value)[:3] for x in row]
 

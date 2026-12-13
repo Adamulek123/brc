@@ -1,0 +1,22 @@
+{
+  "revision": "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
+  "models": {
+    "AnisotropyDiscTest": "649b47c896f078fa56070f0ddaf07c57d6a7d109324acdd7d9f2d6748d9842ec",
+    "ClearCoatCarPaint": "4d4b32f2ef6d341191f6b6d6834f2b192762c878cd25d44e6b4b14514cd4be93",
+    "ClearcoatWicker": "f162b0cd7f8e6b7cef211eec57762165a78039676b8592ce1f965e2ddb34e843",
+    "CompareAnisotropy": "5b4d9c7e99f85054983697112bab468c344b8984feb7299702ea6c93ddab292e",
+    "CompareClearcoat": "9dc6879f797c7dd9dd1322dc6a392ff66952855f329ac5239b9c58a68f804a88",
+    "CompareDispersion": "1c3eff819615d7e6d06e605f728907006eb6c36ef2ead53cc328e65d38a215c4",
+    "CompareIridescence": "abda6e8bcb13ad04534c90bc4ce9b21e80f2d8b74ac4d911800269f0009ff073",
+    "CompareMetallic": "5b57f1358c886fa33736c07adad0a76e693a6cf1d7f1bae4b70533b5de119b78",
+    "CompareSheen": "70b6ab5ba8006aa71079b567783a81cfe778a11cca8abc44c45e5e0b1f4252cc",
+    "CompareSpecular": "57ea169e0b9b4a4ea1cb27980226974d0da25897445c9f29c3c817698dd923d8",
+    "CompareTransmission": "012a3ace61050f4aef77b416c56b3f8f313e1fa68c9040ce3d5037f67eea484f",
+    "DispersionTest": "bbac38386632b5a7a27289737963314c2f92095074dfdf0e8c0c1c25270b3e37",
+    "GlassHurricaneCandleHolder": "add23791ee6f5f550b94a21232a323720c92c20d280f4f7d19cf954234f0b7b8",
+    "IridescenceAbalone": "d15ab000d3b04f177e101b2a36aacbf1c99490fc9bfe3868d481d75736946bab",
+    "IridescenceLamp": "17cfdc79ec9e38fadb28db159734c5f9592ca423977b546e5057e350ba29ff13",
+    "MetalRoughSpheres": "450c05557b0823a10835e32c05caf77a7b175eba94516555c1c9bb084f563f01",
+    "MetalRoughSpheresNoTextures": "5e677f260ec0f366967a6e9545de2f3dab2a160e307b9bcb9d050cd2028f63f8"
+  }
+}

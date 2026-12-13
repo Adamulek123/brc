@@ -14,7 +14,7 @@ def run(name):
     return Path("runs") / name
 
 
-def assemble(preview, cloth, rig, dest):
+def assemble(preview, cloth, rig, dest, contacts=False):
     dest.mkdir()
     # Only insert the emitted runtime modules. Never copy a place into a game.
     # Preserve the compiler's CDATA bytes for managed renderer verification.
@@ -22,7 +22,12 @@ def assemble(preview, cloth, rig, dest):
     suffix = b"</Item></roblox>"
     assert place.endswith(suffix)
     modules = []
-    for source, label in [(cloth, "ClothProbe"), (rig, "SkinProbe")]:
+    sources = (
+        [(preview, "FoldProbe"), (cloth, "SphereProbe"), (rig, "BoxProbe")]
+        if contacts
+        else [(cloth, "ClothProbe"), (rig, "SkinProbe")]
+    )
+    for source, label in sources:
         package = ET.parse(source / "Scene.rbxmx").find("./Item")
         assert package.get("class") == "ModuleScript"
         assert package.find("./Properties/ProtectedString").text.startswith(
@@ -49,6 +54,7 @@ def assemble(preview, cloth, rig, dest):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--contacts", action="store_true")
     for name in ["preview", "cloth", "rig", "dest"]:
         parser.add_argument(name, type=run)
     assemble(**vars(parser.parse_args()))

@@ -179,6 +179,20 @@ def lighting(worker, dest, prefix):
         "atlas_size": 512,
     }
     layered = ask(worker, req)
+    rejected = prefix + "-fresnel"
+    ask(
+        worker,
+        dict(
+            req,
+            input=str(dest / "fresnel.blend"),
+            name=rejected,
+            native_materials_only=True,
+        ),
+        2,
+    )
+    failed_stage = Path("runs") / rejected / "stage"
+    assert "FRESNEL" in (failed_stage / "material-blockers.json").read_text()
+    assert not (failed_stage / "atlas.bin").exists()
     verify(layered)
     issues = {i["code"] for i in layered["issues"]}
     assert {
@@ -190,6 +204,7 @@ def lighting(worker, dest, prefix):
     baked = ask(worker, req)
     root, packet = verify(baked)
     assert "EmissiveMask" in packet["maps"]
+    ask(worker, dict(req, name=prefix + "-conflict", native_materials_only=True), 2)
     stage = str((root / "stage/scene.brcstage").resolve())
     subprocess.run([*cmd, stage], check=True, stdout=subprocess.DEVNULL)
     scored = ask(

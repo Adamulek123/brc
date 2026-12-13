@@ -45,11 +45,33 @@ print(flag("stats"))
 flag("clear")
 ```
 
-Use a mesh with Blender's Cloth modifier and optional pin group. Default playback follows Blender's samples. In live mode the first pose defines the rest shape. An independent solver welds split vertices by source ID, applies gravity and wind in scene coordinates, projects distance and bending constraints, collides against exported static spheres, and recomputes normals. It accepts up to 4,096 welded points, integrates at 60 Hz with five constraint iterations and caps catch-up at four steps. Wind magnitude is limited to 100. Seeking and the animation rate affect the sampled tracks only. Recreate the instance to reset the solver.
+Use a mesh with Blender's Cloth modifier and optional pin group. Default playback follows Blender's samples. In live mode the first pose defines the rest shape. The solver welds split vertices by source ID, applies gravity and wind in scene coordinates, projects distance and bending constraints, resolves contacts and recomputes normals. It accepts up to 4,096 welded points, integrates at 60 Hz with five constraint iterations and caps catch-up at four steps. Wind magnitude is limited to 100. Recreate the instance to reset the solver.
 
-Use a sufficiently dense level. Simplification can remove pins. Animated anchors, moving or arbitrary colliders, self-collision, cloth tearing and matching Blender's material coefficients are outside this solver. Stats record vertex penetration only. Faces can still intersect an obstacle.
+### Contact settings
+
+Enable self-collision in the Blender Cloth modifier or request `selfCollision=true` when creating a live handle. Blender's self-distance is converted into normalized scene units. An explicit `thickness` overrides it in studs. The fallback is 0.035 studs. A spatial grid finds nearby panels within the same source object, including across material and UV splits. Nonadjacent vertex/triangle pairs are projected onto the previous side of the cloth with barycentric pin weights. Set `selfCollision=false` for a control.
+
+Add Collision modifiers to visible sphere and cuboid mesh objects. Export a frame range to capture movement. Uniformly scaled spheres and eight-corner boxes support translation, rotation and changes of size. Unsupported shapes produce `unsupported_collider`. The player interpolates the primitive's position, rotation and dimensions at fixed physics steps. Rigid collider meshes follow the same frame as the solver. A manual step advances the sampled tracks up to the last key. Play loops them. Seeking or wrapping moves the obstacles directly to the new sample. The live sheet retains its state. Set `collisions=false` to skip imported obstacles.
+
+External proxies can be supplied before each step. The list replaces the prior list and uses stable array indices for swept motion. Pass an empty list to detach all proxies. The client owns the actual gameplay objects. This example uses a spherical part and a box.
+
+```luau
+flag("obstacles", {
+    {frame = ball.CFrame, radius = ball.Size.X/2},
+    {frame = platform.CFrame, size = platform.Size},
+})
+flag("step", 1/60)
+```
+
+Proxy CFrames are in world space. Up to 32 external obstacles are accepted. Sphere and box contacts use relative vertex sweeps plus triangle closest-point and separating-axis tests. `stats` exposes cumulative correction counts in `contacts`, `faceContacts` and `selfContacts`. The runtime penetration statistic measures vertices. The independent probe additionally samples mesh edges and face interiors.
+
+Use dense enough geometry to preserve pins. Animated anchors, arbitrary mesh obstacles, edge-against-edge self-contact, tearing and exact Blender solver parity remain unsupported. Self-contact is discrete. Fast folds, isolated grazing edges and large rotations between samples can tunnel. Collision work grows with face count and obstacle count. Profile the intended devices.
 
 ## Materials and static combined lighting
+
+To keep view-dependent lighting in Roblox's renderer, use `--native-materials-only` or the worker field `native_materials_only`. The compiler keeps view-independent color, normal, metalness and roughness channels for [SurfaceAppearance](https://create.roblox.com/docs/reference/engine/classes/SurfaceAppearance). These maps can include static procedural channel bakes. The flag conflicts with `--bake-lighting`. It checks source glTF material extensions before they can disappear from the imported graph and traverses connected Blender shader nodes. It conservatively rejects unsupported features including Fresnel inputs, groups, transmission, non-default IOR, iridescence, anisotropy, sheen, mixed surfaces and camera-space coordinates. Direct preflight failures return exit 2 and list the reasons in `stage/material-blockers.json`. Old stages without an audit must be re-extracted. A permissive build records `material_blockers` in the manifest.
+
+This is a compatibility check for known losses. It cannot certify pixel equivalence. Roblox controls the actual lighting model, exposure and reflections. For an unsupported material, author a native alternative or render the required camera views offline in Blender. A single static map cannot preserve the angular response for a freely moving camera. See [additional validation assets](contacts.md).
 
 The default path translates Principled, diffuse and emission inputs and flattens nested Mix Shader nodes up to five levels using alpha-weighted material channels. Unsupported procedural inputs can use Cycles channel bakes. Transmission is approximated with opacity, coat with roughness, sheen with tint and emission with base color and a mask. Glass, directional highlights, HDR and view-dependent effects can differ. Check the manifest for fallback surfaces and approximate lobes.
 

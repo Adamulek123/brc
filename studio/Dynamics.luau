@@ -62,11 +62,19 @@ end
 
 -- Verlet integration with fixed timesteps, distance constraints and sphere contacts.
 -- Points sharing an original vertex stay welded across UV, normal and part splits.
-local function clothState(scene,tracks,level)
-    local sim={points={},faces={},links={},carry=0,steps=0,colliders={},wind=Vector3.zero}
-    for _,p in scene.colliders do
-        table.insert(sim.colliders,{center=Vector3.new(p[1],p[2],p[3]),radius=p[4]})
+local function clothState(scene,tracks,level,opts)
+    local sim={points={},faces={},links={},carry=0,steps=0,colliders=collisionShapes(scene),wind=Vector3.zero,
+        grid={},contacts=0,selfContacts=0,faceContacts=0,extra={}}
+    if opts.collisions==false then sim.colliders={} end
+    for _,s in sim.colliders do
+        if s.rigid and #s.keys>1 then
+            for _,track in tracks do
+                if track.source.name==s.name then track.collider=s end
+            end
+        end
     end
+    local groups={}
+    local length,count=0,0
     local objects,edges={},{}
     local function edge(a,b,opposite)
         if a==b then return end
@@ -74,6 +82,11 @@ local function clothState(scene,tracks,level)
         local key=a.index*1000000+b.index
         local other=edges[key]
         if not other then
+            if a.group then
+                a.near[b],b.near[a]=true,true
+                length+=(a.rest-b.rest).Magnitude
+                count+=1
+            end
             edges[key]=opposite
             table.insert(sim.links,{a,b,(a.rest-b.rest).Magnitude,1})
         elseif other~=opposite then
@@ -83,6 +96,11 @@ local function clothState(scene,tracks,level)
     for _,track in tracks do
         local src=track.source
         if not src.cloth then continue end
+        if opts.selfCollision~=false and (opts.selfCollision or src.self_distance) then
+            local distance=opts.thickness or src.self_distance or 0.035
+            assert(distance>0 and distance<math.huge,"Invalid self-contact distance")
+            groups[src.name]=groups[src.name] or {distance=distance}
+        end
         local points=objects[src.name] or {}
         objects[src.name]=points
         local byIndex={}
@@ -93,6 +111,8 @@ local function clothState(scene,tracks,level)
                 if not point then
                     local x=piece.mesh:GetPosition(v.id)
                     point={rest=x,x=x,old=x,pin=info[2],refs={},index=#sim.points+1}
+                    point.group=groups[src.name]
+                    if point.group then point.near={[point]=true} end
                     points[info[1]]=point
                     table.insert(sim.points,point)
                     assert(#sim.points<=4096,"Live cloth vertex budget exceeded")
@@ -110,23 +130,25 @@ local function clothState(scene,tracks,level)
             edge(c,a,b)
         end
     end
+    if count>0 then sim.cell=math.max(0.001,length/count*1.35) end
     return sim
 end
 
-local function stepCloth(sim,seconds)
+local function stepCloth(sim,seconds,advance)
     local dt=1/60
     sim.carry=math.min(sim.carry+seconds,dt*4)
     if sim.carry<dt then return end
     while sim.carry>=dt do
         sim.carry-=dt
         sim.steps+=1
+        advance(dt)
         local accel=(Vector3.new(0,-12,0)+sim.wind)*dt*dt
         for _,p in sim.points do
             local x=p.x
             p.x=(x+(x-p.old)*0.989+accel):Lerp(p.rest,p.pin)
             p.old=x
         end
-        for _=1,5 do
+        for iteration=1,5 do
             for _,e in sim.links do
                 local a,b=e[1],e[2]
                 local d=b.x-a.x
@@ -138,16 +160,16 @@ local function stepCloth(sim,seconds)
                     b.x-=correction*(1-b.pin)
                 end
             end
-            for _,sphere in sim.colliders do
-                local radius=sphere.radius+0.012
-                for _,p in sim.points do
-                    local d=p.x-sphere.center
-                    if p.pin<1 and d.Magnitude<radius then
-                        p.x=sphere.center+(d.Magnitude>1e-6 and d.Unit or Vector3.yAxis)*radius
-                    end
-                end
+            if iteration==1 or iteration==5 then selfCollide(sim) end
+            collide(sim,sim.colliders,iteration==1)
+            collide(sim,sim.extra,iteration==1)
+            if iteration==5 then
+                collideFaces(sim,sim.colliders)
+                collideFaces(sim,sim.extra)
             end
         end
+        for _,s in sim.colliders do s.previous=s.frame end
+        for _,s in sim.extra do s.previous=s.frame end
     end
     for _,p in sim.points do p.normal=Vector3.zero end
     for _,f in sim.faces do
@@ -163,16 +185,17 @@ local function stepCloth(sim,seconds)
 end
 
 local function clothStats(sim)
-    local motion,drift,penetration,center=0,0,0,Vector3.zero
+    local motion,drift,depth,center=0,0,0,Vector3.zero
+    local minFree=math.huge
     for _,p in sim.points do
         center+=p.x
         local delta=(p.x-p.rest).Magnitude
         if p.pin==1 then drift=math.max(drift,delta) end
         motion=math.max(motion,delta)
-        for _,s in sim.colliders do
-            penetration=math.max(penetration,s.radius-(p.x-s.center).Magnitude)
-        end
+        if p.pin<1 then minFree=math.min(minFree,p.x.Y) end
+        depth=math.max(depth,penetration(p,sim.colliders),penetration(p,sim.extra))
     end
     return {steps=sim.steps,points=#sim.points,links=#sim.links,displacement=motion,pinDrift=drift,
-        penetration=penetration,meanX=center.X/math.max(1,#sim.points)}
+        penetration=depth,meanX=center.X/math.max(1,#sim.points),meanY=center.Y/math.max(1,#sim.points),
+        contacts=sim.contacts,faceContacts=sim.faceContacts,selfContacts=sim.selfContacts,minFreeY=minFree<math.huge and minFree or nil}
 end

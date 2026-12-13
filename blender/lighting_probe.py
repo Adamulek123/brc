@@ -50,6 +50,13 @@ def build(dest):
     light.data.size = 3
     light.rotation_euler = (-light.location).to_track_quat("-Z", "Y").to_euler()
     bpy.ops.wm.save_as_mainfile(filepath=str(dest / "lit.blend"))
+    # Single Principled root with camera-dependent color, no extension flags.
+    a.inputs["Coat Weight"].default_value = 0
+    a.inputs["Sheen Weight"].default_value = 0
+    fresnel = nodes.new("ShaderNodeFresnel")
+    link(fresnel.outputs[0], a.inputs["Base Color"])
+    link(a.outputs[0], nodes["Material Output"].inputs[0])
+    bpy.ops.wm.save_as_mainfile(filepath=str(dest / "fresnel.blend"))
 
 
 def render(dest, stage):

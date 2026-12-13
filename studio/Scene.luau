@@ -73,6 +73,12 @@ local function player()
     end
 
     local function update(track, a, b, weight)
+        if track.collider then
+            local s=track.collider
+            local pose=active.pivot*s.frame*s.keys[1].frame:Inverse()
+            for _,piece in track.pieces do piece.part.CFrame=pose end
+            return
+        end
         if active.sim and track.source.cloth then return end
         if track.native then
             for _, piece in track.pieces do animate(piece.rig,a,b,weight) end
@@ -143,7 +149,7 @@ local function player()
                 end
             end
             surface:Clone().Parent = part
-            table.insert(track.pieces,{mesh=mesh,vertices=vertices,rig=rig})
+            table.insert(track.pieces,{mesh=mesh,vertices=vertices,rig=rig,part=part})
         end
         return track
     end
@@ -173,7 +179,7 @@ local function player()
         for i=count+1,#pool do pool[i].Transparency = 1 end
     end
 
-    local function seek(seconds)
+    local function seek(seconds,teleport)
         local scene = active.scene
         local times = scene.times
         local frame = math.clamp(times[1]+seconds*scene.fps,times[1],times[#times])
@@ -181,6 +187,7 @@ local function player()
         while a < #times and times[a+1] <= frame do a += 1 end
         local b = math.min(a+1,#times)
         local weight = a==b and 0 or (frame-times[a])/(times[b]-times[a])
+        if active.sim then moveShapes(active.sim,a,b,weight,teleport) end
         for _, track in active.tracks do update(track,a,b,weight) end
         particles(a,b,weight)
         active.time = (frame-times[1])/scene.fps
@@ -205,7 +212,7 @@ local function player()
         local surface = appearance(scene)
         for _, src in scene.parts do table.insert(active.tracks,build(src,level,surface)) end
         if opts.live then
-            active.sim=clothState(scene,active.tracks,level)
+            active.sim=clothState(scene,active.tracks,level,opts)
             assert(#active.sim.points>0 and #active.sim.points<=4096,"Live cloth requires 1..4096 vertices")
             active.sim.wind=opts.wind or Vector3.zero
         end
@@ -219,6 +226,19 @@ local function player()
             if active==mounted then clear(true) end
         end)
         active.model.Parent = opts.parent or workspace
+        if active.sim then
+            -- Studio can finish uploading a flat bind mesh after a synchronous
+            -- burst of manual steps. Resubmit the current pose once after the
+            -- render queue drains, without advancing physics or moving pins.
+            task.defer(function()
+                -- A single upload frame can take longer than a timed delay.
+                for _=1,6 do task.wait() end
+                if active~=mounted or active.connection then return end
+                for _,p in active.sim.points do
+                    for _,ref in p.refs do ref[1]:SetPosition(ref[2].id,p.x) end
+                end
+            end)
+        end
         if not options then
             local camera = workspace.CurrentCamera
             camera.CameraType = Enum.CameraType.Scriptable
@@ -239,14 +259,15 @@ local function player()
             active.sim.wind=arg
             return
         end
+        if command=="obstacles" then return setObstacles(active.sim,active.pivot,arg) end
         if command=="stats" then return clothStats(active.sim) end
         if command=="step" then
             assert(arg>=0 and arg<math.huge,"Invalid timestep")
-            stepCloth(active.sim,arg)
+            stepCloth(active.sim,arg,function(dt) seek(active.time+dt) end)
             return
         end
         if command=="stop" then stop() return active and active.time end
-        if command=="seek" then stop() return seek(arg) end
+        if command=="seek" then stop() return seek(arg,true) end
         if command=="joint" then return joint(arg) end
         if command=="play" then
             stop()
@@ -254,9 +275,14 @@ local function player()
             local times = active.scene.times
             local duration = (times[#times]-times[1])/active.scene.fps
             assert(duration>0 or active.sim,"Select multiple sample times or live cloth")
+            local function advance(dt)
+                if duration>0 then
+                    local nextTime=active.time+dt*(arg or 1)
+                    seek(nextTime%duration,nextTime>=duration or nextTime<0)
+                end
+            end
             active.connection = Run.Heartbeat:Connect(function(dt)
-                if duration>0 then seek((active.time+dt*(arg or 1))%duration) end
-                if active.sim then stepCloth(active.sim,dt) end
+                if active.sim then stepCloth(active.sim,dt,advance) else advance(dt) end
             end)
             return duration
         end
@@ -274,7 +300,7 @@ return function(command,arg)
         handle(script:FindFirstChildWhichIsA("StringValue").Name,opts.level or 1,opts)
         return function(action,value)
             assert(action=="model" or action=="seek" or action=="play" or action=="stop" or
-                action=="joint" or action=="step" or action=="stats" or action=="wind" or action=="clear",
+                action=="joint" or action=="step" or action=="stats" or action=="wind" or action=="clear" or action=="obstacles",
                 "Unknown instance command")
             return handle(action,value)
         end

@@ -10,7 +10,8 @@ import numpy as np
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
-from scene_dynamics import cloth, skin, verify_skin
+from material_audit import audit
+from scene_dynamics import cloth, collider_sample, collider_tracks, skin, verify_skin
 from scene_materials import atlas
 
 BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
@@ -201,7 +202,7 @@ def unwrap_static(meshes, side):
     return layer
 
 
-def export(path, out, times, side, clip=None, combined=False):
+def export(path, out, times, side, clip=None, combined=False, strict=False):
     scene = load(path, clip)
     times = times or [scene.frame_current]
     issues, materials = [], {}
@@ -227,6 +228,11 @@ def export(path, out, times, side, clip=None, combined=False):
             materials.setdefault(mat, []).append(obj)
     if not meshes:
         raise ValueError("No visible mesh or curve objects")
+    if strict:
+        blockers = audit(path, materials, issues)
+        if blockers:
+            (out / "material-blockers.json").write_text(json.dumps(blockers))
+            raise ValueError("Unsupported native material inputs")
     for o in objects:
         if (
             o.type in ("VOLUME", "GREASEPENCIL", "LIGHT")
@@ -246,7 +252,7 @@ def export(path, out, times, side, clip=None, combined=False):
     basis = camera_basis(meshes, materials)
     if basis != BASIS:
         issues.append({"code": "reverse_view"})
-    tracks, bones, particles, colliders = {}, {}, [], []
+    tracks, bones, particles, colliders = {}, {}, [], {}
     lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
     previous = min(scene.frame_start, times[0]) - 1
     simulated = any(
@@ -319,6 +325,14 @@ def export(path, out, times, side, clip=None, combined=False):
                         obj, transform, ids[first], first, basis, issues
                     )
                     record["cloth"] = cloth(obj, ids[first], issues)
+                    if record["cloth"]:
+                        settings = next(
+                            m.collision_settings
+                            for m in obj.modifiers
+                            if m.type == "CLOTH" and m.show_viewport
+                        )
+                        if settings.use_self_collision:
+                            record["self_distance"] = float(settings.self_distance_min)
                 if k:
                     mesh.calc_loop_triangles()
                     current = array(mesh.loop_triangles, "loops", 3, np.int32)
@@ -350,15 +364,12 @@ def export(path, out, times, side, clip=None, combined=False):
                     raise ValueError(f"Nonfinite geometry on {obj.name} at {t}")
                 lo, hi = np.minimum(lo, v.min(0)), np.maximum(hi, v.max(0))
                 sample = np.column_stack((v, n))
-                if not k and any(m.type == "COLLISION" for m in obj.modifiers):
-                    center = (v.min(0) + v.max(0)) / 2
-                    radii = np.linalg.norm(v - center, axis=1)
-                    if radii.min() > 0.98 * radii.max():
-                        colliders.append([*center, float(radii.max())])
-                    else:
-                        issues.append(
-                            {"code": "unsupported_collider", "object": obj.name}
-                        )
+                if any(
+                    m.type == "COLLISION" and m.show_viewport for m in obj.modifiers
+                ):
+                    colliders.setdefault(obj.name, []).append(
+                        collider_sample(mesh, transform)
+                    )
                 # Use source object and sample indices, never names, for local filenames.
                 dest = out / f"{j}-{k}.bin"
                 sample.astype("<f4", copy=False).tofile(dest)
@@ -372,11 +383,18 @@ def export(path, out, times, side, clip=None, combined=False):
     center, scale = (lo + hi) / 2, 3.65 / max(hi - lo)
     for record, _ in tracks.values():
         verify_skin(record, bones, center, scale, out, issues)
+        if "self_distance" in record:
+            record["self_distance"] *= scale
+    obstacles = collider_tracks(colliders, center, scale, len(times), issues)
     tiles = atlas(materials, side, out, issues, tiled, combined)
     stage = {
+        "material_audit": audit(path, materials, issues),
         "size": side,
+        "obstacles": obstacles,
         "colliders": [
-            [*((np.array(p[:3]) - center) * scale), p[3] * scale] for p in colliders
+            [*o["keys"][0][:3], o["keys"][0][7]]
+            for o in obstacles
+            if o["shape"] == "sphere"
         ],
         "tiles": tiles,
         "objects": [r for r, _ in tracks.values()],
@@ -405,4 +423,5 @@ if __name__ == "__main__":
         int(side),
         clip,
         mode == ["combined"],
+        mode == ["strict"],
     )

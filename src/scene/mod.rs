@@ -17,6 +17,9 @@ struct Tile {
 #[derive(Deserialize)]
 struct Stage {
     #[serde(default)]
+    obstacles: Vec<Obstacle>,
+    material_audit: Option<Vec<String>>,
+    #[serde(default)]
     colliders: Vec<[f32; 4]>,
     size: usize,
     tiles: Vec<Tile>,
@@ -32,6 +35,7 @@ struct Stage {
 }
 #[derive(Deserialize)]
 struct Object {
+    self_distance: Option<f32>,
     skin: Option<Skin>,
     cloth: Option<Vec<(u32, f32)>>,
     name: String,
@@ -52,8 +56,17 @@ struct Group {
     material: usize,
     indices: Vec<u32>,
 }
+#[derive(Deserialize, Serialize)]
+struct Obstacle {
+    name: String,
+    shape: String,
+    keys: Vec<[f32; 10]>,
+}
+
 #[derive(Serialize)]
 struct Part {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    self_distance: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     skin: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,6 +84,7 @@ type Particle = (String, f32, f32, f32, f32);
 
 #[derive(Serialize)]
 struct Bundle<'a> {
+    obstacles: &'a [Obstacle],
     colliders: &'a [[f32; 4]],
     version: u8,
     times: &'a [i32],
@@ -105,6 +119,7 @@ pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
             && !a.bake_lighting
+            && !a.native_materials_only
             && a.clip.is_none()
             && a.lods.is_none()
             && a.budget.is_none()
@@ -158,6 +173,8 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
         .arg(args.clip.as_deref().unwrap_or(""))
         .arg(if args.bake_lighting {
             "combined"
+        } else if args.native_materials_only {
+            "strict"
         } else {
             "pbr"
         })
@@ -165,6 +182,14 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
         .stderr(log)
         .status()
         .context("set BLENDER to the Blender 4.5 executable")?;
+    let errors = dir.join("material-blockers.json");
+    if !status.success() && errors.exists() {
+        let blockers: Vec<String> = serde_json::from_slice(&fs::read(errors)?)?;
+        anyhow::bail!(
+            "native materials required, unsupported: {}",
+            blockers.join(", ")
+        );
+    }
     ensure!(
         status.success(),
         "Blender extraction failed, see {}/blender.log",
@@ -420,6 +445,7 @@ fn geometry(
         if let Some(c) = &obj.cloth {
             ensure!(
                 obj.skin.is_none()
+                    && obj.self_distance.is_none_or(|d| d > 0. && d.is_finite())
                     && c.len() == bind.len()
                     && c.iter().all(|p| (0.0..=1.0).contains(&p.1)),
                 "invalid cloth"
@@ -500,6 +526,7 @@ fn geometry(
                     })
                     .collect();
                 let part = Part {
+                    self_distance: obj.self_distance,
                     skin: obj.skin.as_ref().map(|s| pack_skin(s, &ids)),
                     cloth: obj
                         .cloth
@@ -548,6 +575,10 @@ fn digest_file(path: &Path) -> Result<String> {
 }
 
 pub fn convert(args: Args, input: &Path) -> Result<Value> {
+    ensure!(
+        !(args.native_materials_only && args.bake_lighting),
+        "native materials cannot use baked lighting"
+    );
     let start = Instant::now();
     let ext = input
         .extension()
@@ -585,6 +616,27 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     };
     let root = path.parent().unwrap();
     let mut stage: Stage = serde_json::from_slice(&fs::read(&path)?)?;
+    if args.native_materials_only {
+        let audit = stage
+            .material_audit
+            .as_ref()
+            .context("missing material audit, re-extract source")?;
+        ensure!(
+            audit.is_empty() && !args.bake_lighting,
+            "native materials required, unsupported: {}",
+            audit.join(", ")
+        );
+    }
+    for o in &stage.obstacles {
+        ensure!(
+            matches!(o.shape.as_str(), "sphere" | "box")
+                && (o.keys.len() == 1 || o.keys.len() == stage.times.len())
+                && o.keys.iter().all(|k| k[7..].iter().all(|x| *x > 0.)
+                    && (k[3..7].iter().map(|q| q * q).sum::<f32>() - 1.).abs() < 1e-3),
+            "invalid collider {}",
+            o.name
+        );
+    }
     let size = stage.size;
     ensure!(
         (32..=1024).contains(&size)
@@ -620,6 +672,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     }
     let maps = maps(&model, &atlas, size)?;
     let data = ascii_json(serde_json::to_string(&Bundle {
+        obstacles: &stage.obstacles,
         colliders: &stage.colliders,
         version: 1,
         times: &stage.times,
@@ -639,6 +692,8 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     let fixture = digest_file(input)?;
     let key = format!("model/1-{digest}");
     let player = concat!(
+        include_str!("../../studio/Contacts.luau"),
+        "\n",
         include_str!("../../studio/Dynamics.luau"),
         "\n",
         include_str!("../../studio/Scene.luau")
@@ -655,7 +710,10 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     let comparison = raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())?;
     let report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
         "game_module":dir.join("Scene.rbxmx"),"skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
-        "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.colliders.len(),
+        "material_blockers":stage.material_audit,
+        "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len()),
+        "moving_colliders":stage.obstacles.iter().filter(|o|o.keys.len()>1).count(),
+        "self_collision_parts":parts.iter().filter(|p|p.self_distance.is_some()).count(),
         "triangles":counts,"parts":parts.len(),"materials":stage.tiles.len(),"frames":stage.times,"clips":stage.clips,
         "bones":stage.bones.as_object().map(|b|b.len()),"particles":stage.particles.iter().map(Vec::len).collect::<Vec<_>>(),
         "packet_bytes":packet_bytes,"extract_ms":extraction_ms,"elapsed_ms":start.elapsed().as_millis(),

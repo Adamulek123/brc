@@ -53,6 +53,9 @@ struct Args {
     /// Bake static combined Cycles shading from the source scene into color.
     #[arg(long, requires = "input")]
     bake_lighting: bool,
+    /// Reject material graphs that would require non-native shading approximations.
+    #[arg(long, requires = "input", conflicts_with = "bake_lighting")]
+    native_materials_only: bool,
     /// Score first-frame unlit color against a 256px RGB(A) PNG after compilation.
     #[arg(long, requires = "input")]
     reference: Option<PathBuf>,

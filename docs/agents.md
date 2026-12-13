@@ -15,6 +15,7 @@ Example input lines for the worker follow. Each name must be new.
 {"list":true}
 {"input":"path/to/scene.blend","frames":"1:24:2","atlas_size":512,"budget":18000,"lods":3,"name":"scene-import"}
 {"input":"path/to/lit.blend","bake_lighting":true,"atlas_size":512,"name":"static-light"}
+{"input":"path/to/fabric.blend","native_materials_only":true,"frames":"1:37:3","name":"native-fabric"}
 {"input":"fixtures/sneaker/1.json","albedo":"fixtures/sneaker/albedo.png","name":"shoe-export"}
 {"only":"leather","against":"baselines/preview.json","name":"sofa-check"}
 {"only":"complex","fail_fast":true,"against":"baselines/preview.json","name":"family-check"}
@@ -29,6 +30,8 @@ A standalone conversion writes `runs/<name>/model/1.json`, `model/1.png`, `Bench
 For a scored job inspect `result.backend`, `gate_passed`, `baseline_gate`, `reused`, `completed`, `selected` and each case's `first_failure` and `regressions`. Compare the first failed frame with adjacent frames in the evidence directory. Keep the case, family and full gates separate. An invalid job can leave partial files, so retry under a new name. See [the review workflow](workflow.md) and [Studio validation](studio.md).
 
 ## Scene development loop
+
+Use `native_materials_only` to reject known shader losses. Report the reason on exit 2. Check `material_blockers` in permissive results. Check `moving_colliders` and `self_collision_parts` before testing playback. See [contact and material probes](contacts.md) for positive and negative controls.
 
 For direct imports inspect `skinned_parts`, `cloth_parts`, `colliders`, `game_module` and `issues`. A `sampled_rig` issue reports the fallback reason. Treat `approximate_lobe`, `flattened_mix` and `static_combined` as fidelity tradeoffs. See [runtime checks](runtime.md) for native pose and physics tests.
 
