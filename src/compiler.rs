@@ -114,6 +114,8 @@ const COUNT: usize = 96;
 struct Disk {
     axis: Point,
     positions: [Point; COUNT],
+    lo: Point,
+    hi: Point,
     color: Point,
     energy: f32,
 }
@@ -137,23 +139,52 @@ impl Disk {
         Self {
             axis,
             positions,
+            lo: std::array::from_fn(|i| {
+                positions.iter().map(|p| p[i]).fold(f32::INFINITY, f32::min)
+            }),
+            hi: std::array::from_fn(|i| {
+                positions
+                    .iter()
+                    .map(|p| p[i])
+                    .fold(f32::NEG_INFINITY, f32::max)
+            }),
             color: l.color.unwrap_or([1.; 3]),
             energy: l.energy,
         }
     }
 }
 
-fn illumination(lights: &[Disk], [a, b, c]: [Point; 3], shadows: &shadows::Tree) -> Point {
+fn illumination(
+    lights: &[Disk],
+    [a, b, c]: [Point; 3],
+    shadows: &shadows::Tree,
+    candidates: &mut Vec<shadows::Occluder>,
+) -> Point {
     let center: Point = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.);
     let n = unit(cross(sub(b, a), sub(c, a)));
     let mut total = [0.; 3];
     for l in lights {
+        let toward = std::array::from_fn(|i| if n[i] >= 0. { l.hi[i] } else { l.lo[i] });
+        if dot(sub(toward, center), n) <= 0. {
+            continue;
+        }
+        candidates.clear();
+        shadows.candidates(center, sub(l.lo, center), sub(l.hi, center), candidates);
         let mut flux = 0.;
-        for &sample in &l.positions {
+        let mut visibility = None::<u128>;
+        #[cfg(target_arch = "x86_64")]
+        if std::is_x86_feature_detected!("avx2") && candidates.len() >= 3 {
+            // SAFETY: the CPU check above covers all intrinsics in visibility.
+            visibility = Some(unsafe { shadows::visibility(center, &l.positions, candidates) });
+        }
+        for (i, &sample) in l.positions.iter().enumerate() {
+            if visibility.is_some_and(|mask| mask & (1 << i) == 0) {
+                continue;
+            }
             let d = sub(sample, center);
             let dist2 = dot(d, d).max(1e-8);
             let energy = dot(d, n).max(0.) * dot(d, l.axis).max(0.) / (dist2 * dist2);
-            if energy > 0. && !shadows.blocked(center, d) {
+            if energy > 0. && (visibility.is_some() || !candidates.iter().any(|o| o.blocks(d))) {
                 flux += energy;
             }
         }
@@ -221,30 +252,31 @@ pub fn compile(src: Source, albedo: Option<&Image>) -> Result<Packet<'_>> {
 fn shade(src: &Source, faces: &mut [Face]) -> Result<()> {
     let tree = shadows::Tree::new(&src.meshes)?;
     let lamps = src.lights.iter().map(Disk::new).collect::<Vec<_>>();
-    let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 3).clamp(1, 4));
-    let chunk = faces.len().div_ceil(workers).max(128);
+    use rayon::prelude::*;
+    let chunk = 96;
     let render = |index: usize, output: &mut [Face]| {
         let mut triangles = src
             .meshes
             .iter()
             .flat_map(|mesh| mesh.triangles.iter().map(move |t| (mesh, t)))
             .skip(index * chunk);
+        let mut candidates = Vec::new();
         for face in output {
             let (mesh, &[a, b, c, m]) = triangles.next().unwrap();
             if face.uv.is_none() {
-                let light = illumination(&lamps, [a, b, c].map(|i| mesh.vertices[i]), &tree);
+                let light = illumination(
+                    &lamps,
+                    [a, b, c].map(|i| mesh.vertices[i]),
+                    &tree,
+                    &mut candidates,
+                );
                 face.rgb = std::array::from_fn(|i| srgb(mesh.colors[m][i] * light[i]));
             }
         }
     };
-    std::thread::scope(|scope| {
-        let mut slices = faces.chunks_mut(chunk).enumerate();
-        let (_, head) = slices.next().unwrap();
-        for (index, slice) in slices {
-            let render = &render;
-            scope.spawn(move || render(index, slice));
-        }
-        render(0, head);
-    });
+    faces
+        .par_chunks_mut(chunk)
+        .enumerate()
+        .for_each(|(i, f)| render(i, f));
     Ok(())
 }

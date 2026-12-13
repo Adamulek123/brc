@@ -1,4 +1,3 @@
-use crate::Scores;
 use anyhow::Result;
 use std::{
     fs,
@@ -7,7 +6,7 @@ use std::{
 };
 
 // A local, unpublished place. ModuleScripts are inert until explicitly required in Studio.
-pub fn write(dir: &Path, scores: &Scores) -> Result<()> {
+pub fn write<'a>(dir: &Path, packets: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<()> {
     let mut w =
         BufWriter::with_capacity(512 * 1024, fs::File::create(dir.join("Benchmark.rbxlx"))?);
     write!(
@@ -18,7 +17,7 @@ pub fn write(dir: &Path, scores: &Scores) -> Result<()> {
     )?;
     let mut id = 2;
     let mut buffer = vec![0u8; 180_000];
-    for (key, record) in &scores.frames {
+    for (key, digest) in packets {
         let mut file = fs::File::open(dir.join(format!("{key}.json")))?;
         let len = usize::try_from(file.metadata()?.len())?;
         // Keep individual Studio string properties small even for RGBA textures.
@@ -27,7 +26,7 @@ pub fn write(dir: &Path, scores: &Scores) -> Result<()> {
             let chunk = &mut buffer[..size];
             file.read_exact(chunk)?;
             let name = if i == 0 {
-                format!("{key}-{}", record.packet)
+                format!("{key}-{digest}")
             } else {
                 i.to_string()
             };

@@ -21,8 +21,25 @@ use std::{
 };
 
 /// Evaluate the Rust compiler against pinned Blender fixtures from the repository root.
-#[derive(Parser)]
+#[derive(Parser, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct Args {
+    /// Read one JSON request per line on stdin. All requests bypass artifact reuse.
+    #[arg(long, exclusive = true)]
+    #[serde(skip)]
+    worker: bool,
+    /// List benchmark cases and frames as machine-readable JSON.
+    #[arg(long, exclusive = true)]
+    list: bool,
+    /// Convert one evaluated scene JSON without a reference or benchmark manifest.
+    #[arg(long)]
+    input: Option<PathBuf>,
+    /// Explicit RGB(A)8 albedo for a standalone conversion.
+    #[arg(long, requires = "input")]
+    albedo: Option<PathBuf>,
+    /// Limit parallel case generation, e.g. 3 for smaller working sets.
+    #[arg(long)]
+    jobs: Option<usize>,
     /// Include the larger validation set
     #[arg(long)]
     all: bool,
@@ -49,7 +66,7 @@ struct Args {
     no_cache: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Case {
     id: String,
     group: String,
@@ -290,13 +307,8 @@ fn evaluate(
         ms: start.elapsed().as_millis(),
     })
 }
-fn run(args: Args) -> Result<ExitCode> {
-    let started = Instant::now();
-    let cases = select(
-        &args,
-        serde_json::from_slice(&fs::read("cases.json").context("run from project root")?)?,
-    )?;
-    let name = args.name.unwrap_or_else(|| {
+fn output_dir(name: Option<String>) -> Result<PathBuf> {
+    let name = name.unwrap_or_else(|| {
         format!(
             "{}-{}",
             SystemTime::now()
@@ -313,7 +325,68 @@ fn run(args: Args) -> Result<ExitCode> {
     let dir = Path::new("runs").join(name);
     fs::create_dir_all("runs")?;
     fs::create_dir(&dir).context("use a fresh run name")?;
-    println!("Evidence: {}", dir.display());
+    Ok(dir)
+}
+
+fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
+    ensure!(
+        !args.all
+            && !args.list
+            && args.only.is_none()
+            && args.shard.is_none()
+            && !args.fail_fast
+            && args.against.is_none()
+            && args.captures.is_none()
+            && args.jobs.is_none(),
+        "standalone input cannot use benchmark options"
+    );
+    let source = fs::read(input).with_context(|| input.display().to_string())?;
+    let texture = args.albedo.as_deref().map(Image::read).transpose()?;
+    let mesh = serde_json::from_slice(&source).context("expected evaluated scene JSON")?;
+    let packet = compiler::compile(mesh, texture.as_ref())?;
+    let image = preview::render(&packet, 256, 32)?;
+    let dir = output_dir(args.name)?;
+    fs::create_dir(dir.join("model"))?;
+    let digest = write_packet(&dir.join("model/1.json"), &packet)?;
+    fs::write(dir.join("model/1.png"), image.encode()?)?;
+    studio::write(&dir, [("model/1", digest.as_str())])?;
+    let manifest = serde_json::json!({
+        "evidence":dir, "source_sha256":hash(&source), "packet_sha256":digest,
+        "vertices":packet.vertices.len(),"triangles":packet.faces.len(),
+        "texture_size":texture.as_ref().map(|t|[t.w,t.h]),
+        "studio_key":format!("model/1-{digest}"), "scored":false
+    });
+    fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
+    Ok(manifest)
+}
+
+fn run(mut args: Args) -> Result<serde_json::Value> {
+    let started = Instant::now();
+    if let Some(input) = args.input.take() {
+        return convert(args, &input);
+    }
+    ensure!(args.albedo.is_none(), "albedo requires input");
+    let manifest: Vec<Case> =
+        serde_json::from_slice(&fs::read("cases.json").context("run from project root")?)?;
+    if args.list {
+        return Ok(serde_json::json!({"cases":manifest}));
+    }
+    let cases = select(&args, manifest)?;
+    ensure!(
+        cases.iter().all(|c| safe(&c.id) && !c.frames.is_empty()),
+        "bad manifest"
+    );
+    ensure!(
+        args.jobs.is_none_or(|n| (1..=12).contains(&n)),
+        "jobs must be between 1 and 12"
+    );
+    let dir = output_dir(args.name)?;
+    if !args.worker {
+        println!("Evidence: {}", dir.display());
+    }
     let mut scores = Scores {
         backend: if args.captures.is_some() {
             "studio"
@@ -335,44 +408,42 @@ fn run(args: Args) -> Result<ExitCode> {
     } else {
         None
     };
-    // Keep each sequence ordered. Give textures a single lane to avoid
-    // simultaneously expanding multiple atlases. Studio and fail-fast stay serial.
     let jobs = if args.captures.is_some() || args.fail_fast {
         1
     } else {
         std::thread::available_parallelism()
-            .map_or(1, |n| n.get().min(3))
+            .map_or(1, |n| {
+                n.get()
+                    .min(args.jobs.unwrap_or(if args.no_cache { 9 } else { 3 }))
+            })
             .min(cases.len())
     };
-    let mut lanes = vec![Vec::new(); jobs];
-    let textured: Vec<_> = cases
-        .iter()
-        .map(|c| {
-            Path::new("fixtures")
-                .join(&c.id)
-                .join("albedo.png")
-                .is_file()
-        })
-        .collect();
-    let first_plain = usize::from(jobs > 1 && textured.contains(&true));
-    let mut loads = vec![0; jobs];
-    for (index, c) in cases.iter().enumerate() {
-        let lane = if textured[index] {
-            0
-        } else {
-            (first_plain..jobs).min_by_key(|&j| loads[j]).unwrap()
-        };
-        loads[lane] += c.frames.len();
-        lanes[lane].push((index, c));
+    let mut tasks: Vec<_> = cases.iter().enumerate().collect();
+    if jobs > 1 {
+        tasks.sort_by_cached_key(|(_, c)| {
+            let folder = Path::new("fixtures").join(&c.id);
+            let size =
+                fs::metadata(folder.join(format!("{}.json", c.frames[0]))).map_or(0, |m| m.len());
+            let lighting = if c.group == "lighting" { 600_000 } else { 0 };
+            let texture = if folder.join("albedo.png").is_file() {
+                300_000
+            } else {
+                0
+            };
+            std::cmp::Reverse((size + 100_000 + lighting + texture) * c.frames.len() as u64)
+        });
     }
-    let process = |lane: Vec<(usize, &Case)>| -> Result<_> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let process = || -> Result<_> {
         let mut local = Scores {
             backend: scores.backend.clone(),
             frames: BTreeMap::new(),
         };
         let mut memo = cache.clone();
         let mut results = vec![];
-        for (index, c) in lane {
+        while let Some(&(index, c)) =
+            tasks.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
             let outcome = evaluate(
                 c,
                 &dir,
@@ -393,12 +464,8 @@ fn run(args: Args) -> Result<ExitCode> {
     let mut combined = vec![];
     let mut hits = 0;
     std::thread::scope(|scope| -> Result<()> {
-        let mut lanes = lanes.into_iter();
-        let first = lanes.next().unwrap();
-        let workers = lanes
-            .map(|lane| scope.spawn(|| process(lane)))
-            .collect::<Vec<_>>();
-        let results = process(first)?;
+        let workers = (1..jobs).map(|_| scope.spawn(process)).collect::<Vec<_>>();
+        let results = process()?;
         for (rows, frames, n) in std::iter::once(results).chain(
             workers
                 .into_iter()
@@ -417,17 +484,19 @@ fn run(args: Args) -> Result<ExitCode> {
     for (index, result) in combined {
         let c = &cases[index];
         let m = result.worst;
-        println!(
-            "{:10} {:10} IoU {:.4}  color {:.4}  motion {:.4}  {} ms  first {:?}  regressions {:?}",
-            c.id,
-            result.status,
-            m.iou,
-            m.color,
-            m.motion,
-            result.ms,
-            result.first_failure,
-            result.regressions
-        );
+        if !args.worker {
+            println!(
+                "{:10} {:10} IoU {:.4}  color {:.4}  motion {:.4}  {} ms  first {:?}  regressions {:?}",
+                c.id,
+                result.status,
+                m.iou,
+                m.color,
+                m.motion,
+                result.ms,
+                result.first_failure,
+                result.regressions
+            );
+        }
         // A better baseline must never pardon a quality miss.
         failed |= result.status != "PASS";
         outcomes.push(result);
@@ -444,15 +513,24 @@ fn run(args: Args) -> Result<ExitCode> {
         );
     }
     if args.captures.is_none() {
-        studio::write(&dir, &scores)?;
+        studio::write(
+            &dir,
+            scores
+                .frames
+                .iter()
+                .map(|(key, record)| (key.as_str(), record.packet.as_str())),
+        )?;
     }
     fs::write(dir.join("scores.json"), serde_json::to_vec_pretty(&scores)?)?;
     let elapsed = started.elapsed().as_millis();
-    println!(
-        "{hits} of {} previews reused, every frame scored",
-        scores.frames.len()
-    );
+    if !args.worker {
+        println!(
+            "{hits} of {} previews reused, every frame scored",
+            scores.frames.len()
+        );
+    }
     let report = serde_json::json!({
+        "frames":scores.frames.len(), "evidence":dir,
         "reused":hits,
         "backend":scores.backend,"limits":LIMIT,"selected":cases.len(),
         "completed":outcomes.len(),"cases":outcomes,"ms":elapsed,
@@ -463,20 +541,65 @@ fn run(args: Args) -> Result<ExitCode> {
         .replace("/*REPORT*/", &report.to_string())
         .replace("/*FRAMES*/", &serde_json::to_string(&scores.frames)?);
     fs::write(dir.join("index.html"), page)?;
-    println!(
-        "{} frames in {elapsed} ms, {} gate {}",
-        scores.frames.len(),
-        if base.is_some() {
-            "regression"
-        } else {
-            "quality"
-        },
-        if failed { "failed" } else { "passed" }
-    );
-    Ok(ExitCode::from(u8::from(failed)))
+    if !args.worker {
+        println!(
+            "{} frames in {elapsed} ms, {} gate {}",
+            scores.frames.len(),
+            if base.is_some() {
+                "regression"
+            } else {
+                "quality"
+            },
+            if failed { "failed" } else { "passed" }
+        );
+    }
+    Ok(report)
 }
+
+fn worker() -> Result<()> {
+    use std::io::BufRead;
+    let mut out = io::stdout().lock();
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        let request = || -> Result<_> {
+            let mut args: Args = serde_json::from_str(&line)?;
+            args.worker = true;
+            args.no_cache = true;
+            run(args)
+        };
+        let response = match request() {
+            Ok(report) => {
+                serde_json::json!({"exit":u8::from(report["gate_passed"]==false),"result":report})
+            }
+            Err(err) => serde_json::json!({"exit":2,"error":format!("{err:#}")}),
+        };
+        serde_json::to_writer(&mut out, &response)?;
+        writeln!(out)?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+fn execute() -> Result<ExitCode> {
+    let args = Args::parse();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()?;
+    if args.worker {
+        worker()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let list = args.list || args.input.is_some();
+    let report = run(args)?;
+    if list {
+        println!("{report}");
+    }
+    Ok(ExitCode::from(u8::from(report["gate_passed"] == false)))
+}
+
 fn main() -> ExitCode {
-    run(Args::parse()).unwrap_or_else(|e| {
+    execute().unwrap_or_else(|e| {
         eprintln!("ERROR: {e:#}");
         ExitCode::from(2)
     })

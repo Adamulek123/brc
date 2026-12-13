@@ -1,4 +1,6 @@
 //! Deterministic local inspection of the same packet that goes to Studio.
+#[cfg(target_arch = "x86_64")]
+mod vector;
 use crate::{
     compiler::Packet,
     pixels::{Image, Resolver},
@@ -9,9 +11,9 @@ pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Imag
     // reconstruction filter's halo so no edge changes at a band boundary.
     const ROWS: usize = 12;
     const SCALE: usize = 4;
-    const HALO: usize = 8;
+    let halo: usize = if samples == 4 { 6 } else { 4 };
     let full = size * SCALE;
-    let band_height = ROWS * SCALE + 2 * HALO;
+    let band_height = ROWS * SCALE + 2 * halo;
     let mut out = Image::new(full, band_height);
     let mut depth = vec![0f32; full * band_height];
     let mut resolved = Image::new(size, size);
@@ -43,8 +45,8 @@ pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Imag
         if bx.is_empty() || by.is_empty() {
             continue;
         }
-        let first = by.start.saturating_sub(HALO) / (ROWS * SCALE);
-        let last = (by.end + HALO).div_ceil(ROWS * SCALE).min(bins.len());
+        let first = by.start.saturating_sub(halo) / (ROWS * SCALE);
+        let last = (by.end + halo).div_ceil(ROWS * SCALE).min(bins.len());
         for bin in &mut bins[first..last] {
             bin.push((
                 index as u32,
@@ -58,27 +60,59 @@ pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Imag
             ));
         }
     }
+    let mut previous_end = 0;
     for (band, bin) in bins.into_iter().enumerate() {
         if bin.is_empty() {
+            previous_end = 0;
             continue;
         }
         let top = band * ROWS;
-        let start = (top * SCALE).saturating_sub(HALO);
-        let end = (start + band_height).min(full);
-        depth.fill(0.);
-        out.data.fill([0; 3]);
+        let start = (top * SCALE).saturating_sub(halo);
+        let end = ((top + ROWS) * SCALE + halo).min(full);
+        // The previous band has already drawn the entire leading halo,
+        // including visibility. Only its final RGB values are needed.
+        let draw_start = previous_end.max(start);
+        let carry = (draw_start - start) * full;
+        if carry > 0 {
+            let old_start = ((top - ROWS) * SCALE).saturating_sub(halo);
+            out.data.copy_within(
+                (start - old_start) * full..(draw_start - old_start) * full,
+                0,
+            );
+        }
+        previous_end = end;
+        depth[carry..].fill(0.);
+        out.data[carry..].fill([0; 3]);
         for (index, bounds, det) in bin {
             let face = &packet.faces[index as usize];
             let [x0, x1, y0, y1] = bounds.map(usize::from);
+            if y1 <= draw_start {
+                continue;
+            }
             let [a, b, c] = face.ids.map(|i| points[i]);
-            for y in y0.max(start)..y1.min(end) {
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") && x1 - x0 >= 6 {
+                let span = vector::Span {
+                    face,
+                    points: [a, b, c],
+                    det,
+                    texture: packet.texture,
+                    x: x0..x1,
+                    y: y0.max(draw_start)..y1.min(end),
+                    start,
+                };
+                // SAFETY: AVX2 support checked above.
+                unsafe { vector::draw(span, &mut out, &mut depth) };
+                continue;
+            }
+            for y in y0.max(draw_start)..y1.min(end) {
                 for x in x0..x1 {
                     let dx = x as f32 + 0.5 - c[0];
                     let dy = y as f32 + 0.5 - c[1];
                     let u = ((b[1] - c[1]) * dx + (c[0] - b[0]) * dy) / det;
                     let v = ((c[1] - a[1]) * dx + (a[0] - c[0]) * dy) / det;
                     let w = 1. - u - v;
-                    if u.min(v).min(w) < -1e-5 {
+                    if (u < -1e-5) | (v < -1e-5) | (w < -1e-5) {
                         continue;
                     }
                     let z = u * a[2] + v * b[2] + w * c[2];

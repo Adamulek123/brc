@@ -19,18 +19,21 @@ impl Image {
             data: vec![[0; 3]; w * h],
         }
     }
+    #[inline(always)]
     pub fn sample(&self, u: f32, v: f32) -> [u8; 3] {
         let x = (u * self.w as f32 - 0.5).clamp(0., (self.w - 1) as f32);
         let y = (v * self.h as f32 - 0.5).clamp(0., (self.h - 1) as f32);
         let (ix, iy) = (x as usize, y as usize);
+        let (sx, sy) = (x - ix as f32, y - iy as f32);
         let row = |j: usize, c: usize| {
             let a = self.data[j * self.w + ix][c] as f32;
             let b = self.data[j * self.w + (ix + 1).min(self.w - 1)][c] as f32;
-            a + (b - a) * x.fract()
+            a + (b - a) * sx
         };
         std::array::from_fn(|c| {
-            (row(iy, c) * (1. - y.fract()) + row((iy + 1).min(self.h - 1), c) * y.fract()).round()
-                as u8
+            let value = row(iy, c) * (1. - sy) + row((iy + 1).min(self.h - 1), c) * sy;
+            let integer = value as u32;
+            (integer + u32::from(value - integer as f32 >= 0.5)) as u8
         })
     }
     pub fn read(path: &Path) -> Result<Self> {
@@ -83,6 +86,17 @@ impl Image {
         resolver.rows(self, 0, &mut result, 0..size);
         Ok(result)
     }
+}
+
+fn horizontal(pixels: &[[u8; 3]], cols: &[(usize, f32)]) -> [f32; 4] {
+    let mut sums = [0f32; 4];
+    for &(col, wx) in cols {
+        for (sum, &value) in sums.iter_mut().zip(&pixels[col]) {
+            *sum += (value as f32).powi(2) * wx;
+        }
+        sums[3] += wx;
+    }
+    sums
 }
 
 type Axis = Vec<Vec<(usize, f32)>>;
@@ -167,34 +181,45 @@ impl Resolver {
                 let line = &mut scratch[slot * size..(slot + 1) * size];
                 if cached[slot] != row {
                     let pixels = &src.data[(row - start) * src.w..(row - start + 1) * src.w];
-                    for (dst, cols) in line.iter_mut().zip(&self.cols) {
-                        // At 4x resolution the interior kernel always spans 12
-                        // contiguous pixels. Skip empty windows in sparse FX.
-                        if let Ok(taps) = <&[(usize, f32); 12]>::try_from(cols.as_slice())
-                            && taps[11].0 == taps[0].0 + 11
-                        {
-                            let window = &pixels[taps[0].0..=taps[11].0];
-                            let mut sums = [0f32; 4];
-                            if window != [[0u8; 3]; 12] {
-                                for i in 0..12 {
-                                    for (j, value) in window[i].iter().enumerate() {
-                                        sums[j] += (*value as f32).powi(2) * taps[i].1;
-                                    }
+                    if self.scale == 4. && self.left == 0. {
+                        // Each group of four source pixels contributes to at most
+                        // three adjacent output pixels. Empty groups cost no MACs.
+                        let taps = &self.cols[1];
+                        let weight: f32 = taps.iter().map(|t| t.1).sum();
+                        line.fill([0., 0., 0., weight]);
+                        for (i, block) in pixels.chunks_exact(4).enumerate() {
+                            if block == [[0u8; 3]; 4] {
+                                continue;
+                            }
+                            let group: [[f32; 4]; 4] = std::array::from_fn(|j| {
+                                let [r, g, b] = block[j];
+                                [r as f32, g as f32, b as f32, 0.].map(|v| v * v)
+                            });
+                            let update = |sum: &mut [f32; 4], offset: usize| {
+                                let mut value = *sum;
+                                for j in 0..4 {
+                                    let weight = taps[offset + j].1;
+                                    value =
+                                        std::array::from_fn(|c| value[c] + group[j][c] * weight);
                                 }
+                                *sum = value;
+                            };
+                            if i > 0 {
+                                update(&mut line[i - 1], 8);
                             }
-                            sums[3] = taps.iter().map(|t| t.1).sum();
-                            *dst = sums;
-                            continue;
-                        }
-                        let mut sums = [0f32; 4];
-                        for &(col, wx) in cols {
-                            let p = pixels[col];
-                            for j in 0..3 {
-                                sums[j] += (p[j] as f32).powi(2) * wx;
+                            update(&mut line[i], 4);
+                            if i + 1 < size {
+                                update(&mut line[i + 1], 0);
                             }
-                            sums[3] += wx;
                         }
-                        *dst = sums;
+                        // At the two edges the original kernel repeats pixels.
+                        for i in [0, size - 1] {
+                            line[i] = horizontal(pixels, &self.cols[i]);
+                        }
+                    } else {
+                        for (dst, cols) in line.iter_mut().zip(&self.cols) {
+                            *dst = horizontal(pixels, cols);
+                        }
                     }
                     cached[slot] = row;
                 }
@@ -210,7 +235,10 @@ impl Resolver {
                 }
                 let values: [f32; 3] = std::array::from_fn(|j| (sum[j] / sum[3]).sqrt());
                 // Preserve the original accumulation order at u8 rounding ties.
-                out.data[y * size + x] = if values.iter().any(|v| (v.fract() - 0.5).abs() < 0.008) {
+                out.data[y * size + x] = if values
+                    .iter()
+                    .any(|v| (*v - (*v as u32) as f32 - 0.5).abs() < 0.008)
+                {
                     let mut exact = [0f32; 4];
                     for &(row, wy) in &self.rows[y] {
                         for &(col, wx) in &self.cols[x] {
