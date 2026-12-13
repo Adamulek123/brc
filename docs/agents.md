@@ -101,6 +101,7 @@ When the host advertises `snapshot_sequence`, [submit numbered poses](generation
 - Run `brc --list` to discover case IDs, families, smoke membership and frame numbers. Run from the repository root for benchmark jobs.
 - Run `brc --input <scene.json> [--albedo <image.png>] --name <run>` to convert a single evaluated snapshot. Supply the albedo explicitly for UV meshes. Hosts advertising `brcmesh.version == 1` also accept [binary snapshots](brcmesh.md) on the same endpoint. Read `brcmesh.max_bytes` before sending large files.
 - For [direct import](scenes.md), send a .blend, .glb or .gltf path from the repo root. Set BLENDER to a Blender 4.5 executable. Inspect `issues` before using the bundle. A null gate means no reference was supplied.
+- Read `direct_glb_materials` in the capabilities reply before sending occlusion or emission through `direct_glb`. The [atlas options](generation.md#occlusion-and-emission) describe how the color and mask are combined. Set `blender_atlas` on an individual direct GLB job only when matching the Blender bridge's nearest sampling and omitted occlusion. Inspect the full manifest for channel names and the compact reply for issue counts.
 - For [dynamic lighting](relighting.md), add `"relightable":true` or `"mobile":true`. Check `profile`, `lamps`, `texture_rgba_bytes`, `triangles` and `packet_bytes`. Run the paired Studio sweep and client probe as separate gates.
 - Use `brc --worker` for repeated conversions and scored checks. Write one JSON object per line to stdin. Each response is one line of JSON on stdout. Close stdin to stop. The worker rereads the manifest, inputs and baseline per job. It never uses the preview artifact cache. It retains its process and lighting thread pool. Use one process per independent workspace.
 
@@ -108,6 +109,8 @@ Example input lines for the worker follow. Each name must be new.
 
 ```jsonl
 {"list":true}
+{"input":"path/to/lantern.glb","direct_glb":true,"relightable":true,"name":"lamp-native"}
+{"input":"path/to/lantern.glb","direct_glb":true,"relightable":true,"blender_atlas":true,"conservative_lods":true,"name":"lamp-compare"}
 {"input":"path/to/scene.blend","frames":"1:24:2","atlas_size":512,"budget":18000,"lods":3,"name":"scene-import"}
 {"input":"path/to/lit.blend","bake_lighting":true,"atlas_size":512,"name":"static-light"}
 {"input":"path/to/fabric.blend","native_materials_only":true,"frames":"1:37:3","name":"native-fabric"}

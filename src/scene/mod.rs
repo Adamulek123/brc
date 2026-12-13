@@ -257,6 +257,7 @@ pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
             && !a.direct_glb
+            && !a.blender_atlas
             && !a.direct_blend
             && !a.module_only
             && a.resource_limits.is_none()
@@ -267,6 +268,7 @@ pub fn check_legacy(a: &Args) -> Result<()> {
             && !a.native_materials_only
             && a.clip.is_none()
             && a.lods.is_none()
+            && !a.conservative_lods
             && a.budget.is_none()
             && (a.reference.is_none() || a.preview_only || a.verdict_only)
             && a.atlas_size.is_none(),
@@ -472,14 +474,40 @@ fn seam_flags(pos: &[[f32; 3]], uv: &[[f32; 2]]) -> Vec<meshopt::SimplifyVertex>
     flags
 }
 
+// A collapse across disconnected faces can erase a protrusion even when
+// meshopt reports low error. Check both measures before accepting a pass.
+fn loses_extent(pos: &[[f32; 3]], previous: &[u32], next: &[u32]) -> bool {
+    let bounds = |indices: &[u32]| {
+        let mut lo = glam::Vec3::splat(f32::INFINITY);
+        let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
+        for &i in indices {
+            let p = glam::Vec3::from_array(pos[i as usize]);
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        hi - lo
+    };
+    let extent = bounds(previous);
+    (extent - bounds(next)).max_element() > 0.05 * extent.max_element()
+}
+
+#[test]
+fn collapsed_protrusion() {
+    let pos = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1.25, 1., 0.]];
+    let full = [0, 1, 2, 1, 3, 2];
+    assert!(loses_extent(&pos, &full, &[0, 1, 2]));
+    assert!(!loses_extent(&pos, &full, &[0, 1, 3]));
+}
+
 fn optimize(
     idx: &[u32],
     verts: &[[f32; 6]],
     uv: &[[f32; 2]],
     budget: usize,
     lods: usize,
+    conservative: bool,
 ) -> Vec<Vec<u32>> {
-    let mut result = vec![];
+    let mut result: Vec<Vec<u32>> = vec![];
     let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
     let attr: Vec<f32> = verts
         .iter()
@@ -492,6 +520,11 @@ fn optimize(
     for level in 0..lods {
         let target = (budget >> level).max(1) * 3;
         if target < last.len() {
+            let guard = conservative && level > 0;
+            let safe = |next: &[u32], error: f32| {
+                !guard || (error <= 0.02 && !loses_extent(&pos, &result[level - 1], next))
+            };
+            let mut error = 0.;
             let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
                 &last,
                 &pos,
@@ -502,8 +535,12 @@ fn optimize(
                 target,
                 0.02 * (1 << level) as f32,
                 meshopt::SimplifyOptions::RegularizeLight,
-                None,
+                guard.then_some(&mut error),
             );
+            if !reduced.is_empty() && !safe(&reduced, error) {
+                result.push(result[level - 1].clone());
+                continue;
+            }
             if !reduced.is_empty() {
                 last = reduced;
             }
@@ -522,9 +559,9 @@ fn optimize(
                     0.02 * (1 << level) as f32,
                     meshopt::SimplifyOptions::RegularizeLight
                         | meshopt::SimplifyOptions::Permissive,
-                    None,
+                    guard.then_some(&mut error),
                 );
-                if !reduced.is_empty() {
+                if !reduced.is_empty() && safe(&reduced, error) {
                     last = reduced;
                 }
             }
@@ -588,6 +625,7 @@ fn geometry(
     samples: Option<&[Vec<[f32; 6]>]>,
     budget: usize,
     lods: usize,
+    conservative: bool,
 ) -> Result<(usize, Vec<Part>)> {
     let total: usize = stage
         .objects
@@ -721,7 +759,7 @@ fn geometry(
                 let goal = (budget * good.len() / 3 / total)
                     .max(16)
                     .min(good.len() / 3);
-                let mut levels = optimize(&good, &bind, &obj.uv, goal, lods);
+                let mut levels = optimize(&good, &bind, &obj.uv, goal, lods, conservative);
                 let mut remap = vec![u32::MAX; bind.len()];
                 let mut ids = vec![];
                 for id in levels.iter_mut().flatten() {
@@ -1165,6 +1203,10 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
         "module-only cannot score references"
     );
     ensure!(
+        !args.blender_atlas || args.direct_glb,
+        "blender_atlas requires direct_glb"
+    );
+    ensure!(
         !args.direct_glb
             || (ext == "glb"
                 && args.frames.is_none()
@@ -1219,12 +1261,19 @@ pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
     } else {
         "blender"
     };
-    Ok(json!({
+    let mut plan = json!({
         "route":route,"module_only":args.module_only,"mobile":args.mobile,
         "dynamic":opts.dynamic,"reference":args.reference.is_some(),
         "budget":opts.budget,"lods":opts.lods,"atlas_size":(!stage).then_some(opts.size),
         "requested_frames":args.frames
-    }))
+    });
+    if args.blender_atlas {
+        plan["blender_atlas"] = true.into();
+    }
+    if args.conservative_lods {
+        plan["conservative_lods"] = true.into();
+    }
+    Ok(plan)
 }
 
 // Validate the entire mixed request before either side claims output paths.
@@ -1272,7 +1321,7 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             };
             source_digest = Some(source.sha256);
             external_images = source.external_images;
-            let import = source.scene.paint(size)?;
+            let import = source.scene.paint(size, args.blender_atlas)?;
             if !args.module_only {
                 import.save(&d)?
             }
@@ -1368,7 +1417,14 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     if !args.module_only {
         fs::create_dir(&model)?;
     }
-    let (source, parts) = geometry(&mut stage, root, samples.as_deref(), budget, lods)?;
+    let (source, parts) = geometry(
+        &mut stage,
+        root,
+        samples.as_deref(),
+        budget,
+        lods,
+        args.conservative_lods,
+    )?;
     drop(samples);
     let (atlas, lighting) = if let Some(atlas) = direct_atlas {
         (atlas, None)
@@ -1559,6 +1615,12 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         "batch_extract_ms":batch_extract_ms,
         "extract_ms":extraction_ms,
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
+    if args.blender_atlas {
+        report["blender_atlas"] = true.into();
+    }
+    if args.conservative_lods {
+        report["conservative_lods"] = true.into();
+    }
     if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
         report["game_module"] = json!(dir.join("Scene.rbxmx"));
         report["studio_key"] = key.into();

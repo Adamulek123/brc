@@ -1,0 +1,294 @@
+"""Validate native GLB occlusion and emission independently of the Blender importer."""
+
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+from PIL import Image
+from test_scene import verify
+from test_source import png, triangle
+from test_worker import ask
+
+
+def write_scene(path, material, *, no_uv=False, nearest=False):
+    data = triangle()
+    end = 20 + struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(data[20:end])
+    doc["materials"] = [material]
+    doc["images"] = [{"uri": "orm.png"}, {"uri": "glow.png"}]
+    doc["textures"] = [{"source": i} for i in [0, 1, 0]]
+    doc["samplers"] = [{"magFilter": 9728}]
+    doc["textures"][2]["sampler"] = 0
+    if nearest:
+        doc["textures"][1]["sampler"] = 0
+    if no_uv:
+        del doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
+    body = json.dumps(doc).encode()
+    body += b" " * (-len(body) % 4)
+    path.write_bytes(
+        data[:8] + struct.pack("<II", 20 + len(body) + len(data) - end, len(body))
+        + b"JSON" + body + data[end:]
+    )
+
+
+def pixel(packet, name, x=0, y=0):
+    entry = packet["maps"][name]
+    offset = 4 * (y * entry["size"] + x)
+    return tuple(base64.b64decode(entry["rgba"])[offset : offset + 4])
+
+
+def check(w):
+    path = Path("test.glb")
+    req = dict(input=str(path), direct_glb=True, relightable=True, atlas_size=32)
+    orm = Path("orm.png")
+    glow = Path("glow.png")
+    orm.write_bytes(png(0, 70, 190))
+    glow.write_bytes(png(255, 0, 0))
+    mat = dict(
+        occlusionTexture=dict(index=0, strength=0.5),
+        pbrMetallicRoughness=dict(metallicRoughnessTexture=dict(index=0)),
+        emissiveTexture=dict(index=1), emissiveFactor=[0.5, 1, 1],
+    )
+    write_scene(path, mat)
+    row = ask(w, dict(req, name="full"))
+    root, packet = verify(row)
+    assert [v["sha256"] for v in row["external_images"]] == [
+        hashlib.sha256(p.read_bytes()).hexdigest() for p in (orm, glow)
+    ]
+    assert len(row["material_blockers"]) == 2
+    assert {v["channel"] for v in row["issues"]} == {"Ambient Occlusion", "Emission Strength"}
+    # Linear white at half visibility, mixed with half-strength red.
+    assert pixel(packet, "ColorMap") == (225, 137, 137, 255)
+    assert pixel(packet, "EmissiveMask") == (128, 128, 128, 255)
+    assert pixel(packet, "MetalnessMap")[0] == 190
+    assert pixel(packet, "RoughnessMap")[0] == 70
+    assert row["texture_rgba_bytes"] == 20
+    assert all(v["size"] == 1 for v in packet["maps"].values())
+    ask(w, dict(req, name="strict", native_materials_only=True), 2)
+    replay = dict(input=str(root / "stage" / "scene.brcstage"), relightable=True)
+    ask(w, dict(replay, name="strict-replay", native_materials_only=True), 2)
+    assert ask(w, dict(replay, name="replay"))["studio_key"] == row["studio_key"]
+    jobs = [dict(req, name="pair-" + x, module_only=True) for x in ("a", "b")]
+    jobs[1]["resource_limits"] = {"texture_rgba_bytes": 19}
+    batch = ask(w, dict(batch=dict(direct_glbs=jobs), brief=True), 1)
+    left, right = batch["jobs"]
+    assert left["material_blocker_count"] == 2 and left["studio_key"] == row["studio_key"]
+    assert right["resources"]["violations"] == ["texture_rgba_bytes"]
+    assert not Path("runs/pair-b/Scene.rbxmx").exists()
+
+    # One shared decode, independent atlas policies. Bridge sampling leaves AO
+    # disconnected. The native profile still uses the original occlusion.
+    jobs = [dict(req, name="atlas-a", blender_atlas=True, conservative_lods=True),
+            dict(req, name="atlas-b")]
+    pair = dict(batch=dict(direct_glbs=jobs))
+    plan = ask(w, dict(pair, check=True))
+    assert plan["jobs"][0]["blender_atlas"] and "blender_atlas" not in plan["jobs"][1]
+    assert plan["jobs"][0]["conservative_lods"] and "conservative_lods" not in plan["jobs"][1]
+    bridge, original = ask(w, pair)["jobs"]
+    assert original["studio_key"] == row["studio_key"]
+    assert bridge["blender_atlas"] and "blender_atlas" not in original
+    assert bridge["conservative_lods"] and "conservative_lods" not in original
+    assert "ignored_occlusion" in {i["code"] for i in bridge["issues"]}
+    assert pixel(verify(bridge)[1], "ColorMap") == (255, 188, 188, 255)
+    ask(w, dict(req, blender_atlas=True, native_materials_only=True, name="strict-atlas"), 2)
+    ask(w, dict(req, direct_glb=False, blender_atlas=True, check=True), 2)
+    unused = [dict(job, name="unused-" + str(i)) for i, job in enumerate(jobs)]
+    print(json.dumps(dict(batch=dict(direct_glbs=unused), blender_atlas=True)), file=w.stdin, flush=True)
+    invalid = json.loads(w.stdout.readline())
+    assert invalid["exit"] == 2 and "scene options require" in invalid["error"], invalid
+    assert not any((Path("runs") / job["name"]).exists() for job in unused)
+    caps = ask(w, {"capabilities": True})
+    assert caps["direct_glb_materials"]["blender_atlas"] and caps["conservative_lods"]
+    ask(w, {"input": "pose.json", "conservative_lods": True, "check": True}, 2)
+
+    # Fully occluded, but the green component still emits.
+    mat["occlusionTexture"]["strength"] = 1
+    write_scene(path, mat)
+    glow.write_bytes(png(0, 255, 0))
+    changed = ask(w, dict(req, name="changed"))
+    _, packet = verify(changed)
+    assert pixel(packet, "ColorMap") == (0, 255, 0, 255)
+    assert pixel(packet, "EmissiveMask")[0] == 255
+    assert changed["external_images"][1] != row["external_images"][1]
+
+    # Decode sRGB 128 to linear 0.216 before tinting or building the mask.
+    glow.write_bytes(png(128, 128, 128))
+    write_scene(path, dict(emissiveFactor=[1, 0, 0], emissiveTexture=dict(index=1),
+                           pbrMetallicRoughness=dict(baseColorFactor=[0, 0, 0, 1])))
+    _, packet = verify(ask(w, dict(req, name="mid-glow")))
+    assert pixel(packet, "EmissiveMask")[0] == 55
+    assert pixel(packet, "ColorMap") == (128, 0, 0, 255)
+    mat = dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=1)),
+               occlusionTexture=dict(index=0, strength=0.5))
+    write_scene(path, mat)
+    _, packet = verify(ask(w, dict(req, name="mid-base")))
+    assert pixel(packet, "ColorMap") == (92, 92, 92, 255)
+    mat["occlusionTexture"]["strength"] = 0
+    mat["emissiveTexture"] = dict(index=1)
+    write_scene(path, mat)
+    inactive = ask(w, dict(req, name="inactive"))
+    assert not inactive["issues"] and len(inactive["material_blockers"]) == 2
+    ask(w, dict(req, name="inactive-strict", native_materials_only=True), 2)
+    write_scene(path, dict(pbrMetallicRoughness=mat["pbrMetallicRoughness"]))
+    legacy = ask(w, dict(req, name="legacy", native_materials_only=True))
+    assert legacy["studio_key"] == inactive["studio_key"]
+
+    # Different filters for two references to the same image must stay distinct.
+    im = Image.new("RGB", (2, 1))
+    im.putdata([(0, 0, 0), (255, 255, 255)])
+    im.save(orm)
+    im.save(glow)
+    write_scene(path, dict(
+        occlusionTexture=dict(index=2),
+        pbrMetallicRoughness=dict(metallicRoughnessTexture=dict(index=0)),
+    ))
+    _, packet = verify(ask(w, dict(req, name="filters")))
+    assert pixel(packet, "ColorMap", 15)[0] == 0
+    assert 110 < pixel(packet, "RoughnessMap", 15)[0] < 130
+    assert "EmissiveMask" not in packet["maps"]
+    emission = dict(emissiveTexture=dict(index=1), emissiveFactor=[1, 1, 1])
+    write_scene(path, emission)
+    _, packet = verify(ask(w, dict(req, name="gradient")))
+    assert packet["maps"]["EmissiveMask"]["size"] == 32
+    # Pixel 15 samples the black/white edge at 13/28 in linear space.
+    assert pixel(packet, "EmissiveMask", 15)[0] == 118
+    _, point = verify(ask(w, dict(req, name="bridge-filter", blender_atlas=True)))
+    assert pixel(point, "EmissiveMask", 15)[0] == 0
+    write_scene(path, emission, nearest=True)
+    _, packet = verify(ask(w, dict(req, name="nearest")))
+    assert pixel(packet, "EmissiveMask", 15)[0] == 0
+    assert pixel(packet, "EmissiveMask", 16)[0] == 255
+    # Fully visible AO must leave filtered base-color bytes unchanged.
+    orm.write_bytes(png(255, 0, 0))
+    base = dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=1)))
+    write_scene(path, base)
+    _, plain = verify(ask(w, dict(req, name="plain-gradient")))
+    write_scene(path, dict(base, occlusionTexture=dict(index=0)))
+    _, neutral = verify(ask(w, dict(req, name="neutral-gradient")))
+    assert plain["maps"] == neutral["maps"]
+    # At exact texel boundaries Blender's bottom-origin y index selects
+    # the upper row. glTF nearest selects the lower row instead.
+    vertical = Image.new("RGB", (1, 8))
+    vertical.putdata([(i * 32, 0, 0) for i in range(8)])
+    vertical.save(glow)
+    write_scene(path, base, nearest=True)
+    _, point = verify(ask(w, dict(req, name="native-row")))
+    _, bridge = verify(ask(w, dict(req, name="bridge-row", blender_atlas=True)))
+    assert pixel(point, "ColorMap", 2, 5)[0] == 32
+    assert pixel(bridge, "ColorMap", 2, 5)[0] == 0
+    data = bytearray(path.read_bytes())
+    uv_start = 20 + struct.unpack_from("<I", data, 12)[0] + 8 + 72
+    struct.pack_into("<f", data, uv_start + 8, 2.0)
+    path.write_bytes(data)
+    _, tiled = verify(ask(w, dict(req, name="tiled-row", blender_atlas=True)))
+    assert pixel(tiled, "ColorMap", 2, 5)[0] == 0
+    # A one-tile translation used to change exact ties through f32 addition.
+    tall = Image.new("RGB", (1, 56))
+    tall.putdata([(i * 4, 0, 0) for i in range(56)])
+    tall.save(glow)
+    struct.pack_into("<6f", data, uv_start, 0, 0, 1, 0, 0, 1)
+    path.write_bytes(data)
+    _, original_tile = verify(ask(w, dict(req, name="unit", blender_atlas=True)))
+    assert pixel(original_tile, "ColorMap", 2, 2)[0] == 0
+    for offset in (-1, 1):
+        struct.pack_into("<6f", data, uv_start, 0, offset, 1, offset, 0, offset + 1)
+        path.write_bytes(data)
+        _, moved = verify(ask(w, dict(req, name=f"shift-{offset}", blender_atlas=True)))
+        assert moved["maps"] == original_tile["maps"]
+    for i, key in enumerate(("occlusionTexture", "emissiveTexture")):
+        write_scene(path, {key: {"index": 0}}, no_uv=True)
+        ask(w, dict(req, name=f"missing-{i}"), 2)
+        write_scene(path, {key: dict(index=0, texCoord=1)})
+        ask(w, dict(req, name=f"uv-{i}"), 2)
+        transform = {"KHR_texture_transform": {"offset": [0.2, 0]}}
+        write_scene(path, {key: dict(index=0, extensions=transform)})
+        ask(w, dict(req, name=f"transform-{i}"), 2)
+    for i, bad in enumerate([
+        dict(occlusionTexture=dict(index=0, strength=1.1)),
+        dict(emissiveFactor=[-1, 0, 0]),
+        dict(emissiveFactor=[2, 0, 0]),
+        dict(extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 2}}),
+    ]):
+        write_scene(path, bad)
+        ask(w, dict(req, name=f"bad-{i}"), 2)
+    write_scene(path, dict(emissiveFactor=[1, 0, 0]), no_uv=True)
+    _, packet = verify(ask(w, dict(req, name="constant")))
+    assert pixel(packet, "ColorMap") == (255, 0, 0, 255)
+    assert pixel(packet, "EmissiveMask")[0] == 255
+
+
+def public_models(exe, repo):
+    """Compare the original five textured models against the Blender bridge."""
+    import shutil
+    import numpy as np
+
+    shutil.copytree(repo / "blender", "blender", ignore=shutil.ignore_patterns("__pycache__"))
+    rows = []
+    for group, folder in (("library", "library/glb"), ("complex", "complex")):
+        catalog = json.loads((repo / "assets" / group / "sources.json").read_bytes())
+        for model in catalog["models"].values():
+            name = model["name"]
+            if group == "complex" and name != "Corset":
+                continue
+            path = repo / ".local" / folder / (name + ".glb")
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == model["sha256"]
+            args = [exe, "--input", path, "--relightable", "--conservative-lods"]
+            before = json.loads(subprocess.check_output([*args, "--name", name + "-bridge"]))
+            ref, reference = verify(before)
+            after = json.loads(subprocess.check_output([
+                *args, "--direct-glb", "--blender-atlas", "--name", name + "-direct",
+                "--reference", ref / "model/unlit.png",
+            ]))
+            root, packet = verify(after)
+            assert after["gate_passed"] and after["blender_atlas"]
+            assert before["conservative_lods"] and after["conservative_lods"]
+            assert before["source_sha256"] == after["source_sha256"] == model["sha256"]
+            assert before["source_triangles"] == after["source_triangles"]
+            assert before["triangles"][0] == after["triangles"][0]
+            assert set(packet["maps"]) == set(reference["maps"])
+            assert ("EmissiveMask" in packet["maps"]) == (name in {"BoomBox", "Lantern", "WaterBottle"})
+            metrics = {"unlit": after["comparison"]["metrics"]}
+            for level in ("1", "lod1", "lod2"):
+                def read(folder):
+                    with Image.open(folder / "model" / f"{level}.png") as image:
+                        return np.asarray(image.convert("RGB"), dtype=np.int16)
+                a, b = read(ref), read(root)
+                assert a.shape == b.shape == (256, 256, 3)
+                on_a, on_b = a.max(axis=2) >= 48, b.max(axis=2) >= 48
+                union = on_a | on_b
+                assert on_a.any() and on_b.any()
+                metrics[level] = {
+                    "iou": float((on_a & on_b).sum() / union.sum()),
+                    "color": float(np.abs(a - b)[union].mean() / 255),
+                }
+            rows.append(dict(name=name, blender=before["triangles"],
+                             direct=after["triangles"], metrics=metrics))
+            print(json.dumps(rows[-1]), flush=True)
+    assert len(rows) == 5
+    misses = [(row["name"], k, v) for row in rows for k, v in row["metrics"].items()
+              if v["iou"] < 0.95 or v["color"] > 0.06]
+    assert not misses, misses
+
+
+if __name__ == "__main__":
+    exe = Path(sys.argv[1]).resolve()
+    cwd = Path.cwd()
+    with tempfile.TemporaryDirectory(dir=cwd) as work:
+        os.chdir(work)
+        try:
+            with subprocess.Popen([exe, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
+                try:
+                    check(worker)
+                finally:
+                    worker.stdin.close()
+            assert worker.returncode == 0
+            if "--public" in sys.argv[2:]:
+                public_models(exe, cwd)
+        finally:
+            os.chdir(cwd)

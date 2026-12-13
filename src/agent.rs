@@ -185,6 +185,8 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "inputs":["json","brcmesh","blend","glb","gltf","brcstage"],
         "brcmesh":{"version":1,"max_bytes":crate::MAX_BINARY},
         "native_flags":["direct_blend","direct_glb"],"resource_limits":true,
+        "direct_glb_materials":{"occlusion":true,"emission":true,"blender_atlas":true},
+        "conservative_lods":true,
         "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
         "focus":worker,
         "exits":{"0":"success","1":"quality","2":"error"}

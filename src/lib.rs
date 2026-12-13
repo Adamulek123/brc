@@ -66,6 +66,9 @@ struct Args {
     /// Number of mesh levels, 1..5.
     #[arg(long, requires = "input")]
     lods: Option<usize>,
+    /// Keep a finer mesh when a subsequent LOD reduction loses too much detail.
+    #[arg(long, requires = "input")]
+    conservative_lods: bool,
     /// Texture atlas side, power of two in 32..1024.
     #[arg(long, requires = "input")]
     atlas_size: Option<usize>,
@@ -84,6 +87,9 @@ struct Args {
     /// Import a supported static GLB directly in Rust, without Blender.
     #[arg(long, requires = "input")]
     direct_glb: bool,
+    /// Match Blender bridge image sampling (nearest texel, no occlusion tint).
+    #[arg(long, requires = "direct_glb")]
+    blender_atlas: bool,
     /// Read a supported uncompressed Blender 4.5 source directly in Rust.
     #[arg(long, requires="input", conflicts_with_all=["direct_glb","clip","bake_lighting","fit_studio_lighting"])]
     direct_blend: bool,

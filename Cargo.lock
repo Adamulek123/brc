@@ -109,6 +109,7 @@ dependencies = [
  "base64",
  "base64-simd",
  "clap",
+ "crc32fast",
  "glam",
  "gltf",
  "meshopt",
@@ -117,6 +118,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "zlib-rs",
  "zune-core",
  "zune-jpeg",
 ]
