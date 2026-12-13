@@ -38,13 +38,21 @@ local function player()
             if active.lightConnection then active.lightConnection:Disconnect() end
             if active.cleanup then active.cleanup:Disconnect() end
             if not external then active.model:Destroy() end
+            if active.shared then
+                local shared=active.shared
+                shared.count-=1
+                if shared.count==0 then
+                    if active.scene.shared==shared then active.scene.shared=nil end
+                    for _,resource in shared.resources do resource:Destroy() end
+                end
+            end
             for _, resource in active.resources do resource:Destroy() end
             active = nil
         end
     end
 
-    local function own(resource)
-        assert(resource, "Editable asset allocation failed")
+    local function own(resource,kind)
+        assert(resource, (kind or "Editable asset").." allocation failed")
         table.insert(active.resources, resource)
         return resource
     end
@@ -84,10 +92,17 @@ local function player()
     end
 
     local function appearance(scene)
+        -- Native maps are immutable across instances. Only the fitted
+        -- turntable needs a private writable texture for each camera.
+        if scene.shared then
+            active.shared=scene.shared
+            active.shared.count+=1
+            return active.shared.surface
+        end
         local maps = {}
         for name, map in scene.maps do
             local size = Vector2.new(map.size, map.size)
-            local image = own(Assets:CreateEditableImage({Size=size}))
+            local image = own(Assets:CreateEditableImage({Size=size}),name)
             local rgba=decode(map.rgba)
             if scene.lighting and name=="ColorMap" then
                 illuminate(scene.lighting,image,size,rgba)
@@ -98,6 +113,13 @@ local function player()
         end
         local surface = own(Assets:CreateSurfaceAppearanceAsync(maps))
         surface.AlphaMode = Enum.AlphaMode.Transparency
+        if scene.rig then
+            -- Publish only once all yielding creation calls have succeeded.
+            -- At this point active.resources contains just the maps and surface.
+            active.shared={count=1,surface=surface,resources=active.resources,templates={}}
+            active.resources={}
+            scene.shared=active.shared
+        end
         return surface
     end
 
@@ -159,13 +181,31 @@ local function player()
 
     local function build(source, level, surface)
         local indices = assert(source.levels[level],"Missing LOD")
+        -- Clone static parts that reference the same EditableMesh. Keep
+        -- their template alive until the last instance releases the scene.
+        local cache
+        if active.shared and #source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider then
+            local templates=active.shared.templates
+            templates[source]=templates[source] or {}
+            cache=templates[source]
+            if cache[level] then
+                local pieces={}
+                for _,template in cache[level] do
+                    local part=template:Clone()
+                    part.CFrame=active.pivot
+                    part.Parent=active.model
+                    table.insert(pieces,{part=part})
+                end
+                return {source=source,pieces=pieces,firstKey=1,lastKey=1}
+            end
+        end
         local skin = not active.sampled and source.skin
         local bind = skin and decode(skin.bind)
         local bytes = not skin and decode(source.poses[1])
         local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=bytes,last=bytes}
         -- Bound EditableMesh allocations even when simplification preserves many seams.
         for start = 1,#indices,48000 do
-            local mesh = own(Assets:CreateEditableMesh())
+            local mesh = own(Assets:CreateEditableMesh(),"EditableMesh "..source.name)
             local rig = skin and skeleton(active.scene,skin,mesh)
             local vertices = {}
             local function corner(index)
@@ -202,6 +242,18 @@ local function player()
             end
             surface:Clone().Parent = part
             table.insert(track.pieces,{mesh=mesh,vertices=vertices,rig=rig,part=part})
+        end
+        if cache and not cache[level] then
+            local templates={}
+            for _,piece in track.pieces do
+                local template=piece.part:Clone()
+                table.insert(templates,template)
+                table.insert(active.shared.resources,template)
+                table.insert(active.shared.resources,piece.mesh)
+                table.remove(active.resources,table.find(active.resources,piece.mesh))
+                piece.vertices=nil
+            end
+            cache[level]=templates
         end
         return track
     end
@@ -240,6 +292,7 @@ local function player()
         local b = math.min(a+1,#times)
         local weight = a==b and 0 or (frame-times[a])/(times[b]-times[a])
         if active.sim then moveShapes(active.sim,a,b,weight,teleport) end
+        seekLamps(active,a,b,weight)
         for _, track in active.tracks do update(track,a,b,weight) end
         if teleport and active.sim then
             for _,surface in active.sim.surfaces do
@@ -267,6 +320,7 @@ local function player()
         active = {scene=scene,resources={},model=Instance.new("Model"),tracks={},pool={},byId={},
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
         local surface = appearance(scene)
+        mountLamps(active,opts)
         for _, src in scene.parts do table.insert(active.tracks,build(src,level,surface)) end
         if opts.live then
             active.sim=clothState(scene,active.tracks,level,opts)
@@ -311,6 +365,8 @@ local function player()
     return function(command,arg,options)
         if command=="clear" then clear() return end
         if command=="model" then return active.model end
+        if command=="lights" then return active.lights end
+        if command=="suns" then return active.suns end
         if command=="wind" then
             assert(typeof(arg)=="Vector3" and arg.Magnitude<=100,"Invalid wind")
             active.sim.wind=arg
@@ -356,7 +412,7 @@ return function(command,arg)
         local opts=arg or {}
         handle(script:FindFirstChildWhichIsA("StringValue").Name,opts.level or 1,opts)
         return function(action,value)
-            assert(action=="model" or action=="seek" or action=="play" or action=="stop" or
+            assert(action=="model" or action=="lights" or action=="suns" or action=="seek" or action=="play" or action=="stop" or
                 action=="joint" or action=="step" or action=="stats" or action=="wind" or action=="clear" or action=="obstacles",
                 "Unknown instance command")
             return handle(action,value)

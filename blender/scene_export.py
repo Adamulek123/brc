@@ -12,6 +12,7 @@ from mathutils import Matrix
 sys.path.insert(0, str(Path(__file__).parent))
 from material_audit import audit
 from scene_dynamics import cloth, collider_sample, collider_tracks, skin, verify_skin
+from scene_lamps import finish_lamps, sample_lamp
 from scene_materials import atlas, simplify_material
 
 BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
@@ -242,10 +243,7 @@ def export(path, out, times, side, clip=None, combined=False, strict=False, fit=
             (out / "material-blockers.json").write_text(json.dumps(blockers))
             raise ValueError("Unsupported native material inputs")
     for o in objects:
-        if (
-            o.type in ("VOLUME", "GREASEPENCIL", "LIGHT")
-            and not (combined and o.type == "LIGHT")
-        ) or o.is_instancer:
+        if (o.type in ("VOLUME", "GREASEPENCIL")) or o.is_instancer:
             issues.append(
                 {"code": "unsupported_object", "object": o.name, "kind": o.type}
             )
@@ -261,6 +259,7 @@ def export(path, out, times, side, clip=None, combined=False, strict=False, fit=
     if basis != BASIS:
         issues.append({"code": "reverse_view"})
     tracks, bones, particles, colliders = {}, {}, [], {}
+    lamps = {}
     lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
     previous = min(scene.frame_start, times[0]) - 1
     simulated = any(
@@ -279,6 +278,8 @@ def export(path, out, times, side, clip=None, combined=False, strict=False, fit=
         for j, obj in enumerate(objects):
             evaluated = obj.evaluated_get(graph)
             transform = basis @ evaluated.matrix_world
+            if obj.type == "LIGHT" and not (combined or fit):
+                sample_lamp(lamps, evaluated, transform)
             if obj.type == "ARMATURE":
                 for bone in evaluated.pose.bones:
                     key = obj.name + "/" + bone.name
@@ -424,6 +425,7 @@ def export(path, out, times, side, clip=None, combined=False, strict=False, fit=
     else:
         tiles = atlas(materials, side, out, issues, tiled, combined)
     stage = {
+        "lamps": finish_lamps(lamps, float(scale), issues),
         "probes": samples,
         "material_audit": audit(path, materials, issues),
         "size": side,

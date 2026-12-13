@@ -7,6 +7,7 @@ Use one release binary per checkout. A worker runs locally with the caller's fil
 - Run `brc --list` to discover case IDs, families, smoke membership and frame numbers. Run from the repository root for benchmark jobs.
 - Run `brc --input <scene.json> [--albedo <image.png>] --name <run>` to convert a single evaluated snapshot. Supply the albedo explicitly for UV meshes.
 - For [direct import](scenes.md), send a .blend, .glb or .gltf path from the repo root. Set BLENDER to a Blender 4.5 executable. Inspect `issues` before using the bundle. A null gate means no reference was supplied.
+- For [dynamic lighting](relighting.md), add `"relightable":true` or `"mobile":true`. Check `profile`, `lamps`, `texture_rgba_bytes`, `triangles` and `packet_bytes`. Run the paired Studio sweep and client probe as separate gates.
 - Use `brc --worker` for repeated conversions and scored checks. Write one JSON object per line to stdin. Each response is one line of JSON on stdout. Close stdin to stop. The worker rereads the manifest, inputs and baseline per job. It never uses the preview artifact cache. It retains its process and lighting thread pool. Use one process per independent workspace.
 
 Example input lines for the worker follow. Each name must be new.

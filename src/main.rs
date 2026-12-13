@@ -56,6 +56,12 @@ struct Args {
     /// Fit a static opaque material under the calibrated two-area studio rig.
     #[arg(long, requires="input", conflicts_with_all=["native_materials_only","bake_lighting"])]
     fit_studio_lighting: bool,
+    /// Keep native PBR maps and include animated Blender lights.
+    #[arg(long, requires="input", conflicts_with_all=["fit_studio_lighting","bake_lighting"])]
+    relightable: bool,
+    /// Relightable profile with a smaller texture, mesh and LOD budget.
+    #[arg(long, requires="input", conflicts_with_all=["fit_studio_lighting","bake_lighting"])]
+    mobile: bool,
     /// Reject material graphs that would require non-native shading approximations.
     #[arg(long, requires = "input", conflicts_with = "bake_lighting")]
     native_materials_only: bool,

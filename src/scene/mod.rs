@@ -18,6 +18,8 @@ struct Tile {
 #[derive(Deserialize)]
 struct Stage {
     #[serde(default)]
+    lamps: Vec<Lamp>,
+    #[serde(default)]
     probes: Vec<[f32; 3]>,
     #[serde(default)]
     obstacles: Vec<Obstacle>,
@@ -68,6 +70,46 @@ struct Obstacle {
     keys: Vec<[f32; 10]>,
 }
 
+#[derive(Deserialize, Serialize)]
+struct Lamp {
+    name: String,
+    kind: String,
+    shadows: bool,
+    keys: Vec<LampKey>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct LampKey {
+    frame: [f32; 12],
+    color: [f32; 3],
+    brightness: f32,
+    range: f32,
+    angle: f32,
+    size: [f32; 2],
+}
+
+impl LampKey {
+    fn valid(&self) -> bool {
+        // The player constructs a CFrame from the first two columns.
+        // Reject non-rigid inputs before normalizing those axes in Luau.
+        let m = &self.frame;
+        let column = |i: usize| [m[i], m[i + 4], m[i + 8]];
+        let [a, b, c] = [column(0), column(1), column(2)];
+        let norm = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>();
+        let det = a[0] * (b[1] * c[2] - b[2] * c[1])
+            + a[1] * (b[2] * c[0] - b[0] * c[2])
+            + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        m.iter().all(|x| x.is_finite())
+            && [a, b, c].into_iter().all(|v| (norm(v) - 1.).abs() < 1e-4)
+            && (det - 1.).abs() < 1e-4
+            && self.color.iter().all(|x| (0.0..=1.0).contains(x))
+            && (0.0..=180.).contains(&self.angle)
+            && (0.01..=60.).contains(&self.range)
+            && (0.0..=1000.).contains(&self.brightness)
+            && self.size.iter().all(|x| (0.001..=2048.).contains(x))
+    }
+}
+
 #[derive(Serialize)]
 struct Part {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -91,6 +133,10 @@ type Particle = (String, f32, f32, f32, f32);
 
 #[derive(Serialize)]
 struct Bundle<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rig: Option<&'a [Lamp]>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mobile: bool,
     obstacles: &'a [Obstacle],
     colliders: &'a [[f32; 4]],
     version: u8,
@@ -128,6 +174,8 @@ pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
             && !a.bake_lighting
+            && !a.relightable
+            && !a.mobile
             && !a.fit_studio_lighting
             && !a.native_materials_only
             && a.clip.is_none()
@@ -592,6 +640,11 @@ fn digest_file(path: &Path) -> Result<String> {
 }
 
 pub fn convert(args: Args, input: &Path) -> Result<Value> {
+    let dynamic = args.mobile || args.relightable;
+    ensure!(
+        !dynamic || !(args.fit_studio_lighting || args.bake_lighting),
+        "dynamic lighting requires unlit PBR material inputs"
+    );
     ensure!(
         !(args.fit_studio_lighting && (args.bake_lighting || args.native_materials_only)),
         "choose one material mode"
@@ -610,13 +663,21 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         matches!(ext.as_str(), "glb" | "gltf" | "blend" | "brcstage") && args.albedo.is_none(),
         "expected Blender, glTF or GLB input without --albedo"
     );
-    let size = args.atlas_size.unwrap_or(512);
+    let size = args
+        .atlas_size
+        .unwrap_or(if args.mobile { 256 } else { 512 });
     ensure!(
         !args.fit_studio_lighting || size <= 512,
         "lighting fit supports up to 512px"
     );
-    let budget = args.budget.unwrap_or(18000);
-    let lods = args.lods.unwrap_or(3);
+    let budget = args
+        .budget
+        .unwrap_or(if args.mobile { 6000 } else { 18000 });
+    let lods = args.lods.unwrap_or(if args.mobile { 1 } else { 3 });
+    ensure!(
+        !args.mobile || (size <= 256 && budget <= 6000 && lods == 1),
+        "mobile requires at most 256px, 6000 target triangles and one level"
+    );
     ensure!(
         size.is_power_of_two()
             && (32..=1024).contains(&size)
@@ -642,6 +703,40 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     };
     let root = path.parent().unwrap();
     let mut stage: Stage = serde_json::from_slice(&fs::read(&path)?)?;
+    if dynamic {
+        ensure!(
+            stage.probes.is_empty()
+                && !stage
+                    .issues
+                    .iter()
+                    .any(|i| i["code"] == "static_combined" || i["code"] == "studio_light_fit"),
+            "cannot relight baked stages"
+        );
+        ensure!(
+            !stage
+                .issues
+                .iter()
+                .any(|i| i["code"] == "unsupported_object" && i["kind"] == "LIGHT"),
+            "re-extract source to include lights"
+        );
+        ensure!(stage.lamps.len() <= 256, "too many lamps");
+        let mut names = std::collections::HashSet::new();
+        for lamp in &stage.lamps {
+            ensure!(
+                matches!(lamp.kind.as_str(), "SUN" | "POINT" | "SPOT" | "AREA")
+                    && lamp.keys.len() == stage.times.len()
+                    && !lamp.name.is_empty()
+                    && names.insert(&lamp.name)
+                    && lamp.keys.iter().all(LampKey::valid),
+                "invalid light {}",
+                lamp.name
+            );
+        }
+    } else if !stage.lamps.is_empty() {
+        stage
+            .issues
+            .push(json!({"code":"ignored_lights","count":stage.lamps.len()}));
+    }
     if args.native_materials_only {
         let audit = stage
             .material_audit
@@ -664,6 +759,10 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         );
     }
     let size = stage.size;
+    ensure!(
+        !args.mobile || size <= 256,
+        "mobile requires a stage extracted at 256px or smaller"
+    );
     ensure!(
         (32..=1024).contains(&size)
             && !stage.times.is_empty()
@@ -701,7 +800,27 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
             .push(json!({"code":"budget_limited","requested":budget,"actual":counts[0]}));
     }
     let maps = maps(&model, &atlas, size, lighting.is_some())?;
+    let texture_bytes: u64 = maps
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|map| map["size"].as_u64().unwrap().pow(2) * 4)
+        .sum();
+    let lamps = if dynamic { stage.lamps.len() } else { 0 };
+    let profile = if args.mobile {
+        "mobile"
+    } else if dynamic {
+        "relightable"
+    } else if lighting.is_some() {
+        "studio_fit"
+    } else if stage.issues.iter().any(|i| i["code"] == "static_combined") {
+        "baked"
+    } else {
+        "pbr"
+    };
     let data = ascii_json(serde_json::to_string(&Bundle {
+        rig: dynamic.then_some(stage.lamps.as_slice()),
+        mobile: args.mobile,
         obstacles: &stage.obstacles,
         colliders: &stage.colliders,
         version: 1,
@@ -729,6 +848,8 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         "\n",
         include_str!("../../studio/Dynamics.luau"),
         "\n",
+        include_str!("../../studio/Lamps.luau"),
+        "\n",
         include_str!("../../studio/Scene.luau")
     );
     studio::embed(
@@ -750,6 +871,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     let report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
         "game_module":dir.join("Scene.rbxmx"),"skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
         "light_probes":stage.probes.len(),
+        "profile":profile,"lamps":lamps,"texture_rgba_bytes":texture_bytes,
         "material_blockers":stage.material_audit,
         "mesh_colliders":stage.objects.iter().filter(|o|o.mesh_collider).count(),
         "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len())+stage.objects.iter().filter(|o|o.mesh_collider).count(),

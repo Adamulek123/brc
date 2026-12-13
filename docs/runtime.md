@@ -15,7 +15,7 @@ instance("play", 1)
 -- instance("clear")
 ```
 
-Construction yields during asset creation. Wrap it in pcall and have a lower-detail asset ready for allocation failures. Each handle owns its meshes, images, model and Heartbeat connection. Concurrent instances can share decoded input data. The client API leaves the camera and Lighting alone. Parts are anchored visuals with collision, touch and ray queries disabled. Use separate gameplay proxies. The pivot transforms the normalized geometry, particles and returned joint frames. The original Blender units and object hierarchy are not preserved.
+Construction yields during asset creation. Wrap it in pcall and have a lower-detail asset ready for allocation failures. Each handle owns its model, writable resources and Heartbeat connection. Concurrent instances can share decoded input data. [Relightable profiles](relighting.md) also share immutable textures and static meshes until the last instance unloads. The client API leaves the camera and Lighting alone. Parts are anchored visuals with collision, touch and ray queries disabled. Use separate gameplay proxies. The pivot transforms the normalized geometry, lights, particles and returned joint frames. The original Blender units and object hierarchy are not preserved.
 
 - `handle("model")` returns the Model. `handle("clear")` disconnects and destroys it and owned resources. Destroying the model also releases resources. Use clear when removing it from the hierarchy.
 - `handle("seek", seconds)` pauses playback and samples the animation. `handle("play", rate)` loops and `handle("stop")` pauses. A static scene needs no play command. `handle("joint", "Rig/Bone")` returns a world CFrame for the given packet name.

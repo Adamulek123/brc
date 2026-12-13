@@ -1,0 +1,71 @@
+// Run on a registered, disposable ClientProbe. No Benchmark or game sessions.
+(async function profile({studio_id, session, root="", run, presets}) {
+    if (!/^[0-9a-f]{32}$/.test(session) || !/^[a-zA-Z0-9_./-]*$/.test(root)
+        || root.includes("..") || root.startsWith("/") || !/^[a-zA-Z0-9_-]+$/.test(run)
+        || !presets.length || !presets.every(x=>/^[a-zA-Z0-9_]+$/.test(x))) throw Error("unsafe probe options")
+    const dir=(root ? root+"/" : "")+"runs/"+run
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,1000))
+    async function mode() {
+        const studios=JSON.parse((await tools.mcp__Roblox_Studio__list_roblox_studios({})).content[0].text).studios
+        return studios.find(s=>s.id===studio_id && s.file==="ClientProbe-"+session+".rbxlx" && !s.persistedToCloud)?.mode
+    }
+    const lua=async (datamodel_type,code)=>{
+        const result=await tools.mcp__Roblox_Studio__execute_luau({studio_id,datamodel_type,code:"assert(game.PlaceId==0);"+code})
+        if(result.isError)throw Error(result.content[0].text)
+        return result.content[0].text
+    }
+    async function device(id) {
+        if(await mode()!=="Edit")throw Error("wrong ClientProbe session")
+        const value=await lua("Edit",'local s=game:GetService("StudioDeviceSimulatorService");'+
+            'game.Lighting.LightingStyle=Enum.LightingStyle.Realistic;game.Lighting.PrioritizeLightingQuality=true;'+
+            (id==="default"?'s:StopSimulationAsync()':'s:SetDeviceAsync("'+id+'")')+' return s:GetDeviceAsync()')
+        if(value!==id)throw Error("unexpected device "+value)
+    }
+    const play=async is_start=>{
+        const result=await tools.mcp__Roblox_Studio__start_stop_play({studio_id,is_start})
+        if(result.isError)throw Error(result.content[0].text)
+    }
+    const profiles={}
+    for(const preset of presets){
+        const path=dir+"/"+preset+".json"
+        const check=await tools.exec_command({cmd:"$ErrorActionPreference='Stop';Set-Location -LiteralPath '"+(root||".")+"';"+
+            "$s=& ./scripts/client-session.ps1 Status -RunId "+session+
+            "; if ($s.Source -ne (Resolve-Path 'runs/"+run+"/ClientProbe.rbxlx').Path -or !$s.ProcessIds.Count -or $s.BuildHash -ne (Get-FileHash $s.Source).Hash -or (Test-Path 'runs/"+run+"/"+preset+".json')){throw 'invalid or repeated client run'}"})
+        if(check.exit_code!==0)throw Error(check.output)
+        if(await mode()!=="Edit" || await lua("Edit",'return game:GetService("StudioDeviceSimulatorService"):GetDeviceAsync()')!=="default")throw Error("expected idle default device")
+        let started=false
+        try {
+            await device(preset)
+            await play(true)
+            started=true
+            for(let attempt=0;attempt<60;attempt++){
+                await pause()
+                if(await mode()!=="Play")continue
+                const record=await lua("Client",`local s=game.ReplicatedStorage
+                    if not s:GetAttribute("Finished") then return "pending" end
+                    local t={}
+                    for _,m in s:GetChildren() do
+                        if m:IsA("ModuleScript") and m.Name~="Profile" then
+                            table.insert(t,game.HttpService:JSONDecode(s:GetAttribute(m.Name)))
+                        end
+                    end
+                    assert(#t>0 and #t==s:GetAttribute("Finished"))
+                    return game.HttpService:JSONEncode(t)`)
+                if(record==="pending")continue
+                const data=JSON.parse(record)
+                const saved=await tools.apply_patch("*** Begin Patch\n*** Add File: "+path+"\n+"+
+                    JSON.stringify(data,null,2).split("\n").join("\n+")+"\n*** End Patch")
+                if(saved?.error)throw Error("cannot save "+preset)
+                profiles[preset]=data.map(row=>row.ok ?
+                    [row.scene,row.result.viewport,row.result.stepMs.p95,row.result.frameMs.p95,row.result.shadows] : row)
+                break
+            }
+            if(!profiles[preset])throw Error("client timed out")
+        } finally {
+            if(started && await mode()==="Play")await play(false)
+            for(let i=0;i<15 && await mode()!=="Edit";i++)await pause()
+            await device("default")
+        }
+    }
+    return profiles
+})

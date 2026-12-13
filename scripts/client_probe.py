@@ -7,8 +7,12 @@ from pathlib import Path
 from runtime_probe import run
 
 
-def build(dest, modules):
+def build(dest, modules, relight=False):
     root = ET.Element("roblox", version="4")
+    if relight:
+        from relight import LIGHTING
+
+        root.append(ET.fromstring(LIGHTING))
     storage = ET.SubElement(
         root, "Item", {"class": "ReplicatedStorage", "referent": "Storage"}
     )
@@ -26,7 +30,12 @@ def build(dest, modules):
         module.find("./Properties/string[@name='Name']").text = src.name
         storage.append(module)
     for parent, kind, label, filename in [
-        (storage, "ModuleScript", "Profile", "client_profile.luau"),
+        (
+            storage,
+            "ModuleScript",
+            "Profile",
+            "relight_profile.luau" if relight else "client_profile.luau",
+        ),
         (first, "LocalScript", "Runner", "client_runner.luau"),
     ]:
         entry = ET.SubElement(parent, "Item", {"class": kind, "referent": label})
@@ -43,5 +52,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("dest", type=run)
     p.add_argument("modules", type=run, nargs="+")
+    p.add_argument("--relight", action="store_true")
     args = p.parse_args()
-    build(args.dest, args.modules)
+    build(args.dest, args.modules, args.relight)
