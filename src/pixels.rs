@@ -83,7 +83,7 @@ impl Image {
     pub fn resolve(&self, size: usize, samples: u32) -> Result<Self> {
         let resolver = Resolver::new(self.w, self.h, size, samples)?;
         let mut result = Self::new(size, size);
-        resolver.rows(self, 0, &mut result, 0..size);
+        resolver.rows(self, 0, &mut result.data, size, 0..size);
         Ok(result)
     }
 }
@@ -149,8 +149,17 @@ impl Resolver {
         })
     }
 
-    pub fn rows(&self, src: &Image, start: usize, out: &mut Image, range: std::ops::Range<usize>) {
-        let size = out.w;
+    // Sample in global coordinates but write only the supplied output rows.
+    pub fn rows(
+        &self,
+        src: &Image,
+        start: usize,
+        out: &mut [[u8; 3]],
+        size: usize,
+        range: std::ops::Range<usize>,
+    ) {
+        debug_assert_eq!(out.len(), range.len() * size);
+        let first = range.start * size;
         if self.samples == 4 {
             const OFFSETS: &[u8; 256 * 256 * 8] = include_bytes!("../camera/cycles4.bin");
             let xy = |p: usize, q: u8| (p as f32 + 0.5 + q as i8 as f32 / 84.) * self.scale;
@@ -164,7 +173,7 @@ impl Resolver {
                         sum[j] += (p[j] as u32).pow(2);
                     }
                 }
-                out.data[k] = sum.map(|s| (s as f32 * 0.25).sqrt().round() as u8);
+                out[k - first] = sum.map(|s| (s as f32 * 0.25).sqrt().round() as u8);
             }
             return;
         }
@@ -235,7 +244,7 @@ impl Resolver {
                 }
                 let values: [f32; 3] = std::array::from_fn(|j| (sum[j] / sum[3]).sqrt());
                 // Preserve the original accumulation order at u8 rounding ties.
-                out.data[y * size + x] = if values
+                out[y * size + x - first] = if values
                     .iter()
                     .any(|v| (*v - (*v as u32) as f32 - 0.5).abs() < 0.008)
                 {

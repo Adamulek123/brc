@@ -6,18 +6,36 @@ use crate::{
     pixels::{Image, Resolver},
 };
 
+const ROWS: usize = 12;
+const SCALE: usize = 4;
+
+struct Band<'a> {
+    top: usize,
+    bin: Vec<(u32, [u16; 4], f32)>,
+    pixels: &'a mut [[u8; 3]],
+}
+
+// Benchmarks already distribute independent sequences across workers.
 pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Image> {
-    // Keep only one band of supersampled color and depth live. Include the
-    // reconstruction filter's halo so no edge changes at a band boundary.
-    const ROWS: usize = 12;
-    const SCALE: usize = 4;
+    render_with_workers(packet, size, samples, 1)
+}
+
+// Standalone conversions can use the existing pool after shading finishes.
+pub fn snapshot(packet: &Packet) -> anyhow::Result<Image> {
+    render_with_workers(packet, 256, 32, rayon::current_num_threads().min(4))
+}
+
+fn render_with_workers(
+    packet: &Packet,
+    size: usize,
+    samples: u32,
+    workers: usize,
+) -> anyhow::Result<Image> {
+    use rayon::prelude::*;
     let halo: usize = if samples == 4 { 6 } else { 4 };
     let full = size * SCALE;
-    let band_height = ROWS * SCALE + 2 * halo;
-    let mut out = Image::new(full, band_height);
-    let mut depth = vec![0f32; full * band_height];
-    let mut resolved = Image::new(size, size);
     let resolver = Resolver::new(full, full, size, samples)?;
+    let mut resolved = Image::new(size, size);
     let half = full as f32 / 2.;
     let focal = half / (packet.fov.to_radians() / 2.).tan();
     let points: Vec<_> = packet
@@ -60,17 +78,53 @@ pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Imag
             ));
         }
     }
-    let mut previous_end = 0;
-    for (band, bin) in bins.into_iter().enumerate() {
-        if bin.is_empty() {
-            previous_end = 0;
-            continue;
+    let bands = bins
+        .into_iter()
+        .zip(resolved.data.chunks_mut(ROWS * size))
+        .enumerate()
+        .filter(|(_, (bin, _))| !bin.is_empty())
+        .map(|(i, (bin, pixels))| Band {
+            top: i * ROWS,
+            bin,
+            pixels,
+        });
+    if workers == 1 {
+        draw(packet, &points, &resolver, size, halo, bands);
+    } else {
+        // Stripe short runs across workers to distribute dense center rows.
+        // Each worker owns disjoint output slices and one reusable scratch band.
+        let mut lanes: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
+        for (i, band) in bands.enumerate() {
+            lanes[(i / 2) % workers].push(band);
         }
-        let top = band * ROWS;
+        lanes
+            .into_par_iter()
+            .filter(|lane| !lane.is_empty())
+            .for_each(|lane| {
+                draw(packet, &points, &resolver, size, halo, lane);
+            });
+    }
+    Ok(resolved)
+}
+
+fn draw<'a>(
+    packet: &Packet,
+    points: &[[f32; 3]],
+    resolver: &Resolver,
+    size: usize,
+    halo: usize,
+    bands: impl IntoIterator<Item = Band<'a>>,
+) {
+    let full = size * SCALE;
+    let band_height = ROWS * SCALE + 2 * halo;
+    let mut out = Image::new(full, band_height);
+    let mut depth = vec![0f32; full * band_height];
+    let mut previous_end = 0;
+    for Band { top, bin, pixels } in bands {
         let start = (top * SCALE).saturating_sub(halo);
         let end = ((top + ROWS) * SCALE + halo).min(full);
-        // The previous band has already drawn the entire leading halo,
-        // including visibility. Only its final RGB values are needed.
+        // Only adjacent bands overlap. After a gap or worker boundary, redraw
+        // the complete halo using this bin's original face order.
         let draw_start = previous_end.max(start);
         let carry = (draw_start - start) * full;
         if carry > 0 {
@@ -135,7 +189,6 @@ pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Imag
                 }
             }
         }
-        resolver.rows(&out, start, &mut resolved, top..(top + ROWS).min(size));
+        resolver.rows(&out, start, pixels, size, top..(top + ROWS).min(size));
     }
-    Ok(resolved)
 }

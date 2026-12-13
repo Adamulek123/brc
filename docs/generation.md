@@ -64,6 +64,18 @@ An array runs independent jobs of one input kind.
 
 The response contains `jobs` in request order and total `ms`. Use the outer duration for throughput. Each Blender job reports shared `batch_extract_ms` and its own Rust `elapsed_ms`, which includes stage loading. Never sum shared extraction times. A failed batch may leave partial directories. A worker response with exit 2 means the batch is invalid. Exit 1 means a requested comparison failed.
 
+## Evaluated mesh snapshots
+
+For cloth, effects or any exporter producing one evaluated mesh JSON per pose, send an array of 1–64 jobs. The array can be inline as below, or the contents of a file passed to `--batch`. Each entry needs its own name and a `.json` input. Supply an explicit PNG albedo for a UV mesh. Keep Blender and direct GLB jobs in separate requests.
+
+```jsonl
+{"batch":[{"name":"cloth-a","input":"fixtures/dropped/1.json"},{"name":"shoe-a","input":"fixtures/sneaker/1.json","albedo":"fixtures/sneaker/albedo.png"}],"brief":true}
+```
+
+Look for `evaluated_json` in the host's `batch_inputs`. As with standalone snapshots, each successful job writes a manifest, preview, packet and benchmark place. Results are ordered, with `scored:false` per job and a null batch gate. The snapshots remain independent. They do not form a single animated scene. Use the same source stability and fresh-name rules as for GLB builds.
+
+The compiler processes one pose at a time, splitting preview rendering across up to four workers while writing the packet. It releases mesh data before starting the next pose. A runtime error identifies the failing job by its zero-based index and source path. Earlier outputs remain available and later names stay unused. Inspect the manifest to identify completed outputs. Failed conversions can leave partial files.
+
 ## Paired static GLB profiles
 
 For desktop and mobile versions of the same static object, put the array under `direct_glbs` in a batch file. This form works both with `--batch` and the worker.

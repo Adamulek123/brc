@@ -1,12 +1,89 @@
 """Check both agent transports against real file and inline batches."""
 import ctypes
+import hashlib
 import json
+import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 
 from test_direct import triangle
+
+
+def check_packet_spill(ask, job):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    width = 800
+    header = struct.pack(">IIBBBBB", width, width, 8, 2, 0, 0, 0)
+    pixels = (b"\x00" + bytes([17, 81, 234]) * width) * width
+    Path("oversize.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                                     + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    row = ask(dict(job, name="spill", albedo="oversize.png"))
+    root = Path(row["evidence"])
+    packet = (root / "model/1.json").read_bytes()
+    assert len(packet) > 3 * 1024 * 1024
+    assert hashlib.sha256(packet).hexdigest() == row["packet_sha256"]
+    xml = ET.parse(root / "Benchmark.rbxlx")
+    chunks = [node.text for node in xml.findall(".//Item[@class='StringValue']/Properties/string[@name='Value']")]
+    assert "".join(chunks).encode() == packet
+
+
+def snapshots(ask):
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+    first = dict(name="cloth", input=str(fixtures / "dropped/1.json"))
+    second = dict(name="shoe", input=str(fixtures / "sneaker/1.json"),
+                  albedo=str(fixtures / "sneaker/albedo.png"))
+    third = dict(first, name="later", input=str(fixtures / "dropped/8.json"))
+    batch = [first, second, third]
+    before = set(Path("runs").iterdir())
+    large = [dict(first, name=f"pose{i}") for i in range(64)]
+    assert len(ask({"batch": large, "check": True})["jobs"]) == 64
+    for invalid in [
+        {"batch": batch, "keep_blender": True},
+        {"batch": [first, dict(second, atlas_size=64)]},
+        {"batch": [first, dict(second, name="CLOTH")]},
+        {"batch": [first, dict(second, input="shape.glb", direct_glb=True)]},
+        {"batch": [first, dict(second, albedo="missing.png")], "check": True},
+        {"batch": {"profiles": [first, third]}},
+        {"batch": {"direct_glbs": batch}},
+        {"batch": [first, dict(second, check=True)]},
+    ]:
+        ask(invalid, 2)
+    plan = ask({"batch": batch, "check": True})
+    assert not plan["shared_evaluation"]
+    assert [r["route"] for r in plan["jobs"]] == ["evaluated_json"] * 3
+    assert set(Path("runs").iterdir()) == before
+    result = ask({"batch": batch, "brief": True})
+    assert result["gate_passed"] is None and not result["shared_evaluation"]
+    for row, job in zip(result["jobs"], batch, strict=True):
+        folder = Path(row["evidence"])
+        assert folder.name == job["name"] and row["scored"] is False
+        full = ask(dict(job, name="solo-" + job["name"]))
+        assert full["studio_key"] == row["studio_key"]
+        for file in ("Benchmark.rbxlx", "model/1.png", "model/1.json"):
+            assert (folder / file).read_bytes() == (Path(full["evidence"]) / file).read_bytes()
+    missing = [dict(first, name=f"miss{i}", input=f"absent{i}.json") for i in range(2)]
+    error = ask({"batch": missing + [dict(third, name="unstarted")]}, 2)
+    assert "job 0" in error["error"] and "absent0.json" in error["error"]
+    # Invalid source contents also stop the batch before later names are claimed.
+    for job in missing:
+        Path(job["input"]).write_text("{}")
+    error = ask({"batch": missing + [dict(third, name="unstarted")]}, 2)
+    assert "job 0" in error["error"] and "absent0.json" in error["error"]
+    ask({"batch": [missing[0], dict(second, name="peer")]}, 2)
+    assert not Path("runs/peer").exists()
+    error = ask({"batch": [dict(first, name="left"), missing[1], dict(third, name="unstarted")]}, 2)
+    assert "job 1" in error["error"] and "absent1.json" in error["error"]
+    assert Path("runs/left/manifest.json").is_file()
+    assert not Path("runs/unstarted").exists()
+    Path("poses.json").write_text(json.dumps([dict(first, name="recovery")]))
+    recovered = ask({"batch": "poses.json"})
+    assert recovered["jobs"][0]["studio_key"] == result["jobs"][0]["studio_key"]
+    check_packet_spill(ask, second)
 
 
 def exercise(request, embedded):
@@ -76,6 +153,8 @@ def exercise(request, embedded):
     actual = json.loads((Path(failed["evidence"]) / "manifest.json").read_bytes())
     assert failed["comparison"]["metrics"] == actual["comparison"]["metrics"]
     assert failed["comparison"]["regions"] == actual["comparison"]["regions"][:1]
+    assert "evaluated_json" in caps["batch_inputs"]
+    snapshots(ask)
     assert ask({"capabilities": True}) == caps
 
 
@@ -124,6 +203,11 @@ def main():
             jobs.write_text(json.dumps([dict(name="cli", input="shape.glb", direct_glb=True)]))
             subprocess.run([exe, "--batch", jobs], cwd=temp, check=True, stdout=subprocess.PIPE)
             assert Path(temp, "runs/cli/manifest.json").exists()
+            pose = Path(__file__).resolve().parents[1] / "fixtures/dropped/1.json"
+            jobs.write_text(json.dumps([dict(name="cli-pose", input=str(pose))]))
+            reply = json.loads(subprocess.check_output([exe, "--batch", jobs], cwd=temp))
+            assert reply["jobs"][0]["scored"] is False
+            assert Path(temp, "runs/cli-pose/Benchmark.rbxlx").is_file()
 
 
 if __name__ == "__main__":

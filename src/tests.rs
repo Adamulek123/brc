@@ -101,6 +101,34 @@ fn reject_invalid_indices_and_viewports() {
     assert!(Image::new(2, 2).resolve(3, 4).is_err());
 }
 #[test]
+fn snapshot_bands_match_serial_across_gaps_and_last_partial_band() {
+    // At 90 degrees and unit distance y = -1 projects to the bottom edge.
+    let src = serde_json::from_str(
+        r#"{
+        "fov":90,"distance":1,"lights":[],"meshes":[{
+            "colors":[[1,0,0],[0,1,0]],
+            "vertices":[[-1,0,1],[1,0,1],[0,0,0.42],
+                        [-1,0,-1],[1,0,-1],[0,0,-0.41]],
+            "triangles":[[0,1,2,0],[3,4,5,1]]
+        }]
+    }"#,
+    )
+    .unwrap();
+    let packet = compiler::compile(src, None).unwrap();
+    let image = preview::render(&packet, 256, 32).unwrap();
+    assert_eq!(image.data[128 * 256 + 128], [0; 3]);
+    assert!(image.data[255 * 256 + 128][1] > 0);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            let other = preview::snapshot(&packet).unwrap();
+            assert!(image.data == other.data);
+        });
+}
+
+#[test]
 fn real_fixture_roundtrip() {
     let src = serde_json::from_str(include_str!("../fixtures/shape/1.json")).unwrap();
     let packet = compiler::compile(src, None).unwrap();

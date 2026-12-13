@@ -83,7 +83,8 @@ pub(super) fn capabilities(worker: bool) -> Value {
     json!({
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
         "requests":["input","batch","list","capabilities"],
-        "batch":["path","array","object"],"options":["brief","check"],
+        "batch":["path","array","object"],"batch_inputs":["evaluated_json","direct_glb","blend"],
+        "options":["brief","check"],
         "max_jobs":MAX_JOBS,"max_blender_jobs":MAX_BLENDER,
         "inputs":["json","blend","glb","gltf","brcstage"],
         "native_flags":["direct_blend","direct_glb"],

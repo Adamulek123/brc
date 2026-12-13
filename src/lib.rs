@@ -164,23 +164,51 @@ fn hash(data: &[u8]) -> String {
     hex(&Sha256::digest(data))
 }
 fn write_packet(path: &Path, packet: &compiler::Packet<'_>) -> Result<String> {
-    struct Sink(fs::File, Sha256);
+    Ok(serialize_packet::<false>(path, packet)?.0)
+}
+
+fn serialize_packet<const RETAIN: bool>(
+    path: &Path,
+    packet: &compiler::Packet<'_>,
+) -> Result<(String, Option<Vec<u8>>)> {
+    struct Sink {
+        file: fs::File,
+        digest: Sha256,
+        streamed: bool,
+    }
     impl Write for Sink {
         fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            let n = self.0.write(data)?;
-            self.1.update(&data[..n]);
+            let n = self.file.write(data)?;
+            self.digest.update(&data[..n]);
+            self.streamed |= n != 0;
             Ok(n)
         }
         fn flush(&mut self) -> io::Result<()> {
-            self.0.flush()
+            self.file.flush()
         }
     }
-    let mut sink = Sink(fs::File::create(path)?, Sha256::new());
-    let mut writer = BufWriter::with_capacity(128 * 1024, &mut sink);
+    let mut sink = Sink {
+        file: fs::File::create(path)?,
+        digest: Sha256::new(),
+        streamed: false,
+    };
+    let capacity = if RETAIN { 3 * 1024 * 1024 } else { 128 * 1024 };
+    let mut writer = BufWriter::with_capacity(capacity, &mut sink);
     serde_json::to_writer(&mut writer, packet)?;
-    writer.flush()?;
-    drop(writer);
-    Ok(hex(&sink.1.finalize()))
+    // Only the standalone place can reuse the buffer. Any earlier write
+    // means it holds just a suffix, so package that packet from disk.
+    let data = if RETAIN && !writer.get_ref().streamed {
+        let (_, bytes) = writer.into_parts();
+        let bytes = bytes.expect("serialization completed without panicking");
+        sink.write_all(&bytes)?;
+        sink.flush()?;
+        Some(bytes)
+    } else {
+        writer.flush()?;
+        drop(writer);
+        None
+    };
+    Ok((hex(&sink.digest.finalize()), data))
 }
 fn hex(data: &[u8]) -> String {
     use std::fmt::Write;
@@ -422,17 +450,40 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
     }
     scene::check_legacy(&args)?;
     let source = fs::read(input).with_context(|| input.display().to_string())?;
-    let texture = args.albedo.as_deref().map(Image::read).transpose()?;
-    let mesh = serde_json::from_slice(&source).context("expected evaluated scene JSON")?;
+    let (mesh, (texture, source_sha256)) = rayon::join(
+        || serde_json::from_slice(&source),
+        || {
+            rayon::join(
+                || args.albedo.as_deref().map(Image::read).transpose(),
+                || hash(&source),
+            )
+        },
+    );
+    drop(source);
+    let texture = texture?;
+    let mesh = mesh.context("expected evaluated scene JSON")?;
     let packet = compiler::compile(mesh, texture.as_ref())?;
-    let image = preview::render(&packet, 256, 32)?;
     let dir = output_dir(args.name)?;
     fs::create_dir(dir.join("model"))?;
-    let digest = write_packet(&dir.join("model/1.json"), &packet)?;
+    let (image, output) = rayon::join(
+        || preview::snapshot(&packet),
+        || serialize_packet::<true>(&dir.join("model/1.json"), &packet),
+    );
+    let image = image?;
+    let (digest, bytes) = output?;
     fs::write(dir.join("model/1.png"), image.encode()?)?;
-    studio::write(&dir, [("model/1", digest.as_str())])?;
+    if let Some(data) = bytes {
+        studio::scene_preview(
+            &dir,
+            include_str!("../studio/Benchmark.luau"),
+            &digest,
+            &data,
+        )?;
+    } else {
+        studio::write(&dir, [("model/1", digest.as_str())])?;
+    }
     let manifest = serde_json::json!({
-        "evidence":dir, "source_sha256":hash(&source), "packet_sha256":digest,
+        "evidence":dir, "source_sha256":source_sha256, "packet_sha256":digest,
         "vertices":packet.vertices.len(),"triangles":packet.faces.len(),
         "texture_size":texture.as_ref().map(|t|[t.w,t.h]),
         "studio_key":format!("model/1-{digest}"), "scored":false
@@ -442,6 +493,18 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
         serde_json::to_vec_pretty(&manifest)?,
     )?;
     Ok(manifest)
+}
+
+// Each pose already parallelizes decoding, rendering and delivery. Keep
+// just one live mesh and stop before claiming any later names on failure.
+fn snapshots(jobs: Vec<Args>) -> Result<Vec<serde_json::Value>> {
+    jobs.into_iter()
+        .enumerate()
+        .map(|(i, mut job)| {
+            let input = job.input.take().context("missing evaluated JSON")?;
+            convert(job, &input).with_context(|| format!("job {i} ({})", input.display()))
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -549,6 +612,11 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             (1..=agent::MAX_JOBS).contains(&(jobs.len() + native.len())),
             "expected 1..64 batch jobs"
         );
+        let evaluated = !object
+            && jobs[0].input.as_deref().is_some_and(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            });
         let mut names = std::collections::HashSet::new();
         let direct = jobs.first().is_some_and(|job| job.direct_glb);
         let shared = object && !jobs.is_empty();
@@ -566,14 +634,22 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                     && !job.check
                     && !job.brief
                     && !job.capabilities
-                    && job.input.as_ref().and_then(|p| p.extension()).is_some_and(
-                        |ext| ext.eq_ignore_ascii_case(if direct { "glb" } else { "blend" })
-                    )
+                    && job
+                        .input
+                        .as_ref()
+                        .and_then(|p| p.extension())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case(if evaluated {
+                            "json"
+                        } else if direct {
+                            "glb"
+                        } else {
+                            "blend"
+                        }))
                     && job
                         .name
                         .as_ref()
                         .is_some_and(|id| safe(id) && names.insert(id.to_ascii_lowercase())),
-                "job {index}: expected uniquely named direct GLBs or a Blender scene batch"
+                "job {index}: expected uniquely named evaluated JSON, direct GLBs or a Blender scene batch"
             );
         }
         if shared {
@@ -600,22 +676,29 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             "direct Blender import does not launch a worker"
         );
         ensure!(
-            !args.keep_blender || (!direct && !jobs.is_empty()),
+            !args.keep_blender || (!evaluated && !direct && !jobs.is_empty()),
             "keep_blender requires Blender inputs"
         );
         ensure!(
-            direct || jobs.len() <= agent::MAX_BLENDER,
+            evaluated || direct || jobs.len() <= agent::MAX_BLENDER,
             "at most eight Blender jobs"
         );
         for (index, job) in jobs.iter().chain(&native).enumerate() {
-            scene::check_batch_job(job).with_context(|| {
+            let valid = if evaluated {
+                scene::check_legacy(job)
+            } else {
+                scene::check_batch_job(job)
+            };
+            valid.with_context(|| {
                 format!("job {index} ({})", job.name.as_deref().unwrap_or_default())
             })?;
         }
         if args.check {
             return agent::preflight(jobs.iter().chain(&native), shared);
         }
-        let results = if jobs.is_empty() {
+        let results = if evaluated {
+            snapshots(jobs)?
+        } else if jobs.is_empty() {
             direct_batch(native, true)?
         } else if direct {
             direct_batch(jobs, false)?
