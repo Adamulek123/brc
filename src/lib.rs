@@ -1,4 +1,6 @@
 //! Scene compiler, command-line frontend and in-process agent API.
+mod agent;
+mod brief;
 mod cache;
 mod compiler;
 mod pixels;
@@ -32,7 +34,14 @@ struct Args {
     worker: bool,
     /// Run independent jobs (JSON array) or Blender profiles ({"profiles":[...]}).
     #[arg(long, exclusive = true)]
-    batch: Option<PathBuf>,
+    batch: Option<agent::Batch>,
+    #[arg(skip)]
+    check: bool,
+    #[arg(skip)]
+    brief: bool,
+    /// Describe the agent protocol without loading a project.
+    #[arg(long, exclusive = true)]
+    capabilities: bool,
     /// JSONL-only option for headless Blender batches.
     #[arg(skip)]
     keep_blender: bool,
@@ -439,9 +448,9 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
 #[serde(deny_unknown_fields)]
 struct Profiles {
     #[serde(default)]
-    profiles: Vec<Args>,
+    profiles: agent::Jobs,
     #[serde(default)]
-    direct_glbs: Vec<Args>,
+    direct_glbs: agent::Jobs,
 }
 
 fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Value>> {
@@ -490,7 +499,26 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         !args.keep_blender || (blender.is_some() && args.batch.is_some()),
         "keep_blender requires a worker batch"
     );
-    if let Some(path) = args.batch.take() {
+    if args.capabilities {
+        standalone(&args)?;
+        scene::check_legacy(&args)?;
+        ensure!(
+            args.batch.is_none()
+                && args.input.is_none()
+                && args.albedo.is_none()
+                && args.name.is_none()
+                && !args.brief
+                && !args.check,
+            "capabilities is exclusive"
+        );
+        return Ok(agent::capabilities(blender.is_some() || !args.worker));
+    }
+    ensure!(
+        !args.check || ((args.input.is_some() || args.batch.is_some()) && !args.brief),
+        "check requires input or batch without brief"
+    );
+    ensure!(!args.list || !args.brief, "list cannot use brief");
+    if let Some(batch) = args.batch.take() {
         scene::check_legacy(&args)?;
         ensure!(
             args.input.is_none()
@@ -506,34 +534,38 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 && !args.fail_fast,
             "batch is exclusive"
         );
-        let data = fs::read(path)?;
+        let data = batch.bytes()?;
         // Deserialize arrays directly so an invalid job still reports
         // the failing field and position to the worker client.
         let object = data.trim_ascii_start().starts_with(b"{");
         let (jobs, native): (Vec<Args>, Vec<Args>) = if object {
             let batch = serde_json::from_slice::<Profiles>(&data)?;
-            (batch.profiles, batch.direct_glbs)
+            (batch.profiles.0, batch.direct_glbs.0)
         } else {
-            (serde_json::from_slice(&data)?, vec![])
+            (serde_json::from_slice::<agent::Jobs>(&data)?.0, vec![])
         };
         drop(data);
         ensure!(
-            (1..=64).contains(&(jobs.len() + native.len())),
+            (1..=agent::MAX_JOBS).contains(&(jobs.len() + native.len())),
             "expected 1..64 batch jobs"
         );
         let mut names = std::collections::HashSet::new();
         let direct = jobs.first().is_some_and(|job| job.direct_glb);
         let shared = object && !jobs.is_empty();
-        for (job, direct) in jobs
+        for (index, (job, direct)) in jobs
             .iter()
             .map(|j| (j, direct))
             .chain(native.iter().map(|j| (j, true)))
+            .enumerate()
         {
-            standalone(job)?;
+            standalone(job).with_context(|| format!("job {index}"))?;
             ensure!(
                 job.direct_glb == direct
                     && !job.keep_blender
                     && job.batch.is_none()
+                    && !job.check
+                    && !job.brief
+                    && !job.capabilities
                     && job.input.as_ref().and_then(|p| p.extension()).is_some_and(
                         |ext| ext.eq_ignore_ascii_case(if direct { "glb" } else { "blend" })
                     )
@@ -541,14 +573,14 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                         .name
                         .as_ref()
                         .is_some_and(|id| safe(id) && names.insert(id.to_ascii_lowercase())),
-                "expected uniquely named direct GLBs or a Blender scene batch"
+                "job {index}: expected uniquely named direct GLBs or a Blender scene batch"
             );
         }
         if shared {
             let first = &jobs[0];
             ensure!(
                 !direct
-                    && (2..=8).contains(&jobs.len())
+                    && (2..=agent::MAX_BLENDER).contains(&jobs.len())
                     && jobs
                         .iter()
                         .all(|job| job.input.as_deref().map(Path::as_os_str)
@@ -567,16 +599,25 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             !direct_blend || !args.keep_blender,
             "direct Blender import does not launch a worker"
         );
-        if !native.is_empty() || direct_blend {
-            for job in jobs.iter().chain(&native) {
-                scene::check_batch_job(job)?;
-            }
+        ensure!(
+            !args.keep_blender || (!direct && !jobs.is_empty()),
+            "keep_blender requires Blender inputs"
+        );
+        ensure!(
+            direct || jobs.len() <= agent::MAX_BLENDER,
+            "at most eight Blender jobs"
+        );
+        for (index, job) in jobs.iter().chain(&native).enumerate() {
+            scene::check_batch_job(job).with_context(|| {
+                format!("job {index} ({})", job.name.as_deref().unwrap_or_default())
+            })?;
+        }
+        if args.check {
+            return agent::preflight(jobs.iter().chain(&native), shared);
         }
         let results = if jobs.is_empty() {
-            ensure!(!args.keep_blender, "keep_blender requires Blender inputs");
             direct_batch(native, true)?
         } else if direct {
-            ensure!(!args.keep_blender, "keep_blender requires Blender inputs");
             direct_batch(jobs, false)?
         } else {
             let extract = || {
@@ -601,9 +642,15 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             }
         };
         let failed = results.iter().any(|r| r["gate_passed"] == false);
-        return Ok(
-            serde_json::json!({"jobs":results,"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{None}}),
-        );
+        // Move the per-job reports into the reply without walking every
+        // diagnostic and animation frame through the serializer again.
+        let mut batch = serde_json::json!({"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{None}});
+        batch["jobs"] = serde_json::Value::Array(results);
+        return Ok(batch);
+    }
+    if args.check {
+        standalone(&args)?;
+        return agent::preflight([&args], false);
     }
     if let Some(input) = args.input.take() {
         return convert(args, &input);
@@ -833,16 +880,27 @@ fn request(line: &str, blender: Option<&mut scene::Blender>) -> serde_json::Valu
     let dispatch = || -> Result<_> {
         let mut args: Args = serde_json::from_str(line)?;
         ensure!(
-            blender.is_some() || args.batch.is_some() || args.input.is_some() || args.list,
+            blender.is_some()
+                || args.batch.is_some()
+                || args.input.is_some()
+                || args.list
+                || args.capabilities,
             "use the CLI worker for benchmark suites"
         );
         args.worker = true;
         args.no_cache = true;
-        run(args, blender)
+        let compact = args.brief;
+        let mut report = run(args, blender)?;
+        if compact {
+            brief::project(&mut report);
+        }
+        Ok(report)
     };
     match dispatch() {
         Ok(report) => {
-            serde_json::json!({"exit":u8::from(report["gate_passed"]==false),"result":report})
+            let mut reply = serde_json::json!({"exit":u8::from(report["gate_passed"]==false)});
+            reply["result"] = report;
+            reply
         }
         Err(err) => serde_json::json!({"exit":2,"error":format!("{err:#}")}),
     }
@@ -898,7 +956,7 @@ fn execute() -> Result<ExitCode> {
         worker()?;
         return Ok(ExitCode::SUCCESS);
     }
-    let list = args.list || args.input.is_some() || args.batch.is_some();
+    let list = args.capabilities || args.list || args.input.is_some() || args.batch.is_some();
     let report = run(args, None)?;
     if list {
         println!("{report}");

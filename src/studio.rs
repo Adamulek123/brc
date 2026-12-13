@@ -39,28 +39,49 @@ pub fn write<'a>(
     dir: &Path,
     packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
 ) -> Result<()> {
-    embed(dir, packets, include_str!("../studio/Benchmark.luau"))
+    package(
+        dir,
+        packets,
+        include_str!("../studio/Benchmark.luau"),
+        Package::BenchmarkFiles,
+    )
 }
 
-pub fn embed<'a>(
-    dir: &Path,
-    packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
-    module: &str,
-) -> Result<()> {
-    package(dir, packets, module, None)
+pub fn scene_preview(dir: &Path, module: &str, digest: &str, data: &[u8]) -> Result<()> {
+    package(
+        dir,
+        [("model/1", digest)],
+        module,
+        Package::ScenePreview(data),
+    )
 }
 
 pub fn game_module(dir: &Path, module: &str, digest: &str, data: &[u8]) -> Result<()> {
-    package(dir, [("model/1", digest)], module, Some(data))
+    package(
+        dir,
+        [("model/1", digest)],
+        module,
+        Package::GameModule(data),
+    )
+}
+
+enum Package<'a> {
+    BenchmarkFiles,
+    ScenePreview(&'a [u8]),
+    GameModule(&'a [u8]),
 }
 
 fn package<'a>(
     dir: &Path,
     packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
     module: &str,
-    data: Option<&[u8]>,
+    package: Package<'_>,
 ) -> Result<()> {
-    let game = data.is_some();
+    let (game, data) = match package {
+        Package::BenchmarkFiles => (false, None),
+        Package::ScenePreview(bytes) => (false, Some(bytes)),
+        Package::GameModule(bytes) => (true, Some(bytes)),
+    };
     ensure!(!module.contains("]]>"), "invalid module CDATA");
     let filename = if game {
         "Scene.rbxmx"
@@ -82,12 +103,14 @@ fn package<'a>(
         )?;
     }
     let mut id = 2;
-    let mut buffer = vec![0u8; 180_000];
+    const CHUNK_SIZE: usize = 180_000;
+    let mut buffer = Vec::new();
     for (key, digest) in packets {
         let digest = digest.as_ref();
-        let mut file = if game {
+        let mut file = if data.is_some() {
             None
         } else {
+            buffer.resize(CHUNK_SIZE, 0);
             Some(fs::File::open(dir.join(format!("{key}.json")))?)
         };
         let len = match &file {
@@ -95,13 +118,13 @@ fn package<'a>(
             None => data.unwrap().len(),
         };
         // Keep individual Studio string properties small even for RGBA textures.
-        for i in 0..len.div_ceil(buffer.len()) {
-            let size = (len - i * buffer.len()).min(buffer.len());
+        for i in 0..len.div_ceil(CHUNK_SIZE) {
+            let offset = i * CHUNK_SIZE;
+            let size = (len - offset).min(CHUNK_SIZE);
             let chunk = if let Some(f) = &mut file {
                 f.read_exact(&mut buffer[..size])?;
                 &buffer[..size]
             } else {
-                let offset = i * buffer.len();
                 &data.unwrap()[offset..offset + size]
             };
             let name = if i == 0 {

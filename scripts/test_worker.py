@@ -38,6 +38,11 @@ def check(worker, root):
         for ext in ("json", "png"):
             assert (root / f"runs/{name}/sneaker/1.{ext}").read_bytes() == (
                 root / f"runs/standalone/model/1.{ext}").read_bytes()
+    compact = ask(worker, {"only": "sneaker", "name": "compact", "brief": True,
+                           "against": str(Path("baselines/preview.json").resolve())})
+    disk = json.loads((root / "runs/compact/report.json").read_bytes())
+    assert compact["gate_passed"] and compact["cases"] == []
+    assert len(disk["cases"]) == 1 and disk["cases"][0]["status"] == "PASS"
     assert not (root / ".local/preview").exists()
     # A failed parallel job must release the place writer and allow the
     # worker to accept the next request.

@@ -2,6 +2,30 @@
 
 Use one release binary per checkout. A worker runs locally with the caller's filesystem permissions. Only send it trusted local input. Start a new worker after updating the binary.
 
+## Plan a build and limit the reply
+
+Run `brc --capabilities` or send the first line below to a worker or embedded host. The reply advertises the JSON protocol version, input types, batch forms, limits and host features. The embedded host omits benchmark execution and persistent Blender support.
+
+The next two lines check and build the same one-job batch. Run from a checkout with the surface fixtures installed. The check leaves the run name available.
+
+```jsonl
+{"capabilities":true}
+{"check":true,"batch":[{"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"name":"metal-test"}]}
+{"brief":true,"batch":[{"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"name":"metal-test"}]}
+```
+
+- Use `check` with an input or batch to validate options, source readability, explicit output names, the direct Blender size limit and supplied albedo or reference images. Plans list jobs in execution result order with importer routes and effective budgets. Stage replays inherit their atlas. Checks stop at the first error. They never reserve names, create output, launch Blender or evaluate geometry. Source compatibility, dependencies, quality and changes between check and build remain runtime concerns.
+- Use `brief` with a conversion or benchmark to reduce response size. Keep it separate from `check`. Both flags belong on the outer JSON request. Full reports remain the default. Read the manifest or report in `evidence` to investigate. Scene replies summarize issue records by code and report material blocker counts. A null count means the audit was unavailable. Failed comparisons retain their worst region. Benchmark replies retain nonpassing cases.
+- Always check `exit` first. A null or absent gate gives no positive quality verdict. Inspect each job's gate in a batch. Errors keep their complete messages in either reply mode.
+
+Run `cargo build --release --locked --bin brc --example brc_host` and then `python scripts/test_agent.py target/release/brc.exe target/release/examples/brc_host.dll` on Windows to check both transports.
+
+### Reproduce the worker measurements
+
+With the [public GLBs](generation.md#static-glb) installed, run `python scripts/bench_agent.py target/release/brc.exe --repeat 9` from the checkout. The script runs eight small module builds per request and alternates the order of file, inline and inline brief requests. It compares all artifacts and stable manifest fields, prints raw samples and medians as JSON, and removes its temporary runs. Redirect stdout to save the measurements.
+
+The worker is already running. Wall time includes request encoding, any request file write, compilation and response decoding. Reply bytes exclude the line ending. The separate decode measurement repeats parsing and reading gates and review keys from the captured reply. Only the decode measurement replays data.
+
 ## Choose a job
 
 - Run `brc --list` to discover case IDs, families, smoke membership and frame numbers. Run from the repository root for benchmark jobs.

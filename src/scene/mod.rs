@@ -1,5 +1,6 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
 mod blend;
+pub(crate) use blend::check_blend_size;
 mod direct;
 mod lighting;
 mod raster;
@@ -9,7 +10,7 @@ use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path, process::Command, time::Instant};
+use std::{fs, io::BufWriter, path::Path, process::Command, time::Instant};
 
 #[derive(Deserialize, Serialize)]
 struct Tile {
@@ -308,15 +309,14 @@ fn maps(dir: Option<&Path>, atlas: &[u8], side: usize, fitted: bool) -> Result<V
                 data.extend(rgba);
             }
             if let Some(dir) = dir {
-                let mut enc = png::Encoder::new(
-                    fs::File::create(dir.join(format!("{name}.png")))?,
-                    side as u32,
-                    side as u32,
-                );
+                let file = fs::File::create(dir.join(format!("{name}.png")))?;
+                let mut enc = png::Encoder::new(BufWriter::new(file), side as u32, side as u32);
                 enc.set_color(png::ColorType::Rgba);
                 enc.set_depth(png::BitDepth::Eight);
                 enc.set_compression(png::Compression::Fastest);
-                enc.write_header()?.write_image_data(&data)?;
+                let mut writer = enc.write_header()?;
+                writer.write_image_data(&data)?;
+                writer.finish()?;
             }
             if uniform {
                 data.truncate(4);
@@ -768,7 +768,10 @@ pub fn extract_batch(
     blender: Option<&mut Blender>,
     shared: bool,
 ) -> Result<Extracted> {
-    ensure!(jobs.len() <= 8, "at most eight Blender jobs");
+    ensure!(
+        jobs.len() <= crate::agent::MAX_BLENDER,
+        "at most eight Blender jobs"
+    );
     let mut requests = vec![];
     let mut prepared = vec![];
     for mut job in jobs {
@@ -1055,6 +1058,22 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
                 && !args.fit_studio_lighting),
         "direct .blend import requires a Blender scene without clip selection or baking"
     );
+    if ext == "brcstage" {
+        ensure!(
+            args.frames.is_none()
+                && args.clip.is_none()
+                && args.atlas_size.is_none()
+                && !args.fit_studio_lighting
+                && !args.bake_lighting,
+            "stage already sampled"
+        );
+    } else if let Some(range) = &args.frames {
+        let times = frames(Some(range))?;
+        ensure!(
+            !(args.bake_lighting || args.fit_studio_lighting) || times.len() == 1,
+            "combined lighting requires one sample"
+        );
+    }
     Ok(Options {
         dynamic,
         ext,
@@ -1062,6 +1081,26 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
         budget,
         lods,
     })
+}
+
+pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
+    let opts = options(args, input)?;
+    let stage = opts.ext == "brcstage";
+    let route = if stage {
+        "stage"
+    } else if args.direct_blend {
+        "direct_blend"
+    } else if args.direct_glb {
+        "direct_glb"
+    } else {
+        "blender"
+    };
+    Ok(json!({
+        "route":route,"module_only":args.module_only,"mobile":args.mobile,
+        "dynamic":opts.dynamic,"reference":args.reference.is_some(),
+        "budget":opts.budget,"lods":opts.lods,"atlas_size":(!stage).then_some(opts.size),
+        "requested_frames":args.frames
+    }))
 }
 
 // Validate the entire mixed request before either side claims output paths.
@@ -1072,7 +1111,6 @@ pub fn check_batch_job(args: &Args) -> Result<()> {
             !args.bake_lighting && !args.fit_studio_lighting && !args.native_materials_only,
             "expected PBR Blender batch"
         );
-        frames(args.frames.as_deref())?;
     }
     Ok(())
 }
@@ -1097,14 +1135,6 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     };
     let extracted = batch_extract_ms.is_some();
     let path = if ext == "brcstage" {
-        ensure!(
-            args.frames.is_none()
-                && args.clip.is_none()
-                && args.atlas_size.is_none()
-                && !args.fit_studio_lighting
-                && !args.bake_lighting,
-            "stage already sampled"
-        );
         input.to_owned()
     } else {
         let d = dir.join("stage");
@@ -1290,10 +1320,11 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             include_str!("../../studio/Scene.luau")
         );
         if !args.module_only {
-            studio::embed(
+            studio::scene_preview(
                 &dir,
-                [("model/1", &digest)],
                 &format!("local runtimeOnly=false\n{player}"),
+                &digest,
+                data.as_bytes(),
             )?;
             let scores = json!({"backend":"preview","frames":{"model/1":{"packet":digest,"fixture":fixture}}});
             fs::write(dir.join("scores.json"), serde_json::to_vec(&scores)?)?;

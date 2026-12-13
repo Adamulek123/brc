@@ -221,18 +221,20 @@ impl Snapshot {
     }
 }
 
+const CAP: usize = 64 * 1024 * 1024;
+pub(crate) fn check_blend_size(size: u64) -> Result<()> {
+    ensure!(size <= CAP as u64, "direct .blend input exceeds 64 MiB");
+    Ok(())
+}
+
 pub(super) fn export(
     input: &Path,
     mut times: Vec<i32>,
     targets: &[(PathBuf, usize)],
 ) -> Result<Vec<Snapshot>> {
-    const CAP: usize = 64 * 1024 * 1024;
     let mut bytes = Vec::new();
     let file = fs::File::open(input)?;
-    ensure!(
-        file.metadata()?.len() <= CAP as u64,
-        "direct .blend input exceeds 64 MiB"
-    );
+    check_blend_size(file.metadata()?.len())?;
     file.take(CAP as u64 + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= CAP, "direct .blend size limit");
     let d = Dna::parse(&bytes)?;

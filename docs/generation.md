@@ -40,6 +40,10 @@ To check the retention limit directly, set `BRC_TEST_BLEND` to the path of `flat
 
 ## Output and batching
 
+The worker and embedded JSON host also accept the array or object itself as the value of `batch`. Use the same job fields as in a batch file. This avoids creating a temporary request file. The CLI still takes a path. See the [agent protocol](agents.md#plan-a-build-and-limit-the-reply) for read-only planning and compact replies.
+
+All batch forms validate job options before starting conversion. Filesystem failures can still leave partial runs. Use a separate `check` request for an early path check on large builds.
+
 Full animation previews render the first pose and its LODs before processing later poses. Scenes with at least three samples and up to 16,384 packed vertices can render two later poses at a time on multiple threads. The compiler writes images in frame order. It reads calibrated sample offsets directly for these poses to save memory. If the second pose needs more than 32,768 translucent fragments, it restarts that pose serially and finishes the sequence one pose at a time. This scheduling limit leaves the per-frame limit of four million translucent fragments unchanged. The optimization affects preview generation only. Blender extraction, live playback and the game module are unchanged.
 
 `--module-only` writes `Scene.rbxmx` and `manifest.json` for scene inputs. Blender still needs an intermediate stage. Full mode and module-only mode produce identical game modules for the same source, importer and profile. Module-only omits diagnostics and cannot accept `--reference`. It is never a scored run.
