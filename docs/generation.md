@@ -181,20 +181,24 @@ Keep the completed outputs. Correct the failed input, then retry from `progress.
 
 ## Paired static GLB profiles
 
+When two full exports must keep their source alive for additional profiles, they run in sequence to limit peak memory. Each render still uses parallel bands. Module-only pairs can build concurrently.
+
 For desktop and mobile versions of the same static object, put the array under `direct_glbs` in a batch file. This form works both with `--batch` and the worker.
 
 ```json
 {
   "direct_glbs": [
     {"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"relightable":true,"name":"metal-high"},
-    {"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"mobile":true,"name":"metal-low"}
+    {"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"mobile":true,"name":"metal-low"},
+    {"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"relightable":true,"atlas_size":256,"lods":2,"budget":4000,"name":"metal-medium"},
+    {"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"mobile":true,"atlas_size":128,"budget":2000,"name":"metal-small"}
   ]
 }
 ```
 
-Jobs are grouped as entries 1–2, 3–4 and so on. When both paths in a pair match exactly, the compiler decodes geometry and images once. It paints each atlas at its requested resolution and builds separate stages, LODs, packets and modules. Different paths and an odd final entry use independent imports. The same rules apply to `direct_glbs` in a mixed batch. A plain array retains independent reads.
+Jobs run in pairs, entries 1–2, 3–4 and so on. Consecutive pairs with the exact same input path share one geometry and image decode. The four profiles above use one decode. Each job still paints its own atlas and builds its own LODs, packet and module. An odd last job can share the preceding matching pair's source when its path is identical. A pair with different paths reads each input independently and breaks the group. These rules also apply to `direct_glbs` in a mixed batch. A plain export array retains independent reads.
 
-The first profile to finish can use its free slot to decode the next matching pair. Results stay in request order. Keep sources and references stable during the request. Nothing carries over to another batch. Per-job elapsed and extraction times include shared work and can overlap. Use total batch time to measure speed. The `shared_evaluation` response field refers to Blender only.
+Keep sources, external textures and references stable throughout the request. The compiler can begin decoding the next source once one job finishes. It returns results in request order and releases shared data at the group boundary. A new request reads the inputs again. Measure total batch time because per-job times can overlap and later jobs can inherit a decoded source. The `shared_evaluation` response field refers to Blender only.
 
 ## Multiple profiles from one Blender evaluation
 

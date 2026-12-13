@@ -184,6 +184,82 @@ def check_pairs(w, path, shape, batch, baseline):
     assert [r["studio_key"] for r in result["jobs"]] == [r["studio_key"] for r in after]
 
 
+def check_runs(w, path, shape):
+    # Seventeen used materials need a 5x5 grid, too dense for a 32px atlas.
+    triangle(shape)
+    raw = shape.read_bytes()
+    end = 20 + struct.unpack_from("<I", raw, 12)[0]
+    scene = json.loads(raw[20:end])
+    scene["materials"] = [
+        {"pbrMetallicRoughness": {"baseColorFactor": [i / 16, 0, 0, 1]}}
+        for i in range(17)
+    ]
+    mesh = scene["meshes"][0]
+    primitive = mesh["primitives"][0]
+    mesh["primitives"] = [dict(primitive, material=i) for i in range(17)]
+    data = json.dumps(scene).encode()
+    data += b" " * (-len(data) % 4)
+    header = struct.pack("<II", 20 + len(data) + len(raw) - end, len(data))
+    shape.write_bytes(raw[:8] + header + b"JSON" + data + raw[end:])
+
+    base = dict(input=str(shape), direct_glb=True)
+
+    def profiles(prefix, sizes):
+        return [
+            dict(base, name=f"{prefix}-{i}", atlas_size=size)
+            for i, size in enumerate(sizes)
+        ]
+
+    def fails(current, tail, message):
+        dirs = [Path("runs") / job["name"] for job in tail]
+        before = [d.exists() for d in dirs]
+        path.write_text(json.dumps({"direct_glbs": current + tail}))
+        print(json.dumps({"batch": str(path)}), file=w.stdin, flush=True)
+        response = json.loads(w.stdout.readline())
+        assert response["exit"] == 2 and message in response["error"], response
+        assert [d.exists() for d in dirs] == before
+        for job in current:
+            if "reference" not in job:
+                assert (Path("runs") / job["name"] / "manifest.json").is_file()
+
+    tail = profiles("small", [64, 32])
+    first = profiles("first", [64, 64])
+    fails(first, tail, "increase atlas size")
+    occupied = [tail[0], dict(tail[1], name=first[0]["name"])]
+    fails(profiles("second", [64, 64]), occupied, "use a fresh run name")
+
+    current = profiles("mismatch", [64, 64])
+    current[0]["module_only"] = True
+    current[1]["reference"] = "runs/first-0/model/ColorMap.png"
+    fails(current, tail, "resolution mismatch")
+
+    requests = profiles("run", [64, 64, 128, 128, 64])
+    digest = hashlib.sha256(shape.read_bytes()).hexdigest()
+    path.write_text(json.dumps({"direct_glbs": requests}))
+    rows = ask(w, {"batch": str(path)})["jobs"]
+    for job, row in zip(requests, rows, strict=True):
+        root, packet = verify(row)
+        assert root.name == job["name"]
+        assert packet["maps"]["ColorMap"]["size"] == job["atlas_size"]
+        assert row["source_sha256"] == digest
+
+    # A trailing odd job still reserves its own directory before painting.
+    odd = profiles("odd-small", [64, 64, 32])
+    submit = {"batch": {"direct_glbs": odd}}
+    ask(w, submit, 2)
+    assert (Path("runs") / odd[-1]["name"]).is_dir()
+    assert not (Path("runs") / odd[-1]["name"] / "manifest.json").exists()
+
+    # Nothing survives this request. A new source at the same path must
+    # produce new manifests even for the shared pair and the last job.
+    triangle(shape)
+    changed = profiles("changed", [64, 64, 64])
+    actual = ask(w, {"batch": {"direct_glbs": changed}})["jobs"]
+    revised = hashlib.sha256(shape.read_bytes()).hexdigest()
+    assert revised != digest and all(r["source_sha256"] == revised for r in actual)
+    assert all(r["studio_key"] != rows[0]["studio_key"] for r in actual)
+
+
 def check(w, path):
     check_retry()
     shape = path.with_suffix(".glb")
@@ -205,6 +281,7 @@ def check(w, path):
     result = ask(w, {"batch": str(path)})
     assert len(result["jobs"]) == 6
     check_pairs(w, path, shape, batch, result["jobs"])
+    check_runs(w, path, shape)
     for full, req in zip(result["jobs"], jobs("lean", True), strict=True):
         folder, _packet = verify(full)
         assert full["direct_glb"] and not full["module_only"]

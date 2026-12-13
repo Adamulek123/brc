@@ -506,7 +506,7 @@ pub(super) struct Source {
 
 #[derive(Clone)]
 pub(super) struct Scene {
-    objects: Vec<Object>,
+    objects: std::sync::Arc<[Object]>,
     samples: std::sync::Arc<[Vec<[f32; 6]>]>,
     audit: Vec<String>,
     basis: Mat4,
@@ -823,7 +823,7 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         .collect::<Result<Vec<_>>>()?;
     Ok((
         Scene {
-            objects,
+            objects: objects.into(),
             samples: samples.into(),
             audit,
             basis,
@@ -838,9 +838,14 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
 }
 
 impl Scene {
+    pub(super) fn check_size(&self, size: usize) -> Result<()> {
+        ensure!(size / self.grid >= 8, "increase atlas size");
+        Ok(())
+    }
+
     pub fn paint(self, size: usize, blender_atlas: bool) -> Result<Import> {
         // A second verdict may request a smaller atlas than the first.
-        ensure!(size / self.grid >= 8, "increase atlas size");
+        self.check_size(size)?;
         std::panic::catch_unwind(|| self.build(size, blender_atlas))
             .map_err(|_| anyhow::anyhow!("invalid GLB structure"))
     }

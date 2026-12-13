@@ -173,7 +173,7 @@ pub(super) fn fit(stage: &Stage, root: &Path) -> Result<(Vec<u8>, Option<serde_j
     let mut lobes = vec![Lobes::default(); n * n];
     let mut surface = vec![[0.; 6]; n * n];
     let mut frontier = vec![];
-    for obj in &stage.objects {
+    for obj in stage.objects.iter() {
         let vertices = sample(
             root,
             obj.samples[0],

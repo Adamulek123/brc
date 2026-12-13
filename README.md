@@ -4,6 +4,8 @@ A Rust compiler prototype for turning evaluated Blender geometry into Roblox Edi
 
 ## Convert a scene or drive the compiler from an agent
 
+**Reducing a large static GLB for mobile?** Start with [the budget recipe](docs/fit-glb.md). One command tries up to four variants, checks hard limits and returns JSON with the selected Roblox module. A lit reference image adds a visual check.
+
 For evaluated poses, the [binary snapshot exporter](docs/brcmesh.md) reads Blender geometry into arrays and writes a batch for the Rust CLI, worker or embedded host. Use it for per-frame benchmark places and previews.
 
 For static GLBs, [native Rust import and batch generation](docs/generation.md) can skip Blender. Use `--direct-glb` for full exports or add `--module-only` for a game module and manifest. Multiple Blender jobs can share one process while reopening each source.

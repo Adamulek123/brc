@@ -346,7 +346,7 @@ fn parse(bytes: &[u8], mut times: Vec<i32>) -> Result<Scene<'_>> {
         colliders: vec![],
         size: 0,
         tiles: vec![],
-        objects,
+        objects: objects.into(),
         issues: lamp_issues,
         center: ((hi.as_dvec3() + lo.as_dvec3()) * 0.5).as_vec3().to_array(),
         scale: scale as f32,

@@ -14,7 +14,7 @@ gltf = { version = "1.4", default-features = false, features = ["utils", "names"
 meshopt = "0.7.0"
 png = "0.18.1"
 rayon = "1.11"
-serde = { version = "1.0.230", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 zune-core = "0.5"

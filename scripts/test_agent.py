@@ -398,6 +398,22 @@ def exercise(request, embedded):
     plan = ask({"batch": batch, "check": True})
     assert [row["route"] for row in plan["jobs"]] == ["direct_glb"] * 2
     assert [row["budget"] for row in plan["jobs"]] == [18000, 6000]
+    assert caps["direct_glb_decode_plan"]
+    assert [row["decode_job"] for row in plan["jobs"]] == [0, 0]
+    independent = ask({"batch": [a, b], "check": True})
+    assert all("decode_job" not in row for row in independent["jobs"])
+    # Distinct spellings are independent, even when they resolve to the same file.
+    paths = ["shape.glb", "./shape.glb"]
+    entries = [
+        dict(b, name=f"tier-{i}", input=paths[k])
+        for i, k in enumerate([0, 0, 0, 0, 0, 1, 1, 1, 1])
+    ]
+    grouped = ask({"batch": {"direct_glbs": entries}, "check": True})
+    assert [j["decode_job"] for j in grouped["jobs"]] == [0, 0, 0, 0, 4, 5, 6, 6, 6]
+    Path("source.blend").write_bytes(b"preflight only")
+    profiles = [dict(name=f"blend-{i}", input="source.blend", direct_blend=True) for i in range(2)]
+    mixed = ask({"batch": dict(batch, profiles=profiles), "check": True})
+    assert [j.get("decode_job") for j in mixed["jobs"]] == [None, None, 2, 2]
     assert not Path("runs").exists()
     full = ask({"batch": batch})
     assert len(full["jobs"]) == 2

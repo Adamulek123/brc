@@ -1,5 +1,7 @@
 # Driving the compiler from an agent
 
+For a request such as “shrink this large model for mobile”, start with [fit a GLB to a budget](fit-glb.md). It covers route selection, preflight, measurements, optional visual checks and what to do when no profile fits.
+
 Use one release binary per checkout. A worker runs locally with the caller's filesystem permissions. Only send it trusted local input. Start a new worker after updating the binary.
 
 ## Plan a build and limit the reply
@@ -26,6 +28,12 @@ The next two lines check and build the same one-job batch. Run from a checkout w
 - For a direct GLB rebuild, [compare source and texture hashes](generation.md#verify-the-inputs-to-a-build) in the two manifests. Read `source_sha256` and `external_images` together. The latter is absent when no external textures were used. Compare `studio_key` to see whether the generated packet changed.
 
 Run `cargo build --release --locked --bin brc --example brc_host` and then `python scripts/test_agent.py target/release/brc.exe target/release/examples/brc_host.dll` on Windows to check both transports.
+
+### Plan GLB exports
+
+When `capabilities.direct_glb_decode_plan` is true, send the [profile batch](generation.md#paired-static-glb-profiles) in a request with `check: true`. For each entry in `batch.direct_glbs`, the returned `jobs[i].decode_job` gives the zero-based index of the job that will decode its source. Indexing includes any Blender profiles at the start of the response. For four variants of one file expect `[0, 0, 0, 0]`, or `[2, 2, 2, 2]` after two Blender profiles. A preflight reads metadata and checks paths without decoding geometry.
+
+Keep variants together in matching pairs and use identical path spelling. A pair with different paths breaks sharing. An unmatched last job can join the preceding matching pair. Plain export arrays and scene verdicts have separate scheduling rules and omit this field. Use fresh output names for each export.
 
 ### Score selected scene views in memory
 

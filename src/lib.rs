@@ -860,15 +860,28 @@ fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Valu
     let paired = jobs.len() > 1;
     let mut convert = move || -> Result<Vec<_>> {
         let mut results = Vec::with_capacity(jobs.len());
-        let mut groups = jobs.chunks_mut(2).peekable();
+        let sources = if share {
+            scene::decode_sources(&jobs)
+        } else {
+            (0..jobs.len()).collect()
+        };
+        let mut groups = jobs.chunks_mut(2).enumerate().peekable();
         let mut decoded = None;
-        while let Some(group) = groups.next() {
-            if share && scene::same_source(group) {
+        while let Some((index, group)) = groups.next() {
+            let i = index * 2;
+            if group.len() == 1
+                && let Some(source) = decoded.take()
+            {
+                results.push(scene::direct_last(std::mem::take(&mut group[0]), source)?);
+                continue;
+            }
+            if sources.get(i + 1) == Some(&sources[i]) {
+                let reuse = sources.get(i + 2) == Some(&sources[i]);
                 let next = groups
                     .peek()
-                    .map(|p| &p[..])
-                    .filter(|p| scene::same_source(p));
-                let (rows, ready) = scene::direct_pair(group, decoded.take(), next)?;
+                    .filter(|(_, p)| p.len() == 2 && sources[i + 2] == sources[i + 3])
+                    .map(|(_, p)| &p[..]);
+                let (rows, ready) = scene::direct_pair(group, decoded.take(), next, reuse)?;
                 results.extend(rows);
                 decoded = ready;
                 continue;
@@ -1116,7 +1129,11 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             })?;
         }
         if args.check {
-            return agent::preflight(jobs.iter().chain(&native), shared);
+            let mut plan = agent::preflight(jobs.iter().chain(&native), shared)?;
+            for (i, source) in scene::decode_sources(&native).into_iter().enumerate() {
+                plan["jobs"][jobs.len() + i]["decode_job"] = (jobs.len() + source).into();
+            }
+            return Ok(plan);
         }
         let selected = jobs.len();
         let results = if scenes {

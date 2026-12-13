@@ -134,11 +134,22 @@ def exercise(root, ask):
     jobs = [
         dict(base, name="rejected", resource_limits={"triangles": 0}),
         dict(base, name="mobile", mobile=True, atlas_size=64),
+        dict(base, name="next-desktop", atlas_size=128),
+        dict(base, name="next-mobile", mobile=True),
     ]
     batch = ask({"batch": {"direct_glbs": jobs}}, 1)
     assert batch["resource_passed"] is False, batch
     for job, row in zip(jobs, batch["jobs"], strict=True):
         verify(root, job, row, images)
+    foo.write_bytes(red)
+    updated = [dict(job, name="new-" + job["name"]) for job in jobs]
+    again = ask({"batch": {"direct_glbs": updated}}, 1)
+    for job, row, old in zip(updated, again["jobs"], batch["jobs"], strict=True):
+        verify(root, job, row, images)
+        assert row["source_sha256"] == old["source_sha256"]
+        assert row["external_images"] != old["external_images"]
+        if "resource_limits" not in job:
+            assert row["studio_key"] != old["studio_key"]
     rejected = dict(base, name="packet", resource_limits={"packet_bytes": 0})
     verify(root, rejected, ask(rejected, 1), images)
 

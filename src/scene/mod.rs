@@ -36,7 +36,7 @@ struct Stage {
     colliders: Vec<[f32; 4]>,
     size: usize,
     tiles: Vec<Tile>,
-    objects: Vec<Object>,
+    objects: std::sync::Arc<[Object]>,
     issues: Vec<Value>,
     center: [f32; 3],
     scale: f32,
@@ -638,7 +638,7 @@ fn geometry(
         .sum();
     ensure!(total > 0, "empty scene");
     let mut parts = vec![];
-    for obj in &stage.objects {
+    for obj in stage.objects.iter() {
         ensure!(
             obj.samples.len() == stage.times.len()
                 && !obj.uv.is_empty()
@@ -1071,27 +1071,46 @@ enum Prepared {
     Direct(std::path::PathBuf, Box<direct::Source>, Instant),
 }
 
-pub fn same_source(group: &[Args]) -> bool {
-    matches!(group,[a,b] if a.input.as_deref().map(Path::as_os_str)==b.input.as_deref().map(Path::as_os_str))
+// Map each explicit direct_glbs job to its source decode. Preserve pair
+// boundaries, including two independent jobs for a mismatched pair.
+pub fn decode_sources(jobs: &[Args]) -> Vec<usize> {
+    let path = |i: usize| jobs[i].input.as_deref().map(Path::as_os_str);
+    let mut sources: Vec<_> = (0..jobs.len()).collect();
+    for i in (0..jobs.len()).step_by(2) {
+        let pair = i + 1 < jobs.len();
+        if pair && path(i) != path(i + 1) {
+            continue;
+        }
+        if i >= 2 && sources[i - 1] == sources[i - 2] && path(i) == path(i - 1) {
+            sources[i] = sources[i - 1];
+        }
+        if pair {
+            sources[i + 1] = sources[i];
+        }
+    }
+    sources
 }
 
 pub struct Decoded {
     source: Box<direct::Source>,
     start: Instant,
 }
-fn decode_pair(pair: &[Args]) -> Result<Decoded> {
+fn decode_pair(pair: &[Args], shared: Option<Box<direct::Source>>) -> Result<Decoded> {
     let start = Instant::now();
     let input = pair[0].input.as_deref().context("missing GLB input")?;
     let smallest = options(&pair[0], input)?
         .size
         .min(options(&pair[1], input)?.size);
-    Ok(Decoded {
-        source: Box::new(direct::decode(input, smallest)?),
-        start,
-    })
+    let source = if let Some(source) = shared {
+        source.scene.check_size(smallest)?;
+        source
+    } else {
+        Box::new(direct::decode(input, smallest)?)
+    };
+    Ok(Decoded { source, start })
 }
 
-fn prepare_next(pair: &[Args]) -> Result<Decoded> {
+fn prepare_next(pair: &[Args], shared: Option<Box<direct::Source>>) -> Result<Decoded> {
     for job in pair {
         let name = job.name.as_ref().context("missing run name")?;
         ensure!(
@@ -1099,7 +1118,7 @@ fn prepare_next(pair: &[Args]) -> Result<Decoded> {
             "use a fresh run name"
         );
     }
-    decode_pair(pair)
+    decode_pair(pair, shared)
 }
 
 // Only a finished job can start the next decode. The second finisher must
@@ -1109,13 +1128,17 @@ pub fn direct_pair(
     group: &mut [Args],
     ready: Option<Decoded>,
     next: Option<&[Args]>,
+    reuse: bool,
 ) -> Result<([Value; 2], Option<Decoded>)> {
     let left = output_dir(group[0].name.take())?;
     let right = output_dir(group[1].name.take())?;
     let Decoded { source, start } = match ready {
         Some(d) => d,
-        None => decode_pair(group)?,
+        None => decode_pair(group, None)?,
     };
+    // Keep one immutable source across matching pairs. Texture and geometry
+    // buffers are shared, while each job builds its own atlas and outputs.
+    let retained = reuse.then(|| source.clone());
     let other = source.clone();
     let first = std::mem::take(&mut group[0]);
     let second = std::mem::take(&mut group[1]);
@@ -1124,23 +1147,51 @@ pub fn direct_pair(
     let compile = |mut job: Args, dir, source| -> Result<_> {
         let input = job.input.take().context("missing GLB input")?;
         let report = compile_scene(job, &input, Prepared::Direct(dir, source, start))?;
-        let next_source = if let Some(pair) = next
+        let next_source = if retained.is_none()
+            && let Some(pair) = next
             && !claimed.swap(true, Ordering::Relaxed)
         {
-            Some(prepare_next(pair))
+            Some(prepare_next(pair, None))
         } else {
             None
         };
         Ok((report, next_source))
     };
-    let (a, b) = rayon::join(
-        || compile(first, left, source),
-        || compile(second, right, other),
-    );
+    // While keeping decoded textures alive for more profiles, avoid
+    // overlapping two full-size raster buffers. Each render still uses
+    // parallel bands. Always finish both jobs, even if the first fails.
+    let (a, b) = if reuse && !first.module_only && !second.module_only {
+        (compile(first, left, source), compile(second, right, other))
+    } else {
+        rayon::join(
+            || compile(first, left, source),
+            || compile(second, right, other),
+        )
+    };
     let (a, left_next) = a?;
     let (b, right_next) = b?;
     // Both current errors take priority over a speculative decode error.
-    Ok(([a, b], left_next.or(right_next).transpose()?))
+    let ready = match (retained, next) {
+        (Some(source), Some(pair)) => Some(prepare_next(pair, Some(source))?),
+        (Some(source), None) => Some(Decoded {
+            source,
+            start: Instant::now(),
+        }),
+        (None, _) => left_next.or(right_next).transpose()?,
+    };
+    Ok(([a, b], ready))
+}
+
+// An odd trailing job still claims its name before checking atlas size,
+// just as an independent conversion would.
+pub fn direct_last(mut job: Args, ready: Decoded) -> Result<Value> {
+    let input = job.input.take().context("missing GLB input")?;
+    let dir = output_dir(job.name.take())?;
+    compile_scene(
+        job,
+        &input,
+        Prepared::Direct(dir, ready.source, ready.start),
+    )
 }
 
 struct Options {
