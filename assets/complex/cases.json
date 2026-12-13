@@ -1,0 +1,13 @@
+[
+ {"id":"tailoring","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"sneaker","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"reflector","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"barn","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"roadster","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"desk","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"pouf","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"velvet","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"tufted","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"damask","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32},
+ {"id":"leather","group":"complex","frames":[1,2,3,4,5],"generator":"complex","samples":32}
+]

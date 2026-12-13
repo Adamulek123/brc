@@ -10,6 +10,51 @@
         "motion": 0.0
       }
     },
+    "barn/1": {
+      "fixture": "e4d677e4a430649d434f34b055314e3419136a2c3324a52198e95d88d80c8ce6",
+      "packet": "79b7b957b7bf836c04c1f160790612097a72a0d535ca76f8bfa251a5eb2c707d",
+      "metrics": {
+        "iou": 0.9961115499119023,
+        "color": 0.017943497548076483,
+        "motion": 0.0
+      }
+    },
+    "barn/2": {
+      "fixture": "b855e1ac70c841dc67ccf777d77a8512d5b1772cad9ed1f390b4cc7af57b9068",
+      "packet": "12fac3a6f755a000a6057af15c074da11e3ff7b1d2027764e1b2d43fe294eab5",
+      "metrics": {
+        "iou": 0.9959859827970692,
+        "color": 0.015715841396556497,
+        "motion": 0.01979829500235057
+      }
+    },
+    "barn/3": {
+      "fixture": "3b78c57d8f996ba911f6cb4e1444ff05a3d3b39ec6bf28389da3aa7a83a8b45f",
+      "packet": "17de760edac0074188e0af40e64e4ddb14f71bd60803fd2f08c51ce4a00f380d",
+      "metrics": {
+        "iou": 0.996516415074422,
+        "color": 0.02306424381920684,
+        "motion": 0.025305084078828286
+      }
+    },
+    "barn/4": {
+      "fixture": "4fcad1fce73562fd46b7e3ad124adedce094bf42f0c40dd7575d762ea8c05af8",
+      "packet": "e2c0eedcdab46ad2c1eb9a62955dbfa7253eb97135738ebbc1f02cb2cfabf5cb",
+      "metrics": {
+        "iou": 0.9954128440366973,
+        "color": 0.019924789487660508,
+        "motion": 0.024526602617464796
+      }
+    },
+    "barn/5": {
+      "fixture": "1708bfecf477d2a035c8649759ab68253121d1f32f8aed948ff552a16218a70a",
+      "packet": "961a99c20448843fb8cd4c41c88c603cf219deabe2a031e770cfdf4d1b2e74db",
+      "metrics": {
+        "iou": 0.9970123527721919,
+        "color": 0.01552592692731598,
+        "motion": 0.023984539633745323
+      }
+    },
     "burst/12": {
       "fixture": "4a3b4169b993d09c3b5fcb16edac24abca525037a8df7ed1f2feec4c3e72376e",
       "packet": "b3918c2fe212a413a9065908e33db01101ee3e8987f34aa02f3775e6955bffc0",
@@ -179,6 +224,96 @@
         "iou": 0.9221654527666051,
         "color": 0.04099038898089946,
         "motion": 0.043710679716316425
+      }
+    },
+    "damask/1": {
+      "fixture": "9842765ab663e80ea44fe2afbdc8097a52309891193821822c7690a59d4196fe",
+      "packet": "b78d4080c52b77362753dfb7516e91b4d75cd04ac8bd50d7be418cda80793a84",
+      "metrics": {
+        "iou": 0.9921813917122753,
+        "color": 0.018780501515174745,
+        "motion": 0.0
+      }
+    },
+    "damask/2": {
+      "fixture": "31fbbe18c545a01a964636e0b0f33907f9390f8ecb3178678891dc9b16cf86ef",
+      "packet": "565d9b2dc288e506cd3c5fd69c336d357346b115ec0db58b791b42200d1104dd",
+      "metrics": {
+        "iou": 0.9941065535124941,
+        "color": 0.02088051942449147,
+        "motion": 0.023346923057714273
+      }
+    },
+    "damask/3": {
+      "fixture": "b2c1ec7c880b320019e35629cbcadf305fc2d1da84e820b2c8213c5f25545d1c",
+      "packet": "6044cf7777ace940b1464110c393625208fdfdf2c56515685f3d6639b63ff773",
+      "metrics": {
+        "iou": 0.9926531975288028,
+        "color": 0.022101885410107346,
+        "motion": 0.026911255797639293
+      }
+    },
+    "damask/4": {
+      "fixture": "35c5441cceeb6ed88a95a24dcbf708edb54b3d838424031bdcf60da818dd6311",
+      "packet": "3bc331ffcfd00eec2fd257b10aeea2a39a7f1cd1ad40141aa484affebae8e8e8",
+      "metrics": {
+        "iou": 0.9953934989943554,
+        "color": 0.022751611512054376,
+        "motion": 0.028773949301321326
+      }
+    },
+    "damask/5": {
+      "fixture": "b0f08b5f0dec6eed39ae99c8232cab8ad0acca36c154ef0108f5898b71b68652",
+      "packet": "7153fe5acc7b063408288a744120a098afd4583fe752e2be4f25068bc0ae66c4",
+      "metrics": {
+        "iou": 0.9931535269709544,
+        "color": 0.018807166942387835,
+        "motion": 0.027339873755600506
+      }
+    },
+    "desk/1": {
+      "fixture": "671896ca7807b58f88eaa99e0aa30fe01aa7d3289f7d59dfd6ff274bb8832adf",
+      "packet": "d946e91e42b970bd258631b69aa62f1245c08a02eb22bba41e4028b87662c002",
+      "metrics": {
+        "iou": 0.9897502998582488,
+        "color": 0.01655702152921649,
+        "motion": 0.0
+      }
+    },
+    "desk/2": {
+      "fixture": "3e6ded061ffd97d3a2470b344e7ed0b8216fff152c9db6de6c8bb41421f024a7",
+      "packet": "ce84a48723a37a629ebbb9d2a9aa0ddf5ab7c9c4a5ce55099441541f04a78eb3",
+      "metrics": {
+        "iou": 0.9926057784472134,
+        "color": 0.022372934750603878,
+        "motion": 0.021897114803689197
+      }
+    },
+    "desk/3": {
+      "fixture": "5cd8f27b4dce5ef98fd4bfc84ac413f15e03c19fec66aff2a8733fceb40351c9",
+      "packet": "8a5a12b6457dd5ff2974a373fb270236a108909e59edf60b095bec2122ee30f3",
+      "metrics": {
+        "iou": 0.9874525152526764,
+        "color": 0.016058553424055627,
+        "motion": 0.021610064676734493
+      }
+    },
+    "desk/4": {
+      "fixture": "546827f297ef42e541fd313790d03a83677713d69b88a2a410a046d55f5cbe90",
+      "packet": "ea32705b2daf094995fcd236cc067f94492af979e600a988c2c3d77655d43118",
+      "metrics": {
+        "iou": 0.9900056785917093,
+        "color": 0.016390271421837712,
+        "motion": 0.018149724923293264
+      }
+    },
+    "desk/5": {
+      "fixture": "ad9698df6938da8347e86ea2853b7a85090fb0706fd6f14500a5527516a5a4aa",
+      "packet": "09af9a250c4c805822334e39555854b2132dff37663745011fd8bd9aa726575f",
+      "metrics": {
+        "iou": 0.9916977499699193,
+        "color": 0.01908644579237061,
+        "motion": 0.020013650560489045
       }
     },
     "drape/1": {
@@ -379,6 +514,51 @@
         "motion": 0.0
       }
     },
+    "leather/1": {
+      "fixture": "fc7bf7231b2932fdae76790c2047ca470abf1b776c6c6e5c5f37b30f329486c8",
+      "packet": "21cce2b13fd94a001c55f121d65e85ce66b87f7c3add71c0198b6be1a942c28f",
+      "metrics": {
+        "iou": 0.997272929652716,
+        "color": 0.04273094069922418,
+        "motion": 0.0
+      }
+    },
+    "leather/2": {
+      "fixture": "25854b123d8e870d76c9624901f093a52ba61f43c797402af3c992d3965d4aaf",
+      "packet": "9f2f09e137481d59acdfc899d7f7d8db7c3df94665d8ac875bcfae594b0d9743",
+      "metrics": {
+        "iou": 0.9950194693470977,
+        "color": 0.03953375367473199,
+        "motion": 0.048665475192327494
+      }
+    },
+    "leather/3": {
+      "fixture": "65eb80981076688755c6600c278288dd2b3ff4a21d7648798047d4d5bb965a7c",
+      "packet": "cdc219ebc8adf11f151865aacceba62ba709c4827b9a3e7dc216b7abc8873e6d",
+      "metrics": {
+        "iou": 0.9936080842515371,
+        "color": 0.04066229239204864,
+        "motion": 0.04902787876929896
+      }
+    },
+    "leather/4": {
+      "fixture": "766d1619c9d80be9ecce28c5f8323d1976b38b974e50864fbbbe803a912d35e3",
+      "packet": "a1c14e76f650760af107d7cfd0256637747dd67dd538ba62be60a10de2cc0ab3",
+      "metrics": {
+        "iou": 0.9945259174156924,
+        "color": 0.047008292177225464,
+        "motion": 0.06110196411049577
+      }
+    },
+    "leather/5": {
+      "fixture": "42d1227c92030fbccfcb7fa34200c72177592f9e108cc37906922e4aff01d048",
+      "packet": "24546b83fe15e9fcc9b2be65d44047455f7636c6e659db99b7a43042e2b85d3c",
+      "metrics": {
+        "iou": 0.9951146695616773,
+        "color": 0.04138286426888121,
+        "motion": 0.05784048793693274
+      }
+    },
     "lib_boombox/1": {
       "fixture": "68636b0ca5d39196f434b0e8b4cf7169f2443dc76acf0cccf89be65daaf95cc3",
       "packet": "743c632849a02ef8409e0d51a167b6516d01e07a938bee409f5b1f8e67e96a3f",
@@ -577,6 +757,96 @@
         "motion": 0.04354898107562989
       }
     },
+    "pouf/1": {
+      "fixture": "76184f82b377643c05b7b766dfbf44ccaa55a11ae07ac675ae3b9fafaf085486",
+      "packet": "461f97a6063d2e11491eff17829094130ed7b2b8a7fd3e083bd21f32327cae35",
+      "metrics": {
+        "iou": 0.9943277704856553,
+        "color": 0.0320783529362742,
+        "motion": 0.0
+      }
+    },
+    "pouf/2": {
+      "fixture": "c953334212c3bb8211514358d3bd21c0c42a0445a3e56fa1b755cb07f72306fd",
+      "packet": "0b468153ad64be9a32f19d66b8fd1e49b2ad9ef6464f561eca8dfb8a5a0b1897",
+      "metrics": {
+        "iou": 0.9952063359733222,
+        "color": 0.031728198296131015,
+        "motion": 0.03818298805900232
+      }
+    },
+    "pouf/3": {
+      "fixture": "af4cd48ca7da656f93edf95574ac12337fc725bfbc173903603ca2417975564b",
+      "packet": "63dd775ab21e7ef9e1a40f34d687f75bfe92ab02fe782d96d331571ddeeb2d16",
+      "metrics": {
+        "iou": 0.9928325070058203,
+        "color": 0.02921606668103758,
+        "motion": 0.039290751638054774
+      }
+    },
+    "pouf/4": {
+      "fixture": "440e0f3822eb47e3be67e9bac56900d88544905427fe8ac6bb9bdb057de61dea",
+      "packet": "bab63e56e7541c77a2727c78f2b00015d190614e2c87e94b0cf8d338827b443d",
+      "metrics": {
+        "iou": 0.9951854323577081,
+        "color": 0.03196420526452549,
+        "motion": 0.040462641537347896
+      }
+    },
+    "pouf/5": {
+      "fixture": "5571843c40aa4cfd669075c21b904af97e418e774e16bf5b936fb4c3904a6e09",
+      "packet": "1cdecec5b4c24824ee4c2155471e295feb0e64193eb1051d5f3507fc364a90d2",
+      "metrics": {
+        "iou": 0.9946068930648015,
+        "color": 0.03503305425987704,
+        "motion": 0.038971981365490495
+      }
+    },
+    "reflector/1": {
+      "fixture": "34908fbc51e2bf492daf60359a698c69fce4183ca8476c9d08d5ec7ad921f2d4",
+      "packet": "afa4622d6f9e4fc5831de52a0c7d814b456fd91c6babeddb9dfb1d9ba0fc5159",
+      "metrics": {
+        "iou": 0.995766698024459,
+        "color": 0.011450820528901432,
+        "motion": 0.0
+      }
+    },
+    "reflector/2": {
+      "fixture": "f8eed304ede402946305794fbbbb666ab8e22b4776f88cc0f4d28bff23aec3a5",
+      "packet": "8e68689d909bb767b3d8a382d04a1b6d5198362ffbfd20b4e7648b2fee2090bc",
+      "metrics": {
+        "iou": 0.9971706048787948,
+        "color": 0.011684037383401782,
+        "motion": 0.008204980826558845
+      }
+    },
+    "reflector/3": {
+      "fixture": "c2b7460d5cf3a039bc764897df8cead340782885257f6add665887c2f7e3132a",
+      "packet": "7f78317f797a504e77dcf64fd5b938887bdd8b50825f6d9afaf98fdd169ab874",
+      "metrics": {
+        "iou": 0.9953397105714986,
+        "color": 0.011519534366495079,
+        "motion": 0.009109726079530376
+      }
+    },
+    "reflector/4": {
+      "fixture": "b9466c35d3ce2670b254da8bf9e754255a6fe76486b153c1bba357964c5e1345",
+      "packet": "a5f7f2cdd7b977b3986af193586398a4bd3bda5726c88c45ecc83ba740684b93",
+      "metrics": {
+        "iou": 0.9950731211386564,
+        "color": 0.011471413726461361,
+        "motion": 0.007714958163906172
+      }
+    },
+    "reflector/5": {
+      "fixture": "6d60c5c132487654e10ee020384e866d783650f5fa114ce167aebe2ef4c4d9b8",
+      "packet": "982236cc0a2d5e677de1c543eaccb73c5f04c48d35e8207d4041905c04a291fa",
+      "metrics": {
+        "iou": 0.9960192911276123,
+        "color": 0.01170146284546634,
+        "motion": 0.008232148957084712
+      }
+    },
     "rig_figure/0": {
       "fixture": "73494f621d1add79c460631e1b962204c23ea229df455fb6072de4987ac68e11",
       "packet": "d6ebbd3e8265d35f33e948a53ce4d25521e8812ad3f7255e80e4647be074dbfb",
@@ -748,6 +1018,51 @@
         "motion": 0.0
       }
     },
+    "roadster/1": {
+      "fixture": "da9fd483ebe8be8874db8cea851bc0883d7c10c5409cf6e4f86c896d1a333350",
+      "packet": "c8ee50bb1a7771dd8192db182f5dce4ec850250ede29567f78ad5c48945fe2e4",
+      "metrics": {
+        "iou": 0.99284892322867,
+        "color": 0.02830979725990895,
+        "motion": 0.0
+      }
+    },
+    "roadster/2": {
+      "fixture": "b9dcdac91c2d0e17686a3f8f3df327735e07b5a0357b4ab202d25a2c484155ae",
+      "packet": "a15af23859e6ed1fd2fed203bf8262a036d1dffd20852990a2fbb4d145ead2dc",
+      "metrics": {
+        "iou": 0.9934672660859792,
+        "color": 0.025121435668020133,
+        "motion": 0.03114594597319581
+      }
+    },
+    "roadster/3": {
+      "fixture": "33bf0b0f3800f92785424fae3aab2dbb9483ae883151e4ba859b798416427d87",
+      "packet": "edf2c6f8776d3d8acf8f44f54f39ae1ecdf9ff99d45adef368315b9f7c7c543c",
+      "metrics": {
+        "iou": 0.9917355371900827,
+        "color": 0.026468599730631818,
+        "motion": 0.02966819133030485
+      }
+    },
+    "roadster/4": {
+      "fixture": "29878a19347093c3559b17269c35ee3f76c649b779f60114febd7479e3fc866d",
+      "packet": "16b0f136aa2e7e260495b0b17778379b50e982c24e75d8ac71a5397fa93eb0d9",
+      "metrics": {
+        "iou": 0.9932401982875169,
+        "color": 0.02817271317920789,
+        "motion": 0.030055739781796268
+      }
+    },
+    "roadster/5": {
+      "fixture": "81c860b9d3cac63ecd23eac1129e6b353011a678b049123f11818f50039894f0",
+      "packet": "ccbea82af31a6c0b9eecb0f719f7365dfa16aab4428a23dcf0fb0cbe4813c611",
+      "metrics": {
+        "iou": 0.9940687210253614,
+        "color": 0.0262777358921025,
+        "motion": 0.030871409753831937
+      }
+    },
     "shape/1": {
       "fixture": "4cfb6ded66d57d73d8f42c08cdc79aa6dd2acbfb23f530b2e26628027d516c77",
       "packet": "c8e355f42376f56a753e34534317ac4b7badd4b6f7314bac6c59a741e12a7324",
@@ -755,6 +1070,51 @@
         "iou": 0.9970332028784245,
         "color": 0.014947690139473708,
         "motion": 0.0
+      }
+    },
+    "sneaker/1": {
+      "fixture": "f0db646fe8615c9a8c0d2d9811ccb212a858d5ae72082cd7e172c2554cefc69c",
+      "packet": "894f1d3bc0044681151c95b2b792c249129472f630a740cf378300f265dabd11",
+      "metrics": {
+        "iou": 0.9955194044254497,
+        "color": 0.015020650386944143,
+        "motion": 0.0
+      }
+    },
+    "sneaker/2": {
+      "fixture": "c52dd3fb85588c8ffed3f7a02e92d3a72a28e5bbafd2fdf1bb30f73016c0915b",
+      "packet": "13ba52ea61c423cbac316fff01112b2cbb15b042fb362a9d163ef296a2bd6466",
+      "metrics": {
+        "iou": 0.9970319885676596,
+        "color": 0.016469697328933407,
+        "motion": 0.017778701841738888
+      }
+    },
+    "sneaker/3": {
+      "fixture": "ecec419082df3179610788e633e71a19bacb42af88c3a5d12a88d037737ffdb5",
+      "packet": "f665fedb1a93cd32505f92d33b5aeef2d35d5ed099d076c4b664a32b106ca05d",
+      "metrics": {
+        "iou": 0.9955081414935429,
+        "color": 0.015389936622225158,
+        "motion": 0.018192914669274633
+      }
+    },
+    "sneaker/4": {
+      "fixture": "b26ad69a6d45162a3d54b8ad22a941a722c682e08a943c8095831e45bbb82abc",
+      "packet": "16e80191d3953e2dfee037d5c5086b7016779833bb7295b1cab3aee3f0784023",
+      "metrics": {
+        "iou": 0.9958458906899079,
+        "color": 0.01691786703549493,
+        "motion": 0.019596417830199775
+      }
+    },
+    "sneaker/5": {
+      "fixture": "5aa69757df62e7ea989c3dfe4c092bae08556706cb62e14d3e89d817598e1eb6",
+      "packet": "7ed9147f50c63e1fa7c6c9d5a2a7fd5a325ca40745a84e7a2e57c87fe7811a13",
+      "metrics": {
+        "iou": 0.9960712654179991,
+        "color": 0.0177789721035361,
+        "motion": 0.01870780353004912
       }
     },
     "spray/11": {
@@ -820,6 +1180,51 @@
         "motion": 0.049141292624242924
       }
     },
+    "tailoring/1": {
+      "fixture": "b169bf06a1857168d25a6393c0d418207daa2144aa00d58c03d680e4c01b5205",
+      "packet": "48512e4d8122355d3180dd3ecf6688949ff88daaca75e73d292aa888a6c401f1",
+      "metrics": {
+        "iou": 0.9936930143278262,
+        "color": 0.014440111640277784,
+        "motion": 0.0
+      }
+    },
+    "tailoring/2": {
+      "fixture": "1c6c44b0f0658ef380a45a98630a3fc3a210d2ee72538d9077bb03a89a693392",
+      "packet": "01652f8ddaeaebf47c45f1574f2699dfbcfe11d43c8000d398a411d449fa1a14",
+      "metrics": {
+        "iou": 0.9928688524590163,
+        "color": 0.014970106075216972,
+        "motion": 0.015451334159959088
+      }
+    },
+    "tailoring/3": {
+      "fixture": "95a0e84fff6e9de493f70a9c5c90123689bd30c5328f2f09d533adc26a2239ed",
+      "packet": "9c63b4f7d1435e6e439aa57f546ae0953f92381967c67dece25b2b4395a9ed4b",
+      "metrics": {
+        "iou": 0.9780676187700379,
+        "color": 0.013416313771209446,
+        "motion": 0.01608928085884498
+      }
+    },
+    "tailoring/4": {
+      "fixture": "4bc6303157be984eb6ad47adfad88e1c90c411a9d7876ce13930f51114ef4e20",
+      "packet": "7b8b1ba4584ef19228f0ed3901c17f4e23fcd30c016cd50c26e0c190487f5f1e",
+      "metrics": {
+        "iou": 0.9810563851125473,
+        "color": 0.01424332603556243,
+        "motion": 0.01425392761846538
+      }
+    },
+    "tailoring/5": {
+      "fixture": "f4179b93553a5b1565e3da6393acf9afd1c0d614eb9378eca6d0ade5aff3bc2c",
+      "packet": "7aff9b47c3bea6adf70eac5d76beaa9893ae6834044dfbd210de48139716918f",
+      "metrics": {
+        "iou": 0.9924771211416162,
+        "color": 0.015601216961630833,
+        "motion": 0.0159022741516698
+      }
+    },
     "thunder/10": {
       "fixture": "430310573e8f686370fc60bc771a24608574a5d9377278dd6ad03f7bb485bf98",
       "packet": "b3271d771516a56a685e7fe64599ff85d6183629f3c8c65218864b6233a94222",
@@ -863,6 +1268,96 @@
         "iou": 0.936284046692607,
         "color": 0.04709188474352127,
         "motion": 0.050424915527839884
+      }
+    },
+    "tufted/1": {
+      "fixture": "369c71b0e46ffa7199b0498952e1e42d113d9e7d0c4d4ff4048ee1560f41ca63",
+      "packet": "706b7e7b2767ac3050805f8594ce2114c1c3489319dcc9e9150895d238b75dff",
+      "metrics": {
+        "iou": 0.992307186534289,
+        "color": 0.02043784704361066,
+        "motion": 0.0
+      }
+    },
+    "tufted/2": {
+      "fixture": "3cb555b2080f3a305c4982c6a69399051698f9de7a60daff107b5bd564bdae12",
+      "packet": "8fad2c4415241d9ebb5167946aac8a4c759e5b6e0f340257f1d206e98e1cdac2",
+      "metrics": {
+        "iou": 0.992077325305023,
+        "color": 0.02354277156909349,
+        "motion": 0.025029097717726836
+      }
+    },
+    "tufted/3": {
+      "fixture": "310aabac644562e572dd320bbd7298c2d3b2aa5315c278ee34d3ee9b24baedcd",
+      "packet": "a361bca890e4662f02c9c1f344ba1ff59c63220b34f2fa020f764ff0265883c3",
+      "metrics": {
+        "iou": 0.9915806017063313,
+        "color": 0.024796393636035464,
+        "motion": 0.030484283563460782
+      }
+    },
+    "tufted/4": {
+      "fixture": "1ef290d047327223b9bce6c24adc9a4627ad0c269bbeacdf970984520b622e19",
+      "packet": "806dab55953947fdf4f027f1aa79fc7bf41e46fe4dc3f395d5a8439594259326",
+      "metrics": {
+        "iou": 0.9928576109036105,
+        "color": 0.026533438004430962,
+        "motion": 0.033718649679588736
+      }
+    },
+    "tufted/5": {
+      "fixture": "9e678e497dfadbe4b816ea21772003ed028b37c6b9bd1256be63e9bd391ccebe",
+      "packet": "5e9472bd13b955ea384687c69697badf9a8ed4cac773c02c9031ec5af8dee487",
+      "metrics": {
+        "iou": 0.9928835554315216,
+        "color": 0.02233595035725865,
+        "motion": 0.03193985137719153
+      }
+    },
+    "velvet/1": {
+      "fixture": "dd54bbe5b5180a7ace252fe9b8e0e722d74a7d8a706df03a0265382b2ef06571",
+      "packet": "8eca599c34a9e9069bec63465d97098ac89b554633f6c684ca71a20113054c98",
+      "metrics": {
+        "iou": 0.9954477558859094,
+        "color": 0.013177798326101903,
+        "motion": 0.0
+      }
+    },
+    "velvet/2": {
+      "fixture": "c891d31b5dab068961aaf710577aa8f256004a7d41b4f8e885be346bb0522886",
+      "packet": "4eb4879494491534b3a1b9fe55fa92961cf47ec98d90634fd96fe03fb8dd7244",
+      "metrics": {
+        "iou": 0.996691270043268,
+        "color": 0.00970582967498812,
+        "motion": 0.013885587501474833
+      }
+    },
+    "velvet/3": {
+      "fixture": "4a1ae47d3ab599dfebb22324a074d7138df872cb77effd3754e48cdb94297021",
+      "packet": "b08f308624a908309fe7e128450084bf9cdc7c984f994c9560b5e3c7e3598da2",
+      "metrics": {
+        "iou": 0.9929098679098679,
+        "color": 0.005584375682414898,
+        "motion": 0.009997561241496656
+      }
+    },
+    "velvet/4": {
+      "fixture": "657828046b097e987e063f5dc1feab19d5510c7fe2a21a356130aca07a13c686",
+      "packet": "6efbeadf6001ed92ff9791a5c714b7ee557a7e402c2b034901e2901257b8b314",
+      "metrics": {
+        "iou": 0.9948674878686077,
+        "color": 0.005486146181752532,
+        "motion": 0.008264242805379206
+      }
+    },
+    "velvet/5": {
+      "fixture": "e3df0e71be703fd36bd4d076fbadc9ddeb47077f8c15321ea84aaa5c48103c81",
+      "packet": "ad75d82a9516457fe1d355ffb18ef29359e45e7237840f242a91459cacdad655",
+      "metrics": {
+        "iou": 0.9946155299452106,
+        "color": 0.009409023386418615,
+        "motion": 0.009964920575639564
       }
     },
     "vortex/10": {

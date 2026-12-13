@@ -14,13 +14,13 @@ if (-not (Test-Path -LiteralPath $asset)) {
 if ((Get-FileHash $asset).Hash -ne 'ccc9c3ce56423720b09399c2351537207cd5a65f859f9e6e2f30922762f3abd4') {
     throw 'Unexpected Avocado hash. Check provenance before rebuilding.'
 }
-foreach ($pack in 'library','rigs') {
+foreach ($pack in 'library','rigs','complex') {
     & "$PSScriptRoot/$pack.ps1" -FetchOnly
 }
 $stage = ".local/regenerate-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Force "$stage/tmp" | Out-Null
 $env:TEMP = $env:TMP = (Resolve-Path "$stage/tmp").Path
-foreach ($generator in 'camera','reference','effects','fabrics','library','lights','rigs') {
+foreach ($generator in 'camera','reference','effects','fabrics','library','lights','rigs','complex') {
     $folder = if ($generator -eq 'camera') { 'camera' } else { 'fixtures' }
     Write-Output "Rendering $generator"
     & $blender -b --factory-startup --disable-autoexec -t 4 --python-exit-code 1 --python "blender/$generator.py" -- "$stage/$folder" *> "$stage/$generator.log"

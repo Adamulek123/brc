@@ -163,7 +163,7 @@ fn corpus_covers_each_pinned_frame_and_all_library_clips() {
             );
         }
     }
-    for pack in ["library", "rigs"] {
+    for pack in ["library", "rigs", "complex"] {
         let models: Vec<Case> =
             serde_json::from_slice(&fs::read(format!("assets/{pack}/cases.json")).unwrap())
                 .unwrap();

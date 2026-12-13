@@ -1,6 +1,16 @@
 # Blender to Roblox compiler
 
-A Rust prototype for turning evaluated Blender geometry into Roblox EditableMesh frames and measuring the loss. This repository has no game dependency. Rust owns conversion, the CPU preview, place generation and scoring. Blender runs offline to create fixtures. Studio handles target rendering.
+A Rust compiler prototype for turning evaluated Blender geometry into Roblox EditableMesh frames and measuring the loss. Rust owns conversion, the CPU preview, place generation and scoring. Blender runs offline to create fixtures. Studio handles target rendering.
+
+## Convert a scene or drive the compiler from an agent
+
+Build once with `cargo build --release --locked`. The conversion command takes evaluated JSON and an optional albedo. It works independently of the benchmark. See the [agent interface](docs/agents.md) for request examples, limitations and the next development priorities.
+
+```powershell
+target/release/brc --input fixtures/sneaker/1.json --albedo fixtures/sneaker/albedo.png --name my-shoe
+target/release/brc --list
+'{"only":"complex","against":"baselines/preview.json"}' | target/release/brc --worker
+```
 
 ## Run locally
 
@@ -13,6 +23,7 @@ pwsh -File scripts/check.ps1 -Only cloth             # one family
 pwsh -File scripts/check.ps1 -All -Shard 1/3         # independent batch
 pwsh -File scripts/check.ps1 -All                    # all pinned cases
 pwsh -File scripts/check.ps1 -All -NoCache           # rebuild every packet and preview
+pwsh -File scripts/check.ps1 -All -NoCache -Jobs 2   # limit the working set
 ```
 
 The first build downloads locked crates. Subsequent runs need no Blender, network, Python or Studio. To bypass Cargo startup, run `target/release/brc --help`. The binary checks absolute quality by default. The wrapper checks regressions by default. Use `-FailFast` to stop after the first failed case in the selected gate. Each case finishes its sequence so motion errors remain visible.
@@ -23,7 +34,7 @@ Exit 0 passes the selected gate. Exit 1 means a quality miss or a regression. Ex
 
 ## What is measured
 
-The smoke set has 10 frames in four cases. Full covers **111 frames in 26 cases**, including six newly downloaded library assets and the original Avocado. All fixtures are visible to developers. See [asset provenance](assets/README.md).
+The smoke set has 10 frames in four cases. Full covers **166 frames in 37 cases** with 18 downloaded source models. All fixtures are visible to developers. See [asset provenance](assets/README.md) and [full-detail and reduced mesh comparisons](docs/complex.md).
 
 | Family | Smoke | Additional validation | Current implementation |
 |---|---|---|---|
@@ -36,6 +47,7 @@ The smoke set has 10 frames in four cases. Full covers **111 frames in 26 cases*
 | Textures | — | avocado | Perspective-correct UV interpolation and albedo transfer |
 | Library | — | lib_bottle, lib_boombox, lib_lantern, lib_fish | Four turntable views per textured GLB |
 | Rigs | — | rig_run, rig_survey, rig_figure | Two Fox clips and an articulated figure evaluated in Blender |
+| Complex | — | tailoring, sneaker, reflector, barn, roadster, desk, pouf, velvet, tufted, damask, leather | Five views each, multi-material atlases, normal studies and mesh reduction against full-detail Cycles references |
 
 The benchmark measures sampled pose and appearance transfer. The meshes represent individual snapshots. It does not evaluate native particle emitters, a runtime cloth solver, compressed skeletal playback, dynamic Roblox lights, transparent materials or full PBR. The [capture notes](docs/studio.md) explain the two camera profiles and their limits.
 
@@ -52,6 +64,6 @@ Each invocation writes a fresh `runs/<name>`. Use `--name` for a reproducible la
 
 ## Rebuild references
 
-With Blender 4.5.17 LTS and Python with Pillow, run `pwsh -File scripts/rebuild.ps1`. Set BLENDER to the executable if needed. The script fetches seven SHA-256 verified GLBs if missing, renders into .local, rebuilds the sampling calibration and compares decoded pixels and exact source data. It leaves tracked fixtures alone. Different Blender versions or hardware can change results. Review drift explicitly.
+With Blender 4.5.17 LTS and Python with Pillow, run `pwsh -File scripts/rebuild.ps1`. Set BLENDER to the executable if needed. The script fetches 18 SHA-256 verified GLBs if missing, renders into .local, rebuilds the sampling calibration and compares decoded pixels and exact source data. It leaves tracked fixtures alone. Different Blender versions or hardware can change results. Review drift explicitly.
 
 To expand the corpus, add one isolated diagnostic and one distinct model or camera per new failure family. Register provenance, then add a generator and manifest entry. Keep the smoke tier small. Store large downloaded assets in a verified local cache. Scale the full suite with independent model batches before increasing frame counts. The current snapshot format repeats geometry and texture bytes in each frame. A production converter still needs deduplicated buffers, animated rigs, native effects and device performance checks.
