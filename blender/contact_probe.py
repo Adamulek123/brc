@@ -58,6 +58,7 @@ def sheet(name, fold):
     sim.collision_settings.use_self_collision = fold
     sim.collision_settings.self_distance_min = 0.04
     sim.point_cache.frame_end = 37
+    return obj
 
 
 def obstacle(box):
@@ -82,7 +83,9 @@ def obstacle(box):
             p.keyframe_insert(data_path=key, frame=t)
 
 
-for name in ["fold_contact", "lift_sphere", "turn_box"]:
+for name in (
+    ["fold_contact", "lift_sphere", "turn_box"] if __name__ == "__main__" else []
+):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps = 30

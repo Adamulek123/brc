@@ -33,6 +33,8 @@ For a scored job inspect `result.backend`, `gate_passed`, `baseline_gate`, `reus
 
 Use `native_materials_only` to reject known shader losses. Report the reason on exit 2. Check `material_blockers` in permissive results. Check `moving_colliders` and `self_collision_parts` before testing playback. See [contact and material probes](contacts.md) for positive and negative controls.
 
+For the [advanced checks](advanced.md), inspect `mesh_colliders` and `simplified_pbr`. Run the paired controls before using solver timings. For a lit mismatch, run `python scripts/angles.py build <fresh-name> <model>`, collect all three angles and run `python scripts/angles.py score <fresh-name> --gate`. Start with the first entry in `angles.json` under `failures`. Keep lighting differences separate from geometry failures.
+
 For direct imports inspect `skinned_parts`, `cloth_parts`, `colliders`, `game_module` and `issues`. A `sampled_rig` issue reports the fallback reason. Treat `approximate_lobe`, `flattened_mix` and `static_combined` as fidelity tradeoffs. See [runtime checks](runtime.md) for native pose and physics tests.
 
 1. Run `python scripts/test_scene.py target/release/brc.exe`. The negative control changes the expected colors and must return exit 1 with the same packet digest.

@@ -14,7 +14,16 @@ def run(name):
     return Path("runs") / name
 
 
-def assemble(preview, cloth, rig, dest, contacts=False):
+def assemble(preview, cloth, rig, dest, contacts=False, extras=()):
+    sources = (
+        [(preview, "FoldProbe"), (cloth, "SphereProbe"), (rig, "BoxProbe")]
+        if contacts
+        else [(cloth, "ClothProbe"), (rig, "SkinProbe")]
+    )
+    assemble_modules(preview, dest, [*sources, *extras])
+
+
+def assemble_modules(preview, dest, sources):
     dest.mkdir()
     # Only insert the emitted runtime modules. Never copy a place into a game.
     # Preserve the compiler's CDATA bytes for managed renderer verification.
@@ -22,11 +31,6 @@ def assemble(preview, cloth, rig, dest, contacts=False):
     suffix = b"</Item></roblox>"
     assert place.endswith(suffix)
     modules = []
-    sources = (
-        [(preview, "FoldProbe"), (cloth, "SphereProbe"), (rig, "BoxProbe")]
-        if contacts
-        else [(cloth, "ClothProbe"), (rig, "SkinProbe")]
-    )
     for source, label in sources:
         package = ET.parse(source / "Scene.rbxmx").find("./Item")
         assert package.get("class") == "ModuleScript"
@@ -47,7 +51,10 @@ def assemble(preview, cloth, rig, dest, contacts=False):
     report["game_module"] = str(preview / "Scene.rbxmx")
     assert report["studio_key"].startswith("model/1-")
     report.update(
-        evidence=str(dest), runtime_sources=[str(preview), str(cloth), str(rig)]
+        evidence=str(dest),
+        runtime_sources=list(
+            dict.fromkeys([str(preview), *(str(src) for src, _ in sources)])
+        ),
     )
     (dest / "manifest.json").write_text(json.dumps(report, indent=2))
 

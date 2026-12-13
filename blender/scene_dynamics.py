@@ -35,7 +35,7 @@ def collider_sample(mesh, transform):
     return shape, [*center, *transform.to_quaternion(), *extents]
 
 
-def collider_tracks(samples, center, scale, count, issues):
+def collider_tracks(samples, center, scale, count, issues, objects):
     result = []
     for name, rows in samples.items():
         if (
@@ -43,7 +43,16 @@ def collider_tracks(samples, center, scale, count, issues):
             or not all(rows)
             or any(row[0] != rows[0][0] for row in rows)
         ):
-            issues.append({"code": "unsupported_collider", "object": name})
+            obj = objects.get(name)
+            if (
+                obj
+                and len(rows) == count
+                and not obj.get("cloth")
+                and not obj.get("skin")
+            ):
+                obj["mesh_collider"] = True
+            else:
+                issues.append({"code": "unsupported_collider", "object": name})
             continue
         keys = []
         for _, p in rows:
@@ -175,14 +184,15 @@ def cloth(obj, selected, issues):
     )
     if not sim:
         return None
+    stack = [
+        m
+        for m in obj.modifiers
+        if m.show_viewport and m.type not in ("PARTICLE_SYSTEM", "COLLISION")
+    ]
     if (
         obj.type != "MESH"
-        or any(
-            m.show_viewport
-            and m != sim
-            and m.type not in ("PARTICLE_SYSTEM", "COLLISION")
-            for m in obj.modifiers
-        )
+        or stack[-1] != sim
+        or any(m.type != "ARMATURE" for m in stack[:-1])
         or any(i >= len(obj.data.vertices) for i in selected)
     ):
         issues.append(

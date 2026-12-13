@@ -6,7 +6,7 @@ A Rust compiler prototype for turning evaluated Blender geometry into Roblox Edi
 
 Direct imports also emit an insertable `Scene.rbxmx` with native bone playback for verified rigs and optional live cloth. See [runtime setup and validation](docs/runtime.md) for client integration, the static Cycles lighting option and the additional 420-model evaluation.
 
-Live cloth supports self-contact and moving sphere and box obstacles. Use `--native-materials-only` to reject known non-native shader translations. See [contact and material tests](docs/contacts.md) for the Studio harness and 17 additional Khronos models.
+Live cloth supports edge and face self-contact, sampled skeletal pins, and moving primitive and triangle obstacles. Use `--native-materials-only` to simplify compatible mixes and reject known non-native shader translations. See [contact and material tests](docs/contacts.md) for 17 additional Khronos models and [advanced validation](docs/advanced.md) for camera-matched scoring and the local client profiler.
 
 Build once with `cargo build --release --locked` and a C++ compiler for meshoptimizer. Use [direct scene import](docs/scenes.md) for .blend, .glb and .gltf files with Blender 4.5 on PATH or the BLENDER environment variable pointing to its executable. Evaluated JSON and an optional albedo still work without Blender. See the [agent interface](docs/agents.md) for request examples.
 

@@ -12,7 +12,7 @@ from mathutils import Matrix
 sys.path.insert(0, str(Path(__file__).parent))
 from material_audit import audit
 from scene_dynamics import cloth, collider_sample, collider_tracks, skin, verify_skin
-from scene_materials import atlas
+from scene_materials import atlas, simplify_material
 
 BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
     math.radians(-28), 4, "Z"
@@ -228,6 +228,9 @@ def export(path, out, times, side, clip=None, combined=False, strict=False):
             materials.setdefault(mat, []).append(obj)
     if not meshes:
         raise ValueError("No visible mesh or curve objects")
+    if not combined:
+        for m in materials:
+            simplify_material(m, issues)
     if strict:
         blockers = audit(path, materials, issues)
         if blockers:
@@ -321,10 +324,12 @@ def export(path, out, times, side, clip=None, combined=False, strict=False):
                     continue
                 record, (first, ids, tri, slots) = tracks[j]
                 if not k:
-                    record["skin"] = skin(
-                        obj, transform, ids[first], first, basis, issues
-                    )
                     record["cloth"] = cloth(obj, ids[first], issues)
+                    record["skin"] = (
+                        None
+                        if record["cloth"]
+                        else skin(obj, transform, ids[first], first, basis, issues)
+                    )
                     if record["cloth"]:
                         settings = next(
                             m.collision_settings
@@ -385,7 +390,14 @@ def export(path, out, times, side, clip=None, combined=False, strict=False):
         verify_skin(record, bones, center, scale, out, issues)
         if "self_distance" in record:
             record["self_distance"] *= scale
-    obstacles = collider_tracks(colliders, center, scale, len(times), issues)
+    obstacles = collider_tracks(
+        colliders,
+        center,
+        scale,
+        len(times),
+        issues,
+        {r["name"]: r for r, _ in tracks.values()},
+    )
     tiles = atlas(materials, side, out, issues, tiled, combined)
     stage = {
         "material_audit": audit(path, materials, issues),

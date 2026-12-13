@@ -1,5 +1,6 @@
 """Multi-angle Cycles inspection. These images never enter the compiler."""
 
+import json
 import math
 import sys
 from pathlib import Path
@@ -48,13 +49,17 @@ def render(name, root, out):
     cam.data.angle = math.radians(40)
     cam.data.clip_start = scale * 0.01
     cam.data.clip_end = scale * 10
+    cameras = []
     for i, angle in enumerate([-0.65, 0, 0.65]):
         cam.location = (
             center + Vector((math.sin(angle), -math.cos(angle), 0.24)) * scale * 1.52
         )
         cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
         scene.render.filepath = str(out / f"{name}-{i}.png")
+        bpy.context.view_layer.update()
+        cameras.append([list(row) for row in cam.matrix_world])
         bpy.ops.render.render(write_still=True)
+    (out / f"{name}-cameras.json").write_text(json.dumps(cameras))
 
 
 output, source, *models = sys.argv[sys.argv.index("--") + 1 :]

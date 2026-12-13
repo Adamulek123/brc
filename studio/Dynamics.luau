@@ -64,6 +64,7 @@ end
 -- Points sharing an original vertex stay welded across UV, normal and part splits.
 local function clothState(scene,tracks,level,opts)
     local sim={points={},faces={},links={},carry=0,steps=0,colliders=collisionShapes(scene),wind=Vector3.zero,
+        edges={},edgeGrid={},buckets={},long={},surfaces={},meshContacts=0,edgeContacts=0,
         grid={},contacts=0,selfContacts=0,faceContacts=0,extra={}}
     if opts.collisions==false then sim.colliders={} end
     for _,s in sim.colliders do
@@ -83,6 +84,7 @@ local function clothState(scene,tracks,level,opts)
         local other=edges[key]
         if not other then
             if a.group then
+                if opts.edgeCollision~=false then table.insert(sim.edges,{a,b}) end
                 a.near[b],b.near[a]=true,true
                 length+=(a.rest-b.rest).Magnitude
                 count+=1
@@ -95,7 +97,9 @@ local function clothState(scene,tracks,level,opts)
     end
     for _,track in tracks do
         local src=track.source
+        if src.mesh_collider and opts.collisions~=false then addSurface(sim,track,level) end
         if not src.cloth then continue end
+        track.pins={}
         if opts.selfCollision~=false and (opts.selfCollision or src.self_distance) then
             local distance=opts.thickness or src.self_distance or 0.035
             assert(distance>0 and distance<math.huge,"Invalid self-contact distance")
@@ -112,6 +116,10 @@ local function clothState(scene,tracks,level,opts)
                     local x=piece.mesh:GetPosition(v.id)
                     point={rest=x,x=x,old=x,pin=info[2],refs={},index=#sim.points+1}
                     point.group=groups[src.name]
+                    point.target=x
+                    if point.pin>0 and opts.animatedPins~=false then
+                        table.insert(track.pins,{point=point,offset=v.offset})
+                    end
                     if point.group then point.near={[point]=true} end
                     points[info[1]]=point
                     table.insert(sim.points,point)
@@ -145,7 +153,7 @@ local function stepCloth(sim,seconds,advance)
         local accel=(Vector3.new(0,-12,0)+sim.wind)*dt*dt
         for _,p in sim.points do
             local x=p.x
-            p.x=(x+(x-p.old)*0.989+accel):Lerp(p.rest,p.pin)
+            p.x=(x+(x-p.old)*0.989+accel):Lerp(p.target,p.pin)
             p.old=x
         end
         for iteration=1,5 do
@@ -161,6 +169,8 @@ local function stepCloth(sim,seconds,advance)
                 end
             end
             if iteration==1 or iteration==5 then selfCollide(sim) end
+            if iteration==5 then edgeContacts(sim) end
+            if iteration==1 or iteration==5 then collideSurfaces(sim) end
             collide(sim,sim.colliders,iteration==1)
             collide(sim,sim.extra,iteration==1)
             if iteration==5 then
@@ -170,6 +180,12 @@ local function stepCloth(sim,seconds,advance)
         end
         for _,s in sim.colliders do s.previous=s.frame end
         for _,s in sim.extra do s.previous=s.frame end
+        for _,surface in sim.surfaces do
+            if surface.moved then
+                for _,v in surface.vertices do v.old=v.x end
+                surface.moved=false
+            end
+        end
     end
     for _,p in sim.points do p.normal=Vector3.zero end
     for _,f in sim.faces do
@@ -190,12 +206,13 @@ local function clothStats(sim)
     for _,p in sim.points do
         center+=p.x
         local delta=(p.x-p.rest).Magnitude
-        if p.pin==1 then drift=math.max(drift,delta) end
+        if p.pin==1 then drift=math.max(drift,(p.x-p.target).Magnitude) end
         motion=math.max(motion,delta)
         if p.pin<1 then minFree=math.min(minFree,p.x.Y) end
         depth=math.max(depth,penetration(p,sim.colliders),penetration(p,sim.extra))
     end
     return {steps=sim.steps,points=#sim.points,links=#sim.links,displacement=motion,pinDrift=drift,
+        meshContacts=sim.meshContacts,edgeContacts=sim.edgeContacts,
         penetration=depth,meanX=center.X/math.max(1,#sim.points),meanY=center.Y/math.max(1,#sim.points),
         contacts=sim.contacts,faceContacts=sim.faceContacts,selfContacts=sim.selfContacts,minFreeY=minFree<math.huge and minFree or nil}
 end

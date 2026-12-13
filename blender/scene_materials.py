@@ -18,6 +18,72 @@ def surface(mat):
     return None, None
 
 
+def simplify_material(mat, issues):
+    """Reduce only exact constant Mix Shader cases before auditing a graph."""
+    output, node = surface(mat)
+    if not node or node.type != "MIX_SHADER" or mat.node_tree.animation_data:
+        return
+    inputs = node.inputs
+    if node.mute or not all(s.is_linked for s in list(inputs)[1:]):
+        return
+    a, b = [s.links[0].from_socket for s in list(inputs)[1:]]
+    if a == b:
+        selected, reason = a, "identical_branch"
+    elif inputs[0].is_linked:
+        return
+    elif inputs[0].default_value in (0, 1):
+        selected, reason = (a, b)[int(inputs[0].default_value)], "endpoint"
+    else:
+        # With uncolored dielectric reflection and no other lobes, the
+        # diffuse term is linear in scene-linear base color at every angle.
+        pair = (a.node, b.node)
+        if any(
+            n.type != "BSDF_PRINCIPLED" or n.mute or any(s.is_linked for s in n.inputs)
+            for n in pair
+        ):
+            return
+        if pair[0].distribution != pair[1].distribution:
+            return
+        for key in (
+            "Metallic",
+            "Sheen Weight",
+            "Coat Weight",
+            "Transmission Weight",
+            "Subsurface Weight",
+            "Thin Film Thickness",
+        ):
+            if any(n.inputs[key].default_value != 0 for n in pair):
+                return
+
+        def value(socket):
+            v = socket.default_value
+            return tuple(v) if hasattr(v, "__len__") else v
+
+        if any(
+            value(x) != value(y)
+            for x, y in zip(pair[0].inputs, pair[1].inputs)
+            if x.name != "Base Color"
+        ):
+            return
+        if pair[0].inputs["Alpha"].default_value != 1:
+            return
+        if any(n.inputs["Emission Strength"].default_value != 0 for n in pair):
+            return
+        # A fresh node avoids changing a branch used by another output.
+        merged = mat.node_tree.nodes.new("ShaderNodeBsdfPrincipled")
+        merged.distribution = pair[0].distribution
+        for src, dst in zip(pair[0].inputs, merged.inputs):
+            dst.default_value = src.default_value
+        weight = inputs[0].default_value
+        colors = [n.inputs["Base Color"].default_value for n in pair]
+        merged.inputs["Base Color"].default_value = [
+            x + (y - x) * weight for x, y in zip(*colors)
+        ]
+        selected, reason = merged.outputs[0], "dielectric_color"
+    mat.node_tree.links.new(selected, output.inputs["Surface"])
+    issues.append({"code": "simplified_pbr", "material": mat.name, "rule": reason})
+
+
 def pixels(image, side):
     w, h = image.size
     if not w or not h:

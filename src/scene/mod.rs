@@ -35,6 +35,8 @@ struct Stage {
 }
 #[derive(Deserialize)]
 struct Object {
+    #[serde(default)]
+    mesh_collider: bool,
     self_distance: Option<f32>,
     skin: Option<Skin>,
     cloth: Option<Vec<(u32, f32)>>,
@@ -65,6 +67,8 @@ struct Obstacle {
 
 #[derive(Serialize)]
 struct Part {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mesh_collider: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     self_distance: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -442,6 +446,10 @@ fn geometry(
                 obj.name
             );
         }
+        ensure!(
+            !obj.mesh_collider || (obj.cloth.is_none() && obj.skin.is_none()),
+            "invalid mesh collider"
+        );
         if let Some(c) = &obj.cloth {
             ensure!(
                 obj.skin.is_none()
@@ -526,6 +534,7 @@ fn geometry(
                     })
                     .collect();
                 let part = Part {
+                    mesh_collider: obj.mesh_collider,
                     self_distance: obj.self_distance,
                     skin: obj.skin.as_ref().map(|s| pack_skin(s, &ids)),
                     cloth: obj
@@ -692,6 +701,8 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     let fixture = digest_file(input)?;
     let key = format!("model/1-{digest}");
     let player = concat!(
+        include_str!("../../studio/SurfaceContacts.luau"),
+        "\n",
         include_str!("../../studio/Contacts.luau"),
         "\n",
         include_str!("../../studio/Dynamics.luau"),
@@ -708,11 +719,18 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         json!({"backend":"preview","frames":{"model/1":{"packet":digest,"fixture":fixture}}});
     fs::write(dir.join("scores.json"), serde_json::to_vec(&scores)?)?;
     let comparison = raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())?;
+    let moving_meshes = parts
+        .iter()
+        .filter(|p| p.mesh_collider && p.poses.len() > 1)
+        .map(|p| &p.name)
+        .collect::<std::collections::HashSet<_>>()
+        .len();
     let report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
         "game_module":dir.join("Scene.rbxmx"),"skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
         "material_blockers":stage.material_audit,
-        "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len()),
-        "moving_colliders":stage.obstacles.iter().filter(|o|o.keys.len()>1).count(),
+        "mesh_colliders":stage.objects.iter().filter(|o|o.mesh_collider).count(),
+        "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len())+stage.objects.iter().filter(|o|o.mesh_collider).count(),
+        "moving_colliders":stage.obstacles.iter().filter(|o|o.keys.len()>1).count()+moving_meshes,
         "self_collision_parts":parts.iter().filter(|p|p.self_distance.is_some()).count(),
         "triangles":counts,"parts":parts.len(),"materials":stage.tiles.len(),"frames":stage.times,"clips":stage.clips,
         "bones":stage.bones.as_object().map(|b|b.len()),"particles":stage.particles.iter().map(Vec::len).collect::<Vec<_>>(),

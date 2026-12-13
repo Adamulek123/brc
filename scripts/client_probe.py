@@ -1,0 +1,47 @@
+"""Make a local client-only place from compiled game modules. No benchmark renderer."""
+
+import argparse
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from runtime_probe import run
+
+
+def build(dest, modules):
+    root = ET.Element("roblox", version="4")
+    storage = ET.SubElement(
+        root, "Item", {"class": "ReplicatedStorage", "referent": "Storage"}
+    )
+    first = ET.SubElement(
+        root, "Item", {"class": "ReplicatedFirst", "referent": "First"}
+    )
+    for i, src in enumerate(modules):
+        module = ET.parse(src / "Scene.rbxmx").find("Item")
+        assert module.get("class") == "ModuleScript"
+        assert module.find("./Properties/ProtectedString").text.startswith(
+            "local runtimeOnly=true"
+        )
+        for j, item in enumerate(module.iter("Item")):
+            item.set("referent", f"S{i}_{j}")
+        module.find("./Properties/string[@name='Name']").text = src.name
+        storage.append(module)
+    for parent, kind, label, filename in [
+        (storage, "ModuleScript", "Profile", "client_profile.luau"),
+        (first, "LocalScript", "Runner", "client_runner.luau"),
+    ]:
+        entry = ET.SubElement(parent, "Item", {"class": kind, "referent": label})
+        props = ET.SubElement(entry, "Properties")
+        ET.SubElement(props, "string", name="Name").text = label
+        ET.SubElement(props, "ProtectedString", name="Source").text = Path(
+            "scripts", filename
+        ).read_text()
+    dest.mkdir()
+    ET.ElementTree(root).write(dest / "ClientProbe.rbxlx", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("dest", type=run)
+    p.add_argument("modules", type=run, nargs="+")
+    args = p.parse_args()
+    build(args.dest, args.modules)

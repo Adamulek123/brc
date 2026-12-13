@@ -79,7 +79,7 @@ local function player()
             for _,piece in track.pieces do piece.part.CFrame=pose end
             return
         end
-        if active.sim and track.source.cloth then return end
+        if track.pins and #track.pins==0 then return end
         if track.native then
             for _, piece in track.pieces do animate(piece.rig,a,b,weight) end
             return
@@ -91,6 +91,17 @@ local function player()
         local right = ka == kb and left or pose(track,kb)
         track.firstKey,track.lastKey,track.weight = ka,kb,weight
         track.first,track.last = left,right
+        if track.pins then
+            -- The evaluated pin positions include skeletal deformation. Only
+            -- anchors follow the clip. Free vertices remain in the solver.
+            for _,pin in track.pins do
+                local x=vector(left,pin.offset,16383)
+                if ka~=kb then x=x:Lerp(vector(right,pin.offset,16383),weight) end
+                pin.point.target=x
+            end
+            return
+        end
+        if track.surface then track.surface.dirty,track.surface.moved=true,true end
         for _, piece in track.pieces do
             for _, v in piece.vertices do
                 local p = vector(left,v.offset,16383)
@@ -99,6 +110,7 @@ local function player()
                     p = p:Lerp(vector(right,v.offset,16383),weight)
                     n = n:Lerp(vector(right,v.offset+6,32767),weight)
                 end
+                if track.surface then v.x=p end
                 piece.mesh:SetPosition(v.id,p)
                 if n.Magnitude > 0 then piece.mesh:SetNormal(v.normal,n.Unit) end
             end
@@ -189,6 +201,11 @@ local function player()
         local weight = a==b and 0 or (frame-times[a])/(times[b]-times[a])
         if active.sim then moveShapes(active.sim,a,b,weight,teleport) end
         for _, track in active.tracks do update(track,a,b,weight) end
+        if teleport and active.sim then
+            for _,surface in active.sim.surfaces do
+                for _,v in surface.vertices do v.old=v.x end
+            end
+        end
         particles(a,b,weight)
         active.time = (frame-times[1])/scene.fps
         active.a,active.b,active.weight = a,b,weight
