@@ -226,6 +226,59 @@ def preview_checks(ask, first, second):
     assert done["preview_only"] and "studio_key" not in done and Path(done["preview"]).is_file()
     assert reply["progress"]["failed"]["index"] == 1
 
+    verdict_checks(ask, cloth, bad, shoe, good, miss["jobs"][0])
+
+
+def verdict_checks(ask, cloth, bad, shoe, good, miss):
+    caps = ask({"capabilities": True})
+    assert caps["snapshot_verdict_only"] and caps["snapshot_fail_fast"] and caps["sequence_references"]
+    invalid = dict(shoe, reference="keyed.png")
+    request = dict(batch=[cloth, bad, invalid], verdict_only=True, recover=True)
+    before = {p: p.stat().st_mtime_ns for p in Path("runs").rglob("*")}
+    for options in [
+        {}, shoe, dict(cloth, name="../escape"), dict(cloth, preview_only=True),
+        dict(cloth, fail_fast=True), dict(cloth, input="shape.glb", direct_glb=True),
+        dict(batch=[bad, shoe], fail_fast=True), dict(batch=[cloth], reference=cloth["reference"]),
+        dict(batch=[dict(cloth, verdict_only=True)]), dict(batch=[cloth], fail_fast=True, check=True),
+        dict(batch=[cloth, dict(cloth, name=cloth["name"].upper())]),
+        dict(batch=[dict(cloth, name=str(i)) for i in range(65)]), dict(batch=[]),
+        dict(batch={"sequence": dict(directory="poses", prefix="take", frames=[1])}),
+        dict(invalid, check=True), invalid,
+    ]:
+        ask(dict(options, verdict_only=True), 2)
+    for check in (True, False):
+        item = ask(dict(cloth, verdict_only=True, check=check))
+        if check:
+            item, = item["jobs"]
+        else:
+            assert item["gate_passed"] and item["comparison"] == good["comparison"]
+            digest = item["rgb_sha256"]
+            assert len(bytes.fromhex(digest)) == 32
+        assert item["name"] == cloth["name"] and item["verdict_only"]
+        assert not {"evidence", "preview", "preview_sha256", "studio_key"} & item.keys()
+    early = ask(dict(request, fail_fast=True, brief=True), 1)["result"]
+    assert early["selected"] == 3 and early["completed"] == 2 and early["first_failure"] == 1
+    assert early["gate_passed"] is False and early["verdict_only"]
+    left, right = early["jobs"]
+    assert left["rgb_sha256"] == digest == right["rgb_sha256"]
+    assert right["comparison"] == miss["comparison"] and not right["gate_passed"]
+    progress = ask(request, 2)["progress"]
+    assert progress["completed"] == early["jobs"]
+    assert progress["failed"]["index"] == 2 and progress["next"] is None
+    tail = dict(invalid, input="absent.json")
+    assert ask(dict(request, batch=[bad, tail], fail_fast=True), 1)["result"]["completed"] == 1
+    assert ask(dict(request, batch=[bad, cloth]), 1)["result"]["completed"] == 2
+    Path("poses/0.png").write_bytes(Path("runs/typed-0/model/1.png").read_bytes())
+    sequence = dict(directory="poses", frames=[0], prefix="rank", references="poses", format="brcmesh")
+    reply = ask(dict(verdict_only=True, batch={"sequence": sequence}))
+    assert reply["first_failure"] is None and reply["gate_passed"]
+    ordinary = ask(dict(input="poses/0.json", reference="poses/0.png", verdict_only=True))
+    assert reply["jobs"][0]["rgb_sha256"] == ordinary["rgb_sha256"]
+    assert reply["jobs"][0]["name"] == "rank-0"
+    Path("plain").write_bytes(Path(cloth["input"]).read_bytes())
+    assert ask(dict(cloth, input="plain", snapshot_samples=32, verdict_only=True))["rgb_sha256"] == digest
+    assert before == {p: p.stat().st_mtime_ns for p in Path("runs").rglob("*")}
+
 
 def snapshots(ask):
     fixtures = Path(__file__).resolve().parents[1] / "fixtures"
@@ -433,6 +486,13 @@ def main():
             preview = json.loads(subprocess.check_output([exe, "--preview-only", "--input", pose,
                                  "--reference", "runs/cli-pose/model/1.png", "--name", "still"], cwd=temp))
             assert preview["gate_passed"] and preview["preview_only"]
+            with tempfile.TemporaryDirectory(dir=temp) as empty:
+                block = Path(empty, "runs")
+                block.write_bytes(b"occupied")
+                result = json.loads(subprocess.check_output([exe, "--verdict-only", "--input", pose,
+                                    "--reference", pose.with_suffix(".png")], cwd=empty))
+                assert result["gate_passed"] and result["name"] is None
+                assert list(Path(empty).iterdir()) == [block] and block.read_bytes() == b"occupied"
             jobs.write_text(json.dumps([dict(name="quick-cli", input=str(pose))]))
             preview = json.loads(subprocess.check_output([exe, "--batch", jobs, "--preview-only"], cwd=temp))
             assert preview["jobs"][0]["preview_only"] and preview["gate_passed"] is None

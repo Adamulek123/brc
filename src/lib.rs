@@ -99,6 +99,9 @@ struct Args {
     /// Render evaluated snapshots without a Studio packet or place. Optional per-job reference.
     #[arg(long)]
     preview_only: bool,
+    /// Score evaluated snapshots and return raw RGB digests without writing artifacts.
+    #[arg(long, conflicts_with = "preview_only")]
+    verdict_only: bool,
     /// Match the Blender sample profile of an evaluated snapshot (default 32).
     #[arg(long)]
     snapshot_samples: Option<u32>,
@@ -121,10 +124,10 @@ struct Args {
     /// Stable 1-based partition of selected cases, e.g. 2/3
     #[arg(long)]
     shard: Option<String>,
-    /// Stop after the first failing case
+    /// Stop after the first failing case or verdict-only snapshot
     #[arg(long)]
     fail_fast: bool,
-    /// Write to a new runs/<name> directory
+    /// Write to a new runs/<name> directory (verdict-only uses name as an ID)
     #[arg(long)]
     name: Option<String>,
     /// Use real Studio screenshots at DIR/<case>/<frame>-<packet_sha256>.png
@@ -546,9 +549,13 @@ fn evaluated_pose(input: &Path) -> bool {
             .is_some_and(|s| s.eq_ignore_ascii_case("json"))
 }
 
+fn standalone_pose(input: &Path) -> bool {
+    input.extension().is_none() || evaluated_pose(input)
+}
+
 fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
     standalone(&args)?;
-    if input.extension().is_some() && !evaluated_pose(input) {
+    if !standalone_pose(input) {
         return scene::convert(args, input);
     }
     scene::check_legacy(&args)?;
@@ -619,12 +626,12 @@ fn deliver(
         fs::create_dir(dir.join("model"))?;
         Ok(dir)
     };
-    if job.preview_only {
+    if job.preview_only || job.verdict_only {
         // Hide filesystem latency behind the render. Scored jobs still
         // validate their reference before consuming the run name.
         let (image, reserved) = rayon::join(
             || preview::snapshot(&packet, samples),
-            || job.reference.is_none().then(reserve),
+            || (!job.verdict_only && job.reference.is_none()).then(reserve),
         );
         let image = image?;
         let vertices = packet.vertices.len();
@@ -634,17 +641,14 @@ fn deliver(
         drop(texture);
         let finish = || -> Result<_> {
             // Reference bytes are available only after compilation and rendering.
-            let (png, expected) = rayon::join(
-                || image.encode(),
+            let (encoded, expected) = rayon::join(
+                || (!job.verdict_only).then(|| image.encode()).transpose(),
                 || job.reference.as_deref().map(agent::reference).transpose(),
             );
             let expected = expected?;
-            let png = png?;
-            let dir = reserved.unwrap_or_else(reserve)?;
-            let path = dir.join("model/1.png");
+            let encoded = encoded?;
             let mut manifest = serde_json::json!({
-                "preview_only":true, "snapshot_samples":samples, "preview":path, "preview_sha256":hash(&png),
-                "evidence":dir, "source_sha256":source_sha256, "vertices":vertices,
+                "snapshot_samples":samples,"source_sha256":source_sha256, "vertices":vertices,
                 "triangles":triangles, "texture_size":texture_size, "scored":expected.is_some()
             });
             if let Some(expected) = expected {
@@ -656,6 +660,18 @@ fn deliver(
                     "limits":{"iou":LIMIT.iou,"color":LIMIT.color}
                 });
             }
+            let Some(png) = encoded else {
+                manifest["verdict_only"] = true.into();
+                manifest["name"] = serde_json::json!(job.name);
+                manifest["rgb_sha256"] = hash(image.data.as_flattened()).into();
+                return Ok(manifest);
+            };
+            let dir = reserved.unwrap_or_else(reserve)?;
+            let path = dir.join("model/1.png");
+            manifest["preview_only"] = true.into();
+            manifest["preview"] = serde_json::json!(path);
+            manifest["preview_sha256"] = hash(&png).into();
+            manifest["evidence"] = serde_json::json!(dir);
             fs::write(path, png)?;
             fs::write(
                 dir.join("manifest.json"),
@@ -760,7 +776,7 @@ fn ahead(job: &Args) -> Option<Pose> {
     .ok()
 }
 
-fn snapshots(jobs: Vec<Args>, recover: bool) -> Result<Vec<serde_json::Value>> {
+fn snapshots(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Result<Vec<serde_json::Value>> {
     let total = jobs.len();
     let mut results = Vec::with_capacity(total);
     let mut jobs = jobs.into_iter().enumerate().peekable();
@@ -772,7 +788,12 @@ fn snapshots(jobs: Vec<Args>, recover: bool) -> Result<Vec<serde_json::Value>> {
             Some(data) => Ok(data),
             None => read_pose(&input, job.albedo.as_deref()),
         };
-        let next = jobs.peek().map(|(_, j)| j);
+        // A skipped job must not even open its source or texture.
+        let next = if fail_fast {
+            None
+        } else {
+            jobs.peek().map(|(_, j)| j)
+        };
         let result = pose.and_then(|pose| {
             // A textured packet can fill most of the retained buffer.
             // Release its mesh and RGB data before decoding another pose.
@@ -786,7 +807,11 @@ fn snapshots(jobs: Vec<Args>, recover: bool) -> Result<Vec<serde_json::Value>> {
         match result {
             Ok((row, future)) => {
                 prepared = future;
+                let stop = fail_fast && row["gate_passed"] == false;
                 results.push(row);
+                if stop {
+                    break;
+                }
             }
             Err(error) if recover => {
                 return Err(error.context(agent::Interrupted {
@@ -859,16 +884,32 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         !args.recover || (args.batch.is_some() && !args.check),
         "recover requires an evaluated snapshot batch build"
     );
+    if args.verdict_only {
+        ensure!(
+            !args.preview_only
+                && match args.batch {
+                    Some(_) => args.reference.is_none() && !(args.check && args.fail_fast),
+                    None =>
+                        args.input.as_deref().is_some_and(standalone_pose)
+                            && args.reference.is_some(),
+                },
+            "verdict_only requires evaluated snapshots with individual references, without preview_only or fail_fast preflight"
+        );
+        ensure!(
+            args.name.as_deref().is_none_or(safe),
+            "invalid verdict name"
+        );
+    }
     ensure!(
         !args.preview_only
             || (args.batch.is_some() && args.reference.is_none())
-            || args.input.as_deref().is_some_and(evaluated_pose),
+            || args.input.as_deref().is_some_and(standalone_pose),
         "preview_only requires evaluated snapshots and per-input references"
     );
     if let Some(samples) = args.snapshot_samples {
         ensure!(
             samples >= 4
-                && (args.batch.is_some() || args.input.as_deref().is_some_and(evaluated_pose)),
+                && (args.batch.is_some() || args.input.as_deref().is_some_and(standalone_pose)),
             "snapshot_samples requires evaluated snapshots and at least 4 samples"
         );
     }
@@ -927,7 +968,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 && args.shard.is_none()
                 && args.captures.is_none()
                 && args.jobs.is_none()
-                && !args.fail_fast,
+                && (!args.fail_fast || args.verdict_only),
             "batch is exclusive"
         );
         let data = batch.bytes()?;
@@ -960,8 +1001,9 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             "recover requires an evaluated snapshot batch"
         );
         ensure!(
-            (!args.preview_only && args.snapshot_samples.is_none()) || evaluated,
-            "preview_only and snapshot_samples require an evaluated snapshot batch"
+            (!args.verdict_only && !args.preview_only && args.snapshot_samples.is_none())
+                || evaluated,
+            "preview_only, verdict_only and snapshot_samples require an evaluated snapshot batch"
         );
         let mut names = std::collections::HashSet::new();
         let direct = jobs.first().is_some_and(|job| job.direct_glb);
@@ -980,6 +1022,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                     && !job.check
                     && !job.brief
                     && !job.preview_only
+                    && !job.verdict_only
                     && job.snapshot_samples.is_none_or(|n| evaluated && n >= 4)
                     && !job.recover
                     && !job.capabilities
@@ -998,7 +1041,12 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             );
         }
         if evaluated {
-            for job in &mut jobs {
+            for (index, job) in jobs.iter_mut().enumerate() {
+                ensure!(
+                    !args.verdict_only || job.reference.is_some(),
+                    "job {index}: verdict_only requires a reference"
+                );
+                job.verdict_only = args.verdict_only;
                 job.preview_only = args.preview_only;
                 job.snapshot_samples = job.snapshot_samples.or(args.snapshot_samples);
             }
@@ -1047,8 +1095,9 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         if args.check {
             return agent::preflight(jobs.iter().chain(&native), shared);
         }
+        let selected = jobs.len();
         let results = if evaluated {
-            snapshots(jobs, args.recover)?
+            snapshots(jobs, args.recover, args.fail_fast)?
         } else if jobs.is_empty() {
             direct_batch(native, true)?
         } else if direct {
@@ -1076,10 +1125,18 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             }
         };
         let failed = results.iter().any(|r| r["gate_passed"] == false);
-        let passed = args.preview_only && results.iter().all(|r| r["gate_passed"] == true);
+        let passed = (args.preview_only || args.verdict_only)
+            && results.iter().all(|r| r["gate_passed"] == true);
         // Move the per-job reports into the reply without walking every
         // diagnostic and animation frame through the serializer again.
         let mut batch = serde_json::json!({"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{passed.then_some(true)}});
+        if args.verdict_only {
+            batch["verdict_only"] = true.into();
+            batch["selected"] = selected.into();
+            batch["completed"] = results.len().into();
+            batch["first_failure"] =
+                serde_json::json!(results.iter().position(|row| row["gate_passed"] == false));
+        }
         batch["jobs"] = serde_json::Value::Array(results);
         return Ok(batch);
     }

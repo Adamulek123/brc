@@ -33,19 +33,25 @@ def consume(replies):
     results = [json.loads(raw)["result"] for raw in replies]
     batch = results[0] if "jobs" in results[0] else None
     rows = batch["jobs"] if batch else results
+    if rows[0].get("verdict_only") or rows[0].get("preview_only"):
+        return (batch["gate_passed"], [
+            (j["snapshot_samples"], j["gate_passed"], j["scored"], j["comparison"]) for j in rows
+        ])
     return (batch["gate_passed"] if batch else None,
             [(j["evidence"], j["studio_key"], j.get("gate_passed"), j.get("scored")) for j in rows])
 
 
-def snapshots():
-    cases = {case["id"]: case["frames"] for case in json.loads(Path("cases.json").read_bytes())}
+def snapshots(scored=False):
+    cases = {case["id"]: case for case in json.loads(Path("cases.json").read_bytes())}
     batch = []
     for case in ("dropped", "wingbeat", "sneaker", "roadster", "comet", "rig_run"):
         root = Path("fixtures", case).resolve(strict=True)
-        for frame in cases[case][:2]:
+        for frame in cases[case]['frames'][:2]:
             job = dict(name=f"{case}-{frame}", input=str(root / f"{frame}.json"))
             if (root / "albedo.png").is_file():
                 job["albedo"] = str(root / "albedo.png")
+            if scored:
+                job.update(snapshot_samples=cases[case].get("samples", 4), reference=str(root / f"{frame}.png"))
             batch.append(job)
     return batch
 
@@ -54,13 +60,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--repeat", type=int, default=7)
-    parser.add_argument("--snapshots", action="store_true", help="use 12 tracked mesh poses")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--verdicts", action="store_true", help="compare scored previews and file-free verdicts")
+    group.add_argument("--snapshots", action="store_true", help="use 12 tracked mesh poses")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     if args.repeat < 1:
         parser.error("--repeat must be positive")
     modes = ("file", "inline", "brief")
-    if args.snapshots:
+    if args.verdicts:
+        from PIL import Image
+
+        batch = snapshots(scored=True)
+        modes = ("preview", "verdict", "verdict-brief")
+    elif args.snapshots:
         batch = snapshots()
         modes = ("individual", *modes)
     else:
@@ -70,6 +83,7 @@ def main():
         batch.extend(dict(j, name=j["name"] + "-again") for j in batch[:2])
     samples = {mode: [] for mode in modes}
     oracle = None
+    verdict_digests = None
     with tempfile.TemporaryDirectory(dir=Path.cwd().resolve()) as temp, subprocess.Popen(
         [binary, "--worker"], cwd=temp, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as worker:
@@ -92,7 +106,11 @@ def main():
                         root = Path(temp, "runs")
                         start = time.perf_counter_ns()
                         req = {"batch": batch}
-                        if mode == "file":
+                        if args.verdicts:
+                            req["preview_only" if mode == "preview" else "verdict_only"] = True
+                            if mode == "verdict-brief":
+                                req["brief"] = True
+                        elif mode == "file":
                             path = folder / "jobs.json"
                             path.write_bytes(json.dumps(batch, separators=(",", ":")).encode())
                             req = {"batch": str(path)}
@@ -106,9 +124,31 @@ def main():
                         wall = (time.perf_counter_ns() - start) / 1e6
                         if root.resolve() != root or folder.resolve().parent != Path(temp):
                             raise RuntimeError("unexpected scratch path")
-                        root.rename(folder / "runs")
-                        checks = [check_result(folder, job, row)
-                                  for job, row in zip(batch, rows, strict=True)]
+                        pairs = list(zip(batch, rows, strict=True))
+                        if not args.verdicts:
+                            root.rename(folder / "runs")
+                            checks = [check_result(folder, job, row) for job, row in pairs]
+                        elif mode == "preview":
+                            root.rename(folder / "runs")
+                            checks = []
+                            digests = []
+                            for job, row in pairs:
+                                path = folder / "runs" / job["name"]
+                                if json.loads((path / "manifest.json").read_bytes()) != row:
+                                    raise RuntimeError("preview manifest differs from reply")
+                                if hashlib.sha256((path / "model/1.png").read_bytes()).hexdigest() != row["preview_sha256"]:
+                                    raise RuntimeError("preview digest mismatch")
+                                with Image.open(path / "model/1.png") as image:
+                                    digests.append(hashlib.sha256(image.convert("RGB").tobytes()).hexdigest())
+                        else:
+                            if root.exists() or any(j["name"] != r["name"] for j, r in pairs):
+                                raise RuntimeError("verdict wrote files or changed job order")
+                            digests = [row["rgb_sha256"] for row in rows]
+                            checks = []
+                        if args.verdicts:
+                            if verdict_digests is not None and verdict_digests != digests:
+                                raise RuntimeError("verdict RGB drift")
+                            verdict_digests = digests
                         current = consume(replies), checks
                         if oracle is None:
                             oracle = current
@@ -116,8 +156,10 @@ def main():
                             raise RuntimeError(f"output drift on {mode} trial {i}")
                         decode = timeit.timeit(lambda: consume(replies), number=500) * 2000
                         size = sum(len(raw.rstrip(b"\r\n")) for raw in replies)
-                        samples[mode].append(dict(wall_ms=wall, reply_bytes=size,
-                                                  decode_us=decode, requests=len(replies)))
+                        sample = dict(wall_ms=wall, reply_bytes=size, decode_us=decode, requests=len(replies))
+                        if args.verdicts:
+                            sample["file_bytes"] = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+                        samples[mode].append(sample)
         finally:
             worker.stdin.close()
     if worker.returncode:

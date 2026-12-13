@@ -88,6 +88,7 @@ pub(super) struct Sequence {
     frames: Jobs<u32>,
     albedo: Option<PathBuf>,
     format: Option<String>,
+    references: Option<PathBuf>,
 }
 
 impl Sequence {
@@ -102,9 +103,16 @@ impl Sequence {
             !self.directory.as_os_str().is_empty(),
             "empty sequence directory"
         );
+        ensure!(
+            self.references
+                .as_ref()
+                .is_none_or(|p| !p.as_os_str().is_empty()),
+            "empty sequence references directory"
+        );
         // Do not multiply a large untrusted request string by MAX_JOBS.
         let width = self.directory.as_os_str().len()
             + self.prefix.len()
+            + self.references.as_ref().map_or(0, |p| p.as_os_str().len())
             + self.albedo.as_ref().map_or(0, |p| p.as_os_str().len());
         ensure!(width <= 64 * 1024, "sequence paths too long");
         Ok(self
@@ -115,6 +123,10 @@ impl Sequence {
                 input: Some(self.directory.join(format!("{frame}.{extension}"))),
                 name: Some(format!("{}-{frame}", self.prefix)),
                 albedo: self.albedo.clone(),
+                reference: self
+                    .references
+                    .as_ref()
+                    .map(|dir| dir.join(format!("{frame}.png"))),
                 ..Default::default()
             })
             .collect())
@@ -144,7 +156,7 @@ impl Interrupted {
             .completed
             .iter()
             .map(|row| {
-                if row["preview_only"] == true {
+                if row["preview_only"] == true || row["verdict_only"] == true {
                     let mut result = row.clone();
                     crate::brief::project(&mut result);
                     return result;
@@ -166,6 +178,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "requests":["input","batch","list","capabilities"],
         "batch":["path","array","object"],"batch_inputs":["evaluated_json","brcmesh","direct_glb","blend"],
         "options":["brief","check"],"snapshot_sequence":true,"snapshot_recovery":true,
+        "snapshot_verdict_only":true, "snapshot_fail_fast":true, "sequence_references":true,
         "snapshot_preview_only":true, "snapshot_reference":true,
         "snapshot_samples":{"default":32,"minimum":4},
         "max_jobs":MAX_JOBS,"max_blender_jobs":MAX_BLENDER,
@@ -196,7 +209,7 @@ pub(super) fn preflight<'a>(
 fn plan(job: &Args) -> Result<Value> {
     let input = job.input.as_deref().context("missing input")?;
     let binary = crate::binary_pose(input);
-    let mut row = if input.extension().is_none() || crate::evaluated_pose(input) {
+    let mut row = if crate::standalone_pose(input) {
         scene::check_legacy(job)?;
         json!({"route":if binary {"brcmesh"} else {"evaluated_json"},"module_only":false,
             "snapshot_samples":job.snapshot_samples.unwrap_or(32)})
@@ -230,7 +243,11 @@ fn plan(job: &Args) -> Result<Value> {
         row["preview_only"] = json!(true);
         row["reference"] = json!(job.reference);
     }
-    if let Some(name) = &job.name {
+    if job.verdict_only {
+        row["verdict_only"] = json!(true);
+        row["reference"] = json!(job.reference);
+        row["name"] = json!(job.name);
+    } else if let Some(name) = &job.name {
         ensure!(
             safe(name),
             "use letters, digits, hyphens or underscores for run names"

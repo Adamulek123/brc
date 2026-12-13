@@ -189,7 +189,7 @@ pub fn check_legacy(a: &Args) -> Result<()> {
             && a.clip.is_none()
             && a.lods.is_none()
             && a.budget.is_none()
-            && (a.reference.is_none() || a.preview_only)
+            && (a.reference.is_none() || a.preview_only || a.verdict_only)
             && a.atlas_size.is_none(),
         "scene options require .blend, .glb or .gltf input"
     );

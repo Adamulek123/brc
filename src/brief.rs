@@ -11,7 +11,27 @@ pub(super) fn project(report: &mut Value) {
         fields.retain(|key, _| {
             matches!(
                 key.as_str(),
-                "jobs" | "shared_evaluation" | "ms" | "gate_passed"
+                "jobs"
+                    | "verdict_only"
+                    | "selected"
+                    | "completed"
+                    | "first_failure"
+                    | "shared_evaluation"
+                    | "ms"
+                    | "gate_passed"
+            )
+        });
+    } else if fields.contains_key("verdict_only") {
+        fields.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "name"
+                    | "verdict_only"
+                    | "snapshot_samples"
+                    | "scored"
+                    | "comparison"
+                    | "gate_passed"
+                    | "rgb_sha256"
             )
         });
     } else if fields.contains_key("backend") {

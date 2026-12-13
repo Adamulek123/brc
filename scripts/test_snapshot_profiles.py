@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from PIL import Image
+
 
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
@@ -39,6 +41,21 @@ def main():
                 if reply["exit"] not in (0, 1):
                     raise RuntimeError(reply)
                 result = reply["result"]
+                print(json.dumps(dict(batch=request["batch"], verdict_only=True, brief=True)),
+                      file=worker.stdin, flush=True)
+                verdict = json.loads(worker.stdout.readline())
+                if verdict["exit"] != reply["exit"] or verdict["result"]["completed"] != len(group):
+                    raise ValueError(f"verdict exit or count mismatch {verdict}")
+                for preview, score in zip(result["jobs"], verdict["result"]["jobs"], strict=True):
+                    with Image.open(Path(tmp, preview["preview"])) as image:
+                        if image.mode != "RGB" or image.size != (256, 256):
+                            raise ValueError(f"unexpected preview format {preview}")
+                        digest = hashlib.sha256(image.tobytes()).hexdigest()
+                    if (score["name"] != Path(preview["evidence"]).name or "evidence" in score
+                            or score["rgb_sha256"] != digest or not score["verdict_only"]
+                            or any(score[k] != preview[k] for k in
+                                   ("comparison", "snapshot_samples", "scored", "gate_passed"))):
+                        raise ValueError(f"verdict mismatch {score}")
                 passed = True
                 for key, row in zip(group, result["jobs"], strict=True):
                     job = jobs[key]

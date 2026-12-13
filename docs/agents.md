@@ -6,7 +6,9 @@ Use one release binary per checkout. A worker runs locally with the caller's fil
 
 For visual iteration on evaluated JSON or BRCMESH, use [preview only](generation.md#preview-evaluated-snapshots) to get the same PNG and a manifest without writing a packet or Studio place. Check for `snapshot_preview_only` and `snapshot_reference` before using this path. Supply a separate reference for each snapshot you want to score.
 
-Run `python scripts/test_snapshot_profiles.py target/release/brc.exe` to check the tracked profiles and compare every preview's silhouette and color scores against the pinned baseline. It returns JSON with the frame count, output bytes and failed keys, and removes its temporary outputs.
+For automated checks, use [verdict only](generation.md#score-without-saving-files) with a reference per pose. It returns scores and raw RGB digests without writing to `runs`. Use `fail_fast:true` on the batch to stop at the first mismatch. Request a preview for the failed job when you need an image.
+
+Run `python scripts/test_snapshot_profiles.py target/release/brc.exe` to check verdicts against previews and compare every preview's silhouette and color scores against the pinned baseline. It returns JSON with the frame count, output bytes and failed keys, and removes its temporary outputs. This test and the `--verdicts` benchmark use Pillow to check each RGB digest against the decoded PNG.
 
 Run `brc --capabilities` or send the first line below to a worker or embedded host. The reply advertises the JSON protocol version, input types, batch forms, limits and host features. The embedded host omits benchmark execution and persistent Blender support.
 
@@ -27,6 +29,8 @@ Run `cargo build --release --locked --bin brc --example brc_host` and then `pyth
 ### Reproduce the worker measurements
 
 Run `python scripts/bench_agent.py target/release/brc.exe --snapshots --repeat 7` with the tracked fixtures to compare 12 individual requests with a single batch sent by file, inline or inline with compact replies. All four modes run the same binary and verify all pose artifacts.
+
+Use `--verdicts` in place of `--snapshots` to compare scored previews, verdicts and compact verdicts across the same 12 JSON poses. This measures a ready worker from request construction through reply parsing. It reports response bytes, created file bytes and a separate Python decode measurement. Verification and temporary output removal happen outside the timer.
 
 With the [public GLBs](generation.md#static-glb) installed, run `python scripts/bench_agent.py target/release/brc.exe --repeat 9` from the checkout. The script runs eight small module builds per request and alternates the order of file, inline and inline brief requests. It compares all artifacts and stable manifest fields, prints raw samples and medians as JSON, and removes its temporary runs. Redirect stdout to save the measurements.
 
