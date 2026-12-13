@@ -54,6 +54,25 @@ Provide two to eight Blender jobs with exactly matching `input`, `frames` and `c
 
 Blender loads the source once per request and samples the animation, cloth, particles and lights once. It writes the resulting vertices to each stage as it evaluates the scene. Each profile builds its own atlas at its requested resolution, including any required Cycles bakes. The compiler builds independent packets and modules. The batch response sets `shared_evaluation` to true for this form and false for arrays. No evaluation carries across requests. The direct lighting benchmark uses this form for its paired Blender rig.
 
+### Run independent GLBs during extraction
+
+If a build also needs static GLBs, include a `direct_glbs` array alongside `profiles`. For example, save this as `mixed.json` and run `target/release/brc --batch mixed.json`.
+
+```json
+{
+  "profiles": [
+    {"input":"cape.blend","frames":"1:24:2","relightable":true,"name":"cloth-high"},
+    {"input":"cape.blend","frames":"1:24:2","mobile":true,"name":"cloth-low"}
+  ],
+  "direct_glbs": [
+    {"input":"clasp.glb","direct_glb":true,"name":"clasp-high"},
+    {"input":"clasp.glb","direct_glb":true,"mobile":true,"name":"clasp-low"}
+  ]
+}
+```
+
+Use at most 64 total jobs with unique names across both lists. Direct jobs must meet the static GLB restrictions. Use independent source files and references that already exist. Blender extraction overlaps the direct conversions. Once both finish, Rust compiles the Blender stages. At most two Rust conversions run concurrently. Results list profiles first, then direct jobs, in their original order. Both branches finish before an error returns. A runtime failure in either branch can leave outputs from the other branch. Always use new names when retrying. The relighting harness uses this form with `--direct-glb`.
+
 ## Repeated headless Blender requests
 
 Blender already runs in background mode. To keep it running between PBR `.blend` batches, start `target/release/brc --worker` from the repository root and send one JSON object per line. Wait for the response before sending the next line.

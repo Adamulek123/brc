@@ -111,8 +111,8 @@ def build(name, models, direct=False):
         stdout=subprocess.PIPE,
     ) as w:
         try:
+            requests = []
             for i, path in enumerate(sources):
-                requests = []
                 for tier in TIERS:
                     label = f"R{i}{tier}"
                     req = {
@@ -126,15 +126,28 @@ def build(name, models, direct=False):
                     elif direct:
                         req["direct_glb"] = True
                     requests.append(req)
-                if direct:
-                    batch = src / f"R{i}-batch.json"
-                    payload = {"profiles": requests} if i == 0 else requests
+            if direct:
+                compiled = []
+                for start in range(0, len(requests), 64):
+                    group = requests[start : start + 64]
+                    batch = src / f"R{start // 2}-batch.json"
+                    payload = (
+                        {"profiles": group[:2], "direct_glbs": group[2:]}
+                        if start == 0
+                        else group
+                    )
                     batch.write_text(json.dumps(payload))
                     response = ask(w, {"batch": str(batch)})
-                    assert response["shared_evaluation"] == (i == 0)
-                    results = response["jobs"]
-                else:
-                    results = [ask(w, req) for req in requests]
+                    assert response["shared_evaluation"] == (start == 0)
+                    assert len(response["jobs"]) == len(group)
+                    compiled.extend(response["jobs"])
+            for i, path in enumerate(sources):
+                pair = slice(2 * i, 2 * i + 2)
+                results = (
+                    compiled[pair]
+                    if direct
+                    else [ask(w, req) for req in requests[pair]]
+                )
                 for tier, result in zip(TIERS, results, strict=True):
                     label = f"R{i}{tier}"
                     folder, packet = verify(result)

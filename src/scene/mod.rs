@@ -739,14 +739,19 @@ impl Drop for Blender {
     }
 }
 
+pub struct Extracted {
+    jobs: Vec<(Args, std::path::PathBuf, std::path::PathBuf)>,
+    ms: u128,
+}
+
 // A batch pays for one Blender process. Only explicit profiles share
 // evaluation. Every job writes a new stage in an exclusive directory.
-pub fn blend_batch(
+pub fn extract_batch(
     jobs: Vec<Args>,
     start: Instant,
     blender: Option<&mut Blender>,
     shared: bool,
-) -> Result<Vec<Value>> {
+) -> Result<Extracted> {
     ensure!(jobs.len() <= 8, "at most eight Blender jobs");
     let mut requests = vec![];
     let mut prepared = vec![];
@@ -815,7 +820,17 @@ pub fn blend_batch(
             root.display()
         );
     }
-    let batch_extract_ms = start.elapsed().as_millis();
+    Ok(Extracted {
+        jobs: prepared,
+        ms: start.elapsed().as_millis(),
+    })
+}
+
+pub fn compile_batch(batch: Extracted) -> Result<Vec<Value>> {
+    let Extracted {
+        jobs: prepared,
+        ms: batch_extract_ms,
+    } = batch;
     // At most two live stages, including on long batches. Preserve request
     // order and join the sibling even when one conversion fails.
     let compile = |(job, input, dir): (Args, std::path::PathBuf, std::path::PathBuf)| {
@@ -839,13 +854,15 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     compile_scene(args, input, None)
 }
 
-fn compile_scene(
-    args: Args,
-    input: &Path,
-    prepared: Option<(std::path::PathBuf, u128)>,
-) -> Result<Value> {
-    let start = Instant::now();
-    let batch_extract_ms = prepared.as_ref().map(|(_, ms)| *ms);
+struct Options {
+    dynamic: bool,
+    ext: String,
+    size: usize,
+    budget: usize,
+    lods: usize,
+}
+
+fn options(args: &Args, input: &Path) -> Result<Options> {
     let dynamic = args.mobile || args.relightable;
     ensure!(
         !dynamic || !(args.fit_studio_lighting || args.bake_lighting),
@@ -903,6 +920,42 @@ fn compile_scene(
                 && !args.bake_lighting),
         "direct import requires a static GLB without baking"
     );
+    Ok(Options {
+        dynamic,
+        ext,
+        size,
+        budget,
+        lods,
+    })
+}
+
+// Validate the entire mixed request before either side claims output paths.
+pub fn check_batch_job(args: &Args) -> Result<()> {
+    options(args, args.input.as_deref().context("missing input")?)?;
+    if !args.direct_glb {
+        ensure!(
+            !args.bake_lighting && !args.fit_studio_lighting && !args.native_materials_only,
+            "expected PBR Blender batch"
+        );
+        frames(args.frames.as_deref())?;
+    }
+    Ok(())
+}
+
+fn compile_scene(
+    args: Args,
+    input: &Path,
+    prepared: Option<(std::path::PathBuf, u128)>,
+) -> Result<Value> {
+    let start = Instant::now();
+    let batch_extract_ms = prepared.as_ref().map(|(_, ms)| *ms);
+    let Options {
+        dynamic,
+        ext,
+        size,
+        budget,
+        lods,
+    } = options(&args, input)?;
     let extracted = prepared.is_some();
     let dir = match prepared {
         Some((dir, _)) => dir,

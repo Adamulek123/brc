@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from runtime_probe import run
+from test_direct import triangle
 from test_scene import verify
 from test_worker import ask
 
@@ -16,6 +17,70 @@ def reject(worker, request, reason):
     print(json.dumps(request), file=worker.stdin, flush=True)
     error = json.loads(worker.stdout.readline())
     assert error["exit"] == 2 and reason in error["error"], error
+
+
+def check_mixed(worker, path, jobs, independent, tag):
+    source = run(tag) / "triangle.glb"
+    triangle(source)
+    request = {"batch": str(path), "keep_blender": True}
+    profiles = [dict(job, name=job["name"] + "-mix") for job in jobs]
+    native = [
+        {
+            "name": f"{tag}-direct-{i}",
+            "input": str(source),
+            "direct_glb": True,
+            "atlas_size": side,
+        }
+        for i, side in enumerate((64, 128, 32))
+    ]
+
+    def write(left, right):
+        path.write_text(json.dumps({"profiles": left, "direct_glbs": right}))
+
+    for fields, reason in [
+        ({"name": profiles[1]["name"].upper()}, "uniquely named"),
+        ({"direct_glb": False}, "direct GLBs"),
+        ({"frames": "1:2"}, "static GLB"),
+        ({"clip": "other"}, "static GLB"),
+        ({"budget": 0}, "invalid atlas"),
+    ]:
+        write(profiles, [*native[:2], dict(native[2], **fields)])
+        reject(worker, request, reason)
+    write(profiles, native * 21)
+    reject(worker, request, "1..64")
+    write([dict(profiles[0], lods=0), profiles[1]], native)
+    reject(worker, request, "invalid atlas")
+    assert not any(run(j["name"]).exists() for j in profiles + native)
+
+    # A failed import must drain both branches before the next request.
+    failed = [dict(job, name=job["name"] + "-failed") for job in profiles]
+    missing = dict(native[0], name=tag + "-failed", input=str(run(tag) / "missing.glb"))
+    write(failed, [missing])
+    ask(worker, request, 2)
+    for job in failed:
+        assert (run(job["name"]) / "stage/scene.brcstage").is_file()
+    absent = str(run(tag) / "missing.blend")
+    failed = [dict(job, name=job["name"] + "-absent", input=absent) for job in profiles]
+    sibling = dict(native[0], name=tag + "-sibling")
+    write(failed, [sibling])
+    reject(worker, request, "Blender batch failed")
+    assert (run(sibling["name"]) / "Scene.rbxmx").is_file()
+    write(profiles, native)
+    response = ask(worker, request)
+    assert response["shared_evaluation"]
+    expected = independent + [
+        ask(worker, dict(j, name=j["name"] + "-solo")) for j in native
+    ]
+    for job, actual, single in zip(
+        profiles + native, response["jobs"], expected, strict=True
+    ):
+        root, _ = verify(actual)
+        assert root == run(job["name"])
+        assert actual["studio_key"] == single["studio_key"]
+        assert (
+            Path(actual["game_module"]).read_bytes()
+            == Path(single["game_module"]).read_bytes()
+        )
 
 
 def check_profiles(worker, path, jobs, independent, tag):
@@ -179,6 +244,7 @@ def check(worker, name, check_batch=False):
                 == Path(single["game_module"]).read_bytes()
             )
         check_profiles(worker, path, jobs, pair["jobs"], tag)
+        check_mixed(worker, path, jobs, pair["jobs"], tag)
         stream = {"batch": str(path), "keep_blender": True}
         reject(worker, {"keep_blender": True}, "requires a worker batch")
         for i in [0, 1, None, 1]:

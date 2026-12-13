@@ -435,6 +435,37 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
 #[serde(deny_unknown_fields)]
 struct Profiles {
     profiles: Vec<Args>,
+    #[serde(default)]
+    direct_glbs: Vec<Args>,
+}
+
+fn direct_batch(mut jobs: Vec<Args>) -> Result<Vec<serde_json::Value>> {
+    use rayon::prelude::*;
+    // Each of the two in-flight jobs can rasterize four bands. Scope
+    // the larger pool to this batch so preview requests in the same
+    // worker keep their original CPU and memory bounds.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let paired = jobs.len() > 1;
+    let mut convert = move || -> Result<Vec<_>> {
+        let mut results = Vec::with_capacity(jobs.len());
+        for group in jobs.chunks_mut(2) {
+            let rows = group
+                .par_iter_mut()
+                .map(|j| run(std::mem::take(j), None))
+                .collect::<Result<Vec<_>>>()?;
+            results.extend(rows);
+        }
+        Ok(results)
+    };
+    let results = if paired && threads > 4 {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()?
+            .install(convert)?
+    } else {
+        convert()?
+    };
+    Ok(results)
 }
 
 fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
@@ -444,7 +475,6 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         "keep_blender requires a worker batch"
     );
     if let Some(path) = args.batch.take() {
-        use rayon::prelude::*;
         scene::check_legacy(&args)?;
         ensure!(
             args.input.is_none()
@@ -464,16 +494,24 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         // Deserialize arrays directly so an invalid job still reports
         // the failing field and position to the worker client.
         let shared = data.trim_ascii_start().starts_with(b"{");
-        let mut jobs: Vec<Args> = if shared {
-            serde_json::from_slice::<Profiles>(&data)?.profiles
+        let (jobs, native): (Vec<Args>, Vec<Args>) = if shared {
+            let batch = serde_json::from_slice::<Profiles>(&data)?;
+            (batch.profiles, batch.direct_glbs)
         } else {
-            serde_json::from_slice(&data)?
+            (serde_json::from_slice(&data)?, vec![])
         };
         drop(data);
-        ensure!((1..=64).contains(&jobs.len()), "expected 1..64 batch jobs");
+        ensure!(
+            !jobs.is_empty() && jobs.len() + native.len() <= 64,
+            "expected 1..64 batch jobs"
+        );
         let mut names = std::collections::HashSet::new();
         let direct = jobs[0].direct_glb;
-        for job in &jobs {
+        for (job, direct) in jobs
+            .iter()
+            .map(|j| (j, direct))
+            .chain(native.iter().map(|j| (j, true)))
+        {
             standalone(job)?;
             ensure!(
                 job.direct_glb == direct
@@ -503,34 +541,35 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 "profiles require 2..8 Blender jobs with identical input, frames and clip"
             );
         }
+        if !native.is_empty() {
+            for job in jobs.iter().chain(&native) {
+                scene::check_batch_job(job)?;
+            }
+        }
         let results = if direct {
             ensure!(!args.keep_blender, "keep_blender requires Blender inputs");
-            // Each of the two in-flight jobs can rasterize four bands. Scope
-            // the larger pool to this batch so preview requests in the same
-            // worker keep their original CPU and memory bounds.
-            let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-            let paired = jobs.len() > 1;
-            let mut convert = move || -> Result<Vec<_>> {
-                let mut results = Vec::with_capacity(jobs.len());
-                for group in jobs.chunks_mut(2) {
-                    let rows = group
-                        .par_iter_mut()
-                        .map(|j| run(std::mem::take(j), None))
-                        .collect::<Result<Vec<_>>>()?;
-                    results.extend(rows);
-                }
-                Ok(results)
-            };
-            if paired && threads > 4 {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()?
-                    .install(convert)?
-            } else {
-                convert()?
-            }
+            direct_batch(jobs)?
         } else {
-            scene::blend_batch(jobs, started, blender.filter(|_| args.keep_blender), shared)?
+            let extract = || {
+                scene::extract_batch(jobs, started, blender.filter(|_| args.keep_blender), shared)
+            };
+            if native.is_empty() {
+                scene::compile_batch(extract()?)?
+            } else {
+                // Block on Blender outside Rayon. Join both sides before
+                // compiling the extracted stages or accepting another request.
+                let (prepared, extra) = std::thread::scope(|scope| -> Result<_> {
+                    let child = std::thread::Builder::new().spawn_scoped(scope, extract)?;
+                    let extra = direct_batch(native);
+                    let prepared = child
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("Blender extraction panicked"))??;
+                    Ok((prepared, extra?))
+                })?;
+                let mut results = scene::compile_batch(prepared)?;
+                results.extend(extra);
+                results
+            }
         };
         let failed = results.iter().any(|r| r["gate_passed"] == false);
         return Ok(
