@@ -74,7 +74,26 @@ For cloth, effects or any exporter producing one evaluated mesh JSON per pose, s
 
 Look for `evaluated_json` in the host's `batch_inputs`. As with standalone snapshots, each successful job writes a manifest, preview, packet and benchmark place. Results are ordered, with `scored:false` per job and a null batch gate. The snapshots remain independent. They do not form a single animated scene. Use the same source stability and fresh-name rules as for GLB builds.
 
-The compiler processes one pose at a time, splitting preview rendering across up to four workers while writing the packet. It releases mesh data before starting the next pose. A runtime error identifies the failing job by its zero-based index and source path. Earlier outputs remain available and later names stay unused. Inspect the manifest to identify completed outputs. Failed conversions can leave partial files.
+The compiler publishes one pose at a time. While rendering the preview and writing its packet, it can read and decode the next pose on the existing worker pool. Keep source files stable until the request finishes. This can hold a second decoded mesh. Lookahead is limited to 2 MiB of JSON and an optional PNG up to 512 KiB and 512 × 512 pixels. These limits apply to input bytes. Decoded arrays can use more memory. Larger inputs still run through the regular path. A speculative read failure defers the job to its ordinary turn. Earlier outputs remain available on failure and later names stay unused.
+
+For a textured pose, the compiler releases the geometry and texture after rendering and packet serialization. It can then prepare the next pose while saving the preview and packaging the place. This keeps the two decoded textures from overlapping.
+
+### Submit an evaluated sequence
+
+When filenames are decimal frame numbers, use a single directory, name prefix and ordered frame list. This works with a batch file on the CLI or inline on the worker and embedded host. Supply an explicit albedo path when needed. Paths are relative to the compiler working directory.
+
+```jsonl
+{"batch":{"sequence":{"directory":"fixtures/sneaker","frames":[3,1,2],"prefix":"shoe","albedo":"fixtures/sneaker/albedo.png"}},"check":true}
+{"batch":{"sequence":{"directory":"fixtures/sneaker","frames":[3,1,2],"prefix":"shoe","albedo":"fixtures/sneaker/albedo.png"}},"recover":true,"brief":true}
+```
+
+The first request checks the paths without creating output. The second converts `3.json`, `1.json` and `2.json` into `runs/shoe-3`, `runs/shoe-1` and `runs/shoe-2` in that order. Use 1–64 unique nonnegative 32-bit integers. The prefix accepts letters, digits, hyphens and underscores. Keep scene profiles and direct GLBs in separate requests. For padded filenames or per-frame textures, use the job array instead.
+
+### Recover after an execution failure
+
+Check `snapshot_sequence` and `snapshot_recovery` in the capabilities reply. The worker and embedded host accept `recover:true` on the outer request for an evaluated batch build, including arrays. On a runtime failure the reply retains `exit:2` and the error message. The additional `progress` object records the total, ordered completed outputs with their `evidence` and `studio_key`, the failed job's zero-based index, name and input, and the next unused job index or null. Invalid requests rejected before execution have no progress report.
+
+Keep the completed outputs. Correct the failed input, then retry from `progress.failed.index` using a fresh name or sequence prefix. Retrying from `progress.next` skips the failed job. A failed job can leave partial files. No output is reserved for later jobs, and the compiler never resumes or overwrites a run automatically.
 
 ## Paired static GLB profiles
 

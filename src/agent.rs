@@ -51,20 +51,20 @@ pub(super) const MAX_BLENDER: usize = 8;
 // Bound expansion of short JSON elements into full compiler argument structs.
 // The combined limit is checked again after parsing both lists.
 #[derive(Default)]
-pub(super) struct Jobs(pub Vec<Args>);
+pub(super) struct Jobs<T = Args>(pub Vec<T>);
 
-impl<'de> Deserialize<'de> for Jobs {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Jobs<T> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        struct Limit;
-        impl<'de> serde::de::Visitor<'de> for Limit {
-            type Value = Jobs;
+        struct Limit<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Limit<T> {
+            type Value = Jobs<T>;
             fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
                 out.write_str("batch job array")
             }
             fn visit_seq<S: serde::de::SeqAccess<'de>>(
                 self,
                 mut seq: S,
-            ) -> std::result::Result<Jobs, S::Error> {
+            ) -> std::result::Result<Jobs<T>, S::Error> {
                 let mut jobs = Vec::new();
                 while let Some(job) = seq.next_element()? {
                     if jobs.len() == MAX_JOBS {
@@ -75,7 +75,77 @@ impl<'de> Deserialize<'de> for Jobs {
                 Ok(Jobs(jobs))
             }
         }
-        d.deserialize_seq(Limit)
+        d.deserialize_seq(Limit(std::marker::PhantomData))
+    }
+}
+
+/// Expand explicit sample IDs in caller order, without scanning directories.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Sequence {
+    directory: PathBuf,
+    prefix: String,
+    frames: Jobs<u32>,
+    albedo: Option<PathBuf>,
+}
+
+impl Sequence {
+    pub fn expand(self) -> Result<Vec<Args>> {
+        ensure!(safe(&self.prefix), "invalid sequence prefix");
+        ensure!(
+            !self.directory.as_os_str().is_empty(),
+            "empty sequence directory"
+        );
+        // Do not multiply a large untrusted request string by MAX_JOBS.
+        let width = self.directory.as_os_str().len()
+            + self.prefix.len()
+            + self.albedo.as_ref().map_or(0, |p| p.as_os_str().len());
+        ensure!(width <= 64 * 1024, "sequence paths too long");
+        Ok(self
+            .frames
+            .0
+            .into_iter()
+            .map(|frame| Args {
+                input: Some(self.directory.join(format!("{frame}.json"))),
+                name: Some(format!("{}-{frame}", self.prefix)),
+                albedo: self.albedo.clone(),
+                ..Default::default()
+            })
+            .collect())
+    }
+}
+
+/// Attached only on an opted-in snapshot execution error. The error text
+/// remains the same as for an ordinary request.
+#[derive(Debug)]
+pub(super) struct Interrupted {
+    pub index: usize,
+    pub input: PathBuf,
+    pub name: String,
+    pub total: usize,
+    pub completed: Vec<Value>,
+}
+
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "job {} ({})", self.index, self.input.display())
+    }
+}
+
+impl Interrupted {
+    pub fn progress(&self) -> Value {
+        let completed: Vec<_> = self
+            .completed
+            .iter()
+            .map(|row| {
+                json!({
+                    "evidence":row["evidence"], "studio_key":row["studio_key"]
+                })
+            })
+            .collect();
+        json!({"completed":completed, "total":self.total,
+               "failed":{"index":self.index,"input":self.input,"name":self.name},
+               "next":(self.index+1 < self.total).then_some(self.index+1)})
     }
 }
 
@@ -84,7 +154,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
         "requests":["input","batch","list","capabilities"],
         "batch":["path","array","object"],"batch_inputs":["evaluated_json","direct_glb","blend"],
-        "options":["brief","check"],
+        "options":["brief","check"],"snapshot_sequence":true,"snapshot_recovery":true,
         "max_jobs":MAX_JOBS,"max_blender_jobs":MAX_BLENDER,
         "inputs":["json","blend","glb","gltf","brcstage"],
         "native_flags":["direct_blend","direct_glb"],
@@ -132,6 +202,7 @@ fn plan(job: &Args) -> Result<Value> {
     fs::File::open(input).with_context(|| input.display().to_string())?;
     if let Some(texture) = &job.albedo {
         Image::read(texture).context("invalid albedo")?;
+        row["albedo"] = json!(texture);
     }
     if let Some(reference) = &job.reference {
         let image = Image::read(reference).context("invalid reference")?;

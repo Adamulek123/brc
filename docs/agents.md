@@ -72,6 +72,8 @@ Run `python scripts/test_focus.py target/release/brc.exe` to exercise selection,
 
 For a sequence of evaluated mesh files, use an [evaluated snapshot batch](generation.md#evaluated-mesh-snapshots) to submit multiple poses in one call. Older hosts without `evaluated_json` in `batch_inputs` accept individual requests.
 
+When the host advertises `snapshot_sequence`, [submit numbered poses](generation.md#submit-an-evaluated-sequence) with one directory and frame list. With `snapshot_recovery`, send `recover:true` on a batch build to identify completed outputs and the failed job without scanning the run directories.
+
 - Run `brc --list` to discover case IDs, families, smoke membership and frame numbers. Run from the repository root for benchmark jobs.
 - Run `brc --input <scene.json> [--albedo <image.png>] --name <run>` to convert a single evaluated snapshot. Supply the albedo explicitly for UV meshes.
 - For [direct import](scenes.md), send a .blend, .glb or .gltf path from the repo root. Set BLENDER to a Blender 4.5 executable. Inspect `issues` before using the bundle. A null gate means no reference was supplied.

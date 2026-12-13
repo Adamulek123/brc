@@ -30,6 +30,75 @@ def check_packet_spill(ask, job):
     xml = ET.parse(root / "Benchmark.rbxlx")
     chunks = [node.text for node in xml.findall(".//Item[@class='StringValue']/Properties/string[@name='Value']")]
     assert "".join(chunks).encode() == packet
+    pair = [dict(job, name="before-spill"), dict(job, name="batch-spill", albedo="oversize.png")]
+    spill = ask({"batch": pair})["jobs"][1]
+    assert spill["studio_key"] == row["studio_key"]
+    assert (Path(spill["evidence"]) / "model/1.json").read_bytes() == packet
+
+
+def sequence_checks(ask, fixtures, first, second):
+    folder = fixtures / "sneaker"
+    data = dict(directory=str(folder), prefix="walk", frames=[3, 1, 2],
+                albedo=str(folder / "albedo.png"))
+    def batch(**changes):
+        return {"sequence": dict(data, **changes)}
+
+    before = set(Path("runs").iterdir())
+    plan = ask({"batch": batch(), "check": True})
+    assert not plan["shared_evaluation"]
+    for row, frame in zip(plan["jobs"], data["frames"], strict=True):
+        assert Path(row["evidence"]) == Path(f"runs/walk-{frame}")
+        assert Path(row["input"]) == folder / f"{frame}.json"
+        assert row["albedo"] == data["albedo"]
+    for frames in ([], [1, 1], [-1], [1.5], [True], list(range(65))):
+        ask({"batch": batch(frames=frames)}, 2)
+    for payload in [
+        {"batch": batch(prefix="../walk")},
+        {"batch": batch(directory="")},
+        {"batch": batch(unknown=0)},
+        {"batch": dict(batch(), profiles=[first])},
+        {"batch": [dict(first, recover=True)]},
+        {"batch": batch(), "check": True, "recover": True},
+        {"batch": [dict(input="shape.glb", name="native", direct_glb=True)], "recover": True},
+        dict(first, recover=True),
+        {"list": True, "recover": True},
+    ]:
+        error = ask(payload, 2)
+        assert "progress" not in error
+    assert set(Path("runs").iterdir()) == before
+
+    # Both transports expand identical jobs and preserve the requested order.
+    built = ask({"batch": batch(), "recover": True})
+    assert built["gate_passed"] is None
+    for row, frame in zip(built["jobs"], data["frames"], strict=True):
+        root = Path(row["evidence"])
+        assert root == Path(f"runs/walk-{frame}")
+        single = ask(dict(second, input=str(folder / f"{frame}.json"), name=f"single-{frame}"))
+        assert row["studio_key"] == single["studio_key"]
+        for file in ("Benchmark.rbxlx", "model/1.png", "model/1.json"):
+            assert (root / file).read_bytes() == (Path(single["evidence"]) / file).read_bytes()
+
+    broken = batch(prefix="partial", frames=[2, 3, 99999, 1])
+    reply = ask({"batch": broken, "recover": True, "brief": True}, 2)
+    progress = reply["progress"]
+    assert "result" not in reply and "job 2" in reply["error"]
+    assert progress["failed"] == {"index": 2, "input": str(folder / "99999.json"), "name": "partial-99999"}
+    assert progress["total"] == 4 and progress["next"] == 3
+    for row, frame in zip(progress["completed"], (2, 3), strict=True):
+        root = Path(row["evidence"])
+        assert root == Path(f"runs/partial-{frame}")
+        assert row["studio_key"] == json.loads((root / "manifest.json").read_bytes())["studio_key"]
+    assert not Path("runs/partial-1").exists()
+    # Existing run names trigger delivery errors even when the next input is valid.
+    jobs = [dict(first, name="walk-3"), dict(second, name="after-conflict")]
+    reply = ask({"batch": jobs, "recover": True}, 2)
+    assert reply["progress"]["completed"] == [] and reply["progress"]["next"] == 1
+    assert not Path("runs/after-conflict").exists()
+    Path("sequence.json").write_text(json.dumps(batch(prefix="partial", frames=[1])))
+    retry = ask({"batch": "sequence.json", "recover": True})["jobs"][0]
+    assert retry["studio_key"] == built["jobs"][1]["studio_key"]
+    assert ask({"batch": jobs[:1], "recover": True}, 2)["progress"]["next"] is None
+    assert "progress" not in ask({"batch": jobs[:1]}, 2)
 
 
 def snapshots(ask):
@@ -80,10 +149,18 @@ def snapshots(ask):
     assert "job 1" in error["error"] and "absent1.json" in error["error"]
     assert Path("runs/left/manifest.json").is_file()
     assert not Path("runs/unstarted").exists()
+    # A speculative failure must not survive the request. Retry with a valid
+    # source one byte beyond the limit for preparing a pose ahead of time.
+    padded = Path(first["input"]).read_bytes().ljust(2 * 1024 * 1024 + 1, b" ")
+    Path(missing[1]["input"]).write_bytes(padded)
+    resumed = ask({"batch": [dict(first, name="new-left"), missing[1]], "recover": True})
+    assert resumed["jobs"][1]["source_sha256"] == hashlib.sha256(padded).hexdigest()
+    assert resumed["jobs"][1]["packet_sha256"] == resumed["jobs"][0]["packet_sha256"]
     Path("poses.json").write_text(json.dumps([dict(first, name="recovery")]))
     recovered = ask({"batch": "poses.json"})
     assert recovered["jobs"][0]["studio_key"] == result["jobs"][0]["studio_key"]
     check_packet_spill(ask, second)
+    sequence_checks(ask, fixtures, first, second)
 
 
 def exercise(request, embedded):
@@ -96,6 +173,7 @@ def exercise(request, embedded):
     assert caps["protocol"] == 1 and caps["benchmark_suites"] != embedded
     assert caps["scores_only"] != embedded
     assert caps["focus"] != embedded
+    assert caps["snapshot_sequence"] and caps["snapshot_recovery"]
     if embedded:
         ask({"focus": ["burst/6"]}, 2)
         ask({"scores_only": True, "all": True}, 2)
@@ -213,6 +291,12 @@ def main():
             reply = json.loads(subprocess.check_output([exe, "--batch", jobs], cwd=temp))
             assert reply["jobs"][0]["scored"] is False
             assert Path(temp, "runs/cli-pose/Benchmark.rbxlx").is_file()
+            jobs.write_text(json.dumps({"sequence": {
+                "directory": str(pose.parent), "frames": [8, 1], "prefix": "take"
+            }}))
+            sequence = json.loads(subprocess.check_output([exe, "--batch", jobs], cwd=temp))
+            assert [Path(row["evidence"]).name for row in sequence["jobs"]] == ["take-8", "take-1"]
+            assert sequence["jobs"][1]["studio_key"] == reply["jobs"][0]["studio_key"]
 
 
 if __name__ == "__main__":
