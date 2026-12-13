@@ -14,7 +14,7 @@ from test_scene import verify
 from test_worker import ask
 
 
-def build(name, models):
+def build(name, models, fit=True):
     source = Path(".local/surfaces")
     hashes = json.loads(Path("assets/surfaces.json").read_text())["models"]
     folder = run(name)
@@ -34,7 +34,12 @@ def build(name, models):
                 assert hashlib.sha256(src.read_bytes()).hexdigest() == hashes[model]
                 r = ask(
                     w,
-                    {"input": str(src), "name": name + "-" + model, "atlas_size": 256},
+                    {
+                        "input": str(src),
+                        "name": name + "-" + model,
+                        "atlas_size": 512 if fit else 256,
+                        "fit_studio_lighting": fit,
+                    },
                 )
                 jobs.append(verify(r)[0])
         finally:
@@ -80,6 +85,7 @@ def build(name, models):
                 {
                     "name": model + "-" + str(j),
                     "module": module,
+                    "lighting": "neutral" if fit else "default",
                     "key": key,
                     "pivot": list(pivot.flatten()),
                     "pose": [*pose[:3, 3], *pose[:3, :3].flatten()],
@@ -159,6 +165,7 @@ def score(folder):
     )
     report = {
         "backend": "Studio Edit vs Cycles",
+        "lighting": sorted({v.get("lighting", "default") for v in views}),
         "viewport": viewport,
         "views": scores,
         "limits": {"min_iou": 0.95, "max_rgb_mae": 0.06},
@@ -177,11 +184,15 @@ if __name__ == "__main__":
     p.add_argument("name")
     p.add_argument("models", nargs="*")
     p.add_argument("--gate", action="store_true")
+    p.add_argument(
+        "--fit-studio-lighting", action=argparse.BooleanOptionalAction, default=True
+    )
     args = p.parse_args()
     if args.mode == "build":
         build(
             args.name,
             args.models or ["CompareMetallic", "CompareClearcoat", "CompareSheen"],
+            args.fit_studio_lighting,
         )
     else:
         try:

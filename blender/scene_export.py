@@ -172,7 +172,7 @@ def camera_basis(meshes, materials):
     return Matrix.Diagonal((-1, 1, -1, 1)) @ BASIS
 
 
-def unwrap_static(meshes, side):
+def unwrap_static(meshes, side, fit=False):
     """Pack a second UV set across objects, preserving material input coordinates."""
     layer = "__brc_combined"
     if any(o.type != "MESH" or not o.data.polygons for o in meshes):
@@ -191,7 +191,12 @@ def unwrap_static(meshes, side):
     bpy.context.view_layer.objects.active = meshes[0]
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(island_margin=0.015)
+    if fit:
+        bpy.ops.uv.smart_project(
+            angle_limit=math.radians(48), island_margin=0.006, correct_aspect=False
+        )
+    else:
+        bpy.ops.uv.smart_project(island_margin=0.015)
     bpy.ops.object.mode_set(mode="OBJECT")
     for obj in meshes:
         dest = obj.data.uv_layers[layer]
@@ -202,7 +207,7 @@ def unwrap_static(meshes, side):
     return layer
 
 
-def export(path, out, times, side, clip=None, combined=False, strict=False):
+def export(path, out, times, side, clip=None, combined=False, strict=False, fit=False):
     scene = load(path, clip)
     times = times or [scene.frame_current]
     issues, materials = [], {}
@@ -228,7 +233,7 @@ def export(path, out, times, side, clip=None, combined=False, strict=False):
             materials.setdefault(mat, []).append(obj)
     if not meshes:
         raise ValueError("No visible mesh or curve objects")
-    if not combined:
+    if not combined and not fit:
         for m in materials:
             simplify_material(m, issues)
     if strict:
@@ -245,10 +250,10 @@ def export(path, out, times, side, clip=None, combined=False, strict=False):
                 {"code": "unsupported_object", "object": o.name, "kind": o.type}
             )
     mat_ids = {m: i for i, m in enumerate(materials)}
-    if combined:
+    if combined or fit:
         if len(times) != 1 or any(not m or not m.use_nodes for m in materials):
             raise ValueError("Combined lighting requires one sample and node materials")
-        layer = unwrap_static(meshes, side)
+        layer = unwrap_static(meshes, side, fit)
         tiled, layers = {m: layer for m in materials}, {o: layer for o in meshes}
     else:
         tiled, layers = unwrap_repeats(materials, issues)
@@ -398,8 +403,28 @@ def export(path, out, times, side, clip=None, combined=False, strict=False):
         issues,
         {r["name"]: r for r, _ in tracks.values()},
     )
-    tiles = atlas(materials, side, out, issues, tiled, combined)
+    samples = []
+    if fit:
+        from light_fit import probes
+
+        samples = probes(
+            scene, materials, meshes, layer, side, out, basis, center, scale
+        )
+        tiles = [
+            {
+                "name": m.name,
+                "rect": [0, 0, side],
+                "double_sided": not m.use_backface_culling,
+            }
+            for m in materials
+        ]
+        issues.append(
+            {"code": "studio_light_fit", "probes": len(samples), "opaque": True}
+        )
+    else:
+        tiles = atlas(materials, side, out, issues, tiled, combined)
     stage = {
+        "probes": samples,
         "material_audit": audit(path, materials, issues),
         "size": side,
         "obstacles": obstacles,
@@ -436,4 +461,5 @@ if __name__ == "__main__":
         clip,
         mode == ["combined"],
         mode == ["strict"],
+        mode == ["fit"],
     )

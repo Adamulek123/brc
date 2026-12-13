@@ -31,6 +31,8 @@ For a scored job inspect `result.backend`, `gate_passed`, `baseline_gate`, `reus
 
 ## Scene development loop
 
+For static opaque turntables, set `"fit_studio_lighting":true` and check for `light_probes: 32` and `studio_light_fit`. The fitted packet requires the [neutral lighting profile](advanced.md#calibrated-studio-fitting). Inspect `angles.json` for actual Studio color. The unlit preview shows only the base layer. A fitted result cannot certify a native material or relighting.
+
 Use `native_materials_only` to reject known shader losses. Report the reason on exit 2. Check `material_blockers` in permissive results. Check `moving_colliders` and `self_collision_parts` before testing playback. See [contact and material probes](contacts.md) for positive and negative controls.
 
 For the [advanced checks](advanced.md), inspect `mesh_colliders` and `simplified_pbr`. Run the paired controls before using solver timings. For a lit mismatch, run `python scripts/angles.py build <fresh-name> <model>`, collect all three angles and run `python scripts/angles.py score <fresh-name> --gate`. Start with the first entry in `angles.json` under `failures`. Keep lighting differences separate from geometry failures.

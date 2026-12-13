@@ -43,6 +43,7 @@ def audit(source, materials, issues):
             "approximate_glass",
             "approximate_gloss",
             "static_combined",
+            "studio_light_fit",
             "uv_clamped",
         }:
             blockers.add(issue["code"] + " " + issue.get("channel", ""))

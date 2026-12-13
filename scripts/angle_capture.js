@@ -9,13 +9,23 @@
         if(res.isError || res.content[0].text!=="ok") throw Error(res.content[0].text)
     }
     const clean='local old=workspace:FindFirstChild("BrcOrbit"); if old then old:Destroy() end;'
+    let mounted
     for(const v of views){
         if(!/^[A-Za-z0-9_-]+$/.test(v.name)|| !/^[A-Za-z0-9]+$/.test(v.module)|| !/^model\/1-[a-f0-9]{64}$/.test(v.key)||v.pose.length!==12||!v.pose.every(Number.isFinite)) throw Error("invalid camera")
         if(v.pivot.length!==9||!v.pivot.every(Number.isFinite)) throw Error("invalid pivot")
         await renew()
-        await exec(clean+`
-            local folder=Instance.new("Folder",workspace)
+        const keep=mounted && mounted.key===v.key && mounted.module===v.module && mounted.pivot.join()===v.pivot.join()
+        await exec((keep?'workspace.BrcOrbit.Matte:Destroy();':clean)+`
+            local folder=workspace:FindFirstChild("BrcOrbit") or Instance.new("Folder",workspace)
             folder.Name="BrcOrbit"
+            ${v.lighting==="neutral" ? `local light=game:GetService("Lighting")
+            light.Ambient=Color3.new(1,1,1)
+            light.OutdoorAmbient=light.Ambient
+            light.Brightness=0
+            light.GlobalShadows=false
+            light.EnvironmentDiffuseScale=0
+            light.EnvironmentSpecularScale=0
+            light.ExposureCompensation=0` : ""}
             local camera=workspace.CurrentCamera
             camera.CameraType=Enum.CameraType.Scriptable
             camera.FieldOfViewMode=Enum.FieldOfViewMode.Vertical
@@ -24,7 +34,11 @@
             camera.Focus=CFrame.identity
             local module=game.ReplicatedStorage.${v.module}
             assert(module:FindFirstChild("${v.key}"))
-            local h=require(module)("new",{parent=folder,pivot=CFrame.new(0,0,0,${v.pivot.join(",")})})
+            if ${keep?"true":"false"} then
+                assert(folder:FindFirstChild("CompiledScene"),"lost model during orbit")
+            else
+                require(module)("new",{parent=folder,pivot=CFrame.new(0,0,0,${v.pivot.join(",")})})
+            end
             assert(camera.CFrame.UpVector:Dot(CFrame.new(${v.pose.join(",")}).UpVector)>.99999,"camera roll changed")
             local wall=Instance.new("Part")
             wall.Name="Matte"
@@ -36,6 +50,7 @@
             wall.CFrame=camera.CFrame*CFrame.new(0,0,-30)
             wall.Parent=folder
             return "ok"`)
+        mounted=v
         for(const pass of ["dark","light"]){
             if(pass==="light") await exec('workspace.BrcOrbit.Matte.Color=Color3.new(1,1,1);return "ok"')
             await new Promise(resolve=>setTimeout(resolve,pass==="dark"?650:350))

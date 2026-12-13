@@ -53,6 +53,9 @@ struct Args {
     /// Bake static combined Cycles shading from the source scene into color.
     #[arg(long, requires = "input")]
     bake_lighting: bool,
+    /// Fit a static opaque material under the calibrated two-area studio rig.
+    #[arg(long, requires="input", conflicts_with_all=["native_materials_only","bake_lighting"])]
+    fit_studio_lighting: bool,
     /// Reject material graphs that would require non-native shading approximations.
     #[arg(long, requires = "input", conflicts_with = "bake_lighting")]
     native_materials_only: bool,

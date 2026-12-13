@@ -35,6 +35,7 @@ local function player()
     local function clear(external)
         stop()
         if active then
+            if active.lightConnection then active.lightConnection:Disconnect() end
             if active.cleanup then active.cleanup:Disconnect() end
             if not external then active.model:Destroy() end
             for _, resource in active.resources do resource:Destroy() end
@@ -48,12 +49,51 @@ local function player()
         return resource
     end
 
+    -- Reconstruct the fitted lobes on a single editable color atlas.
+    -- A stationary orbit costs one camera transform, no new pixel transfers.
+    local function illuminate(fit,image,size,base)
+        local origin=Vector3.new(table.unpack(fit.origin))
+        local x,y=Vector3.new(table.unpack(fit.x)),Vector3.new(table.unpack(fit.y))
+        local kernels,lobes=decode(fit.kernels),decode(fit.lobes)
+        local pixels=buffer.create(buffer.len(base))
+        local last
+        local function refresh()
+            local camera=workspace.CurrentCamera
+            if not camera then return end
+            local d=active.pivot:PointToObjectSpace(camera.CFrame.Position)-origin
+            local phase=math.round(math.atan2(d:Dot(y),d:Dot(x))*128/math.pi)%256
+            if phase==last then return end
+            last=phase
+            buffer.copy(pixels,0,base)
+            for i=0,buffer.len(lobes)-9,9 do
+                local offset=(buffer.readu8(lobes,i+4)-phase)%256
+                local k=buffer.readu8(kernels,buffer.readu8(lobes,i+5)*256+offset)
+                if k>0 then
+                    local index=buffer.readu32(lobes,i)
+                    for j=0,2 do
+                        local gain=buffer.readu8(lobes,i+6+j)
+                        local v=buffer.readu8(pixels,index+j)+math.round(k*gain/255)
+                        buffer.writeu8(pixels,index+j,math.min(255,v))
+                    end
+                end
+            end
+            image:WritePixelsBuffer(Vector2.zero,size,pixels)
+        end
+        refresh()
+        active.lightConnection=Run.Heartbeat:Connect(refresh)
+    end
+
     local function appearance(scene)
         local maps = {}
         for name, map in scene.maps do
             local size = Vector2.new(map.size, map.size)
             local image = own(Assets:CreateEditableImage({Size=size}))
-            image:WritePixelsBuffer(Vector2.zero, size, decode(map.rgba))
+            local rgba=decode(map.rgba)
+            if scene.lighting and name=="ColorMap" then
+                illuminate(scene.lighting,image,size,rgba)
+            else
+                image:WritePixelsBuffer(Vector2.zero,size,rgba)
+            end
             maps[name] = Content.fromObject(image)
         end
         local surface = own(Assets:CreateSurfaceAppearanceAsync(maps))

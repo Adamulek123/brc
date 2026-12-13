@@ -1,4 +1,5 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
+mod lighting;
 mod raster;
 use crate::{Args, hash, hex, output_dir, pixels::Image, studio};
 use anyhow::{Context, Result, ensure};
@@ -16,6 +17,8 @@ struct Tile {
 }
 #[derive(Deserialize)]
 struct Stage {
+    #[serde(default)]
+    probes: Vec<[f32; 3]>,
     #[serde(default)]
     obstacles: Vec<Obstacle>,
     material_audit: Option<Vec<String>>,
@@ -100,6 +103,8 @@ struct Bundle<'a> {
     scale: f32,
     particles: &'a [Vec<Particle>],
     maps: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lighting: Option<Value>,
 }
 
 // XML CDATA chunks split at byte boundaries. Keep multi-byte names intact in JSON.
@@ -123,6 +128,7 @@ pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
             && !a.bake_lighting
+            && !a.fit_studio_lighting
             && !a.native_materials_only
             && a.clip.is_none()
             && a.lods.is_none()
@@ -175,7 +181,9 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
         .arg(serde_json::to_string(&frames)?)
         .arg(size.to_string())
         .arg(args.clip.as_deref().unwrap_or(""))
-        .arg(if args.bake_lighting {
+        .arg(if args.fit_studio_lighting {
+            "fit"
+        } else if args.bake_lighting {
             "combined"
         } else if args.native_materials_only {
             "strict"
@@ -202,7 +210,7 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
     Ok(())
 }
 
-fn maps(dir: &Path, atlas: &[u8], side: usize) -> Result<Value> {
+fn maps(dir: &Path, atlas: &[u8], side: usize, fitted: bool) -> Result<Value> {
     let mut result = json!({});
     for (name, c) in [
         ("ColorMap", 0),
@@ -232,7 +240,7 @@ fn maps(dir: &Path, atlas: &[u8], side: usize) -> Result<Value> {
         enc.set_depth(png::BitDepth::Eight);
         enc.set_compression(png::Compression::Fast);
         enc.write_header()?.write_image_data(&data)?;
-        let uniform = data.chunks_exact(4).all(|rgba| rgba == &data[..4]);
+        let uniform = !(fitted && c == 0) && data.chunks_exact(4).all(|rgba| rgba == &data[..4]);
         if uniform {
             data.truncate(4);
         }
@@ -585,6 +593,10 @@ fn digest_file(path: &Path) -> Result<String> {
 
 pub fn convert(args: Args, input: &Path) -> Result<Value> {
     ensure!(
+        !(args.fit_studio_lighting && (args.bake_lighting || args.native_materials_only)),
+        "choose one material mode"
+    );
+    ensure!(
         !(args.native_materials_only && args.bake_lighting),
         "native materials cannot use baked lighting"
     );
@@ -599,6 +611,10 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         "expected Blender, glTF or GLB input without --albedo"
     );
     let size = args.atlas_size.unwrap_or(512);
+    ensure!(
+        !args.fit_studio_lighting || size <= 512,
+        "lighting fit supports up to 512px"
+    );
     let budget = args.budget.unwrap_or(18000);
     let lods = args.lods.unwrap_or(3);
     ensure!(
@@ -614,6 +630,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
             args.frames.is_none()
                 && args.clip.is_none()
                 && args.atlas_size.is_none()
+                && !args.fit_studio_lighting
                 && !args.bake_lighting,
             "stage already sampled"
         );
@@ -631,7 +648,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
             .as_ref()
             .context("missing material audit, re-extract source")?;
         ensure!(
-            audit.is_empty() && !args.bake_lighting,
+            audit.is_empty() && !args.bake_lighting && stage.probes.is_empty(),
             "native materials required, unsupported: {}",
             audit.join(", ")
         );
@@ -658,12 +675,16 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
             && stage.particles.len() == stage.times.len(),
         "invalid stage"
     );
-    let atlas = fs::read(root.join("atlas.bin"))?;
-    ensure!(atlas.len() == size * size * 10, "invalid atlas");
     let extraction_ms = start.elapsed().as_millis();
     let model = dir.join("model");
     fs::create_dir(&model)?;
     let (source, parts) = geometry(&mut stage, root, budget, lods)?;
+    let (atlas, lighting) = if stage.probes.is_empty() {
+        (fs::read(root.join("atlas.bin"))?, None)
+    } else {
+        lighting::fit(&stage, root)?
+    };
+    ensure!(atlas.len() == size * size * 10, "invalid atlas");
     for (id, x, y, z, r) in stage.particles.iter_mut().flatten() {
         for (i, v) in [x, y, z].into_iter().enumerate() {
             *v = (*v - stage.center[i]) * stage.scale;
@@ -679,7 +700,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
             .issues
             .push(json!({"code":"budget_limited","requested":budget,"actual":counts[0]}));
     }
-    let maps = maps(&model, &atlas, size)?;
+    let maps = maps(&model, &atlas, size, lighting.is_some())?;
     let data = ascii_json(serde_json::to_string(&Bundle {
         obstacles: &stage.obstacles,
         colliders: &stage.colliders,
@@ -693,6 +714,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         scale: stage.scale,
         particles: &stage.particles,
         maps,
+        lighting,
     })?);
     fs::write(model.join("1.json"), &data)?;
     let digest = hash(data.as_bytes());
@@ -727,6 +749,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         .len();
     let report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
         "game_module":dir.join("Scene.rbxmx"),"skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
+        "light_probes":stage.probes.len(),
         "material_blockers":stage.material_audit,
         "mesh_colliders":stage.objects.iter().filter(|o|o.mesh_collider).count(),
         "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len())+stage.objects.iter().filter(|o|o.mesh_collider).count(),
