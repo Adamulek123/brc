@@ -208,7 +208,19 @@ def unwrap_static(meshes, side, fit=False):
     return layer
 
 
-def export(path, out, times, side, clip=None, combined=False, strict=False, fit=False):
+def export(
+    path,
+    out,
+    times,
+    side,
+    clip=None,
+    combined=False,
+    strict=False,
+    fit=False,
+    *,
+    profiles=(),
+):
+    targets = [(out, side), *profiles]
     scene = load(path, clip)
     times = times or [scene.frame_current]
     issues, materials = [], {}
@@ -382,8 +394,9 @@ def export(path, out, times, side, clip=None, combined=False, strict=False, fit=
                         collider_sample(mesh, transform)
                     )
                 # Use source object and sample indices, never names, for local filenames.
-                dest = out / f"{j}-{k}.bin"
-                sample.astype("<f4", copy=False).tofile(dest)
+                vertices = sample.astype("<f4", copy=False)
+                for directory, _ in targets:
+                    vertices.tofile(directory / f"{j}-{k}.bin")
                 record["samples"].append([j, k])
             finally:
                 evaluated.to_mesh_clear()
@@ -422,39 +435,74 @@ def export(path, out, times, side, clip=None, combined=False, strict=False, fit=
         issues.append(
             {"code": "studio_light_fit", "probes": len(samples), "opaque": True}
         )
-    else:
-        tiles = atlas(materials, side, out, issues, tiled, combined)
-    stage = {
-        "lamps": finish_lamps(lamps, float(scale), issues),
-        "probes": samples,
-        "material_audit": audit(path, materials, issues),
-        "size": side,
-        "obstacles": obstacles,
-        "colliders": [
-            [*o["keys"][0][:3], o["keys"][0][7]]
-            for o in obstacles
-            if o["shape"] == "sphere"
-        ],
-        "tiles": tiles,
-        "objects": [r for r, _ in tracks.values()],
-        "issues": issues,
-        "basis": [list(row) for row in basis],
-        "center": ((lo + hi) / 2).tolist(),
-        "scale": 3.65 / max(hi - lo),
-        "times": times,
-        "fps": scene.render.fps / scene.render.fps_base,
-        "bones": bones,
-        "particles": particles,
-        "clips": [a.name for a in bpy.data.actions],
-    }
-    (out / "scene.brcstage").write_text(
-        json.dumps(stage, separators=(",", ":"), allow_nan=False), encoding="utf8"
-    )
-    return stage
+    # finish_lamps consumes the sampled keys. Keep its diagnostics after
+    # each target's atlas diagnostics, just as in an independent export.
+    lamp_issues = []
+    light_tracks = finish_lamps(lamps, float(scale), lamp_issues)
+    if profiles:
+        engine = scene.render.engine
+        device, count = scene.cycles.device, scene.cycles.samples
+        active = bpy.context.view_layer.objects.active
+        selected = tuple(bpy.context.selected_objects)
+    for index, (directory, size) in enumerate(targets):
+        diagnostics = issues.copy()
+        if not fit:
+            tiles = atlas(materials, size, directory, diagnostics, tiled, combined)
+        diagnostics.extend(lamp_issues)
+        result = {
+            "lamps": light_tracks,
+            "probes": samples,
+            "material_audit": audit(path, materials, diagnostics),
+            "size": size,
+            "obstacles": obstacles,
+            "colliders": [
+                [*o["keys"][0][:3], o["keys"][0][7]]
+                for o in obstacles
+                if o["shape"] == "sphere"
+            ],
+            "tiles": tiles,
+            "objects": [r for r, _ in tracks.values()],
+            "issues": diagnostics,
+            "basis": [list(row) for row in basis],
+            "center": ((lo + hi) / 2).tolist(),
+            "scale": 3.65 / max(hi - lo),
+            "times": times,
+            "fps": scene.render.fps / scene.render.fps_base,
+            "bones": bones,
+            "particles": particles,
+            "clips": [a.name for a in bpy.data.actions],
+        }
+        (directory / "scene.brcstage").write_text(
+            json.dumps(result, separators=(",", ":"), allow_nan=False), encoding="utf8"
+        )
+        # Cycles restores temporary nodes, but changes render settings and
+        # selection. Restore the source state before the next atlas. An
+        # exception exits the Blender child and discards the whole batch.
+        if index + 1 < len(targets) and any(
+            issue["code"] == "cycles_bake" for issue in diagnostics
+        ):
+            scene.render.engine = engine
+            scene.cycles.device, scene.cycles.samples = device, count
+            bpy.ops.object.select_all(action="DESELECT")
+            for obj in selected:
+                obj.select_set(True)
+            bpy.context.view_layer.objects.active = active
+            bpy.context.view_layer.update()
+    return result
 
 
 def export_batch(path):
     requests = json.loads(Path(path).read_bytes())
+    if isinstance(requests, dict):
+        first, *others = requests["profiles"]
+        source, directory, frames, side, clip = first
+        profiles = []
+        for other, dest, times, size, action in others:
+            if (source, frames, clip) != (other, times, action):
+                raise ValueError("Profiles must use one Blender evaluation")
+            profiles.append((Path(dest), size))
+        export(Path(source), Path(directory), frames, side, clip, profiles=profiles)
+        return
     for source, directory, frames, side, clip in requests:
         export(Path(source), Path(directory), frames, side, clip)
 

@@ -30,12 +30,29 @@ Pass a UTF-8 JSON file to `--batch jobs.json` or send `{"batch":"jobs.json"}` to
 ]
 ```
 
-Each batch contains one kind of input.
+An array runs independent jobs of one input kind.
 
 - Up to 64 direct GLB jobs run in groups of two. Each reads and decodes its own source. Jobs in a pair may finish out of order. Paired GLB jobs use up to eight compute threads for the duration of the batch. The regular worker keeps its four-thread limit for other jobs.
 - Up to eight PBR `.blend` jobs use one background Blender process with auto-execution disabled. Omit `direct_glb`. Each job opens its file and evaluates its frames independently, including when both jobs name the same source. The first job's stage holds the shared request file and Blender log. Use separate jobs outside a batch for strict material audits, lighting fits or combined bakes.
 
 The response contains `jobs` in request order and total `ms`. Use the outer duration for throughput. Each Blender job reports shared `batch_extract_ms` and its own Rust `elapsed_ms`, which includes stage loading. Never sum shared extraction times. A failed batch may leave partial directories. A worker response with exit 2 means the batch is invalid. Exit 1 means a requested comparison failed.
+
+## Multiple profiles from one Blender evaluation
+
+When desktop and mobile should share the same simulation, save the following object as `profiles.json` and run `target/release/brc --batch profiles.json`. Replace the input with a local Blender file. The same file works with the worker's `batch` field.
+
+```json
+{
+  "profiles": [
+    {"input":"cape.blend","frames":"1:24:2","relightable":true,"name":"cape-desktop"},
+    {"input":"cape.blend","frames":"1:24:2","mobile":true,"name":"cape-mobile"}
+  ]
+}
+```
+
+Provide two to eight Blender jobs with exactly matching `input`, `frames` and `clip` values. If you omit the frame range or clip, omit it from every profile. Use unique output names. Each profile may specify its own atlas resolution, triangle budget, LODs, reference and output mode subject to the normal validation rules.
+
+Blender loads the source once per request and samples the animation, cloth, particles and lights once. It writes the resulting vertices to each stage as it evaluates the scene. Each profile builds its own atlas at its requested resolution, including any required Cycles bakes. The compiler builds independent packets and modules. The batch response sets `shared_evaluation` to true for this form and false for arrays. No evaluation carries across requests. The direct lighting benchmark uses this form for its paired Blender rig.
 
 ## Repeated headless Blender requests
 
@@ -46,7 +63,7 @@ Blender already runs in background mode. To keep it running between PBR `.blend`
 {"batch":"second-pair.json","keep_blender":true}
 ```
 
-Each file contains the job array described above. A single job in an array works too. Give each job a new directory name. Use this top-level worker option only with Blender batches. A plain batch keeps its normal one-process-per-batch behavior.
+Each file contains a job array or a profiles object. A single job in an array works too. Give each job a new directory name. Use this top-level worker option only with Blender batches. A plain batch keeps its normal one-process-per-batch behavior.
 
 The first request starts Blender. Every request reopens its sources with scripts disabled, evaluates the requested frames and writes a new stage. A failed extraction discards the child and returns an error. Read the first job's `stage/blender.log` and use new job names for any retry. Closing worker stdin stops Blender and releases the last open scene. While idle it retains that scene in memory. Prefer short-lived workers when memory is constrained.
 

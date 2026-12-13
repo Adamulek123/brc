@@ -128,8 +128,11 @@ def build(name, models, direct=False):
                     requests.append(req)
                 if direct:
                     batch = src / f"R{i}-batch.json"
-                    batch.write_text(json.dumps(requests))
-                    results = ask(w, {"batch": str(batch)})["jobs"]
+                    payload = {"profiles": requests} if i == 0 else requests
+                    batch.write_text(json.dumps(payload))
+                    response = ask(w, {"batch": str(batch)})
+                    assert response["shared_evaluation"] == (i == 0)
+                    results = response["jobs"]
                 else:
                     results = [ask(w, req) for req in requests]
                 for tier, result in zip(TIERS, results, strict=True):

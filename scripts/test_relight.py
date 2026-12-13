@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import shutil
 import subprocess
 import uuid
 from pathlib import Path
@@ -15,6 +16,72 @@ def reject(worker, request, reason):
     print(json.dumps(request), file=worker.stdin, flush=True)
     error = json.loads(worker.stdout.readline())
     assert error["exit"] == 2 and reason in error["error"], error
+
+
+def check_profiles(worker, path, jobs, independent, tag):
+    """Compare fresh, reversed profiles with independent stages and modules."""
+    request = {"batch": str(path), "keep_blender": True}
+    source = run(tag) / "profiles.blend"
+    shutil.copyfile(jobs[0]["input"], source)
+    profiles = [
+        dict(job, name=job["name"] + "-shared", input=str(source))
+        for job in reversed(jobs)
+    ]
+    for fields in ({"frames": "1:2"}, {"clip": "other"}, {"input": "other.blend"}):
+        wrong = [profiles[0], dict(profiles[1], **fields)]
+        path.write_text(json.dumps({"profiles": wrong}))
+        reject(worker, request, "identical input")
+    too_many = [dict(profiles[0], name=f"{tag}-extra-{i}") for i in range(9)]
+    direct = [dict(job, input="example.glb", direct_glb=True) for job in profiles]
+    for rejected in (profiles[:1], too_many, direct):
+        path.write_text(json.dumps({"profiles": rejected}))
+        reject(worker, request, "2..8 Blender jobs")
+    path.write_text(json.dumps([dict(profiles[0], invalid_field=True)]))
+    reject(worker, request, "invalid_field")
+    assert not any(run(job["name"]).exists() for job in profiles)
+    path.write_text(json.dumps({"profiles": profiles}))
+    response = ask(worker, request)
+    assert response["shared_evaluation"]
+    for job, actual, expected in zip(
+        profiles, response["jobs"], reversed(independent), strict=True
+    ):
+        folder, _ = verify(actual)
+        assert folder == run(job["name"])
+        baseline = Path(expected["evidence"])
+        for file in baseline.rglob("*"):
+            if file.is_file() and file.name not in (
+                "batch.json",
+                "manifest.json",
+                "blender.log",
+            ):
+                assert (
+                    folder / file.relative_to(baseline)
+                ).read_bytes() == file.read_bytes()
+
+    # The path is identical but the source is gone. The worker must
+    # reopen it, report the failure, then recover with a healthy child.
+    source.unlink()
+    missing = [dict(job, name=job["name"] + "-missing") for job in profiles]
+    path.write_text(json.dumps({"profiles": missing}))
+    reject(worker, request, "Blender batch failed")
+    shutil.copyfile(jobs[0]["input"], source)
+    small = [
+        dict(
+            job,
+            name=job["name"] + "-small",
+            frames="1:1",
+            atlas_size=64,
+            module_only=True,
+        )
+        for job in profiles
+    ]
+    path.write_text(json.dumps({"profiles": small}))
+    for actual, job in zip(ask(worker, request)["jobs"], small, strict=True):
+        folder = run(job["name"])
+        stage = json.loads((folder / "stage/scene.brcstage").read_bytes())
+        assert stage["times"] == [1] and stage["size"] == 64
+        assert actual["module_only"] and Path(actual["game_module"]).is_file()
+        assert not (folder / "Benchmark.rbxlx").exists()
 
 
 def check(worker, name, check_batch=False):
@@ -98,6 +165,7 @@ def check(worker, name, check_batch=False):
         path = run(tag) / "batch.json"
         path.write_text(json.dumps(jobs))
         pair = ask(worker, {"batch": str(path)})
+        assert not pair["shared_evaluation"]
         assert (
             pair["jobs"][0]["batch_extract_ms"] == pair["jobs"][1]["batch_extract_ms"]
         )
@@ -110,6 +178,7 @@ def check(worker, name, check_batch=False):
                 Path(compiled["game_module"]).read_bytes()
                 == Path(single["game_module"]).read_bytes()
             )
+        check_profiles(worker, path, jobs, pair["jobs"], tag)
         stream = {"batch": str(path), "keep_blender": True}
         reject(worker, {"keep_blender": True}, "requires a worker batch")
         for i in [0, 1, None, 1]:

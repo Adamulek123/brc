@@ -739,12 +739,13 @@ impl Drop for Blender {
     }
 }
 
-// A batch pays for one Blender process. Each job opens its own source,
-// evaluates all frames and writes a new stage in an exclusive directory.
+// A batch pays for one Blender process. Only explicit profiles share
+// evaluation. Every job writes a new stage in an exclusive directory.
 pub fn blend_batch(
     jobs: Vec<Args>,
     start: Instant,
     blender: Option<&mut Blender>,
+    shared: bool,
 ) -> Result<Vec<Value>> {
     ensure!(jobs.len() <= 8, "at most eight Blender jobs");
     let mut requests = vec![];
@@ -777,7 +778,12 @@ pub fn blend_batch(
     }
     let root = prepared[0].2.join("stage");
     let request = root.join("batch.json");
-    fs::write(&request, serde_json::to_vec(&requests)?)?;
+    let payload = if shared {
+        json!({"profiles":requests})
+    } else {
+        Value::Array(requests)
+    };
+    fs::write(&request, serde_json::to_vec(&payload)?)?;
     let log = fs::File::create(root.join("blender.log"))?;
     let mut command = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()));
     command.args([

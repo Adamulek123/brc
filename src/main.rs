@@ -29,7 +29,7 @@ struct Args {
     #[arg(long, exclusive = true)]
     #[serde(skip)]
     worker: bool,
-    /// Run a bounded JSON array of standalone scene conversions.
+    /// Run independent jobs (JSON array) or Blender profiles ({"profiles":[...]}).
     #[arg(long, exclusive = true)]
     batch: Option<PathBuf>,
     /// JSONL-only option for headless Blender batches.
@@ -431,6 +431,12 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
     Ok(manifest)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profiles {
+    profiles: Vec<Args>,
+}
+
 fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
     let started = Instant::now();
     ensure!(
@@ -454,7 +460,16 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 && !args.fail_fast,
             "batch is exclusive"
         );
-        let mut jobs: Vec<Args> = serde_json::from_slice(&fs::read(path)?)?;
+        let data = fs::read(path)?;
+        // Deserialize arrays directly so an invalid job still reports
+        // the failing field and position to the worker client.
+        let shared = data.trim_ascii_start().starts_with(b"{");
+        let mut jobs: Vec<Args> = if shared {
+            serde_json::from_slice::<Profiles>(&data)?.profiles
+        } else {
+            serde_json::from_slice(&data)?
+        };
+        drop(data);
         ensure!((1..=64).contains(&jobs.len()), "expected 1..64 batch jobs");
         let mut names = std::collections::HashSet::new();
         let direct = jobs[0].direct_glb;
@@ -472,6 +487,20 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                         .as_ref()
                         .is_some_and(|id| safe(id) && names.insert(id.to_ascii_lowercase())),
                 "expected uniquely named direct GLBs or a Blender scene batch"
+            );
+        }
+        if shared {
+            let first = &jobs[0];
+            ensure!(
+                !direct
+                    && (2..=8).contains(&jobs.len())
+                    && jobs
+                        .iter()
+                        .all(|job| job.input.as_deref().map(Path::as_os_str)
+                            == first.input.as_deref().map(Path::as_os_str)
+                            && job.frames == first.frames
+                            && job.clip == first.clip),
+                "profiles require 2..8 Blender jobs with identical input, frames and clip"
             );
         }
         let results = if direct {
@@ -501,11 +530,11 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 convert()?
             }
         } else {
-            scene::blend_batch(jobs, started, blender.filter(|_| args.keep_blender))?
+            scene::blend_batch(jobs, started, blender.filter(|_| args.keep_blender), shared)?
         };
         let failed = results.iter().any(|r| r["gate_passed"] == false);
         return Ok(
-            serde_json::json!({"jobs":results,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{None}}),
+            serde_json::json!({"jobs":results,"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{None}}),
         );
     }
     if let Some(input) = args.input.take() {
