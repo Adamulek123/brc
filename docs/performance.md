@@ -1,37 +1,52 @@
-# Rust generation benchmark
+# Fresh generation on Windows
 
-The default preview command rebuilds a complete evidence directory, including the Studio place. Every run checks the current input hashes, scores every selected frame and applies the requested gates. `report.json` records the number of frames reused. Use `--no-cache` or `-NoCache` for independent verification after a compiler change.
+Run `brc --all --no-cache --against baselines/preview.json` to regenerate every frame and bypass all artifact cache reads and writes. The JSONL worker forces the same behavior on every request. It keeps its process and lighting thread pool alive. Each job rereads and hashes every input, rebuilds every packet, rasterizes, writes the images, recomputes all scores and writes a new Studio place. Every result below passed the unchanged quality gates with zero reused frames.
 
-## Full corpus on Windows
+## Results
 
-Five alternating trials per mode on a Ryzen 5 5600, with 26 cases and 111 frames. The original executable came from `cfbd5cd`. Each column shows a median. Peak working set measures resident memory for the Rust process. Wall time includes process startup and all evidence writes. The benchmark excludes Cargo, Blender reference rendering and Studio capture.
+The control was the original release executable from `cfbd5cd`. The candidate used `9810788`. Both ran on a Ryzen 5 5600 with 12 logical processors. Wall times include file I/O, evidence, scores, HTML and place assembly. CLI timings include process startup and exit. Worker timings measure a complete line request and response, excluding its one-time process and catalog startup. Memory is process peak working set as reported by Windows. Worker memory is a high-water mark over its lifetime.
 
-| Mode | Wall time | Rust report | Peak working set | Peak private commit |
-| --- | ---: | ---: | ---: | ---: |
-| Original | 11.572 s | 11.096 s | 19.23 MiB | 19.25 MiB |
-| Fresh, cache disabled | 2.365 s | 2.099 s | 13.11 MiB | 9.68 MiB |
-| Repeat, 111 hits | 0.734 s | 0.455 s | 9.86 MiB | 6.71 MiB |
+Five alternating trials per mode. Peak memory is the median of the process high-water marks sampled after each trial. The worker keeps one process across the five trials.
 
-Repeat generation reduced wall time by 93.7% and peak working set by 48.8%. Fresh generation reduced them by 79.6% and 31.8%. The 90% time goal applies only to repeat runs. A first run also writes the cache. Its priming time is recorded separately and excluded from both medians. Other jobs, including Blender, ran during measurement. Wall times ranged from 9.22 to 12.94 seconds for the original, 1.91 to 4.85 seconds fresh and 0.71 to 2.50 seconds on repeat.
+| Frames | Mode | Median wall time | Rust report | Peak working set | Wall reduction |
+|---:|---|---:|---:|---:|---:|
+| 111 | original | 5879.26 ms | 5653 ms | 19.03 MiB | baseline |
+| 111 | CLI | 610.70 ms | 528 ms | 26.61 MiB | 89.61% |
+| 111 | worker | 503.56 ms | 501 ms | 29.84 MiB | 91.43% |
+| 166 | original | 8789.64 ms | 8640 ms | 20.41 MiB | baseline |
+| 166 | CLI | 822.23 ms | 772 ms | 31.00 MiB | 90.65% |
+| 166 | worker | 780.30 ms | 778 ms | 34.10 MiB | 91.12% |
 
-All 335 deterministic files per trial matched the original byte for byte. These cover 111 packets, 111 previews, 111 comparison strips, scores.json and Benchmark.rbxlx. HTML and report.json contain run-specific timings. The pinned preview and Studio score files also matched exactly. Studio was checked by replaying the recorded 111 raw captures for matching packet hashes. No new Studio capture was performed. The lowest recorded Studio overlap was 0.9222 on comet/6. The highest color and motion errors were 0.0523 on chain/10 and 0.0573 on chain/14.
+Timing varies under load, particularly near the 90% boundary. The original CLI and fresh CLI include Windows process creation. The worker runs all the same conversion and scoring steps without reusing any frame output. All 335 deterministic files on the smaller suite and 500 on the expanded suite matched the control byte for byte.
+
+The previous implementation in `f247203` reduced fresh wall time by 79.6% on the original corpus. Performance depends on other programs, hardware and disk activity. These results cover Rust generation. They exclude building the executable, offline Cycles renders and live Studio capture. The one-time release build uses thin link-time optimization, which adds compilation time.
 
 ## Reproduce
 
-From the repository root, save the original release executable before changing versions. Use Python 3.11+ on Windows and a new label for each benchmark. The script calls GetProcessMemoryInfo on each process handle, alternates the order, rejects failed gates or unexpected cache hits and compares files after timing.
+Use Python 3.11+ on Windows, a fresh label and two release binaries. Save the original binary before changing revisions. The harness alternates the order of the three modes and verifies SHA-256 on all deterministic files after timing. It excludes only the report, timing file and HTML, which contain durations and run names. It rejects partial runs, failed gates and artifact reuse.
 
 ```powershell
 cargo build --release --locked
-python scripts/bench.py .local/before-cfbd5cd.exe target/release/brc.exe --label trial --both --repeat 5 --verify
+python scripts/bench_fresh.py .local/before-cfbd5cd.exe target/release/brc.exe --label trial --repeat 5
+python scripts/test_worker.py target/release/brc.exe
 python scripts/test_incremental.py target/release/brc.exe
-target/release/brc.exe --all --captures runs/corpus/captures --against baselines/studio.json --name replay
 ```
 
-Local timing files for this measurement are under `runs/perfcheck-{mode}-{trial}/timing.json`. Modes 0, 1 and 2 correspond to the table rows in order. Trials are numbered 0 through 4. The recorded replay is in `runs/perfcheck-studio`. Replay requires the original local captures.
+For the 111-frame run use the fixtures, manifest and baselines from `f247203` in a separate directory and invoke the same script and binaries by path from that directory. The local evidence lives under `.local/core111/runs/ordered-*` and `runs/ordered-*`. Each trial includes `timing.json`. Keep enough free space for about 313 MiB per expanded trial.
 
-## How generation works
+## Choosing the resource budget
 
-- The compiler processes up to three cases at once and keeps each sequence ordered. Textured cases share one worker to bound concurrent texture memory. Studio replay and fail-fast use a single case at a time. Lighting workers share the shadow tree and disk samples.
-- The rasterizer keeps small overlapping bands of the full 4× color and depth buffers. Reconstruction reuses horizontal filter sums and rechecks near-rounding ties in the original order. Texture encoding and place assembly stream bounded chunks.
-- The local preview cache uses about 72.4 MiB on disk for this corpus. Each frame has one replaceable entry under `.local/preview`. A changed executable invalidates all entries. Each lookup checks source JSON, decoded reference pixels, albedo pixels and dimensions, and sample count. A checksum covers the key, lengths, packet digest and both PNGs. Missing or damaged entries are regenerated. Only use a trusted local cache.
-- Neither scores nor Studio captures are cached here. Motion is recomputed across changed and unchanged neighbors. The incremental test changes a material on one cloth frame in a disposable copy, checks that the other 110 frames were reused and compares the resulting evidence against a clean run.
+The fast configuration trades memory for time. It did not deliver the earlier 30% memory reduction at the same time as the 90% speedup. Additional three-trial checks with `--no-cache` gave these medians. They used separate runs under variable machine load.
+
+| Frames | Case workers | Wall time | Peak working set |
+|---:|---:|---:|---:|
+| 111 | 2 | 1.367 s | 12.85 MiB |
+| 166 | 2 | 2.325 s | 14.81 MiB |
+| 166 | 1 | 4.967 s | 11.30 MiB |
+
+On the full suite, one case worker cut the peak by 44.6% relative to the original. The local timing directories are `lowpeak-*` for two workers and `serialproof-*` for one.
+
+
+- Use `--jobs 2` or `-Jobs 2` in the wrapper for a lower working set. This limits concurrent case sequences. Lighting uses up to four additional shared threads. Studio scoring and fail-fast use one case at a time.
+- Fresh jobs default to at most nine concurrent cases. The scheduler prioritizes expensive sequences and alternates later work with packets needed by the place writer. The writer streams closed files in deterministic order while other frames render. Each sequence stays ordered so temporal scores include adjacent samples. The rasterizer carries the already rendered overlap into the next band. Runtime AVX2 detection enables eight-wide depth and shadow tests. Other CPUs use scalar code.
+- Regular CLI previews default to at most three concurrent cases and can reuse locally verified packet and PNG artifacts. Executable, source, albedo, reference and sample changes invalidate the affected entries. Scores and Studio captures never come from the preview cache. Use a trusted local cache. See [the agent interface](agents.md) for stateless job examples.
