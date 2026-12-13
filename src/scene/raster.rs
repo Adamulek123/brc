@@ -1,6 +1,6 @@
 //! Render the packed, quantized scene, then attribute errors in a separate pass.
 use super::*;
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec4};
 
 pub(super) fn degenerate(v: &[[f32; 6]], ids: &[u32]) -> bool {
     let p = |i: usize| Vec3::from_slice(&v[ids[i] as usize]);
@@ -46,6 +46,20 @@ fn location(x: usize, y: usize) -> Vec2 {
     let axis = |v: usize, q: u8| (v / 2 * 2 + 1) as f32 + q as i8 as f32 / 42.;
     Vec2::new(axis(x, OFFSETS[k]), axis(y, OFFSETS[k + 1]))
 }
+// Four consecutive horizontal samples per vector. Keep original row-major
+// traversal for transparent fragments and exact calibrated positions.
+fn camera() -> Vec<(Vec4, Vec4)> {
+    (0..S * S / 4)
+        .map(|i| {
+            let points: [Vec2; 4] = std::array::from_fn(|j| location(i * 4 % S + j, i * 4 / S));
+            (
+                Vec4::from_array(points.map(|p| p.x)),
+                Vec4::from_array(points.map(|p| p.y)),
+            )
+        })
+        .collect()
+}
+
 struct Buffer {
     base: Vec<Vec3>,
     lit: Vec<Vec3>,
@@ -53,27 +67,41 @@ struct Buffer {
     owner: Vec<(u32, u32)>,
 }
 impl Buffer {
-    fn new() -> Self {
+    fn new(unlit: bool, attribution: bool) -> Self {
         Self {
-            base: vec![Vec3::ZERO; S * S],
+            base: vec![Vec3::ZERO; if unlit { S * S } else { 0 }],
             lit: vec![Vec3::ZERO; S * S],
             z: vec![0.; S * S],
-            owner: vec![(u32::MAX, 0); S * S],
+            owner: vec![(u32::MAX, 0); if attribution { S * S } else { 0 }],
         }
     }
     fn resolve(&self, data: &[Vec3]) -> Image {
+        use rayon::prelude::*;
         let mut out = Image::new(W, W);
-        for (i, p) in out.data.iter_mut().enumerate() {
-            let j = i / W * 2 * S + i % W * 2;
-            let square = |v: Vec3| v * v;
-            *p = ((square(data[j])
-                + square(data[j + 1])
-                + square(data[j + S])
-                + square(data[j + S + 1]))
-                * 0.25)
-                .to_array()
-                .map(|x| x.sqrt().round() as u8);
-        }
+        out.data
+            .par_iter_mut()
+            .with_min_len(W * 16)
+            .enumerate()
+            .for_each(|(i, p)| {
+                let j = i / W * 2 * S + i % W * 2;
+                // Every color write also replaces the zero depth with a
+                // strictly closer sample, including particles and alpha blends.
+                if self.z[j] == 0.
+                    && self.z[j + 1] == 0.
+                    && self.z[j + S] == 0.
+                    && self.z[j + S + 1] == 0.
+                {
+                    return;
+                }
+                let square = |v: Vec3| v * v;
+                *p = ((square(data[j])
+                    + square(data[j + 1])
+                    + square(data[j + S])
+                    + square(data[j + S + 1]))
+                    * 0.25)
+                    .to_array()
+                    .map(|x| x.sqrt().round() as u8);
+            });
         out
     }
 }
@@ -86,10 +114,12 @@ fn render(
     stage: &Stage,
     parts: &[Part],
     atlas: &[u8],
+    samples: &[(Vec4, Vec4)],
     frame: usize,
     level: usize,
+    attribution: bool,
 ) -> Result<Buffer> {
-    let mut out = Buffer::new();
+    let mut out = Buffer::new(frame == 0 && level == 0, attribution);
     use rayon::prelude::*;
     let side = stage.size;
     let decoded = parts
@@ -106,84 +136,118 @@ fn render(
         S
     };
     let band = height * S;
+    // The unlit image and attribution are optional. Only depth and lit
+    // samples determine the number of bands.
+    let mut bases = out.base.chunks_mut(band);
+    let mut owners = out.owner.chunks_mut(band);
     let mut bands = out
         .z
-        .par_chunks_mut(band)
-        .zip(out.base.par_chunks_mut(band))
-        .zip(out.lit.par_chunks_mut(band))
-        .zip(out.owner.par_chunks_mut(band))
+        .chunks_mut(band)
+        .zip(out.lit.chunks_mut(band))
+        .map(|(depth, lights)| (depth, lights, bases.next(), owners.next()))
+        .collect::<Vec<_>>()
+        .into_par_iter()
         .enumerate()
-        .map(|(index, (((depth, bases), lights), owners))| -> Result<_> {
-            let mut translucent = Vec::new();
-            let first = index * height;
-            let last = first + height;
-            for (id, (part, verts)) in parts.iter().zip(&decoded).enumerate() {
-                for (face, tri) in part.levels[level].chunks_exact(3).enumerate() {
-                    let [i, j, k] = [tri[0], tri[1], tri[2]].map(|x| x as usize);
-                    let [(a, na), (b, nb), (c, nc)] = [i, j, k].map(|i| verts[i]);
-                    let [u, v, w] = [i, j, k].map(|i| Vec2::from_array(part.uv[i]));
-                    let det = (v - u).perp_dot(w - u).signum();
-                    let tangent =
-                        (((b - a) * (w - u).y - (c - a) * (v - u).y) * det).normalize_or_zero();
-                    let bitangent =
-                        (((c - a) * (v - u).x - (b - a) * (w - u).x) * det).normalize_or_zero();
-                    let [pa, pb, pc] = [a, b, c].map(project);
-                    let e = (pb - pa).truncate();
-                    let f = (pc - pa).truncate();
-                    let area = e.perp_dot(f);
-                    if area.abs() < 1e-7 || (!part.double_sided && area > 0.) {
-                        continue;
-                    }
-                    let lo = pa.min(pb).min(pc) - Vec3::splat(4.);
-                    let hi = pa.max(pb).max(pc) + Vec3::splat(4.);
-                    let rows = (lo.y as usize).max(first)..(hi.y.ceil() as usize).min(last);
-                    if rows.is_empty() {
-                        continue;
-                    }
-                    for y in rows {
-                        for x in lo.x as usize..(hi.x.ceil() as usize).min(S) {
-                            let d = location(x, y) - pa.truncate();
-                            let q = d.perp_dot(f) / area;
-                            let r = e.perp_dot(d) / area;
-                            if q < 0. || r < 0. || q + r > 1. {
-                                continue;
+        .map(
+            |(index, (depth, lights, mut bases, mut owners))| -> Result<_> {
+                let mut translucent = Vec::new();
+                let first = index * height;
+                let last = first + height;
+                for (id, (part, verts)) in parts.iter().zip(&decoded).enumerate() {
+                    for (face, tri) in part.levels[level].chunks_exact(3).enumerate() {
+                        let [i, j, k] = [tri[0], tri[1], tri[2]].map(|x| x as usize);
+                        let [(a, na), (b, nb), (c, nc)] = [i, j, k].map(|i| verts[i]);
+                        let [u, v, w] = [i, j, k].map(|i| Vec2::from_array(part.uv[i]));
+                        let det = (v - u).perp_dot(w - u).signum();
+                        let tangent =
+                            (((b - a) * (w - u).y - (c - a) * (v - u).y) * det).normalize_or_zero();
+                        let bitangent =
+                            (((c - a) * (v - u).x - (b - a) * (w - u).x) * det).normalize_or_zero();
+                        let [pa, pb, pc] = [a, b, c].map(project);
+                        let e = (pb - pa).truncate();
+                        let f = (pc - pa).truncate();
+                        let area = e.perp_dot(f);
+                        if area.abs() < 1e-7 || (!part.double_sided && area > 0.) {
+                            continue;
+                        }
+                        let lo = pa.min(pb).min(pc) - Vec3::splat(4.);
+                        let hi = pa.max(pb).max(pc) + Vec3::splat(4.);
+                        let rows = (lo.y as usize).max(first)..(hi.y.ceil() as usize).min(last);
+                        let left = lo.x as usize;
+                        let right = (hi.x.ceil() as usize).min(S);
+                        if rows.is_empty() || left >= right {
+                            continue;
+                        }
+                        for y in rows {
+                            for start in (left & !3..right).step_by(4) {
+                                let (sx, sy) = samples[(y * S + start) / 4];
+                                let dx = sx - pa.x;
+                                let dy = sy - pa.y;
+                                let q = (dx * f.y - dy * f.x) / area;
+                                let r = (dy * e.x - dx * e.y) / area;
+                                let outside = q.cmplt(Vec4::ZERO)
+                                    | r.cmplt(Vec4::ZERO)
+                                    | (q + r).cmpgt(Vec4::ONE);
+                                let mut mask = !outside.bitmask()
+                                    & (15 << left.saturating_sub(start))
+                                    & (15 >> (start + 4).saturating_sub(right));
+                                while mask != 0 {
+                                    let lane = mask.trailing_zeros() as usize;
+                                    mask &= mask - 1;
+                                    let x = start + lane;
+                                    let (q, r) = (q[lane], r[lane]);
+                                    let bary =
+                                        Vec3::new(1. - q - r, q, r) * Vec3::new(pa.z, pb.z, pc.z);
+                                    let z = bary.element_sum();
+                                    let m = (y - first) * S + x;
+                                    if z <= depth[m] {
+                                        continue;
+                                    }
+                                    let weights = bary / z;
+                                    let tex = (u * weights.x + v * weights.y + w * weights.z)
+                                        * side as f32;
+                                    let p = ((tex.y as usize).min(side - 1) * side
+                                        + (tex.x as usize).min(side - 1))
+                                        * 10;
+                                    let normal = (na * weights.x + nb * weights.y + nc * weights.z)
+                                        .normalize_or_zero();
+                                    let (base, lit, alpha) =
+                                        color(&atlas[p..p + 10], normal, tangent, bitangent);
+                                    if alpha == 0. {
+                                        continue;
+                                    }
+                                    if alpha < 1. {
+                                        ensure!(
+                                            translucent.len() < 4_000_000,
+                                            "too many transparent fragments"
+                                        );
+                                        translucent.push((
+                                            z,
+                                            first * S + m,
+                                            base,
+                                            lit,
+                                            alpha,
+                                            id,
+                                            face,
+                                        ));
+                                        continue;
+                                    }
+                                    depth[m] = z;
+                                    if let Some(owners) = &mut owners {
+                                        owners[m] = (id as u32, face as u32);
+                                    }
+                                    if let Some(bases) = &mut bases {
+                                        bases[m] = base;
+                                    }
+                                    lights[m] = lit;
+                                }
                             }
-                            let bary = Vec3::new(1. - q - r, q, r) * Vec3::new(pa.z, pb.z, pc.z);
-                            let z = bary.element_sum();
-                            let m = (y - first) * S + x;
-                            if z <= depth[m] {
-                                continue;
-                            }
-                            let weights = bary / z;
-                            let tex = (u * weights.x + v * weights.y + w * weights.z) * side as f32;
-                            let p = ((tex.y as usize).min(side - 1) * side
-                                + (tex.x as usize).min(side - 1))
-                                * 10;
-                            let normal = (na * weights.x + nb * weights.y + nc * weights.z)
-                                .normalize_or_zero();
-                            let (base, lit, alpha) =
-                                color(&atlas[p..p + 10], normal, tangent, bitangent);
-                            if alpha == 0. {
-                                continue;
-                            }
-                            if alpha < 1. {
-                                ensure!(
-                                    translucent.len() < 4_000_000,
-                                    "too many transparent fragments"
-                                );
-                                translucent.push((z, first * S + m, base, lit, alpha, id, face));
-                                continue;
-                            }
-                            depth[m] = z;
-                            owners[m] = (id as u32, face as u32);
-                            bases[m] = base;
-                            lights[m] = lit;
                         }
                     }
                 }
-            }
-            Ok(translucent)
-        })
+                Ok(translucent)
+            },
+        )
         .collect::<Result<Vec<_>>>()?;
     let mut translucent = bands.pop().unwrap();
     for (_, x, y, z, r) in &stage.particles[frame] {
@@ -196,9 +260,13 @@ fn render(
                     && (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - p.truncate()).length_squared()
                         < radius * radius
                 {
-                    out.base[j] = Vec3::splat(255.);
-                    out.lit[j] = out.base[j];
-                    out.owner[j] = (u32::MAX, 1);
+                    out.lit[j] = Vec3::splat(255.);
+                    if let Some(base) = out.base.get_mut(j) {
+                        *base = out.lit[j];
+                    }
+                    if let Some(owner) = out.owner.get_mut(j) {
+                        *owner = (u32::MAX, 1);
+                    }
                     out.z[j] = p.z;
                 }
             }
@@ -208,9 +276,13 @@ fn render(
     for (z, m, base, lit, alpha, id, face) in translucent {
         if z > out.z[m] {
             let blend = |a: Vec3, b: Vec3| (a.powf(2.2).lerp(b.powf(2.2), alpha)).powf(1. / 2.2);
-            out.base[m] = blend(out.base[m], base);
+            if let Some(pixel) = out.base.get_mut(m) {
+                *pixel = blend(*pixel, base);
+            }
             out.lit[m] = blend(out.lit[m], lit);
-            out.owner[m] = (id as u32, face as u32);
+            if let Some(owner) = out.owner.get_mut(m) {
+                *owner = (id as u32, face as u32);
+            }
             out.z[m] = z;
         }
     }
@@ -257,7 +329,8 @@ pub(super) fn inspect(
     atlas: &[u8],
     reference: Option<&Path>,
 ) -> Result<Value> {
-    let buf = render(stage, parts, atlas, 0, 0)?;
+    let samples = camera();
+    let buf = render(stage, parts, atlas, &samples, 0, 0, reference.is_some())?;
     let base = buf.resolve(&buf.base);
     fs::write(dir.join("unlit.png"), base.encode()?)?;
     let mut previous = buf.resolve(&buf.lit).encode()?;
@@ -266,13 +339,13 @@ pub(super) fn inspect(
     drop((buf.base, buf.lit, buf.z));
     for level in 1..parts[0].levels.len() {
         if parts.iter().any(|p| p.levels[level] != p.levels[level - 1]) {
-            let lod = render(stage, parts, atlas, 0, level)?;
+            let lod = render(stage, parts, atlas, &samples, 0, level, false)?;
             previous = lod.resolve(&lod.lit).encode()?;
         }
         fs::write(dir.join(format!("lod{level}.png")), &previous)?;
     }
     for i in 1..stage.times.len() {
-        let pose = render(stage, parts, atlas, i, 0)?;
+        let pose = render(stage, parts, atlas, &samples, i, 0, false)?;
         fs::write(
             dir.join(format!("{}.png", i + 1)),
             pose.resolve(&pose.lit).encode()?,
@@ -288,4 +361,72 @@ pub(super) fn inspect(
         json!({"metrics":metrics,"passed":metrics.iou>=0.95 && metrics.color<=0.06,
        "regions":regions(&original,&base,&attribution,stage,parts)}),
     )
+}
+
+#[test]
+fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
+    let stage: Stage = serde_json::from_value(json!({
+        "size": 1, "tiles": [], "objects": [], "issues": [],
+        "center": [0., 0., 0.], "scale": 1., "times": [1, 2],
+        "fps": 24., "bones": {}, "particles": [[], []], "clips": []
+    }))
+    .unwrap();
+    let raw = [[-16211i16, -27831, 0], [20543, -912, 0], [77, 29100, 0]];
+    let bytes: Vec<_> = raw
+        .iter()
+        .flat_map(|&[x, y, z]| {
+            [x, y, z, 0, 0, i16::MAX]
+                .into_iter()
+                .flat_map(i16::to_le_bytes)
+        })
+        .collect();
+    let parts = [Part {
+        mesh_collider: false,
+        self_distance: None,
+        cloth: None,
+        skin: None,
+        name: "edge".into(),
+        double_sided: true,
+        material: 0,
+        uv: vec![[0.; 2]; 3],
+        levels: vec![vec![0, 1, 2], vec![2, 1, 0]],
+        poses: vec![BASE64_STANDARD.encode(bytes)],
+        keys: vec![1, 1],
+    }];
+    let camera = camera();
+    for alpha in [255, 127] {
+        let map = [220, 160, 40, alpha, 128, 128, 255, 0, 255, 0];
+        let first = render(&stage, &parts, &map, &camera, 0, 0, true).unwrap();
+        let later = render(&stage, &parts, &map, &camera, 1, 0, false).unwrap();
+        assert!(later.owner.is_empty() && later.base.is_empty());
+        assert_eq!(
+            first.resolve(&first.lit).data,
+            later.resolve(&later.lit).data
+        );
+        for level in 0..2 {
+            let buf = render(&stage, &parts, &map, &camera, 0, level, false).unwrap();
+            let [a, b, c] = if level == 0 {
+                raw
+            } else {
+                [raw[2], raw[1], raw[0]]
+            };
+            let [a, b, c] =
+                [a, b, c].map(|p| project(Vec3::from_array(p.map(f32::from)) / 16383.).truncate());
+            let (e, f) = (b - a, c - a);
+            let area = e.perp_dot(f);
+            for (i, &z) in buf.z.iter().enumerate() {
+                let d = location(i % S, i / S) - a;
+                let q = d.perp_dot(f) / area;
+                let r = e.perp_dot(d) / area;
+                assert_eq!(
+                    z > 0.,
+                    q >= 0. && r >= 0. && q + r <= 1.,
+                    "sample {i}, level {level}"
+                );
+                if level == 0 {
+                    assert_eq!(first.owner[i].0 == 0, z > 0.);
+                }
+            }
+        }
+    }
 }
