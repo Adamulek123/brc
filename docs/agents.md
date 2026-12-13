@@ -27,6 +27,26 @@ The next two lines check and build the same one-job batch. Run from a checkout w
 
 Run `cargo build --release --locked --bin brc --example brc_host` and then `python scripts/test_agent.py target/release/brc.exe target/release/examples/brc_host.dll` on Windows to check both transports.
 
+### Score selected scene views in memory
+
+When `capabilities.scene_views.verdict_only` is true, compare native imports or replay stages directly with local PNG references. Send this example after a full `metal-full` export from the [generation guide](generation.md#static-glb). It checks that a rebuild reproduces those previews. To check a new importer or visual change, substitute independently generated references.
+
+```jsonl
+{"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"relightable":true,"verdict_only":true,"brief":true,"scene_views":{"unlit":"runs/metal-full/model/unlit.png","1":"runs/metal-full/model/1.png","lod1":"runs/metal-full/model/lod1.png"}}
+```
+
+Use the preview filename without `.png` for each key. `unlit` selects base color at the first pose. `1`, `2`, and later numbers select the lit preview by **one-based sample position**. For a sequence sampled at frames 1 and 25, key `2` selects frame 25. `lod1` through `lod4` select successively coarser lit previews of the first pose when those levels exist. The mobile profile only has the finest level.
+
+- Use `direct_glb`, `direct_blend` or an existing `.brcstage`. Map 1–64 distinct keys to opaque 256×256 reference PNGs per job. Omit `reference`, `module_only`, `preview_only` and `snapshot_samples`. A `check` validates selectors, options, paths and images. Pose availability for a stage is checked at execution.
+- A plain `batch` array may mix these scene routes. Give each job a unique name and its own `scene_views`. Set `verdict_only` on the outer request. Names can already exist on disk. Keep inputs stable throughout a request. No run directories, intermediate files or packages are written.
+- Put desktop and mobile GLB jobs next to each other with exactly the same input path. Each such pair shares one source decode. The compiler builds each atlas separately and drops the source after the pair. Every new request reads the inputs again.
+- Read `views[key].metrics`, `passed` and `rgb_sha256` for each selected preview. The digest covers decoded row-major RGB8. Every view must meet IoU ≥ 0.95 and foreground color error ≤ 0.06. A miss returns exit 1. Inspect `regions` on the failed view for the largest errors and available object, material and triangle attribution. A compact reply keeps the worst region. Use the full reply for source hashes, frame numbers, reference paths and complete issues.
+- `fail_fast` finishes all selected views of the first failing job and leaves later jobs unread. `first_failure` is a zero-based job index. On exit 2, `recover` includes the completed compact verdicts and failure location in `progress`. Neither option applies during preflight.
+
+These are fixed-camera CPU diagnostics. Lit previews use the compiler's fixed shading model. They cannot certify dynamic lamps, live physics, temporal continuity, package validity or Studio performance.
+
+Run `python scripts/test_scene_views.py target/release/brc.exe target/release/examples/brc_host.dll` with the public surface fixtures. Append a direct-compatible `rig.blend` path to exercise a mixed batch. The test compares CLI, worker and embedded scores to independently decoded full exports, including a changed second pose.
+
 ### Block oversized game modules
 
 When capabilities include `resource_limits:true`, put [module limits](generation.md#enforce-module-limits) on each scene job that needs them. Use `module_only:true` on those jobs. A check echoes the policy without measuring or reserving output. Send the second line to build.
@@ -41,6 +61,8 @@ For exit 1, check `jobs[i].resources.violations` and compare the named fields in
 With the public GLBs installed, run `python scripts/test_resources.py target/release/brc.exe target/release/examples/brc_host.dll` to check CLI, worker and embedded parity.
 
 ### Reproduce the worker measurements
+
+Run `python scripts/bench_agent.py target/release/brc.exe --scene-views --repeat 6` with Pillow and the three public surface GLBs installed. The harness freezes six unlit references in a temporary directory, then alternates full exports with full and compact verdicts on the same worker. It checks every RGB digest and score and reports elapsed time, response bytes, JSON consumption time and output bytes. The full route also produces packages. These self-comparisons detect drift. For cross-import accuracy use `python scripts/test_glb_materials.py target/release/brc.exe --public` with the library and complex assets installed.
 
 Use `python scripts/bench_agent.py target/release/brc.exe --resources --repeat 9` with the public GLBs to compare six ordinary module builds with six accepted and six deliberately rejected builds. This uses brief replies and the default desktop and mobile atlas sizes. It checks each packet size against the ordinary export, verifies successful module payload hashes and checks that rejected modules were withheld. Compare rejection time separately from successful generation.
 

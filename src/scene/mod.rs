@@ -4,6 +4,8 @@ pub(crate) use blend::check_blend_size;
 mod direct;
 mod lighting;
 mod raster;
+mod views;
+pub(crate) use views::Views;
 pub(crate) mod resources;
 use crate::{Args, hash, hex, output_dir, pixels::Image, studio};
 use anyhow::{Context, Result, ensure};
@@ -256,6 +258,7 @@ fn ascii_json(data: String) -> String {
 pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
+            && a.scene_views.is_none()
             && !a.direct_glb
             && !a.blender_atlas
             && !a.direct_blend
@@ -1058,6 +1061,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
 
 enum Prepared {
     File,
+    Verdict(Box<direct::Source>),
     Blender(
         std::path::PathBuf,
         u128,
@@ -1148,6 +1152,10 @@ struct Options {
 }
 
 fn options(args: &Args, input: &Path) -> Result<Options> {
+    ensure!(
+        args.verdict_only == args.scene_views.is_some(),
+        "scene verdict_only requires scene_views and vice versa"
+    );
     if let Some(limits) = &args.resource_limits {
         ensure!(
             args.module_only && !limits.empty(),
@@ -1240,6 +1248,20 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
             "combined lighting requires one sample"
         );
     }
+    if let Some(views) = &args.scene_views {
+        ensure!(
+            (args.direct_blend || args.direct_glb || ext == "brcstage")
+                && !args.module_only
+                && args.reference.is_none(),
+            "scene_views requires direct_glb, direct_blend or a stage, without reference or module_only"
+        );
+        let count = if ext == "brcstage" {
+            None
+        } else {
+            Some(frames(args.frames.as_deref())?.len().max(1))
+        };
+        views.validate(count, lods)?;
+    }
     Ok(Options {
         dynamic,
         ext,
@@ -1273,19 +1295,72 @@ pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
     if args.conservative_lods {
         plan["conservative_lods"] = true.into();
     }
+    if let Some(views) = &args.scene_views {
+        plan["scene_views"] = views.preflight()?;
+    }
     Ok(plan)
 }
 
 // Validate the entire mixed request before either side claims output paths.
 pub fn check_batch_job(args: &Args) -> Result<()> {
     options(args, args.input.as_deref().context("missing input")?)?;
-    if !args.direct_glb {
+    if !args.direct_glb && !args.verdict_only {
         ensure!(
             !args.bake_lighting && !args.fit_studio_lighting && !args.native_materials_only,
             "expected PBR Blender batch"
         );
     }
     Ok(())
+}
+
+pub(super) fn verdicts(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Result<Vec<Value>> {
+    let total = jobs.len();
+    let mut completed = Vec::with_capacity(total);
+    let mut jobs = jobs.into_iter().enumerate().peekable();
+    let mut second = None;
+    while let Some((index, mut job)) = jobs.next() {
+        let input = job.input.take().context("missing scene")?;
+        let name = job.name.clone().context("missing scene name")?;
+        let run = || -> Result<_> {
+            // Share only the immutable source of an adjacent pair. Never
+            // decode the next file or check its atlas before its turn.
+            let prepared = if let Some(source) = second.take() {
+                Prepared::Verdict(source)
+            } else if job.direct_glb
+                && jobs.peek().is_some_and(|(_, next)| {
+                    next.direct_glb
+                        && next.input.as_deref().map(Path::as_os_str) == Some(input.as_os_str())
+                })
+            {
+                let source = Box::new(direct::decode(&input, options(&job, &input)?.size)?);
+                second = Some(source.clone());
+                Prepared::Verdict(source)
+            } else {
+                Prepared::File
+            };
+            compile_scene(job, &input, prepared)
+        };
+        match run() {
+            Ok(report) => {
+                let stop = fail_fast && report["gate_passed"] == false;
+                completed.push(report);
+                if stop {
+                    break;
+                }
+            }
+            Err(error) if recover => {
+                return Err(error.context(crate::agent::Interrupted {
+                    index,
+                    input,
+                    name,
+                    total,
+                    completed,
+                }));
+            }
+            Err(error) => return Err(error.context(format!("job {index} ({})", input.display()))),
+        }
+    }
+    Ok(completed)
 }
 
 fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> {
@@ -1300,20 +1375,22 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     let mut native = None;
     let mut source_digest = None;
     let mut external_images = Vec::new();
-    let (dir, batch_extract_ms, decoded, start) = match prepared {
-        Prepared::File => (output_dir(args.name.clone())?, None, None, start),
+    let (output, batch_extract_ms, decoded, start) = match prepared {
+        Prepared::File if args.verdict_only => (None, None, None, start),
+        Prepared::Verdict(source) => (None, None, Some(source), start),
+        Prepared::File => (Some(output_dir(args.name.clone())?), None, None, start),
         Prepared::Blender(dir, ms, import, digest) => {
             source_digest = digest;
             native = import.map(blend::Snapshot::decode).transpose()?;
-            (dir, Some(ms), None, start)
+            (Some(dir), Some(ms), None, start)
         }
-        Prepared::Direct(dir, source, started) => (dir, None, Some(source), started),
+        Prepared::Direct(dir, source, started) => (Some(dir), None, Some(source), started),
     };
     let extracted = batch_extract_ms.is_some();
     let path = if ext == "brcstage" {
         input.to_owned()
     } else {
-        let d = dir.join("stage");
+        let d = output.as_ref().map(|dir| dir.join("stage"));
         if args.direct_glb {
             let source = match decoded {
                 Some(source) => *source,
@@ -1322,14 +1399,25 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             source_digest = Some(source.sha256);
             external_images = source.external_images;
             let import = source.scene.paint(size, args.blender_atlas)?;
-            if !args.module_only {
-                import.save(&d)?
+            if !args.module_only
+                && let Some(d) = &d
+            {
+                import.save(d)?
             }
             native = Some(import);
+        } else if args.verdict_only {
+            let (import, digest) = blend::in_memory(input, frames(args.frames.as_deref())?, size)?;
+            native = Some(import);
+            source_digest = Some(digest);
         } else if !extracted {
-            source_digest = extract(&args, input, &d, size)?;
+            source_digest = extract(
+                &args,
+                input,
+                d.as_deref().context("missing stage directory")?,
+                size,
+            )?;
         }
-        d.join("scene.brcstage")
+        d.map_or_else(|| input.to_owned(), |d| d.join("scene.brcstage"))
     };
     let root = path.parent().unwrap();
     let (mut stage, samples, direct_atlas) = if let Some(d) = native {
@@ -1413,9 +1501,10 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         "invalid stage"
     );
     let extraction_ms = start.elapsed().as_millis();
-    let model = dir.join("model");
-    if !args.module_only {
-        fs::create_dir(&model)?;
+    if !args.module_only
+        && let Some(dir) = &output
+    {
+        fs::create_dir(dir.join("model"))?;
     }
     let (source, parts) = geometry(
         &mut stage,
@@ -1461,6 +1550,22 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     } else {
         "pbr"
     };
+    if let Some(views) = &args.scene_views {
+        let (results, passed) = raster::verdict(views, &stage, &parts, &atlas)?;
+        let mut report = json!({"name":args.name,"verdict_only":true,"scored":true,
+            "source_sha256":source_digest.context("missing scene identity")?,
+            "views":results,"gate_passed":passed,"limits":{"iou":raster::IOU,"color":raster::COLOR},
+            "profile":profile,"direct_glb":args.direct_glb,"direct_blend":args.direct_blend,
+            "blender_atlas":args.blender_atlas,"conservative_lods":args.conservative_lods,
+            "triangles":counts,"frames":stage.times,"issues":stage.issues,
+            "material_blockers":stage.material_audit});
+        if !external_images.is_empty() {
+            report["external_images"] = Value::Array(external_images);
+        }
+        return Ok(report);
+    }
+    let dir = output.context("missing scene output")?;
+    let model = dir.join("model");
     let mut resources = args
         .resource_limits
         .as_ref()

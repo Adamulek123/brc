@@ -1,6 +1,6 @@
 # Fresh scene generation
 
-Run the release compiler from the repository root. Choose a new run name for every request. None of these routes reads a previous output or uses the preview cache.
+Run the release compiler from the repository root. Choose a new run name for every export. Scene verdicts can reuse names. Generation does not use the preview cache.
 
 ## Static GLB
 
@@ -67,6 +67,16 @@ All batch forms validate job options before starting conversion. Filesystem fail
 Full animation previews render the first pose and its LODs before processing later poses. Scenes with at least three samples and up to 16,384 packed vertices can render two later poses at a time on multiple threads. The compiler writes images in frame order. It reads calibrated sample offsets directly for these poses to save memory. If the second pose needs more than 32,768 translucent fragments, it restarts that pose serially and finishes the sequence one pose at a time. This scheduling limit leaves the per-frame limit of four million translucent fragments unchanged. The optimization affects preview generation only. Blender extraction, live playback and the game module are unchanged.
 
 `--module-only` writes `Scene.rbxmx` and `manifest.json` for scene inputs. Blender still needs an intermediate stage. Full mode and module-only mode produce identical game modules for the same source, importer and profile. Module-only omits preview images and cannot accept `--reference`. Its visual gate stays null.
+
+### Compare selected scene previews
+
+After the `metal-full` example, run a fresh in-memory comparison in PowerShell 7.3 or later.
+
+```powershell
+target/release/brc --input .local/surfaces/CompareMetallic.glb --direct-glb --relightable --verdict-only --scene-views '{"1":"runs/metal-full/model/1.png","lod2":"runs/metal-full/model/lod2.png"}'
+```
+
+Only the selected previews are rendered. A scene verdict still compiles the requested geometry and LODs. It skips package and image encoding, produces no files, and returns a raw RGB digest per view. A passing result covers the requested CPU previews only. Use the [agent guide](agents.md#score-selected-scene-views-in-memory) for selectors, limits and batch recovery.
 
 ### Enforce module limits
 

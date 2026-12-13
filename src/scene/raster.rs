@@ -356,6 +356,58 @@ fn regions(
     }).collect()
 }
 
+pub(super) const IOU: f64 = 0.95;
+pub(super) const COLOR: f64 = 0.06;
+
+pub(super) fn verdict(
+    views: &Views,
+    stage: &Stage,
+    parts: &[Part],
+    atlas: &[u8],
+) -> Result<(Value, bool)> {
+    use views::View;
+    views.validate(Some(stage.times.len()), parts[0].levels.len())?;
+    let samples = camera();
+    let mut results = json!({});
+    let mut passed = true;
+    // Unlit and pose 1 share geometry, coverage and attribution. Keep only
+    // one raster live and read reference pixels strictly after rendering.
+    let mut selectors = views.0.iter().peekable();
+    while let Some((&view, path)) = selectors.next() {
+        let (frame, level) = match view {
+            View::Unlit => (0, 0),
+            View::Pose(i) => (i, 0),
+            View::Lod(i) => (0, i),
+        };
+        let buf = render(stage, parts, atlas, &samples, frame, level, Score)?;
+        let mut score = |view: View, path: &Path| -> Result<()> {
+            let image = buf.resolve(if view == View::Unlit {
+                &buf.base
+            } else {
+                &buf.lit
+            });
+            let original = crate::agent::reference(path)
+                .with_context(|| format!("scene view {}", view.key()))?;
+            let (metrics, _) = crate::pixels::compare::<false>(&original, &image, None)?;
+            let ok = metrics.iou >= IOU && metrics.color <= COLOR;
+            let mut row = json!({"passed":ok,"metrics":metrics,"reference":path,"rgb_sha256":hash(image.data.as_flattened())});
+            if !ok {
+                row["regions"] = json!(regions(&original, &image, &buf.owner, stage, parts));
+            }
+            results[view.key()] = row;
+            passed &= ok;
+            Ok(())
+        };
+        score(view, path)?;
+        if view == View::Unlit
+            && let Some((&pose, path)) = selectors.next_if(|&(&v, _)| v == View::Pose(0))
+        {
+            score(pose, path)?;
+        }
+    }
+    Ok((results, passed))
+}
+
 pub(super) fn inspect(
     dir: &Path,
     stage: &Stage,
@@ -434,7 +486,7 @@ pub(super) fn inspect(
     let (metrics, panel) = crate::pixels::compare::<true>(&original, &base, None)?;
     fs::write(dir.join("difference.png"), panel.encode()?)?;
     Ok(
-        json!({"metrics":metrics,"passed":metrics.iou>=0.95 && metrics.color<=0.06,
+        json!({"metrics":metrics,"passed":metrics.iou>=IOU && metrics.color<=COLOR,
        "regions":regions(&original,&base,&attribution,stage,parts)}),
     )
 }

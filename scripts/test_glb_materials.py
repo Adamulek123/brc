@@ -267,6 +267,18 @@ def public_models(exe, repo):
                     "iou": float((on_a & on_b).sum() / union.sum()),
                     "color": float(np.abs(a - b)[union].mean() / 255),
                 }
+            views = {k: str(ref / "model" / f"{k}.png") for k in metrics}
+            verdict = json.loads(subprocess.check_output([
+                *args, "--direct-glb", "--blender-atlas", "--verdict-only",
+                "--scene-views", json.dumps(views),
+            ]))
+            assert verdict["source_sha256"] == model["sha256"] and verdict["gate_passed"]
+            for key, expected in metrics.items():
+                view = verdict["views"][key]
+                with Image.open(root / "model" / f"{key}.png") as image:
+                    assert hashlib.sha256(image.convert("RGB").tobytes()).hexdigest() == view["rgb_sha256"]
+                for stat in ("iou", "color"):
+                    assert abs(view["metrics"][stat] - expected[stat]) < 1e-14
             rows.append(dict(name=name, blender=before["triangles"],
                              direct=after["triangles"], metrics=metrics))
             print(json.dumps(rows[-1]), flush=True)

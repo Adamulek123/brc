@@ -22,6 +22,16 @@ pub(super) fn project(report: &mut Value) {
                     | "gate_passed"
             )
         });
+    } else if let Some(Value::Object(views)) = fields.get_mut("views") {
+        for result in views.values_mut() {
+            if let Some(Value::Array(regions)) = result.get_mut("regions") {
+                regions.truncate(1);
+            }
+            if let Some(row) = result.as_object_mut() {
+                row.remove("reference");
+            }
+        }
+        conversion(fields);
     } else if fields.contains_key("verdict_only") {
         fields.retain(|key, _| {
             matches!(
@@ -90,7 +100,11 @@ fn conversion(fields: &mut Map<String, Value>) {
         }
     }
     fields.retain(|key, value| match key.as_str() {
-        "evidence"
+        "views"
+        | "limits"
+        | "verdict_only"
+        | "name"
+        | "evidence"
         | "preview_only"
         | "snapshot_samples"
         | "preview"

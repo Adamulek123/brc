@@ -839,6 +839,8 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
 
 impl Scene {
     pub fn paint(self, size: usize, blender_atlas: bool) -> Result<Import> {
+        // A second verdict may request a smaller atlas than the first.
+        ensure!(size / self.grid >= 8, "increase atlas size");
         std::panic::catch_unwind(|| self.build(size, blender_atlas))
             .map_err(|_| anyhow::anyhow!("invalid GLB structure"))
     }

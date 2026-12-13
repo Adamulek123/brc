@@ -64,6 +64,8 @@ def consume(replies):
     results = [json.loads(raw)["result"] for raw in replies]
     batch = results[0] if "jobs" in results[0] else None
     rows = batch["jobs"] if batch else results
+    if "views" in rows[0]:
+        return [(j["name"], j["gate_passed"], j["views"]["unlit"]["metrics"]) for j in rows]
     if batch and "resource_passed" in batch:
         return batch["resource_passed"], [row["resources"] for row in rows]
     if rows[0].get("verdict_only") or rows[0].get("preview_only"):
@@ -89,12 +91,18 @@ def snapshots(scored=False):
     return batch
 
 
+def inventory(work):
+    """Include the worker's entire temporary tree, including frozen references."""
+    return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in Path(work).rglob("*")}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--repeat", type=int, default=7)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--resources", action="store_true", help="compare ordinary, passing and rejected modules")
+    group.add_argument("--scene-views", action="store_true", help="score unlit GLB previews with and without full exports")
     group.add_argument("--verdicts", action="store_true", help="compare scored previews and file-free verdicts")
     group.add_argument("--snapshots", action="store_true", help="use 12 tracked mesh poses")
     args = parser.parse_args()
@@ -102,7 +110,14 @@ def main():
     if args.repeat < 1:
         parser.error("--repeat must be positive")
     modes = ("file", "inline", "brief")
-    if args.resources:
+    if args.scene_views:
+        from PIL import Image
+
+        batch = jobs("view")
+        for job in batch:
+            job["input"] = str(Path(job["input"]).resolve(strict=True))
+        modes = ("export", "views", "views-brief")
+    elif args.resources:
         batch = jobs("profile", lean=True)
         for job in batch:
             job["input"] = str(Path(job["input"]).resolve(strict=True))
@@ -137,15 +152,39 @@ def main():
 
         try:
             send({"capabilities": True})
+            if args.scene_views:
+                # Freeze per-profile references before timing. A mismatch fails
+                # this performance control. Cross-import quality has its own test.
+                send({"batch": {"direct_glbs": batch}})
+                expected = {}
+                refs = Path(temp, "references")
+                refs.mkdir()
+                for job in batch:
+                    name = job["name"]
+                    ref = refs / (name + ".png")
+                    Path(temp, "runs", name, "model", "unlit.png").rename(ref)
+                    with Image.open(ref) as image:
+                        expected[name] = hashlib.sha256(image.convert("RGB").tobytes()).hexdigest()
+                with tempfile.TemporaryDirectory(dir=temp) as setup:
+                    Path(temp, "runs").rename(Path(setup, "runs"))
             for i in range(args.repeat):
                 for mode in modes[::1 if i % 2 == 0 else -1]:
                     # Separate roots allow identical names, paths and hashes in every trial.
                     with tempfile.TemporaryDirectory(dir=temp) as trial:
                         folder = Path(trial)
                         root = Path(temp, "runs")
+                        if args.scene_views and mode != "export":
+                            before = inventory(temp)
                         start = time.perf_counter_ns()
                         req = {"batch": batch}
-                        if args.resources:
+                        if args.scene_views:
+                            if mode == "export":
+                                req = {"batch": {"direct_glbs": [
+                                    dict(j, reference=str(refs / (j["name"] + ".png"))) for j in batch]}}
+                            else:
+                                req = {"batch": [dict(j, scene_views={"unlit": str(refs / (j["name"] + ".png"))})
+                                                 for j in batch], "verdict_only": True, "brief": mode == "views-brief"}
+                        elif args.resources:
                             req["brief"] = True
                             if mode != "ordinary":
                                 limit = 1024 if mode == "oversize" else 64 * 1024 * 1024
@@ -169,7 +208,30 @@ def main():
                         if root.resolve() != root or folder.resolve().parent != Path(temp):
                             raise RuntimeError("unexpected scratch path")
                         pairs = list(zip(batch, rows, strict=True))
-                        if args.resources:
+                        if args.scene_views:
+                            checks = []
+                            if mode == "export":
+                                root.rename(folder / "runs")
+                            elif root.exists() or inventory(temp) != before or result["gate_passed"] is not True:
+                                raise RuntimeError("unexpected scene files or batch gate")
+                            for job, row in pairs:
+                                name = job["name"]
+                                if mode == "export":
+                                    path = folder / row["evidence"]
+                                    if path.name != name or json.loads((path / "manifest.json").read_bytes()) != row:
+                                        raise RuntimeError("export order or report differs")
+                                    with Image.open(path / "model/unlit.png") as image:
+                                        digest = hashlib.sha256(image.convert("RGB").tobytes()).hexdigest()
+                                    view = row["comparison"]
+                                else:
+                                    if row["name"] != name or set(row["views"]) != {"unlit"}:
+                                        raise RuntimeError("unexpected scene selection")
+                                    view = row["views"]["unlit"]
+                                    digest = view["rgb_sha256"]
+                                if digest != expected[name] or not (row["gate_passed"] and view["passed"]):
+                                    raise RuntimeError("scene verdict differs from reference")
+                                checks.append((name, view["metrics"], digest))
+                        elif args.resources:
                             root.rename(folder / "runs")
                             checks = check_resources(folder, pairs, mode, result)
                         elif not args.verdicts:
@@ -196,7 +258,7 @@ def main():
                             if verdict_digests is not None and verdict_digests != digests:
                                 raise RuntimeError("verdict RGB drift")
                             verdict_digests = digests
-                        current = checks if args.resources else (consume(replies), checks)
+                        current = checks if args.resources or args.scene_views else (consume(replies), checks)
                         if oracle is None:
                             oracle = current
                         elif current != oracle:
@@ -204,7 +266,7 @@ def main():
                         decode = timeit.timeit(lambda: consume(replies), number=500) * 2000
                         size = sum(len(raw.rstrip(b"\r\n")) for raw in replies)
                         sample = dict(wall_ms=wall, reply_bytes=size, decode_us=decode, requests=len(replies))
-                        if args.verdicts or args.resources:
+                        if args.verdicts or args.resources or args.scene_views:
                             sample["file_bytes"] = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
                         samples[mode].append(sample)
         finally:

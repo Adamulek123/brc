@@ -203,8 +203,8 @@ fn scene_objects(d: &Dna<'_>, scene: u64) -> Result<Vec<u64>> {
     Ok(objects)
 }
 
-// Preserve the stage on disk for diagnostics and replay. A bounded group
-// can pass its freshly written buffers to compilation without reopening them.
+// Both retained exports and one-off verdicts decode the serialized stage.
+// This keeps their metadata identical to a replay from disk.
 pub(super) struct Snapshot {
     stage: Vec<u8>,
     samples: std::sync::Arc<[Vec<[f32; 6]>]>,
@@ -227,17 +227,24 @@ pub(crate) fn check_blend_size(size: u64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn export(
-    input: &Path,
-    mut times: Vec<i32>,
-    targets: &[(PathBuf, usize)],
-) -> Result<(Vec<Snapshot>, String)> {
+fn source_bytes(input: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let file = fs::File::open(input)?;
     check_blend_size(file.metadata()?.len())?;
     file.take(CAP as u64 + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= CAP, "direct .blend size limit");
-    let d = Dna::parse(&bytes)?;
+    Ok(bytes)
+}
+
+struct Scene<'a> {
+    dna: Dna<'a>,
+    materials: Vec<u64>,
+    stage: Stage,
+    samples: std::sync::Arc<[Vec<[f32; 6]>]>,
+}
+
+fn parse(bytes: &[u8], mut times: Vec<i32>) -> Result<Scene<'_>> {
+    let d = Dna::parse(bytes)?;
     let scenes = d.blocks("Scene");
     ensure!(
         scenes.len() == 1 && d.blocks("Library").is_empty(),
@@ -330,7 +337,7 @@ pub(super) fn export(
         })
         .collect::<Result<_>>()?;
     let particles = vec![Vec::new(); times.len()];
-    let mut stage = Stage {
+    let stage = Stage {
         basis: Some(glam::Mat4::from_mat3(BASIS).transpose().to_cols_array_2d()),
         lamps,
         probes: vec![],
@@ -340,7 +347,7 @@ pub(super) fn export(
         size: 0,
         tiles: vec![],
         objects,
-        issues: vec![],
+        issues: lamp_issues,
         center: ((hi.as_dvec3() + lo.as_dvec3()) * 0.5).as_vec3().to_array(),
         scale: scale as f32,
         times,
@@ -349,6 +356,65 @@ pub(super) fn export(
         particles,
         clips,
     };
+    Ok(Scene {
+        dna: d,
+        materials,
+        stage,
+        samples: buffers.into(),
+    })
+}
+
+impl Scene<'_> {
+    fn snapshot(&mut self, size: usize, dir: Option<&Path>) -> Result<Snapshot> {
+        self.stage.size = size;
+        let (tiles, atlas) = material::atlas(&self.dna, &self.materials, size)?;
+        ensure!(
+            tiles.iter().any(|tile| tile.double_sided),
+            "single-sided camera selection requires Blender"
+        );
+        self.stage.tiles = tiles;
+        if let Some(dir) = dir {
+            fs::write(dir.join("atlas.bin"), &atlas)?;
+            for (i, sample) in self.samples.iter().enumerate() {
+                let bytes = sample
+                    .as_flattened()
+                    .iter()
+                    .flat_map(|x| x.to_le_bytes())
+                    .collect::<Vec<_>>();
+                fs::write(dir.join(format!("{i}-0.bin")), bytes)?;
+            }
+        }
+        let stage = serde_json::to_vec(&self.stage)?;
+        if let Some(dir) = dir {
+            fs::write(dir.join("scene.brcstage"), &stage)?;
+        }
+        Ok(Snapshot {
+            stage,
+            samples: self.samples.clone(),
+            atlas,
+        })
+    }
+}
+
+pub(super) fn in_memory(
+    input: &Path,
+    times: Vec<i32>,
+    size: usize,
+) -> Result<(super::direct::Import, String)> {
+    let bytes = source_bytes(input)?;
+    let snapshot = parse(&bytes, times)?.snapshot(size, None)?;
+    let digest = crate::hash(&bytes);
+    drop(bytes);
+    Ok((snapshot.decode()?, digest))
+}
+
+pub(super) fn export(
+    input: &Path,
+    times: Vec<i32>,
+    targets: &[(PathBuf, usize)],
+) -> Result<(Vec<Snapshot>, String)> {
+    let bytes = source_bytes(input)?;
+    let mut scene = parse(&bytes, times)?;
     // Keep at most one small group of profiles alive while the GLB
     // batch runs. Larger scenes take the original staged path.
     let mut retained = Vec::new();
@@ -356,42 +422,19 @@ pub(super) fn export(
     // Keep an ordered prefix so a large earlier target forces disk replay
     // for the rest. Never retain more than the next two conversions.
     let mut remaining = 4usize * 1024 * 1024;
-    let samples: std::sync::Arc<[_]> = buffers.into();
     remaining = remaining.saturating_sub(
-        std::mem::size_of_val(&*samples)
-            + samples
+        std::mem::size_of_val(&*scene.samples)
+            + scene
+                .samples
                 .iter()
                 .map(|s| s.capacity() * std::mem::size_of::<[f32; 6]>())
                 .sum::<usize>(),
     );
     for (dir, size) in targets {
-        stage.size = *size;
-        stage.issues.clear();
-        let (tiles, atlas) = material::atlas(&d, &materials, *size)?;
-        ensure!(
-            tiles.iter().any(|tile| tile.double_sided),
-            "single-sided camera selection requires Blender"
-        );
-        stage.tiles = tiles;
-        stage.issues.extend_from_slice(&lamp_issues);
-        fs::write(dir.join("atlas.bin"), &atlas)?;
-        for (i, sample) in samples.iter().enumerate() {
-            let bytes = sample
-                .as_flattened()
-                .iter()
-                .flat_map(|x| x.to_le_bytes())
-                .collect::<Vec<_>>();
-            fs::write(dir.join(format!("{i}-0.bin")), bytes)?;
-        }
-        let data = serde_json::to_vec(&stage)?;
-        fs::write(dir.join("scene.brcstage"), &data)?;
-        remaining = remaining.saturating_sub(atlas.capacity() + data.capacity());
+        let snapshot = scene.snapshot(*size, Some(dir))?;
+        remaining = remaining.saturating_sub(snapshot.atlas.capacity() + snapshot.stage.capacity());
         if targets.len() > 1 && retained.len() < 2 && remaining > 0 {
-            retained.push(Snapshot {
-                stage: data,
-                samples: samples.clone(),
-                atlas,
-            });
+            retained.push(snapshot);
         }
     }
     Ok((retained, crate::hash(&bytes)))

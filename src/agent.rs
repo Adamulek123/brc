@@ -133,7 +133,7 @@ impl Sequence {
     }
 }
 
-/// Attached only on an opted-in snapshot execution error. The error text
+/// Attached only on an opted-in batch execution error. The error text
 /// remains the same as for an ordinary request.
 #[derive(Debug)]
 pub(super) struct Interrupted {
@@ -179,6 +179,8 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "batch":["path","array","object"],"batch_inputs":["evaluated_json","brcmesh","direct_glb","blend"],
         "options":["brief","check"],"snapshot_sequence":true,"snapshot_recovery":true,
         "snapshot_verdict_only":true, "snapshot_fail_fast":true, "sequence_references":true,
+        "scene_views":{"inputs":["direct_glb","direct_blend","brcstage"],"max_views":MAX_JOBS,
+             "verdict_only":true,"fail_fast":true,"recover":true},
         "snapshot_preview_only":true, "snapshot_reference":true,
         "snapshot_samples":{"default":32,"minimum":4},
         "max_jobs":MAX_JOBS,"max_blender_jobs":MAX_BLENDER,
@@ -250,7 +252,9 @@ fn plan(job: &Args) -> Result<Value> {
     }
     if job.verdict_only {
         row["verdict_only"] = json!(true);
-        row["reference"] = json!(job.reference);
+        if job.scene_views.is_none() {
+            row["reference"] = json!(job.reference);
+        }
         row["name"] = json!(job.name);
     } else if let Some(name) = &job.name {
         ensure!(

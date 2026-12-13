@@ -109,9 +109,13 @@ struct Args {
     /// Render evaluated snapshots without a Studio packet or place. Optional per-job reference.
     #[arg(long)]
     preview_only: bool,
-    /// Score evaluated snapshots and return raw RGB digests without writing artifacts.
+    /// Score evaluated snapshots or selected scene views without writing artifacts.
     #[arg(long, conflicts_with = "preview_only")]
     verdict_only: bool,
+    /// Map scene preview stems to reference PNG paths (inline JSON object).
+    #[arg(long, requires = "verdict_only")]
+    #[serde(default, deserialize_with = "scene::Views::present")]
+    scene_views: Option<scene::Views>,
     /// Match the Blender sample profile of an evaluated snapshot (default 32).
     #[arg(long)]
     snapshot_samples: Option<u32>,
@@ -892,18 +896,23 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     let started = Instant::now();
     ensure!(
         !args.recover || (args.batch.is_some() && !args.check),
-        "recover requires an evaluated snapshot batch build"
+        "recover requires a snapshot or scene verdict batch build"
     );
     if args.verdict_only {
         ensure!(
             !args.preview_only
                 && match args.batch {
                     Some(_) => args.reference.is_none() && !(args.check && args.fail_fast),
-                    None =>
-                        args.input.as_deref().is_some_and(standalone_pose)
-                            && args.reference.is_some(),
+                    None => args
+                        .input
+                        .as_deref()
+                        .is_some_and(|p| if standalone_pose(p) {
+                            args.reference.is_some()
+                        } else {
+                            args.scene_views.is_some()
+                        }),
                 },
-            "verdict_only requires evaluated snapshots with individual references, without preview_only or fail_fast preflight"
+            "verdict_only requires snapshot references or scene_views, without preview_only or fail_fast preflight"
         );
         ensure!(
             args.name.as_deref().is_none_or(safe),
@@ -1006,14 +1015,16 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             "expected 1..64 batch jobs"
         );
         let evaluated = !object && jobs[0].input.as_deref().is_some_and(evaluated_pose);
+        let scenes = !object && !evaluated && args.verdict_only;
         ensure!(
-            !args.recover || evaluated,
-            "recover requires an evaluated snapshot batch"
+            !args.recover || evaluated || scenes,
+            "recover requires a snapshot or scene verdict batch"
         );
         ensure!(
             (!args.verdict_only && !args.preview_only && args.snapshot_samples.is_none())
-                || evaluated,
-            "preview_only, verdict_only and snapshot_samples require an evaluated snapshot batch"
+                || evaluated
+                || (scenes && args.snapshot_samples.is_none()),
+            "expected evaluated snapshots or a verdict_only array of scene jobs without snapshot_samples"
         );
         let mut names = std::collections::HashSet::new();
         let direct = jobs.first().is_some_and(|job| job.direct_glb);
@@ -1026,7 +1037,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         {
             standalone(job).with_context(|| format!("job {index}"))?;
             ensure!(
-                job.direct_glb == direct
+                (scenes || job.direct_glb == direct)
                     && !job.keep_blender
                     && job.batch.is_none()
                     && !job.check
@@ -1036,7 +1047,9 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                     && job.snapshot_samples.is_none_or(|n| evaluated && n >= 4)
                     && !job.recover
                     && !job.capabilities
-                    && job.input.as_deref().is_some_and(|path| if evaluated {
+                    && job.input.as_deref().is_some_and(|path| if scenes {
+                        job.scene_views.is_some() && !standalone_pose(path)
+                    } else if evaluated {
                         evaluated_pose(path)
                     } else {
                         path.extension().is_some_and(|ext| {
@@ -1050,10 +1063,10 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 "job {index}: expected uniquely named evaluated snapshots, direct GLBs or a Blender scene batch"
             );
         }
-        if evaluated {
+        if evaluated || scenes {
             for (index, job) in jobs.iter_mut().enumerate() {
                 ensure!(
-                    !args.verdict_only || job.reference.is_some(),
+                    !args.verdict_only || scenes || job.reference.is_some(),
                     "job {index}: verdict_only requires a reference"
                 );
                 job.verdict_only = args.verdict_only;
@@ -1077,7 +1090,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         }
         let direct_blend = jobs.first().is_some_and(|job| job.direct_blend);
         ensure!(
-            jobs.iter().all(|job| job.direct_blend == direct_blend),
+            scenes || jobs.iter().all(|job| job.direct_blend == direct_blend),
             "use the same .blend importer throughout a batch"
         );
         ensure!(
@@ -1085,11 +1098,11 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             "direct Blender import does not launch a worker"
         );
         ensure!(
-            !args.keep_blender || (!evaluated && !direct && !jobs.is_empty()),
+            !args.keep_blender || (!scenes && !evaluated && !direct && !jobs.is_empty()),
             "keep_blender requires Blender inputs"
         );
         ensure!(
-            evaluated || direct || jobs.len() <= agent::MAX_BLENDER,
+            scenes || evaluated || direct || jobs.len() <= agent::MAX_BLENDER,
             "at most eight Blender jobs"
         );
         for (index, job) in jobs.iter().chain(&native).enumerate() {
@@ -1106,7 +1119,9 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             return agent::preflight(jobs.iter().chain(&native), shared);
         }
         let selected = jobs.len();
-        let results = if evaluated {
+        let results = if scenes {
+            scene::verdicts(jobs, args.recover, args.fail_fast)?
+        } else if evaluated {
             snapshots(jobs, args.recover, args.fail_fast)?
         } else if jobs.is_empty() {
             direct_batch(native, true)?
