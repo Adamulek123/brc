@@ -15,7 +15,7 @@ struct Band<'a> {
     pixels: &'a mut [[u8; 3]],
 }
 
-// Benchmarks already distribute independent sequences across workers.
+// Benchmarks with multiple concurrent cases use one lane per preview.
 pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Image> {
     render_with_workers(packet, size, samples, 1)
 }
@@ -25,7 +25,7 @@ pub fn snapshot(packet: &Packet) -> anyhow::Result<Image> {
     render_with_workers(packet, 256, 32, rayon::current_num_threads().min(4))
 }
 
-fn render_with_workers(
+pub(super) fn render_with_workers(
     packet: &Packet,
     size: usize,
     samples: u32,

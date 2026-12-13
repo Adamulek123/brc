@@ -28,6 +28,23 @@ With the [public GLBs](generation.md#static-glb) installed, run `python scripts/
 
 The worker is already running. Wall time includes request encoding, any request file write, compilation and response decoding. Reply bytes exclude the line ending. The separate decode measurement repeats parsing and reading gates and review keys from the captured reply. Only the decode measurement replays data.
 
+## Run a score check with two output files
+
+When iterating on a compiler change, use `scores_only` to skip place and image files. Check `capabilities.scores_only` on the worker first. The embedded host does not run benchmark suites.
+
+```jsonl
+{"only":"sneaker","scores_only":true,"brief":true,"against":"baselines/preview.json","name":"shoe-scores"}
+{"all":true,"scores_only":true,"against":"baselines/preview.json","name":"all-scores"}
+```
+
+The CLI accepts `brc --only sneaker --scores-only --against baselines/preview.json` or `pwsh -File scripts/check.ps1 -Only sneaker -ScoresOnly`. The wrapper uses the pinned preview baseline by default.
+
+Each check compiles fresh packets, hashes the complete serialized bytes and scores every selected frame, including motion. With `captures`, it reads existing Studio screenshots by packet digest and scores those instead. The compiler bypasses the artifact cache. It writes only `scores.json` and `report.json`. These files retain per-frame hashes, scores and pass/fail results. The reply carries `scores_only:true` even with `brief`. Exit 1 still indicates a measured miss or regression. Use `fail_fast` to stop after the first failing case.
+
+Use the failed case ID with a fresh name and omit `scores_only` to generate comparison images, a review page and full evidence. Keep the same backend and baseline. A scores-only run cannot supply a place for capture or replace the screenshots required for Studio validation.
+
+The compiler checks selected case IDs, frame order, sample counts, baseline backend and frame coverage before claiming a run name. An unsharded full run requires exact baseline membership even with fail-fast. Actual fixture hashes and capture validity are checked as each frame loads. An error at this stage can leave a partial run directory.
+
 ## Choose a job
 
 For a sequence of evaluated mesh files, use an [evaluated snapshot batch](generation.md#evaluated-mesh-snapshots) to submit multiple poses in one call. Older hosts without `evaluated_json` in `batch_inputs` accept individual requests.

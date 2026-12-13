@@ -23,6 +23,7 @@ pub(super) fn project(report: &mut Value) {
             matches!(
                 key.as_str(),
                 "backend"
+                    | "scores_only"
                     | "evidence"
                     | "gate_passed"
                     | "baseline_gate"

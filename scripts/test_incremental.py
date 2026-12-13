@@ -28,6 +28,10 @@ def check(exe, work):
     source.write_text(json.dumps(data, separators=(',', ':')))
     clean, hits = run(exe, work, 'fresh', '--no-cache')
     assert hits == 0
+    # A probe must neither read the old previews nor warm the edited frame.
+    probe, hits = run(exe, work, 'probe', '--scores-only', '--against', clean / 'scores.json')
+    assert hits == 0 and sorted(p.name for p in probe.iterdir()) == ['report.json', 'scores.json']
+    assert (probe / 'scores.json').read_bytes() == (clean / 'scores.json').read_bytes()
     after, hits = run(exe, work, 'incremental', '--against', clean / 'scores.json')
     count = len(json.loads((clean / 'scores.json').read_bytes())['frames'])
     assert hits == count - 1

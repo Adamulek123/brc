@@ -88,7 +88,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "max_jobs":MAX_JOBS,"max_blender_jobs":MAX_BLENDER,
         "inputs":["json","blend","glb","gltf","brcstage"],
         "native_flags":["direct_blend","direct_glb"],
-        "benchmark_suites":worker,"keep_blender":worker,
+        "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
         "exits":{"0":"success","1":"quality","2":"error"}
     })
 }
