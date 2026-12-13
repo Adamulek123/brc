@@ -45,6 +45,29 @@ Use the failed case ID with a fresh name and omit `scores_only` to generate comp
 
 The compiler checks selected case IDs, frame order, sample counts, baseline backend and frame coverage before claiming a run name. An unsharded full run requires exact baseline membership even with fail-fast. Actual fixture hashes and capture validity are checked as each frame loads. An error at this stage can leave a partial run directory.
 
+## Recheck specific frames
+
+Use `focus` for one or more exact case IDs or sampled frames. Check `capabilities.focus` first. The same selection works through a worker, the CLI or the PowerShell wrapper.
+
+```jsonl
+{"focus":["burst/18","sneaker/4"],"scores_only":true,"brief":true,"against":"baselines/preview.json","name":"focus-test"}
+```
+
+```powershell
+brc --focus burst/18 --focus sneaker/4 --scores-only --against baselines/preview.json
+./scripts/check.ps1 -Focus burst/18,sneaker/4 -ScoresOnly
+```
+
+- A case ID like `drape` selects all its samples. Use the exact frame number in decimal, including `0` for a sampled frame zero. Families, missing samples, duplicates and overlapping selections are rejected. Keep `all` and `only` separate from `focus`.
+- The compiler processes cases and frames in catalog order. It applies sharding to the selected cases. Fail-fast stops after the first failing case. Focused runs bypass the cache and default to one case at a time. Use `jobs` to trade memory for concurrency on CPU previews.
+- The gate covers the requested frames only. For motion, the compiler also evaluates each missing immediate predecessor in the original sequence. For example, `burst/18` needs frame 12. The report counts those extra samples in `context_frames`. Their fixture and packet hashes appear under `context` in `scores.json`. Only scored frames can serve as regression targets. Baseline comparisons verify the predecessor and its fixture as well.
+- If a focused case fails, inspect `first_mismatch` for its target, actual metrics, baseline and limits, including in a brief reply. Rerun with a fresh name and omit `scores_only` to see images. The place and images contain only scored targets. For Studio, capture the whole case or a selection containing every required predecessor first. A missing or blank predecessor blocks scoring.
+- Finish with the full suite before accepting a change. A successful focused run makes no claim about skipped frames.
+
+For a long list spread across many cases, use `jobs` if memory allows. For example, `{"focus":["burst/6","rig_run/15","sneaker/4"],"jobs":3,"scores_only":true,"brief":true}` runs up to three cases at once. The default keeps memory low, but a large list processed serially can take longer than a parallel full-suite check. For a release decision use `all` regardless. Studio scoring and fail-fast checks always process one case at a time.
+
+Run `python scripts/test_focus.py target/release/brc.exe` to exercise selection, motion, packaging and recovery.
+
 ## Choose a job
 
 For a sequence of evaluated mesh files, use an [evaluated snapshot batch](generation.md#evaluated-mesh-snapshots) to submit multiple poses in one call. Older hosts without `evaluated_json` in `batch_inputs` accept individual requests.

@@ -24,6 +24,8 @@ pub(super) fn project(report: &mut Value) {
                 key.as_str(),
                 "backend"
                     | "scores_only"
+                    | "focused"
+                    | "context_frames"
                     | "evidence"
                     | "gate_passed"
                     | "baseline_gate"

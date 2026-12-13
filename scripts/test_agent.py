@@ -95,7 +95,9 @@ def exercise(request, embedded):
     caps = ask({"capabilities": True})
     assert caps["protocol"] == 1 and caps["benchmark_suites"] != embedded
     assert caps["scores_only"] != embedded
+    assert caps["focus"] != embedded
     if embedded:
+        ask({"focus": ["burst/6"]}, 2)
         ask({"scores_only": True, "all": True}, 2)
     assert caps["keep_blender"] != embedded and "object" in caps["batch"]
     triangle(Path("shape.glb"))

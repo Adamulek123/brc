@@ -39,7 +39,7 @@ function pick(d){
 }
 for(const d of data){
   let b=document.createElement('button');b.className='row';const m=d.worst;
-  b.innerHTML='<span>'+d.name+'</span><span class="meter"><i><b style="width:'+100*m.iou+'%"></b></i>'+m.iou.toFixed(3)+'</span><span>'+m.color.toFixed(3)+'</span><span>'+(d.frames.length===1?'—':m.motion.toFixed(3))+'</span><em class="'+(d.ok?'ok':'')+'">'+(d.ok?'Pass':'Fail')+'</em>';
+  b.innerHTML='<span>'+d.name+'</span><span class="meter"><i><b style="width:'+100*m.iou+'%"></b></i>'+m.iou.toFixed(3)+'</span><span>'+m.color.toFixed(3)+'</span><span>'+(d.measured_motion?m.motion.toFixed(3):'—')+'</span><em class="'+(d.ok?'ok':'')+'">'+(d.ok?'Pass':'Fail')+'</em>';
   b.onclick=()=>pick(d);get('cases').append(b)
 }
 get('step').oninput=()=>{stop();update()};

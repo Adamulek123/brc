@@ -3,6 +3,7 @@ mod agent;
 mod brief;
 mod cache;
 mod compiler;
+mod focus;
 mod pixels;
 mod preview;
 mod scene;
@@ -105,6 +106,10 @@ struct Args {
     /// Select a case or family, including validation cases
     #[arg(long)]
     only: Option<String>,
+    /// Recheck exact CASE or CASE/FRAME targets. Repeat to combine them.
+    #[arg(long, conflicts_with_all = ["all", "only", "input"])]
+    #[serde(deserialize_with = "focus::targets")]
+    focus: Option<Vec<String>>,
     /// Stable 1-based partition of selected cases, e.g. 2/3
     #[arg(long)]
     shard: Option<String>,
@@ -137,6 +142,9 @@ struct Case {
     smoke: bool,
     #[serde(default)]
     samples: Option<u32>,
+    // Target -> immediate predecessor when that predecessor was omitted.
+    #[serde(skip)]
+    context: BTreeMap<u32, u32>,
 }
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -148,6 +156,8 @@ struct Record {
 struct Scores {
     backend: String,
     frames: BTreeMap<String, Record>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    context: BTreeMap<String, focus::Dependency>,
 }
 #[derive(Serialize)]
 struct Outcome {
@@ -234,11 +244,15 @@ fn select(args: &Args, cases: Vec<Case>) -> Result<Vec<Case>> {
         (1, 1)
     };
     ensure!(n > 0 && n <= d, "invalid shard");
+    let cases = match &args.focus {
+        Some(targets) => focus::select(cases, targets)?,
+        None => cases,
+    };
     let result: Vec<_> = cases
         .into_iter()
         .filter(|c| match &args.only {
             Some(id) => id == &c.id || id == &c.group,
-            None => args.all || c.smoke,
+            None => args.focus.is_some() || args.all || c.smoke,
         })
         .enumerate()
         .filter(|(i, _)| i % d == n - 1)
@@ -301,7 +315,12 @@ fn evaluate(
     };
     let mut first_failure = None;
     let mut regressions = vec![];
-    for &frame in &case.frames {
+    for (frame, context) in focus::steps(case) {
+        // A gap starts a new pair. Release the previous pair before decoding.
+        if context {
+            previous = None;
+        }
+        let emit = !scores_only && !context;
         let key = format!("{}/{frame}", case.id);
         let source = fs::read(src.join(format!("{frame}.json")))?;
         let expected = Image::read(&src.join(format!("{frame}.png")))?;
@@ -318,17 +337,22 @@ fn evaluate(
             )
             .as_bytes(),
         );
-        let prior = base.map(|b| &b.frames[&key]);
-        if let Some(old) = prior {
-            ensure!(old.fixture == fixture, "fixture changed for {key}");
+        let prior = base.and_then(|b| b.frames.get(&key));
+        if let Some(b) = base {
+            let old = prior
+                .map(|r| &r.fixture)
+                .or_else(|| b.context.get(&key).map(|r| &r.fixture))
+                .with_context(|| format!("baseline missing {key}"))?;
+            ensure!(*old == fixture, "fixture changed for {key}");
         }
         let stem = dst.join(frame.to_string());
         let slot = cache
             .as_ref()
+            .filter(|_| emit)
             .map(|c| c.slot(&key, &fixture, samples, texture.as_ref()));
         let hit = slot.as_ref().and_then(|s| s.load(&stem));
         let notify = |digest: &str| {
-            if let Some(tx) = ready {
+            if !context && let Some(tx) = ready {
                 // Only announce a packet once the file has been flushed and
                 // closed. Writer failures are reported at the thread join.
                 let _ = tx.send((key.clone(), digest.to_owned()));
@@ -345,7 +369,7 @@ fn evaluate(
             drop(source);
             let packet = compiler::compile(mesh, texture.as_ref())?;
             let write = || {
-                let path = (!scores_only).then(|| stem.with_extension("json"));
+                let path = emit.then(|| stem.with_extension("json"));
                 serialize_packet::<false>(path.as_deref(), &packet).map(|p| p.0)
             };
             let (digest, preview) = if parallel && captures.is_none() {
@@ -371,7 +395,7 @@ fn evaluate(
             let actual = if let Some(folder) = captures {
                 let path = folder.join(format!("{key}-{digest}.png"));
                 let img = Image::read(&path)?;
-                if !scores_only {
+                if emit {
                     fs::copy(path, dst.join(format!("{frame}-raw.png")))?;
                 }
                 let resolved = img.resolve(expected.w, samples)?;
@@ -383,8 +407,23 @@ fn evaluate(
             } else {
                 preview.unwrap()
             };
-            (actual, digest, !scores_only)
+            (actual, digest, emit)
         };
+        if context {
+            ensure!(
+                expected.data.iter().any(|p| p.iter().any(|&v| v >= 48)),
+                "empty reference for {key}"
+            );
+            scores.context.insert(
+                key,
+                focus::Dependency {
+                    fixture,
+                    packet: digest,
+                },
+            );
+            previous = Some((expected, actual));
+            continue;
+        }
         let (m, panel) = if pending {
             pixels::compare::<true>(&expected, &actual, previous.as_ref())?
         } else {
@@ -468,6 +507,7 @@ fn standalone(args: &Args) -> Result<()> {
         !args.all
             && !args.list
             && args.only.is_none()
+            && args.focus.is_none()
             && args.shard.is_none()
             && !args.fail_fast
             && !args.scores_only
@@ -597,6 +637,18 @@ fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Valu
 
 fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
     let started = Instant::now();
+    if args.focus.is_some() {
+        ensure!(
+            !args.list
+                && !args.capabilities
+                && !args.all
+                && args.only.is_none()
+                && args.input.is_none()
+                && args.batch.is_none(),
+            "focus requires an exclusive benchmark selection"
+        );
+        args.no_cache = true;
+    }
     if args.scores_only {
         ensure!(
             !args.list && !args.capabilities && args.batch.is_none() && args.input.is_none(),
@@ -819,6 +871,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         }
         .into(),
         frames: BTreeMap::new(),
+        context: BTreeMap::new(),
     };
     let base: Option<Scores> = args
         .against
@@ -836,9 +889,13 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 ensure!(b.frames.contains_key(&key), "baseline missing {key}");
                 count += 1;
             }
+            focus::check_baseline(case, b)?;
         }
         if args.all && args.only.is_none() && args.shard.is_none() {
-            ensure!(count == b.frames.len(), "full suite differs from baseline");
+            ensure!(
+                count == b.frames.len() && b.context.is_empty(),
+                "full suite differs from baseline"
+            );
         }
     }
     let dir = output_dir(args.name)?;
@@ -850,7 +907,10 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     } else {
         None
     };
-    let jobs = if args.captures.is_some() || args.fail_fast {
+    let jobs = if args.captures.is_some()
+        || args.fail_fast
+        || (args.focus.is_some() && args.jobs.is_none())
+    {
         1
     } else {
         std::thread::available_parallelism()
@@ -900,6 +960,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         let mut local = Scores {
             backend: scores.backend.clone(),
             frames: BTreeMap::new(),
+            context: BTreeMap::new(),
         };
         let mut memo = cache.clone();
         let evaluation = Evaluation {
@@ -922,7 +983,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 break;
             }
         }
-        Ok((results, local.frames, memo.map_or(0, |m| m.hits)))
+        Ok((results, local, memo.map_or(0, |m| m.hits)))
     };
     let mut combined = vec![];
     let mut hits = 0;
@@ -933,14 +994,15 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             let run_lane = || process(pipelined.then_some(&tx));
             let workers = (1..jobs).map(|_| scope.spawn(run_lane)).collect::<Vec<_>>();
             let results = run_lane()?;
-            for (rows, frames, n) in std::iter::once(results).chain(
+            for (rows, local, n) in std::iter::once(results).chain(
                 workers
                     .into_iter()
                     .map(|w| w.join().unwrap())
                     .collect::<Result<Vec<_>>>()?,
             ) {
                 combined.extend(rows);
-                scores.frames.extend(frames);
+                scores.frames.extend(local.frames);
+                scores.context.extend(local.context);
                 hits += n;
             }
             Ok(())
@@ -999,6 +1061,21 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         "completed":outcomes.len(),"cases":outcomes,"ms":elapsed,
         "baseline_gate":base.is_some(),"gate_passed":!failed
     });
+    if args.focus.is_some() {
+        report["focused"] = true.into();
+        report["context_frames"] = scores.context.len().into();
+        for (index, case) in outcomes.iter().enumerate() {
+            if let Some(frame) = case.first_failure.iter().chain(&case.regressions).min() {
+                let key = format!("{}/{frame}", case.case);
+                report["cases"][index]["first_mismatch"] = serde_json::json!({
+                    "target": key,
+                    "actual": scores.frames[&key].metrics,
+                    "baseline": base.as_ref().map(|b| b.frames[&key].metrics),
+                    "limits": LIMIT
+                });
+            }
+        }
+    }
     if args.scores_only {
         report["scores_only"] = true.into();
     } else {

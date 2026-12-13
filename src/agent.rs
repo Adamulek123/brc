@@ -89,6 +89,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "inputs":["json","blend","glb","gltf","brcstage"],
         "native_flags":["direct_blend","direct_glb"],
         "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
+        "focus":worker,
         "exits":{"0":"success","1":"quality","2":"error"}
     })
 }

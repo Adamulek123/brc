@@ -7,7 +7,9 @@ import sys
 root = Path(sys.argv[1])
 include = set(sys.argv[2:])
 report = json.loads((root / "report.json").read_text())
-frames = json.loads((root / "scores.json").read_text())["frames"]
+scores = json.loads((root / "scores.json").read_text())
+frames = scores["frames"]
+with_context = {key.split("/")[0] for key in scores.get("context", {})}
 items = []
 for case in report["cases"]:
     name = case["case"]
@@ -16,6 +18,7 @@ for case in report["cases"]:
     keys = sorted((k for k in frames if k.startswith(name+"/")), key=lambda k:int(k.split("/")[1]))
     data = [base64.b64encode((root / (k+"-compare.png")).read_bytes()).decode() for k in keys]
     items.append(dict(name=name, ok=case["status"]=="PASS", worst=case["worst"], images=data,
+                      measured_motion=len(keys) > 1 or name in with_context,
                       frames=[int(k.split("/")[1]) for k in keys], first=case["first_failure"]))
 if not items or include - {item["name"] for item in items}:
     raise SystemExit("Unknown or empty review selection")

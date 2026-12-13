@@ -1,4 +1,4 @@
-param([switch]$All, [string]$Only, [string]$Shard, [switch]$FailFast, [switch]$Quality, [string]$Name, [switch]$NoCache, [ValidateRange(1,12)][int]$Jobs, [switch]$ScoresOnly)
+param([switch]$All, [string]$Only, [string]$Shard, [switch]$FailFast, [switch]$Quality, [string]$Name, [switch]$NoCache, [ValidateRange(1,12)][int]$Jobs, [switch]$ScoresOnly, [string[]]$Focus)
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/.."
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
@@ -7,6 +7,10 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 $flags = @()
 if ($All) { $flags += '--all' }
 if ($Only) { $flags += @('--only', $Only) }
+if ($PSBoundParameters.ContainsKey('Focus')) {
+    if (!$Focus) { throw 'Focus requires one or more exact targets' }
+    foreach ($target in $Focus) { $flags += @('--focus', $target) }
+}
 if ($Shard) { $flags += @('--shard', $Shard) }
 if ($FailFast) { $flags += '--fail-fast' }
 if ($NoCache) { $flags += '--no-cache' }
