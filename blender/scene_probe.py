@@ -1,5 +1,6 @@
 """Original regression scene for procedural baking, alpha, modifier and emitter evaluation."""
 
+import runpy
 import sys
 from pathlib import Path
 
@@ -65,3 +66,28 @@ bpy.ops.export_scene.gltf(
     export_format="GLTF_SEPARATE",
     export_animations=False,
 )
+
+
+def check_reloaded_uvs():
+    # Reload so adding the bake layer must grow the on-disk layer array.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add()
+    layers = bpy.context.object.data.uv_layers
+    layers.active = layers.new(name="Input")
+    layers["Input"].data[0].uv = (0.25, 0.75)
+    layers[0].active_render = True
+    path = str(dest / "uv.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False, use_scripts=False)
+    cube = bpy.context.scene.objects["Cube"]
+    layers = cube.data.uv_layers
+    assert layers.active.name == "Input" and not layers.active.active_render
+    original = [tuple(loop.uv) for loop in layers.active.data]
+    exporter = runpy.run_path(str(Path(__file__).with_name("scene_export.py")))
+    target = exporter["unwrap_static"]([cube], 512)
+    layers = cube.data.uv_layers
+    assert layers.active.name == target and layers["Input"].active_render
+    assert [tuple(loop.uv) for loop in layers["Input"].data] == original
+
+
+check_reloaded_uvs()

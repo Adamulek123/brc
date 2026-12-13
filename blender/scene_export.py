@@ -186,9 +186,11 @@ def unwrap_static(meshes, side, fit=False):
         if o.data.users > 1:
             o.data = o.data.copy()
         layers = o.data.uv_layers
-        original = layers.active
+        # On a reloaded mesh, adding a layer can relocate the UV collection.
+        # Keep the name so the render flag is written through a live RNA handle.
+        original = layers.active.name
         layers.active = layers.new(name=layer)
-        original.active_render = True
+        layers[original].active_render = True
     bpy.context.view_layer.objects.active = meshes[0]
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
