@@ -168,6 +168,7 @@ fn evaluate(
     scores: &mut Scores,
     base: Option<&Scores>,
     mut cache: Option<&mut cache::Cache>,
+    ready: Option<&std::sync::mpsc::Sender<(String, String)>>,
 ) -> Result<Outcome> {
     let start = Instant::now();
     ensure!(
@@ -217,21 +218,30 @@ fn evaluate(
             .as_ref()
             .map(|c| c.slot(&key, &fixture, samples, texture.as_ref()));
         let hit = slot.as_ref().and_then(|s| s.load(&stem));
+        let notify = |digest: &str| {
+            if let Some(tx) = ready {
+                // Only announce a packet once the file has been flushed and
+                // closed. Writer failures are reported at the thread join.
+                let _ = tx.send((key.clone(), digest.to_owned()));
+            }
+        };
         let (actual, digest, pending) = if let Some(hit) = hit {
             drop(source);
             let (actual, digest) = hit.render(&stem)?;
+            notify(&digest);
             cache.as_mut().unwrap().hits += 1;
             (actual, digest, false)
         } else {
             let mesh = serde_json::from_slice(&source)?;
             drop(source);
             let packet = compiler::compile(mesh, texture.as_ref())?;
+            let digest = write_packet(&stem.with_extension("json"), &packet)?;
+            notify(&digest);
             let preview = if captures.is_none() {
                 Some(preview::render(&packet, expected.w, samples)?)
             } else {
                 None
             };
-            let digest = write_packet(&stem.with_extension("json"), &packet)?;
             drop(packet);
             let actual = if let Some(folder) = captures {
                 let path = folder.join(format!("{key}-{digest}.png"));
@@ -419,22 +429,42 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
             .min(cases.len())
     };
     let mut tasks: Vec<_> = cases.iter().enumerate().collect();
+    let pipelined = jobs > 1 && args.no_cache;
     if jobs > 1 {
         tasks.sort_by_cached_key(|(_, c)| {
             let folder = Path::new("fixtures").join(&c.id);
             let size =
                 fs::metadata(folder.join(format!("{}.json", c.frames[0]))).map_or(0, |m| m.len());
-            let lighting = if c.group == "lighting" { 600_000 } else { 0 };
+            let lighting = if c.group == "lighting" { 1_200_000 } else { 0 };
             let texture = if folder.join("albedo.png").is_file() {
-                300_000
+                500_000
             } else {
                 0
             };
-            std::cmp::Reverse((size + 100_000 + lighting + texture) * c.frames.len() as u64)
+            // Avoid scheduling all the largest albedo and JSON allocations at once.
+            std::cmp::Reverse(
+                (size.min(400_000) + 200_000 + lighting + texture) * c.frames.len() as u64,
+            )
         });
+        if pipelined {
+            // Alternate heavy work with the next file needed by the place writer.
+            // Leave short sequences at the end so workers finish together.
+            let front = jobs.min(tasks.len());
+            let heavy = tasks.split_off(front);
+            let mut ordered: BTreeMap<_, _> =
+                heavy.iter().map(|&task| (&task.1.id, task)).collect();
+            ensure!(ordered.len() == heavy.len(), "duplicate case id");
+            let mut ranked = heavy.iter();
+            while let Some((_, task)) = ordered.pop_first() {
+                tasks.push(task);
+                if let Some(task) = ranked.find_map(|(_, c)| ordered.remove(&c.id)) {
+                    tasks.push(task);
+                }
+            }
+        }
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let process = || -> Result<_> {
+    let process = |ready: Option<&std::sync::mpsc::Sender<(String, String)>>| -> Result<_> {
         let mut local = Scores {
             backend: scores.backend.clone(),
             frames: BTreeMap::new(),
@@ -451,6 +481,7 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
                 &mut local,
                 base.as_ref(),
                 memo.as_mut(),
+                ready,
             )
             .with_context(|| format!("case {}", c.id))?;
             let stop = args.fail_fast && outcome.status != "PASS";
@@ -464,17 +495,28 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
     let mut combined = vec![];
     let mut hits = 0;
     std::thread::scope(|scope| -> Result<()> {
-        let workers = (1..jobs).map(|_| scope.spawn(process)).collect::<Vec<_>>();
-        let results = process()?;
-        for (rows, frames, n) in std::iter::once(results).chain(
-            workers
-                .into_iter()
-                .map(|w| w.join().unwrap())
-                .collect::<Result<Vec<_>>>()?,
-        ) {
-            combined.extend(rows);
-            scores.frames.extend(frames);
-            hits += n;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let writer = pipelined.then(|| scope.spawn(|| studio::pipeline(&dir, &cases, rx)));
+        let output = std::thread::scope(|scope| -> Result<()> {
+            let run_lane = || process(pipelined.then_some(&tx));
+            let workers = (1..jobs).map(|_| scope.spawn(run_lane)).collect::<Vec<_>>();
+            let results = run_lane()?;
+            for (rows, frames, n) in std::iter::once(results).chain(
+                workers
+                    .into_iter()
+                    .map(|w| w.join().unwrap())
+                    .collect::<Result<Vec<_>>>()?,
+            ) {
+                combined.extend(rows);
+                scores.frames.extend(frames);
+                hits += n;
+            }
+            Ok(())
+        });
+        drop(tx);
+        output?;
+        if let Some(writer) = writer {
+            writer.join().unwrap()?;
         }
         Ok(())
     })?;
@@ -512,7 +554,7 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
             "full suite differs from baseline"
         );
     }
-    if args.captures.is_none() {
+    if args.captures.is_none() && !pipelined {
         studio::write(
             &dir,
             scores

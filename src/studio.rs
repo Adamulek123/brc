@@ -1,12 +1,44 @@
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{BufWriter, Read, Write},
     path::Path,
+    sync::mpsc::Receiver,
 };
 
+// Only names and hashes cross the channel. The writer streams closed files
+// in the same lexical order as scores.json, regardless of render order.
+pub fn pipeline(
+    dir: &Path,
+    cases: &[crate::Case],
+    ready: Receiver<(String, String)>,
+) -> Result<()> {
+    let mut keys: Vec<_> = cases
+        .iter()
+        .flat_map(|case| case.frames.iter().map(|f| format!("{}/{f}", case.id)))
+        .collect();
+    keys.sort_unstable();
+    let mut pending = BTreeMap::new();
+    let mut written = 0;
+    let packets = keys.iter().map_while(|key| {
+        while !pending.contains_key(key) {
+            let (id, hash) = ready.recv().ok()?;
+            pending.insert(id, hash);
+        }
+        written += 1;
+        Some((key.as_str(), pending.remove(key)?))
+    });
+    write(dir, packets)?;
+    ensure!(written == keys.len(), "incomplete Studio place");
+    Ok(())
+}
+
 // A local, unpublished place. ModuleScripts are inert until explicitly required in Studio.
-pub fn write<'a>(dir: &Path, packets: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<()> {
+pub fn write<'a>(
+    dir: &Path,
+    packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
+) -> Result<()> {
     let mut w =
         BufWriter::with_capacity(512 * 1024, fs::File::create(dir.join("Benchmark.rbxlx"))?);
     write!(
@@ -18,6 +50,7 @@ pub fn write<'a>(dir: &Path, packets: impl IntoIterator<Item = (&'a str, &'a str
     let mut id = 2;
     let mut buffer = vec![0u8; 180_000];
     for (key, digest) in packets {
+        let digest = digest.as_ref();
         let mut file = fs::File::open(dir.join(format!("{key}.json")))?;
         let len = usize::try_from(file.metadata()?.len())?;
         // Keep individual Studio string properties small even for RGBA textures.
