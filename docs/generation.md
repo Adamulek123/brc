@@ -76,7 +76,24 @@ Look for `evaluated_json` in the host's `batch_inputs`. As with standalone snaps
 
 The compiler publishes one pose at a time. While rendering the preview and writing its packet, it can read and decode the next pose on the existing worker pool. Keep source files stable until the request finishes. This can hold a second decoded mesh. Lookahead is limited to 2 MiB of JSON and an optional PNG up to 512 KiB and 512 × 512 pixels. These limits apply to input bytes. Decoded arrays can use more memory. Larger inputs still run through the regular path. A speculative read failure defers the job to its ordinary turn. Earlier outputs remain available on failure and later names stay unused.
 
-For binary input, the equivalent lookahead threshold is 512 KiB. For a textured pose, the compiler releases the geometry and texture after rendering and packet serialization. It can then prepare the next pose while saving the preview and packaging the place. This keeps the two decoded textures from overlapping.
+For binary input, the equivalent lookahead threshold is 512 KiB. In a full export the compiler renders and encodes the preview while writing the packet and packaging the place. For a textured pose, it releases the geometry and texture before preparing the next pose while saving the preview and manifest. This keeps the two decoded textures from overlapping. A failed export can leave partial files including a place. Check for the completed manifest.
+
+### Preview evaluated snapshots
+
+Use `target/release/brc --input fixtures/dropped/1.json --preview-only --reference fixtures/dropped/1.png --name inspect-cloth` or `target/release/brc --batch jobs.json --preview-only`. The worker and embedded host accept the same mode on the outer request. Change names on each build.
+
+```jsonl
+{"preview_only":true,"input":"fixtures/dropped/1.json","reference":"fixtures/dropped/1.png","name":"cloth-check","brief":true}
+{"preview_only":true,"batch":{"sequence":{"directory":"fixtures/sneaker","frames":[3,1,2],"prefix":"look","albedo":"fixtures/sneaker/albedo.png"}},"recover":true}
+```
+
+Use explicit `.json` or `.brcmesh` filenames for both snapshot options, even on a single input. Extensionless JSON remains available for legacy standalone exports. Each successful preview-only job writes exactly `model/1.png` and `manifest.json`. Read `preview` and `preview_sha256` for the PNG path and encoded file digest. The renderer and sampling match a full snapshot export. This mode skips packet serialization and Studio packaging. Omit the option for a full export under a fresh name.
+
+Use an array of jobs for per-frame `reference` paths. Preflight with `check:true` to validate paths and images without rendering. References must be visible 256 × 256 opaque RGB(A)8 PNGs without a transparency key. Execution reads them after rendering. The single-frame gate requires silhouette IoU ≥ 0.91 and normalized color error ≤ 0.06. It measures neither motion nor Studio rendering. Use the benchmark suite for those checks.
+
+An unscored job has `scored:false` and no gate. The batch gate is true when all jobs were scored and passed, false if any missed, and null otherwise. Quality misses return exit 1 with results. Execution errors return exit 2. With `recover:true`, each completed preview has a compact result including its PNG path, hash and any quality verdict. Use `progress.failed.index` to resume.
+
+Match the source camera filter with `--snapshot-samples 4` or `"snapshot_samples":4` when Blender rendered with four samples. The standalone default is 32. Four uses calibrated tap offsets. Higher values use the same converged Gaussian filter. This controls reconstruction, without changing geometry or packet bytes. Both full and preview-only builds accept a batch default and per-job overrides. For the tracked fixtures, use the case's `samples` in `cases.json` or 4 when omitted. Set this before rendering based on the source settings.
 
 ### Submit an evaluated sequence
 

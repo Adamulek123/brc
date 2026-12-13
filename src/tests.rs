@@ -123,7 +123,7 @@ fn snapshot_bands_match_serial_across_gaps_and_last_partial_band() {
         .build()
         .unwrap()
         .install(|| {
-            let other = preview::snapshot(&packet).unwrap();
+            let other = preview::snapshot(&packet, 32).unwrap();
             assert!(image.data == other.data);
         });
 }

@@ -4,6 +4,10 @@ Use one release binary per checkout. A worker runs locally with the caller's fil
 
 ## Plan a build and limit the reply
 
+For visual iteration on evaluated JSON or BRCMESH, use [preview only](generation.md#preview-evaluated-snapshots) to get the same PNG and a manifest without writing a packet or Studio place. Check for `snapshot_preview_only` and `snapshot_reference` before using this path. Supply a separate reference for each snapshot you want to score.
+
+Run `python scripts/test_snapshot_profiles.py target/release/brc.exe` to check the tracked profiles and compare every preview's silhouette and color scores against the pinned baseline. It returns JSON with the frame count, output bytes and failed keys, and removes its temporary outputs.
+
 Run `brc --capabilities` or send the first line below to a worker or embedded host. The reply advertises the JSON protocol version, input types, batch forms, limits and host features. The embedded host omits benchmark execution and persistent Blender support.
 
 The next two lines check and build the same one-job batch. Run from a checkout with the surface fixtures installed. The check leaves the run name available.
@@ -96,7 +100,7 @@ Example input lines for the worker follow. Each name must be new.
 
 A response contains `exit` and either `result` or `error`. Exit 0 means success, 1 means measured quality failure or regression and 2 means invalid input or missing evidence. Read each response before submitting dependent work. Process exit is separate from individual job status. Unknown keys fail. Use `against` for regression checks. Omitting it requests absolute quality only.
 
-A standalone conversion writes `runs/<name>/model/1.json`, `model/1.png`, `Benchmark.rbxlx` and `manifest.json`. The manifest includes the source hash, mesh costs, evidence path and Studio key. Evaluated JSON reports `scored=false`. A successful conversion makes no claim about Studio appearance, resource limits or support for the original material graph.
+By default a standalone snapshot conversion writes `runs/<name>/model/1.json`, `model/1.png`, `Benchmark.rbxlx` and `manifest.json`. The manifest includes the source hash, mesh costs, evidence path and Studio key. Full snapshot exports report `scored=false`. A successful conversion makes no claim about Studio appearance, resource limits or support for the original material graph.
 
 For a scored job inspect `result.backend`, `gate_passed`, `baseline_gate`, `reused`, `completed`, `selected` and each case's `first_failure` and `regressions`. Compare the first failed frame with adjacent frames in the evidence directory. Keep the case, family and full gates separate. An invalid job can leave partial files, so retry under a new name. See [the review workflow](workflow.md) and [Studio validation](studio.md).
 

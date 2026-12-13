@@ -42,8 +42,27 @@ impl Image {
         ))
     }
     pub fn decode(reader: impl BufRead + Seek) -> Result<Self> {
+        Self::decode_png(reader, false)
+    }
+
+    pub fn reference(path: &Path) -> Result<Self> {
+        let reader = BufReader::new(File::open(path).with_context(|| path.display().to_string())?);
+        Self::decode_png(reader, true)
+    }
+
+    fn decode_png(reader: impl BufRead + Seek, reference: bool) -> Result<Self> {
         let mut r = png::Decoder::new(reader).read_info()?;
         let info = r.info();
+        if reference {
+            ensure!(
+                (info.width, info.height) == (256, 256),
+                "reference resolution mismatch"
+            );
+            ensure!(
+                info.trns.is_none(),
+                "reference must not use a transparency key"
+            );
+        }
         ensure!(
             info.width <= 4096
                 && info.height <= 4096

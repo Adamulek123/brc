@@ -143,6 +143,90 @@ def binary_checks(ask):
     assert [r["studio_key"] for r in retry["jobs"]] == [row["studio_key"]] * 2
 
 
+def preview_checks(ask, first, second):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    header = struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)
+    pixels = (b"\x00" + bytes([255, 0, 0]) * 256) * 256
+    Path("keyed.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                                  + chunk(b"tRNS", struct.pack(">3H", 255, 0, 0))
+                                  + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    cloth = dict(first, name="quick-cloth", reference="runs/cloth/model/1.png")
+    shoe = dict(second, name="quick-shoe")
+    before = set(Path("runs").iterdir())
+    for payload in [
+        {"list": True}, {"capabilities": True}, {"scores_only": True},
+        {"input": "shape.glb", "direct_glb": True},
+        {"batch": [dict(input="shape.glb", name="quick-glb", direct_glb=True)]},
+        {"batch": [cloth], "reference": cloth["reference"]},
+        {"batch": [cloth, dict(shoe, preview_only=True)]},
+        dict(cloth, reference="absent.png", check=True),
+        dict(cloth, reference="keyed.png", check=True),
+        dict(cloth, reference="keyed.png"),
+        dict(cloth, reference=shoe["albedo"]),
+    ]:
+        ask(dict(payload, preview_only=True), 2)
+    ask(cloth, 2)
+    batch = {"batch": [cloth, shoe], "preview_only": True}
+    plan = ask(dict(batch, check=True))
+    assert plan["jobs"][0]["reference"] == cloth["reference"]
+    assert all(row["preview_only"] for row in plan["jobs"])
+    assert set(Path("runs").iterdir()) == before
+    reply = ask(dict(batch, brief=True))
+    assert reply["gate_passed"] is None
+    for row, original in zip(reply["jobs"], (first, second), strict=True):
+        root = Path(row["evidence"])
+        files = {f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_file()}
+        assert files == {"model/1.png", "manifest.json"}
+        manifest = json.loads((root / "manifest.json").read_bytes())
+        assert not {"studio_key", "packet_sha256"} & manifest.keys()
+        png = Path(row["preview"]).read_bytes()
+        assert png == Path("runs", original["name"], "model/1.png").read_bytes()
+        assert row["preview_only"] and "source_sha256" not in row
+        assert row["preview_sha256"] == manifest["preview_sha256"] == hashlib.sha256(png).hexdigest()
+    good, unscored = reply["jobs"]
+    assert good["gate_passed"] and good["scored"]
+    assert good["comparison"]["metrics"] == {"iou": 1.0, "color": 0.0}
+    assert "gate_passed" not in unscored and unscored["scored"] is False
+    assert ask(dict(batch, batch=[dict(cloth, name="quick-pass")]))["gate_passed"]
+    bad = dict(cloth, name="quick-bad", reference="runs/shoe/model/1.png")
+    miss = ask(dict(batch, batch=[bad, dict(shoe, name="quick-again")], brief=True), 1)["result"]
+    assert miss["gate_passed"] is False and not miss["jobs"][0]["comparison"]["passed"]
+    assert len(miss["jobs"]) == 2
+    jobs = [dict(bad, name="quick-first"), dict(shoe, reference="keyed.png"),
+            dict(shoe, name="quick-untouched")]
+    jobs[1]["name"] = "quick-invalid"
+    recovery = ask(dict(batch, batch=jobs, recover=True), 2)["progress"]
+    done, = recovery["completed"]
+    assert done["gate_passed"] is False and done["comparison"] == miss["jobs"][0]["comparison"]
+    assert recovery["failed"]["index"] == 1 and recovery["next"] == 2
+    assert not Path("runs/quick-invalid").exists() and not Path("runs/quick-untouched").exists()
+    fx = Path(first["input"]).parents[1] / "burst/6"
+    burst = dict(input=str(fx.with_suffix(".json")), name="particles", snapshot_samples=4)
+    ask(dict(burst, snapshot_samples=3), 2)
+    ask({"batch": [dict(first, name="unused"), dict(burst, snapshot_samples=0)]}, 2)
+    assert not Path("runs/unused").exists()
+    plan = ask({"batch": [burst], "check": True, "snapshot_samples": 32})
+    assert plan["jobs"][0]["snapshot_samples"] == 4
+    result = ask({"batch": [dict(burst, reference=str(fx.with_suffix(".png")))],
+                  "preview_only": True, "snapshot_samples": 32})
+    assert result["gate_passed"] and result["jobs"][0]["snapshot_samples"] == 4
+    actual = Path(result["jobs"][0]["preview"]).read_bytes()
+    full = ask({"batch": [dict(input=burst["input"], name="particles-full")], "snapshot_samples": 4})
+    assert full["jobs"][0]["snapshot_samples"] == 4
+    assert actual == Path("runs/particles-full/model/1.png").read_bytes()
+    keyed = dict(input="shape.glb", direct_glb=True, name="keyed-scene", reference="keyed.png")
+    for check in (True, False):
+        assert "transparency key" in ask(dict(keyed, check=check), 2)["error"]
+    sequence = {"sequence": {"directory": "poses", "format": "brcmesh",
+                             "frames": [0, 9999], "prefix": "quick-binary"}}
+    reply = ask(dict(batch, batch=sequence, recover=True), 2)
+    done, = reply["progress"]["completed"]
+    assert done["preview_only"] and "studio_key" not in done and Path(done["preview"]).is_file()
+    assert reply["progress"]["failed"]["index"] == 1
+
+
 def snapshots(ask):
     fixtures = Path(__file__).resolve().parents[1] / "fixtures"
     first = dict(name="cloth", input=str(fixtures / "dropped/1.json"))
@@ -175,6 +259,11 @@ def snapshots(ask):
         assert folder.name == job["name"] and row["scored"] is False
         full = ask(dict(job, name="solo-" + job["name"]))
         assert full["studio_key"] == row["studio_key"]
+        packet = (folder / "model/1.json").read_bytes()
+        assert hashlib.sha256(packet).hexdigest() == full["packet_sha256"]
+        xml = ET.parse(folder / "Benchmark.rbxlx")
+        chunks = xml.findall(".//Item[@class='StringValue']/Properties/string[@name='Value']")
+        assert "".join(node.text for node in chunks).encode() == packet
         for file in ("Benchmark.rbxlx", "model/1.png", "model/1.json"):
             assert (folder / file).read_bytes() == (Path(full["evidence"]) / file).read_bytes()
     missing = [dict(first, name=f"miss{i}", input=f"absent{i}.json") for i in range(2)]
@@ -201,6 +290,7 @@ def snapshots(ask):
     Path("poses.json").write_text(json.dumps([dict(first, name="recovery")]))
     recovered = ask({"batch": "poses.json"})
     assert recovered["jobs"][0]["studio_key"] == result["jobs"][0]["studio_key"]
+    preview_checks(ask, first, second)
     check_packet_spill(ask, second)
     sequence_checks(ask, fixtures, first, second)
 
@@ -215,6 +305,8 @@ def exercise(request, embedded):
     assert caps["protocol"] == 1 and caps["benchmark_suites"] != embedded
     assert caps["scores_only"] != embedded
     assert caps["focus"] != embedded
+    assert caps["snapshot_preview_only"] and caps["snapshot_reference"]
+    assert caps["snapshot_samples"] == {"default": 32, "minimum": 4}
     assert caps["snapshot_sequence"] and caps["snapshot_recovery"]
     if embedded:
         ask({"focus": ["burst/6"]}, 2)
@@ -227,6 +319,8 @@ def exercise(request, embedded):
         {"batch": [a, dict(b, lods=3)]},
         {"batch": [a, dict(b, brief=True)]},
         {"batch": [a, dict(b, check=True)]},
+        {"batch": [a, dict(b, snapshot_samples=4)]},
+        dict(a, snapshot_samples=4),
         {"batch": [a, dict(b, batch=[a])]},
         {"batch": [a, dict(b, name="FIRST")]},
         {"batch": [a, dict(b, input="absent.glb")], "check": True},
@@ -336,6 +430,12 @@ def main():
             reply = json.loads(subprocess.check_output([exe, "--batch", jobs], cwd=temp))
             assert reply["jobs"][0]["scored"] is False
             assert Path(temp, "runs/cli-pose/Benchmark.rbxlx").is_file()
+            preview = json.loads(subprocess.check_output([exe, "--preview-only", "--input", pose,
+                                 "--reference", "runs/cli-pose/model/1.png", "--name", "still"], cwd=temp))
+            assert preview["gate_passed"] and preview["preview_only"]
+            jobs.write_text(json.dumps([dict(name="quick-cli", input=str(pose))]))
+            preview = json.loads(subprocess.check_output([exe, "--batch", jobs, "--preview-only"], cwd=temp))
+            assert preview["jobs"][0]["preview_only"] and preview["gate_passed"] is None
             jobs.write_text(json.dumps({"sequence": {
                 "directory": str(pose.parent), "frames": [8, 1], "prefix": "take"
             }}))

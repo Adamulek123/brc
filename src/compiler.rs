@@ -2,7 +2,7 @@
 //! This module never receives a reference image or case name.
 use crate::pixels::Image;
 use anyhow::{Result, ensure};
-use base64::prelude::*;
+use base64_simd::{AsOut, STANDARD};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 pub(crate) mod binary;
@@ -51,41 +51,114 @@ pub struct Face {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uv: Option<[[f32; 2]; 3]>,
 }
+struct Rgba<'a>(&'a Image);
+impl Serialize for Rgba<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+impl fmt::Display for Rgba<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Full chunks contain a multiple of three RGBA bytes, so padding
+        // is possible only at the end of the last chunk.
+        const PIXELS: usize = 3 * 1024;
+        let mut raw = [[0u8; 4]; PIXELS];
+        let mut buf = [0u8; STANDARD.encoded_length(PIXELS * 4)];
+        for pixels in self.0.data.chunks(PIXELS) {
+            let rgba = &mut raw[..pixels.len()];
+            for (&[r, g, b], dst) in pixels.iter().zip(rgba.iter_mut()) {
+                *dst = [r, g, b, 255];
+            }
+            out.write_str(
+                STANDARD.encode_as_str(rgba.as_flattened(), buf.as_mut_slice().as_out()),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Compact JSON in the same field order as Packet. Only standard Base64
+/// bypasses string escaping. Serde still formats all floating-point values.
+pub(super) fn write_packet_json(
+    mut writer: impl std::io::Write,
+    packet: &Packet<'_>,
+) -> Result<()> {
+    let Packet {
+        vertices,
+        faces,
+        fov,
+        distance,
+        texture: Some(image),
+    } = packet
+    else {
+        serde_json::to_writer(writer, packet)?;
+        return Ok(());
+    };
+
+    writer.write_all(br#"{"vertices":"#)?;
+    serde_json::to_writer(&mut writer, vertices)?;
+    writer.write_all(br#","faces":"#)?;
+    serde_json::to_writer(&mut writer, faces)?;
+    writer.write_all(br#","fov":"#)?;
+    serde_json::to_writer(&mut writer, fov)?;
+    writer.write_all(br#","distance":"#)?;
+    serde_json::to_writer(&mut writer, distance)?;
+    write!(
+        writer,
+        r#","texture":{{"width":{},"height":{},"rgba":"{}"}}}}"#,
+        image.w,
+        image.h,
+        Rgba(image)
+    )?;
+    Ok(())
+}
+
 fn texture_json<S: serde::Serializer>(
     texture: &Option<&Image>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     use serde::ser::SerializeStruct;
-    struct Rgba<'a>(&'a Image);
-    impl Serialize for Rgba<'_> {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.collect_str(self)
-        }
-    }
-    impl fmt::Display for Rgba<'_> {
-        fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-            // Each full chunk contains a multiple of three bytes, so only
-            // the final base64 chunk can be padded.
-            let mut raw = [255u8; 12 * 1024];
-            let mut buf = [0u8; 16 * 1024];
-            for pixels in self.0.data.chunks(raw.len() / 4) {
-                for (src, dst) in pixels.iter().zip(raw.chunks_exact_mut(4)) {
-                    dst[..3].copy_from_slice(src);
-                }
-                let count = BASE64_STANDARD
-                    .encode_slice(&raw[..pixels.len() * 4], &mut buf)
-                    .map_err(|_| fmt::Error)?;
-                out.write_str(std::str::from_utf8(&buf[..count]).map_err(|_| fmt::Error)?)?;
-            }
-            Ok(())
-        }
-    }
     let image = texture.unwrap();
     let mut fields = serializer.serialize_struct("Texture", 3)?;
     fields.serialize_field("width", &image.w)?;
     fields.serialize_field("height", &image.h)?;
     fields.serialize_field("rgba", &Rgba(image))?;
     fields.end()
+}
+
+#[test]
+fn snapshot_writer_matches_standard_json_and_base64_at_chunk_edges() {
+    use base64::Engine;
+    for w in [1, 2, 3, 3071, 3072, 3073, 4096] {
+        let mut img = Image::new(w, 1);
+        for (i, p) in img.data.iter_mut().enumerate() {
+            *p = [i as u8, 0xee, 255];
+        }
+        let packet = Packet {
+            vertices: vec![[0.25, -0.0, 1.0e-8]],
+            faces: vec![Face {
+                ids: [0; 3],
+                rgb: [8, 17, 42],
+                uv: Some([[0., 1.]; 3]),
+            }],
+            fov: 36.0,
+            distance: 8.0,
+            texture: Some(&img),
+        };
+        let mut data = Vec::new();
+        write_packet_json(&mut data, &packet).unwrap();
+        assert_eq!(data, serde_json::to_vec(&packet).unwrap());
+        let raw: Vec<_> = (0..w).flat_map(|i| [i as u8, 0xee, 255, 255]).collect();
+        let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(
+            value["texture"]["rgba"],
+            base64::prelude::BASE64_STANDARD.encode(raw)
+        );
+        assert!(write_packet_json(&mut [0u8; 32][..], &packet).is_err());
+        // Stop one byte before the end of the Base64 payload.
+        let mut short = vec![0; data.len() - 4];
+        assert!(write_packet_json(&mut short[..], &packet).is_err());
+    }
 }
 
 fn sub(a: Point, b: Point) -> Point {

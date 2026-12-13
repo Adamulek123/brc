@@ -430,7 +430,7 @@ pub(super) fn inspect(
     let Some((path, base)) = scoring else {
         return Ok(Value::Null);
     };
-    let original = Image::read(path)?;
+    let original = Image::reference(path)?;
     let (metrics, panel) = crate::pixels::compare::<true>(&original, &base, None)?;
     fs::write(dir.join("difference.png"), panel.encode()?)?;
     Ok(

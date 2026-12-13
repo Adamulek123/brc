@@ -144,6 +144,11 @@ impl Interrupted {
             .completed
             .iter()
             .map(|row| {
+                if row["preview_only"] == true {
+                    let mut result = row.clone();
+                    crate::brief::project(&mut result);
+                    return result;
+                }
                 json!({
                     "evidence":row["evidence"], "studio_key":row["studio_key"]
                 })
@@ -161,6 +166,8 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "requests":["input","batch","list","capabilities"],
         "batch":["path","array","object"],"batch_inputs":["evaluated_json","brcmesh","direct_glb","blend"],
         "options":["brief","check"],"snapshot_sequence":true,"snapshot_recovery":true,
+        "snapshot_preview_only":true, "snapshot_reference":true,
+        "snapshot_samples":{"default":32,"minimum":4},
         "max_jobs":MAX_JOBS,"max_blender_jobs":MAX_BLENDER,
         "inputs":["json","brcmesh","blend","glb","gltf","brcstage"],
         "brcmesh":{"version":1,"max_bytes":crate::MAX_BINARY},
@@ -191,7 +198,8 @@ fn plan(job: &Args) -> Result<Value> {
     let binary = crate::binary_pose(input);
     let mut row = if input.extension().is_none() || crate::evaluated_pose(input) {
         scene::check_legacy(job)?;
-        json!({"route":if binary {"brcmesh"} else {"evaluated_json"},"module_only":false})
+        json!({"route":if binary {"brcmesh"} else {"evaluated_json"},"module_only":false,
+            "snapshot_samples":job.snapshot_samples.unwrap_or(32)})
     } else {
         scene::plan(job, input)?
     };
@@ -216,15 +224,11 @@ fn plan(job: &Args) -> Result<Value> {
         row["albedo"] = json!(texture);
     }
     if let Some(reference) = &job.reference {
-        let image = Image::read(reference).context("invalid reference")?;
-        ensure!(
-            (image.w, image.h) == (256, 256),
-            "reference resolution mismatch"
-        );
-        ensure!(
-            image.data.iter().any(|p| p.iter().any(|&v| v >= 48)),
-            "empty reference"
-        );
+        self::reference(reference)?;
+    }
+    if job.preview_only {
+        row["preview_only"] = json!(true);
+        row["reference"] = json!(job.reference);
     }
     if let Some(name) = &job.name {
         ensure!(
@@ -238,4 +242,14 @@ fn plan(job: &Args) -> Result<Value> {
     row["input"] = json!(input);
     row["source_bytes"] = json!(metadata.len());
     Ok(row)
+}
+
+pub(super) fn reference(path: &Path) -> Result<Image> {
+    ensure!(path.to_str().is_some(), "reference path must be UTF-8");
+    let image = Image::reference(path).context("invalid reference")?;
+    ensure!(
+        image.data.iter().any(|p| p.iter().any(|&v| v >= 48)),
+        "empty reference"
+    );
+    Ok(image)
 }

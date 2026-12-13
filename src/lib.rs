@@ -34,7 +34,7 @@ struct Args {
     #[serde(skip)]
     worker: bool,
     /// Run independent jobs (JSON array) or Blender profiles ({"profiles":[...]}).
-    #[arg(long, exclusive = true)]
+    #[arg(long, conflicts_with = "no_cache")]
     batch: Option<agent::Batch>,
     #[arg(skip)]
     check: bool,
@@ -96,6 +96,12 @@ struct Args {
     /// Score first-frame unlit color against a 256px RGB(A) PNG after compilation.
     #[arg(long, requires = "input")]
     reference: Option<PathBuf>,
+    /// Render evaluated snapshots without a Studio packet or place. Optional per-job reference.
+    #[arg(long)]
+    preview_only: bool,
+    /// Match the Blender sample profile of an evaluated snapshot (default 32).
+    #[arg(long)]
+    snapshot_samples: Option<u32>,
     /// Explicit RGB(A)8 albedo for a standalone conversion.
     #[arg(long, requires = "input")]
     albedo: Option<PathBuf>,
@@ -209,21 +215,29 @@ fn serialize_packet<const RETAIN: bool>(
     };
     let capacity = if RETAIN { 3 * 1024 * 1024 } else { 128 * 1024 };
     let mut writer = BufWriter::with_capacity(capacity, &mut sink);
-    serde_json::to_writer(&mut writer, packet)?;
+    if RETAIN {
+        compiler::write_packet_json(&mut writer, packet)?;
+    } else {
+        serde_json::to_writer(&mut writer, packet)?;
+    }
     // Only the standalone place can reuse the buffer. Any earlier write
     // means it holds just a suffix, so package that packet from disk.
-    let data = if RETAIN && !writer.get_ref().streamed {
+    if RETAIN && !writer.get_ref().streamed {
         let (_, bytes) = writer.into_parts();
         let bytes = bytes.expect("serialization completed without panicking");
-        sink.write_all(&bytes)?;
-        sink.flush()?;
-        Some(bytes)
-    } else {
-        writer.flush()?;
-        drop(writer);
-        None
-    };
-    Ok((hex(&sink.digest.finalize()), data))
+        if let Some(mut file) = sink.file {
+            let (write, digest) = rayon::join(
+                || file.write_all(&bytes).and_then(|_| file.flush()),
+                || hash(&bytes),
+            );
+            write?;
+            return Ok((digest, Some(bytes)));
+        }
+        return Ok((hash(&bytes), Some(bytes)));
+    }
+    writer.flush()?;
+    drop(writer);
+    Ok((hex(&sink.digest.finalize()), None))
 }
 fn hex(data: &[u8]) -> String {
     use std::fmt::Write;
@@ -325,11 +339,7 @@ fn evaluate(
         let emit = !scores_only && !context;
         let key = format!("{}/{frame}", case.id);
         let source = fs::read(src.join(format!("{frame}.json")))?;
-        let expected = Image::read(&src.join(format!("{frame}.png")))?;
-        ensure!(
-            expected.w == 256 && expected.h == 256,
-            "expected a 256px square reference"
-        );
+        let expected = Image::reference(&src.join(format!("{frame}.png")))?;
         let fixture = hash(
             format!(
                 "{}:{}:{}",
@@ -542,7 +552,7 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
         return scene::convert(args, input);
     }
     scene::check_legacy(&args)?;
-    Ok(deliver(args.name, read_pose(input, args.albedo.as_deref())?, None)?.0)
+    Ok(deliver(&args, read_pose(input, args.albedo.as_deref())?, None)?.0)
 }
 
 struct Pose {
@@ -593,7 +603,7 @@ fn decode_pose(
 }
 
 fn deliver(
-    name: Option<String>,
+    job: &Args,
     pose: Pose,
     next: Option<&Args>,
 ) -> Result<(serde_json::Value, Option<Pose>)> {
@@ -603,40 +613,105 @@ fn deliver(
         source_sha256,
     } = pose;
     let packet = compiler::compile(mesh, texture.as_ref())?;
-    let dir = output_dir(name)?;
-    fs::create_dir(dir.join("model"))?;
-    let (image, output) = rayon::join(
-        || preview::snapshot(&packet),
-        || serialize_packet::<true>(Some(&dir.join("model/1.json")), &packet),
+    let samples = job.snapshot_samples.unwrap_or(32);
+    let reserve = || -> Result<_> {
+        let dir = output_dir(job.name.clone())?;
+        fs::create_dir(dir.join("model"))?;
+        Ok(dir)
+    };
+    if job.preview_only {
+        // Hide filesystem latency behind the render. Scored jobs still
+        // validate their reference before consuming the run name.
+        let (image, reserved) = rayon::join(
+            || preview::snapshot(&packet, samples),
+            || job.reference.is_none().then(reserve),
+        );
+        let image = image?;
+        let vertices = packet.vertices.len();
+        let triangles = packet.faces.len();
+        let texture_size = texture.as_ref().map(|t| [t.w, t.h]);
+        drop(packet);
+        drop(texture);
+        let finish = || -> Result<_> {
+            // Reference bytes are available only after compilation and rendering.
+            let (png, expected) = rayon::join(
+                || image.encode(),
+                || job.reference.as_deref().map(agent::reference).transpose(),
+            );
+            let expected = expected?;
+            let png = png?;
+            let dir = reserved.unwrap_or_else(reserve)?;
+            let path = dir.join("model/1.png");
+            let mut manifest = serde_json::json!({
+                "preview_only":true, "snapshot_samples":samples, "preview":path, "preview_sha256":hash(&png),
+                "evidence":dir, "source_sha256":source_sha256, "vertices":vertices,
+                "triangles":triangles, "texture_size":texture_size, "scored":expected.is_some()
+            });
+            if let Some(expected) = expected {
+                let (metrics, _) = pixels::compare::<false>(&expected, &image, None)?;
+                let passed = metrics.passes(LIMIT);
+                manifest["gate_passed"] = passed.into();
+                manifest["comparison"] = serde_json::json!({
+                    "reference":job.reference,"passed":passed, "metrics":{"iou":metrics.iou,"color":metrics.color},
+                    "limits":{"iou":LIMIT.iou,"color":LIMIT.color}
+                });
+            }
+            fs::write(path, png)?;
+            fs::write(
+                dir.join("manifest.json"),
+                serde_json::to_vec_pretty(&manifest)?,
+            )?;
+            Ok(manifest)
+        };
+        return finish_pose(finish, next);
+    }
+    let (png, packaged) = rayon::join(
+        || preview::snapshot(&packet, samples)?.encode(),
+        || -> Result<_> {
+            let dir = reserve()?;
+            let (digest, bytes) =
+                serialize_packet::<true>(Some(&dir.join("model/1.json")), &packet)?;
+            if let Some(data) = bytes {
+                studio::scene_preview(
+                    &dir,
+                    include_str!("../studio/Benchmark.luau"),
+                    &digest,
+                    &data,
+                )?;
+            } else {
+                studio::write(&dir, [("model/1", digest.as_str())])?;
+            }
+            Ok((dir, digest))
+        },
     );
-    let image = image?;
-    let (digest, bytes) = output?;
-    let manifest = serde_json::json!({
+    let (dir, digest) = packaged?;
+    let png = png?;
+    let mut manifest = serde_json::json!({
         "evidence":dir, "source_sha256":source_sha256, "packet_sha256":digest,
         "vertices":packet.vertices.len(),"triangles":packet.faces.len(),
         "texture_size":texture.as_ref().map(|t|[t.w,t.h]),
         "studio_key":format!("model/1-{digest}"), "scored":false
     });
+    if job.snapshot_samples.is_some() {
+        manifest["snapshot_samples"] = samples.into();
+    }
     drop(packet);
     drop(texture);
     let finish = || -> Result<serde_json::Value> {
-        fs::write(dir.join("model/1.png"), image.encode()?)?;
-        if let Some(data) = bytes {
-            studio::scene_preview(
-                &dir,
-                include_str!("../studio/Benchmark.luau"),
-                &digest,
-                &data,
-            )?;
-        } else {
-            studio::write(&dir, [("model/1", digest.as_str())])?;
-        }
+        fs::write(dir.join("model/1.png"), png)?;
         fs::write(
             dir.join("manifest.json"),
             serde_json::to_vec_pretty(&manifest)?,
         )?;
         Ok(manifest)
     };
+    finish_pose(finish, next)
+}
+
+fn finish_pose(
+    finish: impl FnOnce() -> Result<serde_json::Value> + Send,
+    next: Option<&Args>,
+) -> Result<(serde_json::Value, Option<Pose>)> {
     Ok(match next {
         Some(job) => {
             let (result, prepared) = rayon::join(finish, || ahead(job));
@@ -691,8 +766,8 @@ fn snapshots(jobs: Vec<Args>, recover: bool) -> Result<Vec<serde_json::Value>> {
     let mut jobs = jobs.into_iter().enumerate().peekable();
     let mut prepared = None;
     while let Some((index, job)) = jobs.next() {
-        let input = job.input.context("missing evaluated JSON")?;
-        let name = job.name.context("missing evaluated run name")?;
+        let input = job.input.clone().context("missing evaluated JSON")?;
+        let name = job.name.clone().context("missing evaluated run name")?;
         let pose = match prepared.take() {
             Some(data) => Ok(data),
             None => read_pose(&input, job.albedo.as_deref()),
@@ -702,12 +777,10 @@ fn snapshots(jobs: Vec<Args>, recover: bool) -> Result<Vec<serde_json::Value>> {
             // A textured packet can fill most of the retained buffer.
             // Release its mesh and RGB data before decoding another pose.
             if pose.texture.is_some() || next.is_none() {
-                return deliver(Some(name.clone()), pose, next);
+                return deliver(&job, pose, next);
             }
-            let (current, future) = rayon::join(
-                || deliver(Some(name.clone()), pose, None),
-                || next.and_then(ahead),
-            );
+            let (current, future) =
+                rayon::join(|| deliver(&job, pose, None), || next.and_then(ahead));
             Ok((current?.0, future))
         });
         match result {
@@ -786,6 +859,19 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         !args.recover || (args.batch.is_some() && !args.check),
         "recover requires an evaluated snapshot batch build"
     );
+    ensure!(
+        !args.preview_only
+            || (args.batch.is_some() && args.reference.is_none())
+            || args.input.as_deref().is_some_and(evaluated_pose),
+        "preview_only requires evaluated snapshots and per-input references"
+    );
+    if let Some(samples) = args.snapshot_samples {
+        ensure!(
+            samples >= 4
+                && (args.batch.is_some() || args.input.as_deref().is_some_and(evaluated_pose)),
+            "snapshot_samples requires evaluated snapshots and at least 4 samples"
+        );
+    }
     if args.focus.is_some() {
         ensure!(
             !args.list
@@ -848,7 +934,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         // Deserialize arrays directly so an invalid job still reports
         // the failing field and position to the worker client.
         let mut object = data.trim_ascii_start().starts_with(b"{");
-        let (jobs, native): (Vec<Args>, Vec<Args>) = if object {
+        let (mut jobs, native): (Vec<Args>, Vec<Args>) = if object {
             let batch = serde_json::from_slice::<Profiles>(&data)?;
             if let Some(sequence) = batch.sequence {
                 ensure!(
@@ -873,6 +959,10 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             !args.recover || evaluated,
             "recover requires an evaluated snapshot batch"
         );
+        ensure!(
+            (!args.preview_only && args.snapshot_samples.is_none()) || evaluated,
+            "preview_only and snapshot_samples require an evaluated snapshot batch"
+        );
         let mut names = std::collections::HashSet::new();
         let direct = jobs.first().is_some_and(|job| job.direct_glb);
         let shared = object && !jobs.is_empty();
@@ -889,6 +979,8 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                     && job.batch.is_none()
                     && !job.check
                     && !job.brief
+                    && !job.preview_only
+                    && job.snapshot_samples.is_none_or(|n| evaluated && n >= 4)
                     && !job.recover
                     && !job.capabilities
                     && job.input.as_deref().is_some_and(|path| if evaluated {
@@ -904,6 +996,12 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                         .is_some_and(|id| safe(id) && names.insert(id.to_ascii_lowercase())),
                 "job {index}: expected uniquely named evaluated snapshots, direct GLBs or a Blender scene batch"
             );
+        }
+        if evaluated {
+            for job in &mut jobs {
+                job.preview_only = args.preview_only;
+                job.snapshot_samples = job.snapshot_samples.or(args.snapshot_samples);
+            }
         }
         if shared {
             let first = &jobs[0];
@@ -978,9 +1076,10 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             }
         };
         let failed = results.iter().any(|r| r["gate_passed"] == false);
+        let passed = args.preview_only && results.iter().all(|r| r["gate_passed"] == true);
         // Move the per-job reports into the reply without walking every
         // diagnostic and animation frame through the serializer again.
-        let mut batch = serde_json::json!({"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{None}});
+        let mut batch = serde_json::json!({"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{passed.then_some(true)}});
         batch["jobs"] = serde_json::Value::Array(results);
         return Ok(batch);
     }

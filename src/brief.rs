@@ -36,7 +36,7 @@ pub(super) fn project(report: &mut Value) {
                     | "cases"
             )
         });
-    } else if fields.contains_key("studio_key") {
+    } else if fields.contains_key("studio_key") || fields.contains_key("preview_only") {
         conversion(fields);
     }
 }
@@ -67,6 +67,10 @@ fn conversion(fields: &mut Map<String, Value>) {
     }
     fields.retain(|key, value| match key.as_str() {
         "evidence"
+        | "preview_only"
+        | "snapshot_samples"
+        | "preview"
+        | "preview_sha256"
         | "studio_key"
         | "game_module"
         | "profile"

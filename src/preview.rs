@@ -21,8 +21,8 @@ pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Imag
 }
 
 // Standalone conversions can use the existing pool after shading finishes.
-pub fn snapshot(packet: &Packet) -> anyhow::Result<Image> {
-    render_with_workers(packet, 256, 32, rayon::current_num_threads().min(4))
+pub fn snapshot(packet: &Packet, samples: u32) -> anyhow::Result<Image> {
+    render_with_workers(packet, 256, samples, rayon::current_num_threads().min(4))
 }
 
 pub(super) fn render_with_workers(

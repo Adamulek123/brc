@@ -1,6 +1,6 @@
 # Send evaluated Blender poses to Rust
 
-Use this route when an agent already has evaluated geometry or needs individual snapshots of a moving mesh. Each pose produces a preview, a packet, an unpublished benchmark place and a manifest. For a playable animation, shader conversion or an insertable game module, use [scene import](generation.md).
+Use this route when an agent already has evaluated geometry or needs individual snapshots of a moving mesh. By default each pose produces a preview, a packet, an unpublished benchmark place and a manifest. For quick visual checks, [preview only](generation.md#preview-evaluated-snapshots) writes just the PNG and manifest and accepts an optional scoring reference. For a playable animation, shader conversion or an insertable game module, use [scene import](generation.md).
 
 ## Try a complete export
 
