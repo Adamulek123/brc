@@ -70,7 +70,7 @@ LIGHTING = (
 )
 
 
-def build(name, models):
+def build(name, models, direct=False):
     out = run(name)
     src = run(name + "-source")
     if out.exists() or len(set(models)) != len(models):
@@ -112,6 +112,7 @@ def build(name, models):
     ) as w:
         try:
             for i, path in enumerate(sources):
+                requests = []
                 for tier in TIERS:
                     label = f"R{i}{tier}"
                     req = {
@@ -122,7 +123,17 @@ def build(name, models):
                     }
                     if i == 0:
                         req["frames"] = "1:25:24"
-                    result = ask(w, req)
+                    elif direct:
+                        req["direct_glb"] = True
+                    requests.append(req)
+                if direct:
+                    batch = src / f"R{i}-batch.json"
+                    batch.write_text(json.dumps(requests))
+                    results = ask(w, {"batch": str(batch)})["jobs"]
+                else:
+                    results = [ask(w, req) for req in requests]
+                for tier, result in zip(TIERS, results, strict=True):
+                    label = f"R{i}{tier}"
                     folder, packet = verify(result)
                     assert (
                         "lighting" not in packet
@@ -349,10 +360,13 @@ if __name__ == "__main__":
     p.add_argument("mode", choices=["build", "score"])
     p.add_argument("name")
     p.add_argument("models", nargs="*")
+    p.add_argument("--direct-glb", action="store_true")
     a = p.parse_args()
     if a.mode == "build":
         build(
-            a.name, a.models or ["CompareMetallic", "CompareClearcoat", "CompareSheen"]
+            a.name,
+            a.models or ["CompareMetallic", "CompareClearcoat", "CompareSheen"],
+            a.direct_glb,
         )
     elif not score(a.name):
         raise SystemExit(1)

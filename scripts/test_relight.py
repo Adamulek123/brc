@@ -17,7 +17,7 @@ def reject(worker, request, reason):
     assert error["exit"] == 2 and reason in error["error"], error
 
 
-def check(worker, name):
+def check(worker, name, check_batch=False):
     tag = "relight-test-" + uuid.uuid4().hex[:8]
     root = run(name + "-R0mobile")
     stage = root / "stage/scene.brcstage"
@@ -84,6 +84,32 @@ def check(worker, name):
     plain = ask(worker, {"input": str(stage), "name": tag + "-plain"})
     assert "rig" not in verify(plain)[1]
     assert any(i["code"] == "ignored_lights" for i in plain["issues"])
+    if check_batch:
+        jobs = [
+            {
+                "input": str(run(name + "-source") / "rig.blend"),
+                "name": tag + "-pair-" + tier,
+                "frames": "1:25:24",
+                "mobile": tier == "mobile",
+                "relightable": True,
+            }
+            for tier in ("desktop", "mobile")
+        ]
+        path = run(tag) / "batch.json"
+        path.write_text(json.dumps(jobs))
+        pair = ask(worker, {"batch": str(path)})
+        assert (
+            pair["jobs"][0]["batch_extract_ms"] == pair["jobs"][1]["batch_extract_ms"]
+        )
+        for job, compiled in zip(jobs, pair["jobs"], strict=True):
+            folder, _ = verify(compiled)
+            assert folder == run(job["name"])
+            single = ask(worker, dict(job, name=job["name"] + "-single"))
+            assert single["batch_extract_ms"] is None
+            assert (
+                Path(compiled["game_module"]).read_bytes()
+                == Path(single["game_module"]).read_bytes()
+            )
     print(
         "Light tracks, rejected inputs, native profile isolation and mobile replay passed"
     )
@@ -92,6 +118,7 @@ def check(worker, name):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("name")
+    p.add_argument("--check-batch", action="store_true")
     with subprocess.Popen(
         [str(Path("target/release/brc").resolve()), "--worker"],
         text=True,
@@ -100,7 +127,8 @@ if __name__ == "__main__":
         stdout=subprocess.PIPE,
     ) as w:
         try:
-            check(w, p.parse_args().name)
+            options = p.parse_args()
+            check(w, options.name, options.check_batch)
         finally:
             w.stdin.close()
     assert w.returncode == 0

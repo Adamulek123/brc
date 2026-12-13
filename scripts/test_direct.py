@@ -1,0 +1,214 @@
+"""Exercise direct import against pinned GLBs, stage replay and the module-only path."""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+from score_holdout import generate
+from test_scene import verify
+from test_worker import ask
+
+MODELS = ("CompareMetallic", "CompareClearcoat", "CompareSheen")
+
+
+def jobs(prefix, lean=False):
+    return [
+        {
+            "name": f"{prefix}-{model}-{tier}",
+            "input": f".local/surfaces/{model}.glb",
+            "direct_glb": True,
+            "relightable": True,
+            "mobile": tier == "mobile",
+            "module_only": lean,
+        }
+        for model in MODELS
+        for tier in ("desktop", "mobile")
+    ]
+
+
+def triangle(path, extra=False, index_type=5123):
+    """A distant unused vertex must have no effect on the compiled shape."""
+    xyz = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    if extra:
+        xyz.append((9999, 10000, 30000))
+    count = len(xyz)
+    binary = b"".join(struct.pack("<3f", *p) for p in xyz + [(0, 0, 1)] * count)
+    binary += struct.pack("<4H", 0, 1, 2, 0)
+    scene = {
+        "asset": {"version": "2.0"},
+        "nodes": [{"mesh": 0}],
+        "scenes": [{"nodes": [0]}],
+        "meshes": [
+            {"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}]}
+        ],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [
+            {
+                "buffer": 0,
+                "byteOffset": i * 12 * count,
+                "byteLength": 12 * count if i < 2 else 6,
+            }
+            for i in range(3)
+        ],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": count,
+                "type": "VEC3",
+                "min": [0, 0, 0],
+                "max": [max(p[i] for p in xyz) for i in range(3)],
+            },
+            {"bufferView": 1, "componentType": 5126, "count": count, "type": "VEC3"},
+            {
+                "bufferView": 2,
+                "componentType": index_type,
+                "count": 3,
+                "type": "SCALAR",
+            },
+        ],
+    }
+    data = json.dumps(scene).encode()
+    data += b" " * (-len(data) % 4)
+    path.write_bytes(
+        struct.pack(
+            "<4sIII4s", b"glTF", 2, 28 + len(data) + len(binary), len(data), b"JSON"
+        )
+        + data
+        + struct.pack("<I4s", len(binary), b"BIN\0")
+        + binary
+    )
+
+
+def check_retry():
+    req = {
+        "input": "asset.glb",
+        "name": "pilot",
+        "reference": "ref.png",
+        "direct_glb": True,
+    }
+    for code, enabled, expected in [
+        (0, True, 0),
+        (1, True, 1),
+        (2, False, 2),
+        (2, True, 1),
+    ]:
+        stream = io.StringIO(json.dumps({"exit": code}) + '\n{"exit": 1}\n')
+        worker = SimpleNamespace(stdin=io.StringIO(), stdout=stream)
+        row, retried = generate(worker, req, enabled)
+        assert row["exit"] == expected and retried == (code == 2 and enabled)
+        sent = [json.loads(s) for s in worker.stdin.getvalue().splitlines()]
+        assert sent[0] == req and len(sent) == 1 + retried
+        if retried:
+            assert sent[1] == {
+                "input": "asset.glb",
+                "name": "pilot-blender",
+                "reference": "ref.png",
+            }
+
+
+def check(w, path):
+    check_retry()
+    shape = path.with_suffix(".glb")
+    req = {"input": str(shape), "direct_glb": True, "atlas_size": 32}
+    triangle(shape, index_type=5122)
+    ask(w, dict(req, name="invalid-index"), 2)
+    triangle(shape)
+    control = ask(w, dict(req, name="triangle"))
+    triangle(shape, extra=True)
+    assert ask(w, dict(req, name="unused"))["studio_key"] == control["studio_key"]
+    pins = json.loads(Path("assets/surfaces.json").read_bytes())["models"]
+    batch = jobs("full")
+    for job in batch:
+        f = Path(job["input"])
+        assert hashlib.sha256(f.read_bytes()).hexdigest() == pins[f.stem]
+    path.write_text(json.dumps(batch))
+    for bad in [{"name": "bad"}, {"module_only": True}, {"all": True}]:
+        ask(w, dict(batch=str(path), **bad), 2)
+    result = ask(w, {"batch": str(path)})
+    assert len(result["jobs"]) == 6
+    for full, req in zip(result["jobs"], jobs("lean", True), strict=True):
+        folder, _packet = verify(full)
+        assert full["direct_glb"] and not full["module_only"]
+        lean = ask(w, req)
+        assert lean["module_only"] and lean["studio_key"] == full["studio_key"]
+        assert {file.name for file in Path(lean["evidence"]).iterdir()} == {
+            "Scene.rbxmx",
+            "manifest.json",
+        }
+        expected = Path(full["game_module"]).read_bytes()
+        assert Path(lean["game_module"]).read_bytes() == expected
+        replay = ask(
+            w,
+            dict(
+                req,
+                direct_glb=False,
+                name="replay-" + req["name"],
+                input=str(folder / "stage/scene.brcstage"),
+            ),
+        )
+        assert Path(replay["game_module"]).read_bytes() == expected
+    for invalid in [
+        [],
+        [batch[0], dict(batch[0], name=batch[0]["name"].upper())],
+        [dict(batch[0], direct_glb=False)],
+        [
+            dict(batch[0], name="parallel-sibling"),
+            dict(batch[1], name="missing", input="missing.glb"),
+        ],
+    ]:
+        path.write_text(json.dumps(invalid))
+        ask(w, {"batch": str(path)}, 2)
+    for i, bad in enumerate(
+        [
+            {"input": str(path)},
+            {"frames": "1:5"},
+            {"bake_lighting": True},
+            {"reference": "ref.png", "module_only": True},
+            {"native_materials_only": True},
+        ]
+    ):
+        ask(w, dict(dict(batch[2], name=f"bad-{i}"), **bad), 2)
+    assert ask(w, dict(batch[0], name="recovered"))["direct_glb"]
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
+        root = Path(temp)
+        # Keep the release binary in the repo and redirect only generated output.
+
+        exe = Path(sys.argv[1]).resolve()
+        source = Path(".local/surfaces").resolve()
+        catalog = Path("assets/surfaces.json").resolve()
+
+        (root / ".local/surfaces").mkdir(parents=True)
+        (root / "assets").mkdir()
+        shutil.copy(catalog, root / "assets")
+        for model in MODELS:
+            shutil.copy(source / (model + ".glb"), root / ".local/surfaces")
+        os.chdir(root)
+        try:
+            with subprocess.Popen(
+                [exe, "--worker"],
+                text=True,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            ) as w:
+                try:
+                    check(w, root / "batch.json")
+                finally:
+                    w.stdin.close()
+            assert w.returncode == 0
+        finally:
+            os.chdir(root.parent.parent)
+    print(
+        "Six direct modules, packet parity, replay, batch isolation and worker recovery passed"
+    )

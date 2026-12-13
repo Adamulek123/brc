@@ -1,4 +1,5 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
+mod direct;
 mod lighting;
 mod raster;
 use crate::{Args, hash, hex, output_dir, pixels::Image, studio};
@@ -15,8 +16,10 @@ struct Tile {
     rect: [usize; 3],
     double_sided: bool,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Stage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    basis: Option<[[f32; 4]; 4]>,
     #[serde(default)]
     lamps: Vec<Lamp>,
     #[serde(default)]
@@ -38,7 +41,7 @@ struct Stage {
     particles: Vec<Vec<Particle>>,
     clips: Vec<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Object {
     #[serde(default)]
     mesh_collider: bool,
@@ -50,7 +53,7 @@ struct Object {
     uv: Vec<[f32; 2]>,
     samples: Vec<[usize; 2]>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Skin {
     names: Vec<String>,
     weights: Vec<Vec<(usize, f32)>>,
@@ -58,7 +61,7 @@ struct Skin {
     rest: Vec<[f32; 12]>,
     max_error: f32,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Group {
     material: usize,
     indices: Vec<u32>,
@@ -173,6 +176,8 @@ fn ascii_json(data: String) -> String {
 pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
+            && !a.direct_glb
+            && !a.module_only
             && !a.bake_lighting
             && !a.relightable
             && !a.mobile
@@ -258,43 +263,65 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
     Ok(())
 }
 
-fn maps(dir: &Path, atlas: &[u8], side: usize, fitted: bool) -> Result<Value> {
-    let mut result = json!({});
-    for (name, c) in [
+fn maps(dir: Option<&Path>, atlas: &[u8], side: usize, fitted: bool) -> Result<Value> {
+    use rayon::prelude::*;
+    let channels = [
         ("ColorMap", 0),
         ("NormalMap", 4),
         ("MetalnessMap", 7),
         ("RoughnessMap", 8),
         ("EmissiveMask", 9),
-    ] {
-        let mut data = Vec::with_capacity(side * side * 4);
-        for texel in atlas.chunks_exact(10) {
-            let rgba = match c {
-                0 => [texel[0], texel[1], texel[2], texel[3]],
-                4 => [texel[4], texel[5], texel[6], 255],
-                _ => [texel[c], texel[c], texel[c], 255],
+    ];
+    let entries = channels
+        .par_iter()
+        .map(|&(name, c)| -> Result<Option<(String, Value)>> {
+            let uniform = !(fitted && c == 0)
+                && atlas.chunks_exact(10).all(|p| match c {
+                    0 => p[..4] == atlas[..4],
+                    4 => p[4..7] == atlas[4..7],
+                    _ => p[c] == atlas[c],
+                });
+            if c == 9 && uniform && atlas[c] == 0 {
+                return Ok(None);
+            }
+            let atlas = if uniform && dir.is_none() {
+                &atlas[..10]
+            } else {
+                atlas
             };
-            data.extend(rgba);
-        }
-        if c == 9 && data.chunks_exact(4).all(|p| p[0] == 0) {
-            continue;
-        }
-        let mut enc = png::Encoder::new(
-            fs::File::create(dir.join(format!("{name}.png")))?,
-            side as u32,
-            side as u32,
-        );
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.set_compression(png::Compression::Fast);
-        enc.write_header()?.write_image_data(&data)?;
-        let uniform = !(fitted && c == 0) && data.chunks_exact(4).all(|rgba| rgba == &data[..4]);
-        if uniform {
-            data.truncate(4);
-        }
-        result[name] = json!({"size":if uniform{1}else{side},"rgba":BASE64_STANDARD.encode(data)});
-    }
-    Ok(result)
+            let mut data = Vec::with_capacity(atlas.len() / 10 * 4);
+            for texel in atlas.chunks_exact(10) {
+                let rgba = match c {
+                    0 => [texel[0], texel[1], texel[2], texel[3]],
+                    4 => [texel[4], texel[5], texel[6], 255],
+                    _ => [texel[c], texel[c], texel[c], 255],
+                };
+                data.extend(rgba);
+            }
+            if let Some(dir) = dir {
+                let mut enc = png::Encoder::new(
+                    fs::File::create(dir.join(format!("{name}.png")))?,
+                    side as u32,
+                    side as u32,
+                );
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.set_compression(png::Compression::Fastest);
+                enc.write_header()?.write_image_data(&data)?;
+            }
+            if uniform {
+                data.truncate(4);
+            }
+            let mut map = serde_json::Map::new();
+            map.insert("size".into(), Value::from(if uniform { 1 } else { side }));
+            map.insert(
+                "rgba".into(),
+                Value::String(base64_simd::STANDARD.encode_to_string(&data)),
+            );
+            Ok(Some((name.to_owned(), Value::Object(map))))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Value::Object(entries.into_iter().flatten().collect()))
 }
 
 fn sample(
@@ -447,6 +474,7 @@ fn winding(tri: &[u32], vertices: &[[f32; 6]]) -> [[u32; 3]; 3] {
 fn geometry(
     stage: &mut Stage,
     root: &Path,
+    samples: Option<&[Vec<[f32; 6]>]>,
     budget: usize,
     lods: usize,
 ) -> Result<(usize, Vec<Part>)> {
@@ -465,7 +493,20 @@ fn geometry(
                 && obj.uv.iter().flatten().all(|v| (0.0..=1.0).contains(v)),
             "invalid object stream"
         );
-        let read = |i| {
+        let read = |i: usize| {
+            if let Some(samples) = samples {
+                let mut vertices = samples[obj.samples[i][0]].clone();
+                for v in &mut vertices {
+                    for (x, c) in v[..3].iter_mut().zip(stage.center) {
+                        *x = (*x - c) * stage.scale
+                    }
+                    ensure!(
+                        v.iter().all(|x| x.is_finite() && x.abs() <= 2.),
+                        "invalid normalized vertex"
+                    );
+                }
+                return Ok(vertices);
+            }
             sample(
                 root,
                 obj.samples[i],
@@ -639,7 +680,83 @@ fn digest_file(path: &Path) -> Result<String> {
     Ok(hex(&sha.finalize()))
 }
 
+// A batch pays for one Blender process. Each job opens its own source,
+// evaluates all frames and writes a new stage in an exclusive directory.
+pub fn blend_batch(jobs: Vec<Args>, start: Instant) -> Result<Vec<Value>> {
+    ensure!(jobs.len() <= 8, "at most eight Blender jobs");
+    let mut requests = vec![];
+    let mut prepared = vec![];
+    for mut job in jobs {
+        let input = job.input.take().context("missing input")?;
+        let size = job.atlas_size.unwrap_or(if job.mobile { 256 } else { 512 });
+        ensure!(
+            job.albedo.is_none()
+                && !job.bake_lighting
+                && !job.fit_studio_lighting
+                && !job.native_materials_only
+                && size.is_power_of_two()
+                && (32..=1024).contains(&size)
+                && (!job.mobile || size <= 256)
+                && (!job.module_only || job.reference.is_none()),
+            "expected PBR Blender batch"
+        );
+        let dir = output_dir(job.name.clone())?;
+        let stage = dir.join("stage");
+        fs::create_dir(&stage)?;
+        requests.push(json!([
+            std::path::absolute(&input)?,
+            std::path::absolute(&stage)?,
+            frames(job.frames.as_deref())?,
+            size,
+            job.clip
+        ]));
+        prepared.push((job, input, dir));
+    }
+    let root = prepared[0].2.join("stage");
+    let request = root.join("batch.json");
+    fs::write(&request, serde_json::to_vec(&requests)?)?;
+    let log = fs::File::create(root.join("blender.log"))?;
+    let status = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()))
+        .args([
+            "-b",
+            "--factory-startup",
+            "--disable-autoexec",
+            "-t",
+            "4",
+            "--python-exit-code",
+            "1",
+            "--python",
+            "blender/scene_export.py",
+            "--",
+            "--batch",
+        ])
+        .arg(std::path::absolute(request)?)
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .status()?;
+    ensure!(
+        status.success(),
+        "Blender batch failed, see {}/blender.log",
+        root.display()
+    );
+    let batch_extract_ms = start.elapsed().as_millis();
+    prepared
+        .into_iter()
+        .map(|(job, input, dir)| compile_scene(job, &input, Some((dir, batch_extract_ms))))
+        .collect()
+}
+
 pub fn convert(args: Args, input: &Path) -> Result<Value> {
+    compile_scene(args, input, None)
+}
+
+fn compile_scene(
+    args: Args,
+    input: &Path,
+    prepared: Option<(std::path::PathBuf, u128)>,
+) -> Result<Value> {
+    let start = Instant::now();
+    let batch_extract_ms = prepared.as_ref().map(|(_, ms)| *ms);
     let dynamic = args.mobile || args.relightable;
     ensure!(
         !dynamic || !(args.fit_studio_lighting || args.bake_lighting),
@@ -653,7 +770,6 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         !(args.native_materials_only && args.bake_lighting),
         "native materials cannot use baked lighting"
     );
-    let start = Instant::now();
     let ext = input
         .extension()
         .unwrap_or_default()
@@ -685,7 +801,25 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
             && (16..=2_000_000).contains(&budget),
         "invalid atlas, LOD count or budget"
     );
-    let dir = output_dir(args.name.clone())?;
+    ensure!(
+        !args.module_only || args.reference.is_none(),
+        "module-only cannot score references"
+    );
+    ensure!(
+        !args.direct_glb
+            || (ext == "glb"
+                && args.frames.is_none()
+                && args.clip.is_none()
+                && !args.fit_studio_lighting
+                && !args.bake_lighting),
+        "direct import requires a static GLB without baking"
+    );
+    let extracted = prepared.is_some();
+    let dir = match prepared {
+        Some((dir, _)) => dir,
+        None => output_dir(args.name.clone())?,
+    };
+    let mut native = None;
     let path = if ext == "brcstage" {
         ensure!(
             args.frames.is_none()
@@ -698,11 +832,23 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         input.to_owned()
     } else {
         let d = dir.join("stage");
-        extract(&args, input, &d, size)?;
+        if args.direct_glb {
+            let import = direct::extract(input, size)?;
+            if !args.module_only {
+                import.save(&d)?
+            }
+            native = Some(import);
+        } else if !extracted {
+            extract(&args, input, &d, size)?;
+        }
         d.join("scene.brcstage")
     };
     let root = path.parent().unwrap();
-    let mut stage: Stage = serde_json::from_slice(&fs::read(&path)?)?;
+    let (mut stage, samples, direct_atlas) = if let Some(d) = native {
+        (d.stage, Some(d.samples), Some(d.atlas))
+    } else {
+        (serde_json::from_slice(&fs::read(&path)?)?, None, None)
+    };
     if dynamic {
         ensure!(
             stage.probes.is_empty()
@@ -776,9 +922,14 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     );
     let extraction_ms = start.elapsed().as_millis();
     let model = dir.join("model");
-    fs::create_dir(&model)?;
-    let (source, parts) = geometry(&mut stage, root, budget, lods)?;
-    let (atlas, lighting) = if stage.probes.is_empty() {
+    if !args.module_only {
+        fs::create_dir(&model)?;
+    }
+    let (source, parts) = geometry(&mut stage, root, samples.as_deref(), budget, lods)?;
+    drop(samples);
+    let (atlas, lighting) = if let Some(atlas) = direct_atlas {
+        (atlas, None)
+    } else if stage.probes.is_empty() {
         (fs::read(root.join("atlas.bin"))?, None)
     } else {
         lighting::fit(&stage, root)?
@@ -799,13 +950,6 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
             .issues
             .push(json!({"code":"budget_limited","requested":budget,"actual":counts[0]}));
     }
-    let maps = maps(&model, &atlas, size, lighting.is_some())?;
-    let texture_bytes: u64 = maps
-        .as_object()
-        .unwrap()
-        .values()
-        .map(|map| map["size"].as_u64().unwrap().pow(2) * 4)
-        .sum();
     let lamps = if dynamic { stage.lamps.len() } else { 0 };
     let profile = if args.mobile {
         "mobile"
@@ -818,50 +962,86 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     } else {
         "pbr"
     };
-    let data = ascii_json(serde_json::to_string(&Bundle {
-        rig: dynamic.then_some(stage.lamps.as_slice()),
-        mobile: args.mobile,
-        obstacles: &stage.obstacles,
-        colliders: &stage.colliders,
-        version: 1,
-        times: &stage.times,
-        fps: stage.fps,
-        parts: &parts,
-        tiles: &stage.tiles,
-        bones: &stage.bones,
-        center: stage.center,
-        scale: stage.scale,
-        particles: &stage.particles,
-        maps,
-        lighting,
-    })?);
-    fs::write(model.join("1.json"), &data)?;
-    let digest = hash(data.as_bytes());
-    let packet_bytes = data.len();
-    drop(data);
-    let fixture = digest_file(input)?;
-    let key = format!("model/1-{digest}");
-    let player = concat!(
-        include_str!("../../studio/SurfaceContacts.luau"),
-        "\n",
-        include_str!("../../studio/Contacts.luau"),
-        "\n",
-        include_str!("../../studio/Dynamics.luau"),
-        "\n",
-        include_str!("../../studio/Lamps.luau"),
-        "\n",
-        include_str!("../../studio/Scene.luau")
-    );
-    studio::embed(
-        &dir,
-        [("model/1", &digest)],
-        &format!("local runtimeOnly=false\n{player}"),
-    )?;
-    studio::game_module(&dir, &format!("local runtimeOnly=true\n{player}"), &digest)?;
-    let scores =
-        json!({"backend":"preview","frames":{"model/1":{"packet":digest,"fixture":fixture}}});
-    fs::write(dir.join("scores.json"), serde_json::to_vec(&scores)?)?;
-    let comparison = raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())?;
+    let write = || -> Result<_> {
+        let maps = maps(
+            (!args.module_only).then_some(model.as_path()),
+            &atlas,
+            size,
+            lighting.is_some(),
+        )?;
+        let texture_bytes: u64 = maps
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|map| map["size"].as_u64().unwrap().pow(2) * 4)
+            .sum();
+        let data = ascii_json(serde_json::to_string(&Bundle {
+            rig: dynamic.then_some(stage.lamps.as_slice()),
+            mobile: args.mobile,
+            obstacles: &stage.obstacles,
+            colliders: &stage.colliders,
+            version: 1,
+            times: &stage.times,
+            fps: stage.fps,
+            parts: &parts,
+            tiles: &stage.tiles,
+            bones: &stage.bones,
+            center: stage.center,
+            scale: stage.scale,
+            particles: &stage.particles,
+            maps,
+            lighting,
+        })?);
+        if !args.module_only {
+            fs::write(model.join("1.json"), &data)?;
+        }
+        let digest = hash(data.as_bytes());
+        let packet_bytes = data.len();
+        let fixture = digest_file(input)?;
+        let key = format!("model/1-{digest}");
+        let player = concat!(
+            include_str!("../../studio/SurfaceContacts.luau"),
+            "\n",
+            include_str!("../../studio/Contacts.luau"),
+            "\n",
+            include_str!("../../studio/Dynamics.luau"),
+            "\n",
+            include_str!("../../studio/Lamps.luau"),
+            "\n",
+            include_str!("../../studio/Scene.luau")
+        );
+        if !args.module_only {
+            studio::embed(
+                &dir,
+                [("model/1", &digest)],
+                &format!("local runtimeOnly=false\n{player}"),
+            )?;
+            let scores = json!({"backend":"preview","frames":{"model/1":{"packet":digest,"fixture":fixture}}});
+            fs::write(dir.join("scores.json"), serde_json::to_vec(&scores)?)?;
+        }
+        studio::game_module(
+            &dir,
+            &format!("local runtimeOnly=true\n{player}"),
+            &digest,
+            data.as_bytes(),
+        )?;
+        drop(data);
+        Ok((texture_bytes, packet_bytes, key, fixture))
+    };
+    let inspect = || -> Result<_> {
+        if args.module_only {
+            Ok(Value::Null)
+        } else {
+            raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())
+        }
+    };
+    let (outputs, preview) = if args.direct_glb && !args.module_only {
+        rayon::join(write, inspect)
+    } else {
+        (write(), inspect())
+    };
+    let (texture_bytes, packet_bytes, key, fixture) = outputs?;
+    let comparison = preview?;
     let moving_meshes = parts
         .iter()
         .filter(|p| p.mesh_collider && p.poses.len() > 1)
@@ -869,6 +1049,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         .collect::<std::collections::HashSet<_>>()
         .len();
     let report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
+        "module_only":args.module_only,"direct_glb":args.direct_glb,
         "game_module":dir.join("Scene.rbxmx"),"skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
         "light_probes":stage.probes.len(),
         "profile":profile,"lamps":lamps,"texture_rgba_bytes":texture_bytes,
@@ -879,7 +1060,8 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
         "self_collision_parts":parts.iter().filter(|p|p.self_distance.is_some()).count(),
         "triangles":counts,"parts":parts.len(),"materials":stage.tiles.len(),"frames":stage.times,"clips":stage.clips,
         "bones":stage.bones.as_object().map(|b|b.len()),"particles":stage.particles.iter().map(Vec::len).collect::<Vec<_>>(),
-        "packet_bytes":packet_bytes,"extract_ms":extraction_ms,"elapsed_ms":start.elapsed().as_millis(),
+        "packet_bytes":packet_bytes,"batch_extract_ms":batch_extract_ms,
+        "extract_ms":extraction_ms,"elapsed_ms":start.elapsed().as_millis(),
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
     fs::write(
         dir.join("manifest.json"),

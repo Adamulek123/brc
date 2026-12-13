@@ -90,67 +90,102 @@ fn render(
     level: usize,
 ) -> Result<Buffer> {
     let mut out = Buffer::new();
-    let mut translucent = Vec::new();
+    use rayon::prelude::*;
     let side = stage.size;
-    for (id, part) in parts.iter().enumerate() {
-        let verts = decode(&part.poses[part.keys[frame] - 1])?;
-        for (face, tri) in part.levels[level].chunks_exact(3).enumerate() {
-            let [i, j, k] = [tri[0], tri[1], tri[2]].map(|x| x as usize);
-            let [(a, na), (b, nb), (c, nc)] = [i, j, k].map(|i| verts[i]);
-            let [u, v, w] = [i, j, k].map(|i| Vec2::from_array(part.uv[i]));
-            let det = (v - u).perp_dot(w - u).signum();
-            let tangent = (((b - a) * (w - u).y - (c - a) * (v - u).y) * det).normalize_or_zero();
-            let bitangent = (((c - a) * (v - u).x - (b - a) * (w - u).x) * det).normalize_or_zero();
-            let [pa, pb, pc] = [a, b, c].map(project);
-            let e = (pb - pa).truncate();
-            let f = (pc - pa).truncate();
-            let area = e.perp_dot(f);
-            if area.abs() < 1e-7 || (!part.double_sided && area > 0.) {
-                continue;
-            }
-            let lo = pa.min(pb).min(pc) - Vec3::splat(4.);
-            let hi = pa.max(pb).max(pc) + Vec3::splat(4.);
-            for y in lo.y as usize..(hi.y.ceil() as usize).min(S) {
-                for x in lo.x as usize..(hi.x.ceil() as usize).min(S) {
-                    let d = location(x, y) - pa.truncate();
-                    let q = d.perp_dot(f) / area;
-                    let r = e.perp_dot(d) / area;
-                    if q < 0. || r < 0. || q + r > 1. {
+    let decoded = parts
+        .iter()
+        .map(|p| decode(&p.poses[p.keys[frame] - 1]))
+        .collect::<Result<Vec<_>>>()?;
+    // Each band owns its z buffer. Keep translucent scenes in one band to
+    // preserve sorting at ties and enforce the global fragment limit.
+    let height = if atlas.chunks_exact(10).all(|p| p[3] == 255)
+        && parts.iter().map(|p| p.levels[level].len()).sum::<usize>() <= 90000
+    {
+        S / 4
+    } else {
+        S
+    };
+    let band = height * S;
+    let mut bands = out
+        .z
+        .par_chunks_mut(band)
+        .zip(out.base.par_chunks_mut(band))
+        .zip(out.lit.par_chunks_mut(band))
+        .zip(out.owner.par_chunks_mut(band))
+        .enumerate()
+        .map(|(index, (((depth, bases), lights), owners))| -> Result<_> {
+            let mut translucent = Vec::new();
+            let first = index * height;
+            let last = first + height;
+            for (id, (part, verts)) in parts.iter().zip(&decoded).enumerate() {
+                for (face, tri) in part.levels[level].chunks_exact(3).enumerate() {
+                    let [i, j, k] = [tri[0], tri[1], tri[2]].map(|x| x as usize);
+                    let [(a, na), (b, nb), (c, nc)] = [i, j, k].map(|i| verts[i]);
+                    let [u, v, w] = [i, j, k].map(|i| Vec2::from_array(part.uv[i]));
+                    let det = (v - u).perp_dot(w - u).signum();
+                    let tangent =
+                        (((b - a) * (w - u).y - (c - a) * (v - u).y) * det).normalize_or_zero();
+                    let bitangent =
+                        (((c - a) * (v - u).x - (b - a) * (w - u).x) * det).normalize_or_zero();
+                    let [pa, pb, pc] = [a, b, c].map(project);
+                    let e = (pb - pa).truncate();
+                    let f = (pc - pa).truncate();
+                    let area = e.perp_dot(f);
+                    if area.abs() < 1e-7 || (!part.double_sided && area > 0.) {
                         continue;
                     }
-                    let bary = Vec3::new(1. - q - r, q, r) * Vec3::new(pa.z, pb.z, pc.z);
-                    let z = bary.element_sum();
-                    let m = y * S + x;
-                    if z <= out.z[m] {
+                    let lo = pa.min(pb).min(pc) - Vec3::splat(4.);
+                    let hi = pa.max(pb).max(pc) + Vec3::splat(4.);
+                    let rows = (lo.y as usize).max(first)..(hi.y.ceil() as usize).min(last);
+                    if rows.is_empty() {
                         continue;
                     }
-                    let weights = bary / z;
-                    let tex = (u * weights.x + v * weights.y + w * weights.z) * side as f32;
-                    let p = ((tex.y as usize).min(side - 1) * side
-                        + (tex.x as usize).min(side - 1))
-                        * 10;
-                    let normal =
-                        (na * weights.x + nb * weights.y + nc * weights.z).normalize_or_zero();
-                    let (base, lit, alpha) = color(&atlas[p..p + 10], normal, tangent, bitangent);
-                    if alpha == 0. {
-                        continue;
+                    for y in rows {
+                        for x in lo.x as usize..(hi.x.ceil() as usize).min(S) {
+                            let d = location(x, y) - pa.truncate();
+                            let q = d.perp_dot(f) / area;
+                            let r = e.perp_dot(d) / area;
+                            if q < 0. || r < 0. || q + r > 1. {
+                                continue;
+                            }
+                            let bary = Vec3::new(1. - q - r, q, r) * Vec3::new(pa.z, pb.z, pc.z);
+                            let z = bary.element_sum();
+                            let m = (y - first) * S + x;
+                            if z <= depth[m] {
+                                continue;
+                            }
+                            let weights = bary / z;
+                            let tex = (u * weights.x + v * weights.y + w * weights.z) * side as f32;
+                            let p = ((tex.y as usize).min(side - 1) * side
+                                + (tex.x as usize).min(side - 1))
+                                * 10;
+                            let normal = (na * weights.x + nb * weights.y + nc * weights.z)
+                                .normalize_or_zero();
+                            let (base, lit, alpha) =
+                                color(&atlas[p..p + 10], normal, tangent, bitangent);
+                            if alpha == 0. {
+                                continue;
+                            }
+                            if alpha < 1. {
+                                ensure!(
+                                    translucent.len() < 4_000_000,
+                                    "too many transparent fragments"
+                                );
+                                translucent.push((z, first * S + m, base, lit, alpha, id, face));
+                                continue;
+                            }
+                            depth[m] = z;
+                            owners[m] = (id as u32, face as u32);
+                            bases[m] = base;
+                            lights[m] = lit;
+                        }
                     }
-                    if alpha < 1. {
-                        ensure!(
-                            translucent.len() < 4_000_000,
-                            "too many transparent fragments"
-                        );
-                        translucent.push((z, m, base, lit, alpha, id, face));
-                        continue;
-                    }
-                    out.z[m] = z;
-                    out.owner[m] = (id as u32, face as u32);
-                    out.base[m] = base;
-                    out.lit[m] = lit;
                 }
             }
-        }
-    }
+            Ok(translucent)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut translucent = bands.pop().unwrap();
     for (_, x, y, z, r) in &stage.particles[frame] {
         let p = project(Vec3::new(*x, *y, *z));
         let radius = r * p.z * W as f32 / 18f32.to_radians().tan();

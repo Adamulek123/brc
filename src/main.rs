@@ -29,6 +29,9 @@ struct Args {
     #[arg(long, exclusive = true)]
     #[serde(skip)]
     worker: bool,
+    /// Run a bounded JSON array of standalone scene conversions.
+    #[arg(long, exclusive = true)]
+    batch: Option<PathBuf>,
     /// List benchmark cases and frames as machine-readable JSON.
     #[arg(long, exclusive = true)]
     list: bool,
@@ -62,6 +65,12 @@ struct Args {
     /// Relightable profile with a smaller texture, mesh and LOD budget.
     #[arg(long, requires="input", conflicts_with_all=["fit_studio_lighting","bake_lighting"])]
     mobile: bool,
+    /// Import a supported static GLB directly in Rust, without Blender.
+    #[arg(long, requires = "input")]
+    direct_glb: bool,
+    /// Emit only the insertable game module and its manifest.
+    #[arg(long, requires = "input", conflicts_with = "reference")]
+    module_only: bool,
     /// Reject material graphs that would require non-native shading approximations.
     #[arg(long, requires = "input", conflicts_with = "bake_lighting")]
     native_materials_only: bool,
@@ -372,7 +381,7 @@ fn output_dir(name: Option<String>) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
+fn standalone(args: &Args) -> Result<()> {
     ensure!(
         !args.all
             && !args.list
@@ -384,6 +393,11 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
             && args.jobs.is_none(),
         "standalone input cannot use benchmark options"
     );
+    Ok(())
+}
+
+fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
+    standalone(&args)?;
     if input
         .extension()
         .is_some_and(|s| s.to_string_lossy().to_lowercase() != "json")
@@ -416,6 +430,75 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
 
 fn run(mut args: Args) -> Result<serde_json::Value> {
     let started = Instant::now();
+    if let Some(path) = args.batch.take() {
+        use rayon::prelude::*;
+        scene::check_legacy(&args)?;
+        ensure!(
+            args.input.is_none()
+                && !args.all
+                && !args.list
+                && args.name.is_none()
+                && args.albedo.is_none()
+                && args.against.is_none()
+                && args.only.is_none()
+                && args.shard.is_none()
+                && args.captures.is_none()
+                && args.jobs.is_none()
+                && !args.fail_fast,
+            "batch is exclusive"
+        );
+        let mut jobs: Vec<Args> = serde_json::from_slice(&fs::read(path)?)?;
+        ensure!((1..=64).contains(&jobs.len()), "expected 1..64 batch jobs");
+        let mut names = std::collections::HashSet::new();
+        let direct = jobs[0].direct_glb;
+        for job in &jobs {
+            standalone(job)?;
+            ensure!(
+                job.direct_glb == direct
+                    && job.batch.is_none()
+                    && job.input.as_ref().and_then(|p| p.extension()).is_some_and(
+                        |ext| ext.eq_ignore_ascii_case(if direct { "glb" } else { "blend" })
+                    )
+                    && job
+                        .name
+                        .as_ref()
+                        .is_some_and(|id| safe(id) && names.insert(id.to_ascii_lowercase())),
+                "expected uniquely named direct GLBs or a Blender scene batch"
+            );
+        }
+        let results = if direct {
+            // Each of the two in-flight jobs can rasterize four bands. Scope
+            // the larger pool to this batch so preview requests in the same
+            // worker keep their original CPU and memory bounds.
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+            let paired = jobs.len() > 1;
+            let mut convert = move || -> Result<Vec<_>> {
+                let mut results = Vec::with_capacity(jobs.len());
+                for group in jobs.chunks_mut(2) {
+                    let rows = group
+                        .par_iter_mut()
+                        .map(|j| run(std::mem::take(j)))
+                        .collect::<Result<Vec<_>>>()?;
+                    results.extend(rows);
+                }
+                Ok(results)
+            };
+            if paired && threads > 4 {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()?
+                    .install(convert)?
+            } else {
+                convert()?
+            }
+        } else {
+            scene::blend_batch(jobs, started)?
+        };
+        let failed = results.iter().any(|r| r["gate_passed"] == false);
+        return Ok(
+            serde_json::json!({"jobs":results,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{None}}),
+        );
+    }
     if let Some(input) = args.input.take() {
         return convert(args, &input);
     }
@@ -674,7 +757,7 @@ fn execute() -> Result<ExitCode> {
         worker()?;
         return Ok(ExitCode::SUCCESS);
     }
-    let list = args.list || args.input.is_some();
+    let list = args.list || args.input.is_some() || args.batch.is_some();
     let report = run(args)?;
     if list {
         println!("{report}");

@@ -453,7 +453,11 @@ def export(path, out, times, side, clip=None, combined=False, strict=False, fit=
     return stage
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[sys.argv.index("--") + 1] == "--batch":
+    requests = json.loads(Path(sys.argv[sys.argv.index("--") + 2]).read_bytes())
+    for source, directory, frames, side, clip in requests:
+        export(Path(source), Path(directory), frames, side, clip)
+elif __name__ == "__main__":
     source, directory, frames, side, clip, *mode = sys.argv[sys.argv.index("--") + 1 :]
     export(
         Path(source),

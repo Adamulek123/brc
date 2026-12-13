@@ -4,6 +4,8 @@ A Rust compiler prototype for turning evaluated Blender geometry into Roblox Edi
 
 ## Convert a scene or drive the compiler from an agent
 
+For static GLBs, [native Rust import and batch generation](docs/generation.md) can skip Blender. Use `--direct-glb` for full exports or add `--module-only` for a game module and manifest. Multiple Blender jobs can share one process while reopening each source.
+
 Direct imports also emit an insertable `Scene.rbxmx` with native bone playback for verified rigs and optional live cloth. See [runtime setup and validation](docs/runtime.md) for client integration, the static Cycles lighting option and the additional 420-model evaluation.
 
 Use [calibrated studio fitting](docs/advanced.md#calibrated-studio-fitting) for opaque turntable previews with moving reflections. The angle benchmark selects it by default. Direct imports enable it with `--fit-studio-lighting`.

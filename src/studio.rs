@@ -47,19 +47,20 @@ pub fn embed<'a>(
     packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
     module: &str,
 ) -> Result<()> {
-    package(dir, packets, module, false)
+    package(dir, packets, module, None)
 }
 
-pub fn game_module(dir: &Path, module: &str, digest: &str) -> Result<()> {
-    package(dir, [("model/1", digest)], module, true)
+pub fn game_module(dir: &Path, module: &str, digest: &str, data: &[u8]) -> Result<()> {
+    package(dir, [("model/1", digest)], module, Some(data))
 }
 
 fn package<'a>(
     dir: &Path,
     packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
     module: &str,
-    game: bool,
+    data: Option<&[u8]>,
 ) -> Result<()> {
+    let game = data.is_some();
     ensure!(!module.contains("]]>"), "invalid module CDATA");
     let filename = if game {
         "Scene.rbxmx"
@@ -84,13 +85,25 @@ fn package<'a>(
     let mut buffer = vec![0u8; 180_000];
     for (key, digest) in packets {
         let digest = digest.as_ref();
-        let mut file = fs::File::open(dir.join(format!("{key}.json")))?;
-        let len = usize::try_from(file.metadata()?.len())?;
+        let mut file = if game {
+            None
+        } else {
+            Some(fs::File::open(dir.join(format!("{key}.json")))?)
+        };
+        let len = match &file {
+            Some(f) => usize::try_from(f.metadata()?.len())?,
+            None => data.unwrap().len(),
+        };
         // Keep individual Studio string properties small even for RGBA textures.
         for i in 0..len.div_ceil(buffer.len()) {
             let size = (len - i * buffer.len()).min(buffer.len());
-            let chunk = &mut buffer[..size];
-            file.read_exact(chunk)?;
+            let chunk = if let Some(f) = &mut file {
+                f.read_exact(&mut buffer[..size])?;
+                &buffer[..size]
+            } else {
+                let offset = i * buffer.len();
+                &data.unwrap()[offset..offset + size]
+            };
             let name = if i == 0 {
                 format!("{key}-{digest}")
             } else {
