@@ -70,7 +70,7 @@ LIGHTING = (
 )
 
 
-def build(name, models, direct=False):
+def build(name, models, direct=False, direct_blend=False):
     out = run(name)
     src = run(name + "-source")
     if out.exists() or len(set(models)) != len(models):
@@ -123,6 +123,8 @@ def build(name, models, direct=False):
                     }
                     if i == 0:
                         req["frames"] = "1:25:24"
+                        if direct_blend:
+                            req["direct_blend"] = True
                     elif direct:
                         req["direct_glb"] = True
                     requests.append(req)
@@ -377,12 +379,18 @@ if __name__ == "__main__":
     p.add_argument("name")
     p.add_argument("models", nargs="*")
     p.add_argument("--direct-glb", action="store_true")
+    p.add_argument(
+        "--direct-blend",
+        action="store_true",
+        help="import compatible lighting rigs in Rust",
+    )
     a = p.parse_args()
     if a.mode == "build":
         build(
             a.name,
             a.models or ["CompareMetallic", "CompareClearcoat", "CompareSheen"],
             a.direct_glb,
+            a.direct_blend,
         )
     elif not score(a.name):
         raise SystemExit(1)

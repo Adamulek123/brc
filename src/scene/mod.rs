@@ -1,4 +1,5 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
+mod blend;
 mod direct;
 mod lighting;
 mod raster;
@@ -177,6 +178,7 @@ pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
             && !a.direct_glb
+            && !a.direct_blend
             && !a.module_only
             && !a.bake_lighting
             && !a.relightable
@@ -215,6 +217,11 @@ fn frames(text: Option<&str>) -> Result<Vec<i32>> {
 fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
     let frames = frames(args.frames.as_deref())?;
     fs::create_dir(dir)?;
+    if args.direct_blend {
+        return blend::export(input, frames, &[(dir.to_owned(), size)]).context(
+            "direct .blend import failed, retry without --direct-blend for Blender evaluation",
+        );
+    }
     let log = fs::File::create(dir.join("blender.log"))?;
     let status = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()))
         .args([
@@ -650,6 +657,12 @@ fn geometry(
             }
         }
         for i in 1..stage.times.len() {
+            if obj.samples[i] == obj.samples[i - 1] {
+                for (part, _) in &mut tracks {
+                    part.keys.push(part.poses.len());
+                }
+                continue;
+            }
             let pose = read(i)?;
             for (part, ids) in &mut tracks {
                 let data = pack(&pose, ids);
@@ -789,6 +802,28 @@ pub fn extract_batch(
         Value::Array(requests)
     };
     fs::write(&request, serde_json::to_vec(&payload)?)?;
+    if prepared[0].0.direct_blend {
+        let targets = prepared
+            .iter()
+            .map(|(job, _, dir)| {
+                (
+                    dir.join("stage"),
+                    job.atlas_size.unwrap_or(if job.mobile { 256 } else { 512 }),
+                )
+            })
+            .collect::<Vec<_>>();
+        let width = if shared { prepared.len() } else { 1 };
+        for (group, outputs) in prepared.chunks(width).zip(targets.chunks(width)) {
+            let (job, input, _) = &group[0];
+            blend::export(input, frames(job.frames.as_deref())?, outputs).context(
+                "direct .blend import failed, retry without direct_blend for Blender evaluation",
+            )?;
+        }
+        return Ok(Extracted {
+            jobs: prepared,
+            ms: start.elapsed().as_millis(),
+        });
+    }
     let log = fs::File::create(root.join("blender.log"))?;
     let mut command = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()));
     command.args([
@@ -997,6 +1032,15 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
                 && !args.fit_studio_lighting
                 && !args.bake_lighting),
         "direct import requires a static GLB without baking"
+    );
+    ensure!(
+        !args.direct_blend
+            || (ext == "blend"
+                && !args.direct_glb
+                && args.clip.is_none()
+                && !args.bake_lighting
+                && !args.fit_studio_lighting),
+        "direct .blend import requires a Blender scene without clip selection or baking"
     );
     Ok(Options {
         dynamic,
@@ -1254,11 +1298,12 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())
         }
     };
-    let (outputs, preview) = if (args.direct_glb || extracted) && !args.module_only {
-        rayon::join(write, inspect)
-    } else {
-        (write(), inspect())
-    };
+    let (outputs, preview) =
+        if (args.direct_glb || args.direct_blend || extracted) && !args.module_only {
+            rayon::join(write, inspect)
+        } else {
+            (write(), inspect())
+        };
     let (texture_bytes, packet_bytes, key, fixture) = outputs?;
     let comparison = preview?;
     let moving_meshes = parts
@@ -1267,7 +1312,7 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         .map(|p| &p.name)
         .collect::<std::collections::HashSet<_>>()
         .len();
-    let report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
+    let mut report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
         "module_only":args.module_only,"direct_glb":args.direct_glb,
         "game_module":dir.join("Scene.rbxmx"),"skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
         "light_probes":stage.probes.len(),
@@ -1282,6 +1327,9 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         "packet_bytes":packet_bytes,"batch_extract_ms":batch_extract_ms,
         "extract_ms":extraction_ms,"elapsed_ms":start.elapsed().as_millis(),
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
+    if args.direct_blend {
+        report["direct_blend"] = json!(true);
+    }
     fs::write(
         dir.join("manifest.json"),
         serde_json::to_vec_pretty(&report)?,

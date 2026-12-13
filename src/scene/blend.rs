@@ -1,0 +1,354 @@
+//! Explicit native import of a restricted Blender 4.5 source scene.
+//! Do not guess what Blender's dependency graph would compute. Any unsupported
+//! feature must return a diagnostic so callers can retry with the full bridge.
+mod dna;
+mod lamps;
+mod material;
+mod mesh;
+
+use super::{Group, Lamp, LampKey, Object, Stage, Tile};
+use anyhow::{Context, Result, bail, ensure};
+use dna::Dna;
+use glam::{Mat3, Vec3};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+// Binary32 camera calibration for scene_export.py's fixed
+// Rx(-90°) * Rx(18°) * Rz(-28°) inspection transform (column major).
+const BASIS: Mat3 = Mat3::from_cols_array(&[
+    0.88294756,
+    -0.14507465,
+    0.44649407,
+    0.46947163,
+    0.2728457,
+    -0.83973306,
+    0.,
+    0.95105654,
+    0.30901685,
+]);
+
+// mathutils matrix multiplication sums rounded float products in double.
+// One ulp in the transform can change mesh simplification tie breaks.
+fn apply_basis(basis: Mat3, v: Vec3) -> Vec3 {
+    ((basis.x_axis * v.x).as_dvec3()
+        + (basis.y_axis * v.y).as_dvec3()
+        + (basis.z_axis * v.z).as_dvec3())
+    .as_vec3()
+}
+
+fn orient(basis: Mat3, m: Mat3) -> Mat3 {
+    Mat3::from_cols(
+        apply_basis(basis, m.x_axis),
+        apply_basis(basis, m.y_axis),
+        apply_basis(basis, m.z_axis),
+    )
+}
+
+fn local(d: &Dna<'_>, obj: u64) -> Result<(Mat3, Vec3)> {
+    ensure!(
+        d.i(obj, "rotmode")? == 1
+            && d.floats::<3>(obj, "dloc")? == [0.; 3]
+            && d.floats::<3>(obj, "drot")? == [0.; 3]
+            && d.floats::<3>(obj, "dscale")? == [1.; 3],
+        "expected XYZ rotation without delta transforms"
+    );
+    let [x, y, z] = d.floats(obj, "rot")?;
+    let scale = Vec3::from_array(d.floats(obj, "size")?);
+    ensure!(
+        scale.min_element() > 1e-6 && scale.max_element() < 1e6,
+        "unsupported scale"
+    );
+    // Blender forms XYZ Euler entries in double, rounds each to float,
+    // then scales the columns in float.
+    let (sx, cx) = f64::from(x).sin_cos();
+    let (sy, cy) = f64::from(y).sin_cos();
+    let (sz, cz) = f64::from(z).sin_cos();
+    let rotation = Mat3::from_cols_array(
+        &[
+            cy * cz,
+            cy * sz,
+            -sy,
+            sy * (sx * cz) - cx * sz,
+            sy * (sx * sz) + cx * cz,
+            cy * sx,
+            sy * (cx * cz) + sx * sz,
+            sy * (cx * sz) - sx * cz,
+            cy * cx,
+        ]
+        .map(|v| v as f32),
+    );
+    Ok((
+        rotation * Mat3::from_diagonal(scale),
+        Vec3::from_array(d.floats(obj, "loc")?),
+    ))
+}
+
+fn validate_object(d: &Dna<'_>, obj: u64) -> Result<()> {
+    d.require(obj, "Object")?;
+    ensure!(
+        d.i(obj, "restrictflag")? & 5 == 0 && d.i(obj, "mode")? == 0 && d.i(obj, "transflag")? == 0,
+        "hidden, instanced or edited object"
+    );
+    for name in [
+        "id.lib",
+        "id.override_library",
+        "parent",
+        "track",
+        "proxy",
+        "ipo",
+        "pose",
+        "rigidbody_object",
+        "rigidbody_constraint",
+        "light_linking",
+        "dup_group",
+        "soft",
+    ] {
+        ensure!(
+            d.ptr(obj, name)? == 0,
+            "unsupported object dependency {name}"
+        );
+    }
+    for name in [
+        "modifiers",
+        "constraints",
+        "particlesystem",
+        "nlastrips",
+        "effect",
+        "hooks",
+    ] {
+        // Some list entries inherit their link fields from an embedded
+        // struct. Empty lists require no traversal or type interpretation.
+        ensure!(d.bytes(obj, name)? == [0; 16], "unsupported object {name}");
+    }
+    Ok(())
+}
+
+fn material_of(d: &Dna<'_>, obj: u64) -> Result<u64> {
+    let data = d.ptr(obj, "data")?;
+    d.require(data, "Mesh")?;
+    for (p, name) in [
+        (obj, "adt"),
+        (data, "adt"),
+        (data, "key"),
+        (data, "id.lib"),
+        (data, "ipo"),
+    ] {
+        ensure!(
+            d.ptr(p, name)? == 0,
+            "mesh animation or linked dependency {name}"
+        );
+    }
+    if d.i(data, "totcol")? == 0 && d.i(obj, "totcol")? == 0 {
+        return Ok(0);
+    }
+    ensure!(
+        d.i(data, "totcol")? == 1 && d.i(obj, "totcol")? == 1,
+        "one material per mesh required"
+    );
+    let bits = d.ptr(obj, "matbits")?;
+    ensure!(
+        bits == 0 || d.bytes(bits, "")?.first() == Some(&0),
+        "unsupported object material override"
+    );
+    let mat = d.ptr(d.ptr(data, "mat")?, "")?;
+    d.require(mat, "Material")?;
+    ensure!(d.ptr(mat, "id.lib")? == 0, "linked material");
+    Ok(mat)
+}
+
+fn scene_objects(d: &Dna<'_>, scene: u64) -> Result<Vec<u64>> {
+    ensure!(
+        d.ptr(scene, "adt")? == 0
+            && d.ptr(scene, "set")? == 0
+            && d.ptr(scene, "rigidbody_world")? == 0,
+        "scene animation, background scenes or physics require Blender"
+    );
+    let layers = d.list(scene, "view_layers")?;
+    ensure!(layers.len() == 1, "expected one view layer");
+    let layer = layers[0];
+    d.require(layer, "ViewLayer")?;
+    ensure!(d.ptr(layer, "mat_override")? == 0, "material override");
+    for p in d.blocks("LayerCollection") {
+        ensure!(
+            d.i(p, "flag")? == 0,
+            "excluded or overridden layer collection"
+        );
+    }
+    for p in d.blocks("Collection") {
+        ensure!(
+            d.i(p, "flag")? & !32 == 0 && d.ptr(p, "id.lib")? == 0,
+            "restricted or linked collection"
+        );
+    }
+    let bases = d.list(layer, "object_bases")?;
+    ensure!(
+        (1..=1024).contains(&bases.len()),
+        "expected 1..1024 scene objects"
+    );
+    let mut objects = Vec::new();
+    for b in bases {
+        d.require(b, "Base")?;
+        ensure!(
+            d.i(b, "flag")? & 0xd6 == 0xd6,
+            "unsupported view layer visibility"
+        );
+        let p = d.ptr(b, "object")?;
+        validate_object(d, p).with_context(|| format!("object {}", objects.len()))?;
+        objects.push(p);
+    }
+    Ok(objects)
+}
+
+pub(super) fn export(
+    input: &Path,
+    mut times: Vec<i32>,
+    targets: &[(PathBuf, usize)],
+) -> Result<()> {
+    const CAP: usize = 64 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    let file = fs::File::open(input)?;
+    ensure!(
+        file.metadata()?.len() <= CAP as u64,
+        "direct .blend input exceeds 64 MiB"
+    );
+    file.take(CAP as u64 + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= CAP, "direct .blend size limit");
+    let d = Dna::parse(&bytes)?;
+    let scenes = d.blocks("Scene");
+    ensure!(
+        scenes.len() == 1 && d.blocks("Library").is_empty(),
+        "expected one local scene"
+    );
+    let scene = scenes[0];
+    let fps = d.i(scene, "r.frs_sec")? as f32 / d.f(scene, "r.frs_sec_base")?;
+    ensure!(
+        fps.is_finite() && fps > 0. && d.i(scene, "r.framapto")? == d.i(scene, "r.images")?,
+        "unsupported frame remapping"
+    );
+    if times.is_empty() {
+        times.push(d.i(scene, "r.cfra")?)
+    }
+    let mut materials = Vec::new();
+    let mut objects = Vec::new();
+    let mut buffers = Vec::new();
+    let mut lights = Vec::new();
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    let mut corners = 0;
+    let mut elements = 0u64;
+    for obj in scene_objects(&d, scene)? {
+        match d.i(obj, "type")? {
+            1 => {
+                let mat = material_of(&d, obj)?;
+                let slot = materials.iter().position(|&p| p == mat).unwrap_or_else(|| {
+                    materials.push(mat);
+                    materials.len() - 1
+                });
+                let (linear, location) = local(&d, obj)?;
+                let mesh = d.ptr(obj, "data")?;
+                let count = usize::try_from(d.i(mesh, "totloop")?)?;
+                for field in ["totvert", "totedge"] {
+                    elements += u64::try_from(d.i(mesh, field)?)?;
+                }
+                corners += count;
+                ensure!(
+                    elements <= 2_000_000
+                        && corners <= 1_000_000
+                        && corners * times.len() <= 12_000_000,
+                    "direct .blend geometry limit"
+                );
+                let (mut object, vertices) = mesh::read(
+                    &d,
+                    obj,
+                    orient(BASIS, linear),
+                    apply_basis(BASIS, location),
+                    slot,
+                )?;
+                for &[x, y, z, ..] in &vertices {
+                    let v = Vec3::new(x, y, z);
+                    ensure!(v.is_finite(), "nonfinite geometry");
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                // Static vertices can be addressed by the same stage key at every time.
+                object.samples = vec![[objects.len(), 0]; times.len()];
+                buffers.push(vertices);
+                objects.push(object);
+            }
+            10 => {
+                ensure!(lights.len() < 256, "light limit");
+                lights.push(obj);
+            }
+            _ => bail!("unsupported object type, use Blender"),
+        }
+    }
+    let extent = (hi.as_dvec3() - lo.as_dvec3()).max_element();
+    ensure!(
+        extent > 1e-9 && extent.is_finite(),
+        "empty or collapsed scene"
+    );
+    let scale = 3.65 / extent;
+    let mut lamp_issues = Vec::new();
+    let mut curves = lamps::Curves::new(&times);
+    let lamps = lights
+        .into_iter()
+        .map(|p| lamps::read(&d, p, BASIS, &mut curves, scale, &mut lamp_issues))
+        .collect::<Result<_>>()?;
+    let mut actions = d.blocks("bAction");
+    actions.sort_by_key(|&p| d.bytes(p, "").map(|s| s.as_ptr()).ok());
+    let clips = actions
+        .into_iter()
+        .map(|p| {
+            Ok(d.text(p, "id.name")?
+                .get(2..)
+                .context("invalid action name")?
+                .to_owned())
+        })
+        .collect::<Result<_>>()?;
+    let particles = vec![Vec::new(); times.len()];
+    let mut stage = Stage {
+        basis: Some(glam::Mat4::from_mat3(BASIS).transpose().to_cols_array_2d()),
+        lamps,
+        probes: vec![],
+        obstacles: vec![],
+        material_audit: Some(vec![]),
+        colliders: vec![],
+        size: 0,
+        tiles: vec![],
+        objects,
+        issues: vec![],
+        center: ((hi.as_dvec3() + lo.as_dvec3()) * 0.5).as_vec3().to_array(),
+        scale: scale as f32,
+        times,
+        fps,
+        bones: json!({}),
+        particles,
+        clips,
+    };
+    for (dir, size) in targets {
+        stage.size = *size;
+        stage.issues.clear();
+        let (tiles, atlas) = material::atlas(&d, &materials, *size)?;
+        ensure!(
+            tiles.iter().any(|tile| tile.double_sided),
+            "single-sided camera selection requires Blender"
+        );
+        stage.tiles = tiles;
+        stage.issues.extend_from_slice(&lamp_issues);
+        fs::write(dir.join("atlas.bin"), atlas)?;
+        for (i, sample) in buffers.iter().enumerate() {
+            let bytes = sample
+                .as_flattened()
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect::<Vec<_>>();
+            fs::write(dir.join(format!("{i}-0.bin")), bytes)?;
+        }
+        fs::write(dir.join("scene.brcstage"), serde_json::to_vec(&stage)?)?;
+    }
+    Ok(())
+}

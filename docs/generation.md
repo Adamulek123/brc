@@ -15,6 +15,25 @@ The supported subset is static triangle meshes with normals, embedded geometry, 
 
 Rust samples the atlas at one resolution. Nearest magnification uses nearest samples, other textures use bilinear filtering. It does not evaluate Blender node graphs or reproduce hardware mip filtering. Clearcoat and sheen factors are approximations, and a declared IOR is reported. Use `--native-materials-only` to reject these extensions. Use the Blender route for rigs, animation, lighting bakes, emission, textured transparency, transformed UVs and unsupported extensions. Unsupported input returns an error without silently launching Blender. A native packet can differ from a Blender packet, so verify a new asset family against independent renders.
 
+## Native Blender 4.5 source import
+
+Use `--direct-blend` for uncompressed 64-bit little-endian Blender 4.5 scenes with static geometry and simple lighting. The default importer still launches Blender. The native path reads the saved source and its structure definitions directly, without invoking Blender or reusing an earlier stage.
+
+```powershell
+target/release/brc --input example.blend --direct-blend --relightable --frames 1:25:24 --name lights-high
+target/release/brc --input example.blend --direct-blend --mobile --frames 1:25:24 --name lights-mobile
+```
+
+In the JSONL worker, set `direct_blend` to true on each Blender job. Use the same importer throughout the Blender portion of a batch. Omit `keep_blender`. The `profiles` object form decodes geometry and lights once, then builds an atlas for each profile. Array entries read independently. A mixed request can include `direct_glbs` as before. The manifest includes `direct_blend: true` when this importer was used. Replaying a stage uses the existing stage reader. Unchanged mesh samples can point to the same vertex buffer across multiple times.
+
+Supported scenes have one local scene and view layer, visible static triangle or quad meshes with UVs, positive scales, XYZ Euler rotations and at most one material per mesh. Use the default material, constant non-node material or an unlinked, supported Principled surface. At least one material must be double-sided. Sun, point, spot and area lights can have keyed location and energy. Sample exact keys or explicitly linear segments. Omit `frames` to read the saved current frame.
+
+Use Blender for modifiers, rigs, cloth, particles, parent or constraint evaluation, image textures, procedural shaders, baking and general animation. A rejected input returns exit 2. Retry without the direct flag and with a new run name. The reader limits input to 64 MiB, 1,024 objects, 256 lights, one million corners and two million vertices plus edges across instances. Shared light curves are sampled once per export with a total limit of one million keys. Numerical differences in lighting can change packet hashes. Compare a new asset family with Blender before using the direct route in production.
+
+Run `python scripts/test_blend.py target/release/brc.exe` to generate independent test scenes and compare the two importers. Add `--stress` for 18 more scenes with rotated and scaled surfaces, or `--stress 42` to choose another seed. The test compares geometry, LODs, maps and preview pixels exactly and checks lamp parameters within floating point tolerance. Add `--rig runs/<name>-source/rig.blend` to check a relighting source.
+
+Use `python scripts/relight.py build <name> --direct-blend --direct-glb` for a native lighting batch. This harness still uses Blender to author the test source and render independent Cycles references.
+
 ## Output and batching
 
 Full animation previews render the first pose and its LODs before processing later poses. Scenes with at least three samples and up to 16,384 packed vertices can render two later poses at a time on multiple threads. The compiler writes images in frame order. It reads calibrated sample offsets directly for these poses to save memory. If the second pose needs more than 32,768 translucent fragments, it restarts that pose serially and finishes the sequence one pose at a time. This scheduling limit leaves the per-frame limit of four million translucent fragments unchanged. The optimization affects preview generation only. Blender extraction, live playback and the game module are unchanged.
@@ -33,7 +52,7 @@ Pass a UTF-8 JSON file to `--batch jobs.json` or send `{"batch":"jobs.json"}` to
 An array runs independent jobs of one input kind.
 
 - Up to 64 direct GLB jobs run in groups of two. Each reads and decodes its own source. Jobs in a pair may finish out of order. Paired GLB jobs use up to eight compute threads for the duration of the batch. The regular worker keeps its four-thread limit for other jobs.
-- Up to eight PBR `.blend` jobs use one background Blender process with auto-execution disabled. Omit `direct_glb`. Each job opens its file and evaluates its frames independently, including when both jobs name the same source. The first job's stage holds the shared request file and Blender log. Use separate jobs outside a batch for strict material audits, lighting fits or combined bakes.
+- By default up to eight PBR `.blend` jobs use one background Blender process with auto-execution disabled. Omit `direct_glb`. Each job opens its file and evaluates its frames independently, including when both jobs name the same source. The first job's stage holds the shared request file and Blender log. The native route above omits the Blender process and log. Use separate jobs outside a batch for strict material audits, lighting fits or combined bakes.
 
 The response contains `jobs` in request order and total `ms`. Use the outer duration for throughput. Each Blender job reports shared `batch_extract_ms` and its own Rust `elapsed_ms`, which includes stage loading. Never sum shared extraction times. A failed batch may leave partial directories. A worker response with exit 2 means the batch is invalid. Exit 1 means a requested comparison failed.
 

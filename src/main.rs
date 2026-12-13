@@ -71,6 +71,9 @@ struct Args {
     /// Import a supported static GLB directly in Rust, without Blender.
     #[arg(long, requires = "input")]
     direct_glb: bool,
+    /// Read a supported uncompressed Blender 4.5 source directly in Rust.
+    #[arg(long, requires="input", conflicts_with_all=["direct_glb","clip","bake_lighting","fit_studio_lighting"])]
+    direct_blend: bool,
     /// Emit only the insertable game module and its manifest.
     #[arg(long, requires = "input", conflicts_with = "reference")]
     module_only: bool,
@@ -555,7 +558,16 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 "profiles require 2..8 Blender jobs with identical input, frames and clip"
             );
         }
-        if !native.is_empty() {
+        let direct_blend = jobs.first().is_some_and(|job| job.direct_blend);
+        ensure!(
+            jobs.iter().all(|job| job.direct_blend == direct_blend),
+            "use the same .blend importer throughout a batch"
+        );
+        ensure!(
+            !direct_blend || !args.keep_blender,
+            "direct Blender import does not launch a worker"
+        );
+        if !native.is_empty() || direct_blend {
             for job in jobs.iter().chain(&native) {
                 scene::check_batch_job(job)?;
             }
