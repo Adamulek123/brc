@@ -9,7 +9,8 @@ from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
-CASES = json.loads((ROOT / "cases.json").read_text())
+CASES = [case for case in json.loads((ROOT / "cases.json").read_text())
+         if case.get("generator", "reference") == "reference"]
 colors = [(0.08, .53, .86), (.98, .28, .04), (.28, .88, .33)]
 add = bpy.ops.mesh
 

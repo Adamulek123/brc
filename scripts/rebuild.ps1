@@ -14,11 +14,21 @@ if (-not (Test-Path -LiteralPath $asset)) {
 if ((Get-FileHash $asset).Hash -ne 'ccc9c3ce56423720b09399c2351537207cd5a65f859f9e6e2f30922762f3abd4') {
     throw 'Unexpected Avocado hash. Check provenance before rebuilding.'
 }
+foreach ($pack in 'library','rigs') {
+    & "$PSScriptRoot/$pack.ps1" -FetchOnly
+}
 $stage = ".local/regenerate-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Force "$stage/tmp" | Out-Null
 $env:TEMP = $env:TMP = (Resolve-Path "$stage/tmp").Path
-& $blender -b --factory-startup --disable-autoexec -t 4 --python-exit-code 1 --python blender/reference.py -- "$stage/fixtures" *> "$stage/blender.log"
-if ($LASTEXITCODE -ne 0) { Get-Content "$stage/blender.log" -Tail 20; throw 'Reference build failed' }
+foreach ($generator in 'camera','reference','effects','fabrics','library','lights','rigs') {
+    $folder = if ($generator -eq 'camera') { 'camera' } else { 'fixtures' }
+    Write-Output "Rendering $generator"
+    & $blender -b --factory-startup --disable-autoexec -t 4 --python-exit-code 1 --python "blender/$generator.py" -- "$stage/$folder" *> "$stage/$generator.log"
+    if ($LASTEXITCODE -ne 0) { Get-Content "$stage/$generator.log" -Tail 20; throw "Failed to render $generator" }
+}
+if ((Get-FileHash camera/cycles4.bin).Hash -ne (Get-FileHash "$stage/camera/cycles4.bin").Hash) {
+    throw 'The Blender camera sampling pattern changed. Inspect the staged calibration.'
+}
 Write-Output "Staged references at $stage/fixtures"
 python scripts/verify_reference.py "$stage/fixtures"
 exit $LASTEXITCODE

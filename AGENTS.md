@@ -12,7 +12,7 @@ This is a standalone Rust tool and benchmark. Work in this Git repository. The a
 
 ## Fair comparisons
 
-- Never loosen limits, mask errors, drop cases or overwrite fixtures to make a conversion change pass. Keep metric, camera and golden-image changes separate for review. Only the coordinator promotes baselines after checking per-frame deltas and actual Studio evidence. A passing regression gate can include known quality failures.
+- Never loosen limits, mask errors, drop cases or overwrite fixtures to make a conversion change pass. Keep metric, camera and golden-image changes separate for review. Only the coordinator promotes baselines after checking per-frame deltas and actual Studio evidence. Regression checks also require every selected frame to pass the absolute limits.
 - A capture missing its matching packet, a failed render, a wrong viewport or a blank reference blocks comparison. Never substitute the CPU result. Use a fresh run and keep the original capture bytes.
 - Keep the simulation source and camera fixed while tuning. A sequence of evaluated poses tests sampled playback. It cannot prove a cloth solver, continuous animation, runtime performance or native emitter behavior. Check those separately.
 - Add assets only with provenance, permission for redistribution, a pinned digest and a reproducible extraction recipe. Keep external downloads out of Git by default. Disable auto-execution in Blender. Stage rebuilt references and inspect changes before accepting them.

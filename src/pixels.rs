@@ -20,9 +20,18 @@ impl Image {
         }
     }
     pub fn sample(&self, u: f32, v: f32) -> [u8; 3] {
-        let x = ((u * self.w as f32) as usize).min(self.w - 1);
-        let y = ((v * self.h as f32) as usize).min(self.h - 1);
-        self.data[y * self.w + x]
+        let x = (u * self.w as f32 - 0.5).clamp(0., (self.w - 1) as f32);
+        let y = (v * self.h as f32 - 0.5).clamp(0., (self.h - 1) as f32);
+        let (ix, iy) = (x as usize, y as usize);
+        let row = |j: usize, c: usize| {
+            let a = self.data[j * self.w + ix][c] as f32;
+            let b = self.data[j * self.w + (ix + 1).min(self.w - 1)][c] as f32;
+            a + (b - a) * x.fract()
+        };
+        std::array::from_fn(|c| {
+            (row(iy, c) * (1. - y.fract()) + row((iy + 1).min(self.h - 1), c) * y.fract()).round()
+                as u8
+        })
     }
     pub fn read(path: &Path) -> Result<Self> {
         let mut r = png::Decoder::new(BufReader::new(
@@ -64,29 +73,64 @@ impl Image {
         w.finish()?;
         Ok(())
     }
-    pub fn square<const N: usize>(&self, size: usize) -> Result<Self> {
+    pub fn resolve(&self, size: usize, samples: u32) -> Result<Self> {
         ensure!(
             self.w >= self.h && self.h >= size,
             "need landscape viewport at least {size}px high"
         );
+        ensure!(size == 256 && samples >= 4, "unsupported camera profile");
         let mut out = Self::new(size, size);
         let scale = self.h as f32 / size as f32;
+        // A 4-sample Cycles camera has a different jitter pattern per pixel.
+        // Measured once on a blank coordinate plane, independently of any scene.
+        const OFFSETS: &[u8; 256 * 256 * 8] = include_bytes!("../camera/cycles4.bin");
+        let left = (self.w - self.h) as f32 / 2.;
+        let to_pixel = |x: f32, y: f32| {
+            self.data[(y as usize).min(self.h - 1) * self.w + (x as usize).min(self.w - 1)]
+        };
+        // Higher sample counts converge towards the reconstruction filter.
+        let kernel = |offset: f32| {
+            (0..size)
+                .map(|p| {
+                    let center = offset + (p as f32 + 0.5) * scale;
+                    let start = (center - 1.3 * scale).floor() as isize;
+                    let end = (center + 1.3 * scale).ceil() as isize;
+                    (start..end)
+                        .map(|i| {
+                            let delta = (i as f32 + 0.5 - center) / scale;
+                            (i as f32, (-0.5 * (delta / 0.395).powi(2)).exp())
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let cols = kernel(left);
+        let rows = kernel(0.);
         for (k, dst) in out.data.iter_mut().enumerate() {
-            let x = (self.w - self.h) as f32 / 2. + (k % size) as f32 * scale;
-            let y = (k / size) as f32 * scale;
-            // Fixed subpixel grid, same reconstruction for CPU and Studio.
-            let mut sum = [0u32; 3];
-            for dy in 0..N {
-                for dx in 0..N {
-                    let row = (y + (dy as f32 + 0.5) * scale / N as f32) as usize;
-                    let col = (x + (dx as f32 + 0.5) * scale / N as f32) as usize;
-                    let pixel = self.data[row * self.w + col];
-                    for j in 0..3 {
-                        sum[j] += (pixel[j] as u32).pow(2);
+            let mut sum = [0f32; 3];
+            let mut weight = 0.;
+            let mut add = |p: [u8; 3], w: f32| {
+                for j in 0..3 {
+                    sum[j] += (p[j] as f32).powi(2) * w;
+                }
+                weight += w;
+            };
+            if samples == 4 {
+                for pair in OFFSETS[k * 8..k * 8 + 8].chunks_exact(2) {
+                    let xy = |p: usize, q: u8| (p as f32 + 0.5 + q as i8 as f32 / 84.) * scale;
+                    add(
+                        to_pixel(left + xy(k % size, pair[0]), xy(k / size, pair[1])),
+                        1.,
+                    );
+                }
+            } else {
+                for &(y, wy) in &rows[k / size] {
+                    for &(x, wx) in &cols[k % size] {
+                        add(to_pixel(x, y), wx * wy);
                     }
                 }
             }
-            *dst = sum.map(|v| (v as f32 / (N * N) as f32).sqrt().round() as u8);
+            *dst = sum.map(|v| (v / weight).sqrt().round() as u8);
         }
         Ok(out)
     }

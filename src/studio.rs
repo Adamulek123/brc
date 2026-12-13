@@ -15,14 +15,28 @@ pub fn write(dir: &Path, scores: &Scores) -> Result<()> {
 <Item class="ModuleScript" referent="RBX1"><Properties><string name="Name">Benchmark</string><ProtectedString name="Source"><![CDATA[{}]]></ProtectedString></Properties>"#,
         include_str!("../studio/Benchmark.luau")
     )?;
-    for (i, (key, record)) in scores.frames.iter().enumerate() {
-        let bytes = fs::read_to_string(dir.join(format!("{key}.json")))?;
-        write!(
-            w,
-            r#"<Item class="StringValue" referent="RBX{}"><Properties><string name="Name">{key}-{}</string><string name="Value"><![CDATA[{bytes}]]></string></Properties></Item>"#,
-            i + 2,
-            record.packet
-        )?;
+    let mut id = 2;
+    for (key, record) in &scores.frames {
+        let bytes = fs::read(dir.join(format!("{key}.json")))?;
+        // Keep individual Studio string properties small even for RGBA textures.
+        for (i, chunk) in bytes.chunks(180_000).enumerate() {
+            let name = if i == 0 {
+                format!("{key}-{}", record.packet)
+            } else {
+                i.to_string()
+            };
+            write!(
+                w,
+                r#"<Item class="StringValue" referent="RBX{id}"><Properties><string name="Name">{name}</string><string name="Value"><![CDATA["#
+            )?;
+            w.write_all(chunk)?;
+            write!(w, "]]></string></Properties>")?;
+            if i > 0 {
+                write!(w, "</Item>")?;
+            }
+            id += 1;
+        }
+        write!(w, "</Item>")?;
     }
     write!(w, "</Item></Item></roblox>")?;
     w.flush()?;

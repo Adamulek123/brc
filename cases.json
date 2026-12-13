@@ -7,5 +7,22 @@
  {"id":"spray","group":"particles","frames":[2,4,8,11,14,17,20]},
  {"id":"rim","group":"lighting","frames":[1]},
  {"id":"overlap","group":"geometry","frames":[1]},
- {"id":"avocado","group":"textures","frames":[1]}
+ {"id":"avocado","group":"textures","frames":[1]},
+ {"id":"thunder","group":"lightning","frames":[2,6,10,14,18],"generator":"effects","samples":48},
+ {"id":"chain","group":"lightning","frames":[2,6,10,14,18],"generator":"effects","samples":48},
+ {"id":"comet","group":"particles","frames":[2,6,10,14,18],"generator":"effects","samples":48},
+ {"id":"vortex","group":"particles","frames":[2,6,10,14,18],"generator":"effects","samples":48},
+ {"id":"weave","group":"cloth","frames":[1,8,16,24,32],"generator":"fabrics","samples":32},
+ {"id":"dropped","group":"cloth","frames":[1,8,16,24,32],"generator":"fabrics","samples":32},
+ {"id":"plume","group":"feathers","frames":[1,8,16,24,32],"generator":"fabrics","samples":32},
+ {"id":"wingbeat","group":"feathers","frames":[1,8,16,24,32],"generator":"fabrics","samples":32},
+ {"id":"lib_bottle","group":"library","frames":[1,2,3,4],"generator":"library","samples":32},
+ {"id":"lib_boombox","group":"library","frames":[1,2,3,4],"generator":"library","samples":32},
+ {"id":"lib_lantern","group":"library","frames":[1,2,3,4],"generator":"library","samples":32},
+ {"id":"lib_fish","group":"library","frames":[1,2,3,4],"generator":"library","samples":32},
+ {"id":"halo","group":"lighting","frames":[1,6,11,16,21],"generator":"lights","samples":48},
+ {"id":"cluster","group":"lighting","frames":[1,6,11,16,21],"generator":"lights","samples":48},
+ {"id":"rig_run","group":"rigs","frames":[0,5,10,15,20,25],"generator":"rigs","samples":32},
+ {"id":"rig_survey","group":"rigs","frames":[0,14,28,42,56,70],"generator":"rigs","samples":32},
+ {"id":"rig_figure","group":"rigs","frames":[0,6,12,18,24,30],"generator":"rigs","samples":32}
 ]

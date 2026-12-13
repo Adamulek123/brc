@@ -15,10 +15,17 @@ input{min-width:0;flex:1;margin:0 12px}#controls{display:flex;align-items:center
 @media(max-width:500px){body{font-size:12px}.row{padding:5px 2px;gap:3px}.head,header{font-size:11px}}
 </style>
 <div class="row head"><span>Case</span><span>Overlap ↑</span><span>Color ↓</span><span>Motion ↓</span><span>Result</span></div>
-<div id="cases"></div>
+<div id="cases" style="max-height:340px;overflow:auto"></div>
 <header><span>Blender</span><span>/*BACKEND*/</span><span>Difference ×4</span></header>
 <img id="panel" alt="Blender reference, compiled frame and difference">
 <div id="controls"><button id="play">Play samples</button><input id="step" aria-label="Sample frame" type="range" min="0"><output id="number"></output></div>
+<details style="margin-top:10px;font-size:12px"><summary>Sampling and asset credits</summary>
+Each row reports the lowest shape overlap and highest errors across its sampled frames. Playback uses a fixed interval.
+The comparison strips show the original Blender render, the candidate and the amplified difference.
+Adapted from <a href="https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models">Khronos glTF Sample Assets</a>.
+Fox by PixelMannen (CC0), animation and rig © 2014 tomkranis, glTF conversion © 2017 @AsoboStudio and @scurest.
+RiggedFigure © 2017 Cesium. The adapted poses, crops and albedos for both rigs are distributed under
+<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Other imported models are CC0. See the repository for individual notices.</details>
 <script>
 const data=/*DATA*/;
 const get=id=>document.getElementById(id);
@@ -37,5 +44,7 @@ for(const d of data){
 }
 get('step').oninput=()=>{stop();update()};
 get('play').onclick=()=>{if(timer)return stop();get('play').textContent='Pause';timer=setInterval(()=>{get('step').value=(+get('step').value+1)%active.images.length;update()},500)};
-pick(data.find(d=>d.name==='drape')||data[0]);
+pick(data.find(d=>!d.ok)||data.find(d=>d.name==='plume')||data[0]);
+const selected=document.querySelector('[aria-pressed=true]');
+get('cases').scrollTop=selected.offsetTop-get('cases').offsetTop-130;
 </script>

@@ -1,8 +1,8 @@
 //! Deterministic local inspection of the same packet that goes to Studio.
 use crate::{compiler::Packet, pixels::Image};
 
-pub fn render(packet: &Packet, size: usize) -> Image {
-    rasterize(packet, size * 2).square::<2>(size).unwrap()
+pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Image> {
+    rasterize(packet, size * 4).resolve(size, samples)
 }
 
 fn rasterize(packet: &Packet, size: usize) -> Image {
@@ -43,7 +43,16 @@ fn rasterize(packet: &Packet, size: usize) -> Image {
                 let k = y * size + x;
                 if z > depth[k] {
                     depth[k] = z;
-                    out.data[k] = face.rgb;
+                    out.data[k] = match (&packet.texture, face.uv) {
+                        (Some(t), Some(uv)) => {
+                            let [s, tv]: [f32; 2] = std::array::from_fn(|i| {
+                                (uv[0][i] * u * a[2] + uv[1][i] * v * b[2] + uv[2][i] * w * c[2])
+                                    / z
+                            });
+                            t.image.sample(s, tv)
+                        }
+                        _ => face.rgb,
+                    };
                 }
             }
         }

@@ -51,6 +51,8 @@ struct Case {
     frames: Vec<u32>,
     #[serde(default)]
     smoke: bool,
+    #[serde(default)]
+    samples: Option<u32>,
 }
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -171,9 +173,14 @@ fn evaluate(
             let path = folder.join(format!("{key}-{digest}.png"));
             let img = Image::read(&path)?;
             fs::copy(path, dst.join(format!("{frame}-raw.png")))?;
-            img.square::<3>(expected.w)?
+            let resolved = img.resolve(expected.w, case.samples.unwrap_or(4))?;
+            ensure!(
+                resolved.data.iter().any(|p| p.iter().any(|&v| v >= 48)),
+                "empty Studio viewport for {key}"
+            );
+            resolved
         } else {
-            preview::render(&packet, expected.w)
+            preview::render(&packet, expected.w, case.samples.unwrap_or(4))?
         };
         let (m, panel) = pixels::compare(&expected, &actual, previous.as_ref())?;
         panel.save(&dst.join(format!("{frame}-compare.png")))?;
@@ -281,11 +288,8 @@ fn run(args: Args) -> Result<ExitCode> {
             result.first_failure,
             result.regressions
         );
-        failed |= if base.is_some() {
-            !result.regressions.is_empty()
-        } else {
-            result.status != "PASS"
-        };
+        // A better baseline must never pardon a quality miss.
+        failed |= result.status != "PASS";
         outcomes.push(result);
         if args.fail_fast && failed {
             break;

@@ -8,7 +8,7 @@ Use stable Rust with Cargo (tested on Rust 1.97, Windows). From this directory i
 
 ```powershell
 pwsh -File scripts/check.ps1                         # smoke regression check
-pwsh -File scripts/check.ps1 -Only burst -Quality    # inspect a known miss
+pwsh -File scripts/check.ps1 -Only burst -Quality    # inspect one sequence
 pwsh -File scripts/check.ps1 -Only cloth             # one family
 pwsh -File scripts/check.ps1 -All -Shard 1/3         # independent batch
 pwsh -File scripts/check.ps1 -All                    # all pinned cases
@@ -20,17 +20,21 @@ Exit 0 passes the selected gate. Exit 1 means a quality miss or a regression. Ex
 
 ## What is measured
 
-The smoke set has 10 frames in four cases. Full adds 17 frames across five more. The second cases are visible validation examples, not a blind test set. See [asset provenance](assets/README.md).
+The smoke set has 10 frames in four cases. Full covers **111 frames in 26 cases**, including six newly downloaded library assets and the original Avocado. All fixtures are visible to developers. See [asset provenance](assets/README.md).
 
 | Family | Smoke | Additional validation | Current implementation |
 |---|---|---|---|
 | Geometry | shape | overlap | Coordinate conversion, occlusion and flat colors |
-| Cloth | drape | fold | Pinned Blender cloth with visible bands, evaluated mesh per sample |
-| Particles | burst | spray | Seeded Blender emitter positions represented by small mesh instances |
-| Lighting | key | rim | Approximate diffuse area light evaluated per face |
-| Textures | — | avocado | UV centroid sampling on a real GLB |
+| Cloth | drape | fold, weave, dropped | Pinned and falling cloth, obstacle contact and self-occlusion |
+| Feathers | — | plume, wingbeat | Thin articulated barbs, layered vanes and delayed tip motion |
+| Particles | burst | spray, comet, vortex | Blender emitter positions, sampled trails and procedural swirls |
+| Lightning | — | thunder, chain | Branching arcs, changing connectivity and moving endpoints |
+| Lighting | key | rim, halo, cluster | Colored disk lights, soft shadows and overlapping surfaces |
+| Textures | — | avocado | Perspective-correct UV interpolation and albedo transfer |
+| Library | — | lib_bottle, lib_boombox, lib_lantern, lib_fish | Four turntable views per textured GLB |
+| Rigs | — | rig_run, rig_survey, rig_figure | Two Fox clips and an articulated figure evaluated in Blender |
 
-The initial Studio run passed shape, overlap, drape, fold and key. Burst and spray miss on small edges. Rim misses soft shading. Avocado shows strong bands where the compiler uses one color per triangle. These are useful failing tests. Neither backend proves live simulation, compressed motion playback, native lights or full PBR.
+The benchmark measures sampled pose and appearance transfer. The meshes represent individual snapshots. It does not evaluate native particle emitters, a runtime cloth solver, compressed skeletal playback, dynamic Roblox lights, transparent materials or full PBR. The [capture notes](docs/studio.md) explain the two camera profiles and their limits.
 
 ## Inputs and outputs
 
@@ -45,6 +49,6 @@ Each invocation writes a fresh `runs/<name>`. Use `--name` for a reproducible la
 
 ## Rebuild references
 
-With Blender 4.5.17 LTS and Python with Pillow, run `pwsh -File scripts/rebuild.ps1`. Set BLENDER to the executable if needed. The script downloads the hash-checked Avocado if missing, renders into .local, and compares decoded pixels and exact source data. It leaves tracked fixtures alone. Different Blender versions or hardware can change results. Review drift explicitly.
+With Blender 4.5.17 LTS and Python with Pillow, run `pwsh -File scripts/rebuild.ps1`. Set BLENDER to the executable if needed. The script fetches seven SHA-256 verified GLBs if missing, renders into .local, rebuilds the sampling calibration and compares decoded pixels and exact source data. It leaves tracked fixtures alone. Different Blender versions or hardware can change results. Review drift explicitly.
 
-To expand the corpus, add one isolated diagnostic and one distinct model or camera per new failure family. Register provenance, then add a generator and manifest entry. Keep the smoke tier small. Store large downloaded assets in a verified local cache. Scale the full suite with independent model batches before increasing frame counts. The current snapshot format is intended for small fixtures. A production converter still needs deduplicated binary buffers, animated rigs, texture transport, native effects and device performance checks.
+To expand the corpus, add one isolated diagnostic and one distinct model or camera per new failure family. Register provenance, then add a generator and manifest entry. Keep the smoke tier small. Store large downloaded assets in a verified local cache. Scale the full suite with independent model batches before increasing frame counts. The current snapshot format repeats geometry and texture bytes in each frame. A production converter still needs deduplicated buffers, animated rigs, native effects and device performance checks.

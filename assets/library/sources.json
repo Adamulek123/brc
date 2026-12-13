@@ -1,0 +1,25 @@
+{
+  "revision": "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
+  "models": {
+    "lib_bottle": {
+      "name": "WaterBottle",
+      "sha256": "b337e526fd6a162013c2984aeec163f5fbb4f717252724dfc3f3458bd51df94b",
+      "yaw": -25, "pitch": 16
+    },
+    "lib_boombox": {
+      "name": "BoomBox",
+      "sha256": "f8b918445ebdd006768232205a62f5182d2208ca57f84c6ccc084943c0bc8f15",
+      "yaw": 22, "pitch": 18
+    },
+    "lib_lantern": {
+      "name": "Lantern",
+      "sha256": "a79458c4b02d695187a952f23a63b8bf278e7bc3d316a3c2a314f2d6974181f1",
+      "yaw": -20, "pitch": 10
+    },
+    "lib_fish": {
+      "name": "BarramundiFish",
+      "sha256": "ecc3bafb6b00f2c8b810863c388e3768a7b7ea0d0335e8cb8c574c266e571f4a",
+      "yaw": 80, "pitch": 12
+    }
+  }
+}

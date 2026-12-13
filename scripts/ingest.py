@@ -27,7 +27,7 @@ for key, record in scores["frames"].items():
     with Image.open(io.BytesIO(raw)) as img:
         if img.format not in ("JPEG","PNG") or max(img.size)>4096 or img.width<img.height or img.height<256:
             raise ValueError(f"{key} invalid viewport")
-        img.convert("RGB").save(target)
+        img.convert("RGB").save(target,compress_level=1)
     count += 1
 print(f"Converted {count} of {len(scores['frames'])} frames")
 if count == 0:

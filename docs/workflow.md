@@ -9,12 +9,12 @@ Start with the same local main commit for each worker. The coordinator records t
 3. Run the family, then smoke, then the full pinned regression check. The default tests are intentionally small. Assign `--all --shard 1/3`, `2/3` and `3/3` for larger corpora. Selection partitions whole cases by manifest index, never individual frames. Keep the same manifest revision and filters for all shards. The coordinator reruns the complete combined branch.
 4. Only promising changes enter the Studio queue. Test changed cases first. Validate on a second distinct case and all cases before advancing the shared baseline. Use the same backend for both sides. Retain the previous baseline in Git history. Promote scores separately from compiler changes, with a reason and before/after evidence.
 
-## Suggested first branches
+## Suggested parallel branches
 
 | Branch | Owns | First task |
 |---|---|---|
-| feature/texture | src/compiler.rs and a new texture module | Replace flat face samples with UV-preserving texture transport. Coordinate changes to the packet first. |
-| fixtures/cloth | blender/reference.py and new cloth fixture inputs | Add self-occlusion, a colliding obstacle and held-out views. Stage outputs for review. |
+| feature/texture | A new texture module and benchmarks | Deduplicate shared RGBA data between snapshots. Coordinate changes to the packet first. |
+| fixtures/cloth | blender/fabrics.py and new cloth fixture inputs | Add self-collision controls and held-out views. Stage outputs for review. |
 | experiments/particles | A separate experiment module and its tests | Measure edge errors by projected radius, then compare mesh snapshots with a native effect candidate. |
 | integration/studio | Shared packet contract, manifest, Luau adapter, baselines and Studio | Integrate in sequence and verify real captures. |
 
