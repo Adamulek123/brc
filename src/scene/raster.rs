@@ -31,11 +31,8 @@ fn color(tex: &[u8], n: Vec3, t: Vec3, b: Vec3) -> (Vec3, Vec3, f32) {
     let h = (l + Vec3::Z).normalize();
     let spec = n.dot(h).max(0.).powf(2. + 96. * (1. - rough).powi(2));
     let diffuse = (0.45 + 0.55 * n.dot(l).max(0.)) * (1. - metal * 0.4);
-    let lit = if tex[9] > 0 {
-        c
-    } else {
-        c * diffuse + Vec3::splat(35.).lerp(c, metal) * spec
-    };
+    let shaded = c * diffuse + Vec3::splat(35.).lerp(c, metal) * spec;
+    let lit = shaded.lerp(c, tex[9] as f32 / 255.);
     (c, lit, tex[3] as f32 / 255.)
 }
 

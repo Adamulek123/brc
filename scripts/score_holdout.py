@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from holdout import ROOT, prepare
+from holdout import directory, prepare
 
 
 def verify(folder, source):
@@ -24,9 +24,9 @@ def verify(folder, source):
     return expected == {"source": source, "files": actual}
 
 
-def score(split, name, prefix, binary):
-    sets = prepare()
-    root = ROOT / name
+def score(split, name, prefix, binary, fresh=False):
+    sets = prepare(fresh)
+    root = directory(fresh) / name
     sources = json.loads((root / "sources.json").read_text())
     if (
         not sources
@@ -69,6 +69,7 @@ def score(split, name, prefix, binary):
         if p.wait():
             raise RuntimeError("worker failed")
     summary = {
+        "pool": "fresh" if fresh else "original",
         "split": split,
         "attempted": len(sources),
         "passed": len(metrics) - len(failures),
@@ -91,6 +92,7 @@ if __name__ == "__main__":
     parser.add_argument("name")
     parser.add_argument("prefix")
     parser.add_argument("--binary", default="target/release/brc.exe")
+    parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
     if not all(re.fullmatch("[a-zA-Z0-9_-]+", v) for v in (args.name, args.prefix)):
         parser.error("Invalid directory")

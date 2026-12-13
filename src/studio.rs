@@ -47,14 +47,39 @@ pub fn embed<'a>(
     packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
     module: &str,
 ) -> Result<()> {
-    let mut w =
-        BufWriter::with_capacity(512 * 1024, fs::File::create(dir.join("Benchmark.rbxlx"))?);
-    write!(
-        w,
-        r#"<roblox version="4"><Item class="ReplicatedStorage" referent="RBX0"><Properties><string name="Name">ReplicatedStorage</string></Properties>
+    package(dir, packets, module, false)
+}
+
+pub fn game_module(dir: &Path, module: &str, digest: &str) -> Result<()> {
+    package(dir, [("model/1", digest)], module, true)
+}
+
+fn package<'a>(
+    dir: &Path,
+    packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
+    module: &str,
+    game: bool,
+) -> Result<()> {
+    ensure!(!module.contains("]]>"), "invalid module CDATA");
+    let filename = if game {
+        "Scene.rbxmx"
+    } else {
+        "Benchmark.rbxlx"
+    };
+    let mut w = BufWriter::with_capacity(512 * 1024, fs::File::create(dir.join(filename))?);
+    if game {
+        write!(
+            w,
+            r#"<roblox version="4"><Item class="ModuleScript" referent="RBX1"><Properties><string name="Name">CompiledScene</string><ProtectedString name="Source"><![CDATA[{module}]]></ProtectedString></Properties>"#
+        )?;
+    } else {
+        write!(
+            w,
+            r#"<roblox version="4"><Item class="ReplicatedStorage" referent="RBX0"><Properties><string name="Name">ReplicatedStorage</string></Properties>
 <Item class="ModuleScript" referent="RBX1"><Properties><string name="Name">Benchmark</string><ProtectedString name="Source"><![CDATA[{}]]></ProtectedString></Properties>"#,
-        module
-    )?;
+            module
+        )?;
+    }
     let mut id = 2;
     let mut buffer = vec![0u8; 180_000];
     for (key, digest) in packets {
@@ -84,7 +109,10 @@ pub fn embed<'a>(
         }
         write!(w, "</Item>")?;
     }
-    write!(w, "</Item></Item></roblox>")?;
+    if !game {
+        write!(w, "</Item>")?;
+    }
+    write!(w, "</Item></roblox>")?;
     w.flush()?;
     Ok(())
 }

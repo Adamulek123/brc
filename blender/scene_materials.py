@@ -82,14 +82,16 @@ def direct(socket, side, images):
     raise NotImplementedError(node.type)
 
 
-def bake(mat, users, socket, side, normal, layer):
+def bake(mat, users, socket, side, normal, layer, combined=False):
     """Use Cycles for arbitrary upstream nodes. Always restore the original graph."""
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     runpy.run_path(str(Path(__file__).with_name("cycles_device.py")))["configure"](
         scene
     )
-    scene.cycles.samples = 1
+    scene.cycles.samples = 32 if combined else 1
+    if combined:
+        scene.cycles.use_denoising = False
     image = bpy.data.images.new("BRC bake", side, side, float_buffer=True)
     image.colorspace_settings.name = "Non-Color"
     output, _ = surface(mat)
@@ -108,12 +110,12 @@ def bake(mat, users, socket, side, normal, layer):
             nodes = m.node_tree.nodes
             old = nodes.active
             node = nodes.new("ShaderNodeTexImage")
-            if m != mat and not sink:
+            if not combined and m != mat and not sink:
                 sink = bpy.data.images.new("Unused bake target", side, side)
-            node.image = image if m == mat else sink
+            node.image = image if combined or m == mat else sink
             nodes.active = node
             temporary.append((nodes, node, old))
-        if not normal:
+        if not normal and not combined:
             nodes = mat.node_tree.nodes
             old = nodes.active
             emission = nodes.new("ShaderNodeEmission")
@@ -126,7 +128,7 @@ def bake(mat, users, socket, side, normal, layer):
             obj.select_set(True)
         bpy.context.view_layer.objects.active = users[0]
         if "FINISHED" not in bpy.ops.object.bake(
-            type="NORMAL" if normal else "EMIT",
+            type="COMBINED" if combined else "NORMAL" if normal else "EMIT",
             uv_layer=layer,
             margin=8,
             margin_type="EXTEND",
@@ -136,7 +138,7 @@ def bake(mat, users, socket, side, normal, layer):
             raise ValueError("Cycles bake failed")
         return pixels(image, side)
     finally:
-        if not normal:
+        if not normal and not combined:
             links.new(previous, output.inputs["Surface"])
         for nodes, node, old in reversed(temporary):
             nodes.remove(node)
@@ -146,16 +148,54 @@ def bake(mat, users, socket, side, normal, layer):
             bpy.data.images.remove(sink)
 
 
-def translate(mat, users, side, issues, layer):
-    _output, node = surface(mat)
-    images = {}
+def evaluate(mat, node, users, side, issues, layer, images, depth=0):
     name = mat.name if mat else "<default>"
+
+    def channel(s, count=1):
+        try:
+            if layer and s.is_linked:
+                raise NotImplementedError
+            return direct(s, side, images)[..., :count]
+        except NotImplementedError:
+            value = bake(mat, users, s, side, False, layer)
+            issues.append({"code": "cycles_bake", "material": name, "channel": s.name})
+            return value[..., :count]
+
+    if (
+        node
+        and node.type == "MIX_SHADER"
+        and depth < 5
+        and all(s.is_linked for s in list(node.inputs)[1:])
+    ):
+        a, b = [
+            evaluate(
+                mat, s.links[0].from_node, users, side, issues, layer, images, depth + 1
+            )
+            for s in list(node.inputs)[1:]
+        ]
+        factor = channel(node.inputs[0]).clip(0, 1)
+        # Premultiply only for blending. SurfaceAppearance takes straight alpha.
+        left = (1 - factor) * a[..., 3:4]
+        right = factor * b[..., 3:4]
+        alpha = left + right
+        tile = (a * left + b * right) / np.maximum(alpha, 1e-8)
+        tile[..., 3:4] = alpha
+        issues.append({"code": "flattened_mix", "material": name})
+        return tile
     tile = np.ones((side, side, 10), np.float32)
     tile[..., :4] = mat.diffuse_color if mat else (0.8, 0.8, 0.8, 1)
     tile[..., 4:7] = (0.5, 0.5, 1)
     tile[..., 7:9] = (mat.metallic, mat.roughness) if mat else (0, 0.5)
     tile[..., 9] = 0
-    if node and node.type in ("BSDF_PRINCIPLED", "BSDF_DIFFUSE", "EMISSION"):
+    if node and node.type == "BSDF_TRANSPARENT":
+        tile[..., 3] = 0
+    elif node and node.type in (
+        "BSDF_PRINCIPLED",
+        "BSDF_DIFFUSE",
+        "EMISSION",
+        "BSDF_GLASS",
+        "BSDF_ANISOTROPIC",
+    ):
         for label, start, count in [
             ("Base Color" if node.type == "BSDF_PRINCIPLED" else "Color", 0, 3),
             ("Alpha", 3, 1),
@@ -191,7 +231,13 @@ def translate(mat, users, side, issues, layer):
                 )
             tile[..., start : start + count] = value[..., :count]
         if node.type == "EMISSION":
-            tile[..., 9] = 1
+            tile[..., 9:10] = channel(node.inputs["Strength"])
+        elif node.type == "BSDF_GLASS":
+            tile[..., 3] *= 0.12
+            issues.append({"code": "approximate_glass", "material": name})
+        elif node.type == "BSDF_ANISOTROPIC":
+            tile[..., 7] = 1
+            issues.append({"code": "approximate_gloss", "material": name})
         elif node.type == "BSDF_PRINCIPLED":
             for key in (
                 "Transmission Weight",
@@ -201,8 +247,24 @@ def translate(mat, users, side, issues, layer):
             ):
                 s = node.inputs[key]
                 if s.is_linked or s.default_value:
+                    weight = channel(s).clip(0, 1)
+                    if key == "Transmission Weight":
+                        tile[..., 3:4] *= 1 - 0.88 * weight
+                    elif key == "Coat Weight":
+                        rough = channel(node.inputs["Coat Roughness"])
+                        tile[..., 8:9] += weight * (rough - tile[..., 8:9])
+                    elif key == "Sheen Weight":
+                        tint = channel(node.inputs["Sheen Tint"], 3)
+                        tile[..., :3] += weight * 0.15 * (tint - tile[..., :3])
+                    else:
+                        color = channel(node.inputs["Emission Color"], 3)
+                        peak = color.max(axis=-1, keepdims=True)
+                        if not np.any(peak > 0):
+                            continue
+                        tile[..., 9:10] = weight * peak
+                        tile[..., :3] += weight * (color - tile[..., :3] * peak)
                     issues.append(
-                        {"code": "unsupported_lobe", "material": name, "channel": key}
+                        {"code": "approximate_lobe", "material": name, "channel": key}
                     )
     elif mat and mat.use_nodes:
         issues.append(
@@ -212,12 +274,34 @@ def translate(mat, users, side, issues, layer):
                 "shader": node.type if node else None,
             }
         )
+    return tile
+
+
+def encode(tile):
     c = tile[..., :3].clip(0, 1)
     tile[..., :3] = np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
     return (tile.clip(0, 1) * 255 + 0.5).astype(np.uint8)
 
 
-def atlas(materials, side, out, issues, tiled):
+def atlas(materials, side, out, issues, tiled, combined=False):
+    if combined:
+        users = list(
+            dict.fromkeys(o for objects in materials.values() for o in objects)
+        )
+        mat = next(iter(materials))
+        tile = np.zeros((side, side, 10), np.float32)
+        tile[..., :3] = bake(mat, users, None, side, False, tiled[mat], True)[..., :3]
+        tile[..., 3:] = [1, 0.5, 0.5, 1, 0, 1, 1]
+        encode(tile).tofile(out / "atlas.bin")
+        issues.append({"code": "static_combined", "samples": 32, "opaque": True})
+        return [
+            {
+                "name": m.name,
+                "rect": [0, 0, side],
+                "double_sided": not m.use_backface_culling,
+            }
+            for m in materials
+        ]
     grid = math.ceil(math.sqrt(len(materials)))
     stride = side // grid
     if stride < 8:
@@ -227,7 +311,9 @@ def atlas(materials, side, out, issues, tiled):
     tiles = []
     for i, (mat, users) in enumerate(materials.items()):
         x, y = i % grid * stride, i // grid * stride
-        tile = translate(mat, users, w, issues, tiled.get(mat, ""))
+        tile = encode(
+            evaluate(mat, surface(mat)[1], users, w, issues, tiled.get(mat, ""), {})
+        )
         if not i:
             maps[:] = tile[0, 0]
         maps[y : y + stride, x : x + stride] = np.pad(

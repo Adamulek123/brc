@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,16 @@ def verify(result):
     place = ET.parse(root / "Benchmark.rbxlx")
     chunks = [v.text for v in place.iter("string") if v.get("name") == "Value"]
     assert "".join(chunks).encode() == data
+    game = ET.parse(result["game_module"])
+    assert game.find("Item").get("class") == "ModuleScript"
+    assert game.find(".//ProtectedString").text.startswith("local runtimeOnly=true")
+    assert (
+        "".join(
+            v.text for v in game.iter("string") if v.get("name") == "Value"
+        ).encode()
+        == data
+    )
+    assert all(v.get("class") == "StringValue" for v in list(game.iter("Item"))[1:])
     for part in packet["parts"]:
         for level in part["levels"]:
             assert len(level) % 3 == 0 and 0 <= min(level) <= max(level) < len(
@@ -58,6 +69,10 @@ def check(worker, dest):
         and result["triangles"][-1] < result["source_triangles"]
     )
     silk = next(p for p in packet["parts"] if "Silk" in p["name"])
+    assert result["cloth_parts"] == result["colliders"] == 1
+    assert len(silk["cloth"]) == len(silk["uv"])
+    assert {weight for _, weight in silk["cloth"]} == {0, 1}
+    assert packet["colliders"][0][-1] > 0
     assert len(silk["poses"]) > 6 and "]]>" in silk["name"]
     assert any(len(p["poses"]) == 1 for p in packet["parts"])
     assert (root / "model/1.png").read_bytes() != (root / "model/12.png").read_bytes()
@@ -103,7 +118,93 @@ def check(worker, dest):
         )
         _, bundle = verify(rig)
         assert rig["bones"] > 0 and len(bundle["parts"][0]["poses"]) == 7
+        verify_skin(bundle)
+        # A corrupt stage must fail before any invalid joint reaches EditableMesh.
+        original = Path(rig["evidence"]) / "stage/scene.brcstage"
+        stage = json.loads(original.read_text())
+        stage["objects"][0]["skin"]["weights"][0][0][0] = 0
+        bad_skin = original.with_name("bad-skin.brcstage")
+        bad_skin.write_text(json.dumps(stage))
+        ask(worker, {"input": str(bad_skin), "name": prefix + "-bad-skin"}, 2)
+        for model in ["CesiumMan", "RiggedSimple", "RiggedFigure"]:
+            file = fox.with_name(model + ".glb")
+            if not file.exists():
+                print("Missing optional model", model)
+                continue
+            record = ask(
+                worker,
+                {
+                    "input": str(file),
+                    "frames": "1:24:3",
+                    "name": prefix + "-" + model,
+                    "atlas_size": 128,
+                },
+            )
+            _, data = verify(record)
+            verify_skin(data)
+    lighting(worker, dest, prefix)
     print("Scene tests passed in", root)
+
+
+def verify_skin(bundle):
+    p = bundle["parts"][0]
+    skin = p["skin"]
+    assert len(p["poses"]) > 1 and skin["max_error"] <= 0.001
+    assert len(skin["rest"]) == len(skin["names"]) == len(bundle["bones"])
+    raw = base64.b64decode(skin["bind"])
+    assert len(raw) == 30 * len(p["uv"])
+    for offset in range(18, len(raw), 30):
+        links = list(struct.iter_unpack("<BH", raw[offset : offset + 12]))
+        assert abs(sum(w for _, w in links) - 65535) <= 2
+        assert all((1 <= i <= len(skin["names"])) or (i, w) == (0, 0) for i, w in links)
+
+
+def lighting(worker, dest, prefix):
+    cmd = [
+        os.environ.get("BLENDER", "blender"),
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "--python",
+        "blender/lighting_probe.py",
+        "--",
+        str(dest),
+    ]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+    req = {
+        "input": str(dest / "lit.blend"),
+        "name": prefix + "-layers",
+        "atlas_size": 512,
+    }
+    layered = ask(worker, req)
+    verify(layered)
+    issues = {i["code"] for i in layered["issues"]}
+    assert {
+        "flattened_mix",
+        "approximate_lobe",
+        "cycles_bake",
+    } <= issues and "fallback_surface" not in issues
+    req.update(name=prefix + "-baked", bake_lighting=True)
+    baked = ask(worker, req)
+    root, packet = verify(baked)
+    assert "EmissiveMask" in packet["maps"]
+    stage = str((root / "stage/scene.brcstage").resolve())
+    subprocess.run([*cmd, stage], check=True, stdout=subprocess.DEVNULL)
+    scored = ask(
+        worker,
+        {
+            "input": stage,
+            "reference": str(dest / "lit-reference.png"),
+            "name": prefix + "-scored",
+        },
+    )
+    assert scored["gate_passed"] and baked["studio_key"] == scored["studio_key"]
+    print(
+        "Combined lighting vs original Cycles render", scored["comparison"]["metrics"]
+    )
+    ask(worker, dict(req, name=prefix + "-multi", frames="1:2"), 2)
 
 
 if __name__ == "__main__":

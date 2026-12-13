@@ -20,16 +20,32 @@ PACKS = {
 }
 
 
-def prepare():
-    ROOT.mkdir(exist_ok=True, parents=True)
-    seed = ROOT / "split.key"
+FRESH = {
+    "city-kit-commercial": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+    "watercraft-kit": "cd1470c1cf441c7f46d0944ae6d0d897242365dc97677c5079b3238965d659f3",
+    "city-kit-suburban": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+    "fantasy-town-kit": "1a7530c09f4d2fa2cdee259876f089334f8b1f27fa86a0c4f54ef86cdd8676ef",
+    "castle-kit": "921f3f73927bb23106cae34bc21d5ab4b033a9fc120475e96f714a406e3169df",
+    "car-kit": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+}
+
+
+def directory(fresh):
+    return Path(".local/fresh") if fresh else ROOT
+
+
+def prepare(fresh=False):
+    root = directory(fresh)
+    root.mkdir(exist_ok=True, parents=True)
+    seed = root / "split.key"
     if not seed.exists():
         with seed.open("xb") as f:
             f.write(secrets.token_bytes(32))
     key = seed.read_bytes()
     digests = set()
-    for pack, expected in PACKS.items():
-        dest = ROOT / (pack + ".zip")
+    seen = set()
+    for pack, expected in (FRESH if fresh else PACKS).items():
+        dest = root / (pack + ".zip")
         if not dest.exists():
             url = "https://kenney.nl/assets/" + pack
             opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
@@ -46,8 +62,10 @@ def prepare():
         if hashlib.sha256(dest.read_bytes()).hexdigest() != expected:
             raise ValueError("Invalid archive " + pack)
         with zipfile.ZipFile(dest) as z:
-            if pack == "food-kit":
-                textures = ROOT / "Textures"
+            base = root / pack if fresh else root
+            base.mkdir(exist_ok=True)
+            if pack == "food-kit" or fresh:
+                textures = base / "Textures"
                 textures.mkdir(exist_ok=True)
                 (textures / "colormap.png").write_bytes(
                     z.read("Models/GLB format/Textures/colormap.png")
@@ -58,14 +76,27 @@ def prepare():
                 if name.lower().endswith(".glb"):
                     data = z.read(name)
                     digest = hashlib.sha256(data).hexdigest()
-                    digests.add(digest)
-                    model = ROOT / (digest + ".glb")
+                    if digest in seen:
+                        continue
+                    seen.add(digest)
+                    digests.add(pack + "/" + digest if fresh else digest)
+                    model = base / (digest + ".glb")
                     if (
                         not model.is_file()
                         or hashlib.sha256(model.read_bytes()).hexdigest() != digest
                     ):
                         model.write_bytes(data)
     ordered = sorted(digests, key=lambda d: hmac.digest(key, d.encode(), "sha256"))
+    if fresh:
+        if len(ordered) != 420:
+            raise ValueError("Incomplete new pool")
+        # Entire libraries stay outside development, including their palettes.
+        dev = [
+            s
+            for s in ordered
+            if s.startswith(("watercraft-kit/", "city-kit-commercial/"))
+        ]
+        return {"development": dev, "private": [s for s in ordered if s not in dev]}
     if len(ordered) < 600:
         raise ValueError("Corpus incomplete")
     return {"development": ordered[:60], "private": ordered[60:]}
@@ -76,15 +107,16 @@ if __name__ == "__main__":
     parser.add_argument("split", choices=["prepare", "development", "private"])
     parser.add_argument("--name")
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
-    sets = prepare()
+    sets = prepare(args.fresh)
     print({k: len(v) for k, v in sets.items()}, flush=True)
     if args.split != "prepare":
         if not args.name or not re.fullmatch("[a-zA-Z0-9_-]+", args.name):
             parser.error("Supply a fresh --name")
         if args.limit is not None and (args.split == "private" or args.limit < 1):
             parser.error("Use --limit only on development")
-        dest = ROOT / args.name
+        dest = directory(args.fresh) / args.name
         dest.mkdir()
         sources = sets[args.split][: args.limit]
         (dest / "sources.json").write_text(json.dumps(sources))

@@ -10,6 +10,8 @@ The [rig manifest](../assets/rigs/cases.json) contains six samples per clip. Fra
 
 ## Credits and license
 
+The fetch script also verifies two more sources for native skinning tests. [CesiumMan](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/CesiumMan/README.md) and [RiggedSimple](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/RiggedSimple/README.md) are © 2017 Cesium under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The Cesium logo is subject to the separate notice in CesiumMan's credits. Local tests convert them into normalized, quantized Roblox parts, atlas textures and bone tracks. The source models and conversions stay outside Git.
+
 The [source lock](../assets/rigs/sources.json) pins both original Khronos glTF Sample Assets by revision and SHA-256. The derived meshes, albedos and renders in these three fixture directories are distributed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/legalcode). Retain these credits and the description of changes when redistributing the adaptations.
 
 **Fox** · [Original GLB](https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Fox/glTF-Binary/Fox.glb) · [Khronos notice](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Fox/README.md)

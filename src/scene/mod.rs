@@ -16,6 +16,8 @@ struct Tile {
 }
 #[derive(Deserialize)]
 struct Stage {
+    #[serde(default)]
+    colliders: Vec<[f32; 4]>,
     size: usize,
     tiles: Vec<Tile>,
     objects: Vec<Object>,
@@ -30,10 +32,20 @@ struct Stage {
 }
 #[derive(Deserialize)]
 struct Object {
+    skin: Option<Skin>,
+    cloth: Option<Vec<(u32, f32)>>,
     name: String,
     groups: Vec<Group>,
     uv: Vec<[f32; 2]>,
     samples: Vec<[usize; 2]>,
+}
+#[derive(Deserialize)]
+struct Skin {
+    names: Vec<String>,
+    weights: Vec<Vec<(usize, f32)>>,
+    vertices: Vec<[f32; 6]>,
+    rest: Vec<[f32; 12]>,
+    max_error: f32,
 }
 #[derive(Deserialize)]
 struct Group {
@@ -42,6 +54,10 @@ struct Group {
 }
 #[derive(Serialize)]
 struct Part {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skin: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cloth: Option<Vec<(u32, f32)>>,
     name: String,
     double_sided: bool,
     material: usize,
@@ -55,6 +71,7 @@ type Particle = (String, f32, f32, f32, f32);
 
 #[derive(Serialize)]
 struct Bundle<'a> {
+    colliders: &'a [[f32; 4]],
     version: u8,
     times: &'a [i32],
     fps: f32,
@@ -87,6 +104,7 @@ fn ascii_json(data: String) -> String {
 pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
+            && !a.bake_lighting
             && a.clip.is_none()
             && a.lods.is_none()
             && a.budget.is_none()
@@ -138,6 +156,11 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
         .arg(serde_json::to_string(&frames)?)
         .arg(size.to_string())
         .arg(args.clip.as_deref().unwrap_or(""))
+        .arg(if args.bake_lighting {
+            "combined"
+        } else {
+            "pbr"
+        })
         .stdout(log.try_clone()?)
         .stderr(log)
         .status()
@@ -299,6 +322,26 @@ fn pack(verts: &[[f32; 6]], ids: &[usize]) -> String {
     BASE64_STANDARD.encode(bytes)
 }
 
+// Rest positions can be far outside the animated bounds. Preserve their range.
+fn pack_skin(s: &Skin, ids: &[usize]) -> Value {
+    let mut bytes = Vec::with_capacity(ids.len() * 30);
+    for &i in ids {
+        let row = s.vertices[i];
+        for x in &row[..3] {
+            bytes.extend(x.to_le_bytes());
+        }
+        for x in &row[3..] {
+            bytes.extend(((x * 32767.).round() as i16).to_le_bytes());
+        }
+        for link in 0..4 {
+            let (idx, w) = s.weights[i].get(link).copied().unwrap_or_default();
+            bytes.push(idx as u8);
+            bytes.extend(((w * 65535.).round() as u16).to_le_bytes());
+        }
+    }
+    json!({"names":s.names,"rest":s.rest,"bind":BASE64_STANDARD.encode(bytes),"max_error":s.max_error})
+}
+
 // Canonical cyclic ordering keeps opposite winding distinct across UV/normal splits.
 fn winding(tri: &[u32], vertices: &[[f32; 6]]) -> [[u32; 3]; 3] {
     let mut keys = [tri[0], tri[1], tri[2]].map(|i| {
@@ -347,6 +390,41 @@ fn geometry(
             )
         };
         let bind = read(0)?;
+        if let Some(s) = &obj.skin {
+            ensure!(
+                !s.names.is_empty()
+                    && s.names.len() <= 200
+                    && s.names.len() == s.rest.len()
+                    && s.names.iter().all(|n| stage
+                        .bones
+                        .get(n)
+                        .and_then(|b| b["poses"].as_array())
+                        .is_some_and(|frames| frames.len() == stage.times.len()
+                            && frames.iter().all(|p| {
+                                p.as_array().is_some_and(|v| {
+                                    v.len() == 12 && v.iter().all(Value::is_number)
+                                })
+                            })))
+                    && s.vertices.len() == bind.len()
+                    && s.weights.len() == bind.len()
+                    && s.weights.iter().all(|row| (1..=4).contains(&row.len())
+                        && row.iter().all(
+                            |(i, w)| (1..=s.names.len()).contains(i) && (0.0..=1.0).contains(w)
+                        )
+                        && (row.iter().map(|p| p.1).sum::<f32>() - 1.).abs() < 1e-4)
+                    && (0.0..=0.001).contains(&s.max_error),
+                "invalid skin on {}",
+                obj.name
+            );
+        }
+        if let Some(c) = &obj.cloth {
+            ensure!(
+                obj.skin.is_none()
+                    && c.len() == bind.len()
+                    && c.iter().all(|p| (0.0..=1.0).contains(&p.1)),
+                "invalid cloth"
+            );
+        }
         let mut sides = std::collections::HashSet::new();
         let two_sided = obj
             .groups
@@ -422,6 +500,11 @@ fn geometry(
                     })
                     .collect();
                 let part = Part {
+                    skin: obj.skin.as_ref().map(|s| pack_skin(s, &ids)),
+                    cloth: obj
+                        .cloth
+                        .as_ref()
+                        .map(|c| ids.iter().map(|&i| c[i]).collect()),
                     double_sided: batch == 1,
                     name: obj.name.clone(),
                     material: group.material,
@@ -488,7 +571,10 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     let dir = output_dir(args.name.clone())?;
     let path = if ext == "brcstage" {
         ensure!(
-            args.frames.is_none() && args.clip.is_none() && args.atlas_size.is_none(),
+            args.frames.is_none()
+                && args.clip.is_none()
+                && args.atlas_size.is_none()
+                && !args.bake_lighting,
             "stage already sampled"
         );
         input.to_owned()
@@ -506,6 +592,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
             && stage.times.len() <= 600
             && stage.times.windows(2).all(|p| p[1] > p[0])
             && stage.fps > 0.
+            && stage.colliders.iter().all(|sphere| sphere[3] > 0.)
             && stage.scale > 0.
             && stage.particles.len() == stage.times.len(),
         "invalid stage"
@@ -533,6 +620,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     }
     let maps = maps(&model, &atlas, size)?;
     let data = ascii_json(serde_json::to_string(&Bundle {
+        colliders: &stage.colliders,
         version: 1,
         times: &stage.times,
         fps: stage.fps,
@@ -550,16 +638,24 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
     drop(data);
     let fixture = digest_file(input)?;
     let key = format!("model/1-{digest}");
+    let player = concat!(
+        include_str!("../../studio/Dynamics.luau"),
+        "\n",
+        include_str!("../../studio/Scene.luau")
+    );
     studio::embed(
         &dir,
         [("model/1", &digest)],
-        include_str!("../../studio/Scene.luau"),
+        &format!("local runtimeOnly=false\n{player}"),
     )?;
+    studio::game_module(&dir, &format!("local runtimeOnly=true\n{player}"), &digest)?;
     let scores =
         json!({"backend":"preview","frames":{"model/1":{"packet":digest,"fixture":fixture}}});
     fs::write(dir.join("scores.json"), serde_json::to_vec(&scores)?)?;
     let comparison = raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())?;
     let report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
+        "game_module":dir.join("Scene.rbxmx"),"skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
+        "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.colliders.len(),
         "triangles":counts,"parts":parts.len(),"materials":stage.tiles.len(),"frames":stage.times,"clips":stage.clips,
         "bones":stage.bones.as_object().map(|b|b.len()),"particles":stage.particles.iter().map(Vec::len).collect::<Vec<_>>(),
         "packet_bytes":packet_bytes,"extract_ms":extraction_ms,"elapsed_ms":start.elapsed().as_millis(),

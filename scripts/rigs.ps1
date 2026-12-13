@@ -1,5 +1,5 @@
 # Download to an ignored cache and rebuild in a fresh staging directory.
-param([switch]$FetchOnly)
+param([switch]$FetchOnly,[switch]$Native)
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/.."
 $cache = '.local/rigs'
@@ -9,6 +9,7 @@ $sources = Get-Content -Raw assets/rigs/sources.json | ConvertFrom-Json
 $base = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/$($sources.revision)/Models"
 foreach ($entry in $sources.models.PSObject.Properties) {
     $name = $entry.Name
+    if (-not $Native -and $name -notin $sources.clips.PSObject.Properties.Value.model) { continue }
     $path = "$cache/glb/$name.glb"
     if (-not (Test-Path -LiteralPath $path)) {
         $download = "$cache/tmp/$name-$([guid]::NewGuid().ToString('N')).part"

@@ -10,6 +10,7 @@ import numpy as np
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
+from scene_dynamics import cloth, skin, verify_skin
 from scene_materials import atlas
 
 BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
@@ -170,7 +171,37 @@ def camera_basis(meshes, materials):
     return Matrix.Diagonal((-1, 1, -1, 1)) @ BASIS
 
 
-def export(path, out, times, side, clip=None):
+def unwrap_static(meshes, side):
+    """Pack a second UV set across objects, preserving material input coordinates."""
+    layer = "__brc_combined"
+    if any(o.type != "MESH" or not o.data.polygons for o in meshes):
+        raise ValueError("Combined lighting requires polygon meshes")
+    while any(layer in o.data.uv_layers for o in meshes):
+        layer += "_"
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in meshes:
+        o.select_set(True)
+        if o.data.users > 1:
+            o.data = o.data.copy()
+        layers = o.data.uv_layers
+        original = layers.active
+        layers.active = layers.new(name=layer)
+        original.active_render = True
+    bpy.context.view_layer.objects.active = meshes[0]
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(island_margin=0.015)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for obj in meshes:
+        dest = obj.data.uv_layers[layer]
+        uv = array(dest.data, "uv", 2)
+        # Roblox wraps at the atlas boundary, even for the outermost islands.
+        uv = uv * (1 - 4 / side) + 2 / side
+        dest.data.foreach_set("uv", uv.ravel())
+    return layer
+
+
+def export(path, out, times, side, clip=None, combined=False):
     scene = load(path, clip)
     times = times or [scene.frame_current]
     issues, materials = [], {}
@@ -197,16 +228,25 @@ def export(path, out, times, side, clip=None):
     if not meshes:
         raise ValueError("No visible mesh or curve objects")
     for o in objects:
-        if o.type in ("VOLUME", "GREASEPENCIL", "LIGHT") or o.is_instancer:
+        if (
+            o.type in ("VOLUME", "GREASEPENCIL", "LIGHT")
+            and not (combined and o.type == "LIGHT")
+        ) or o.is_instancer:
             issues.append(
                 {"code": "unsupported_object", "object": o.name, "kind": o.type}
             )
     mat_ids = {m: i for i, m in enumerate(materials)}
-    tiled, layers = unwrap_repeats(materials, issues)
+    if combined:
+        if len(times) != 1 or any(not m or not m.use_nodes for m in materials):
+            raise ValueError("Combined lighting requires one sample and node materials")
+        layer = unwrap_static(meshes, side)
+        tiled, layers = {m: layer for m in materials}, {o: layer for o in meshes}
+    else:
+        tiled, layers = unwrap_repeats(materials, issues)
     basis = camera_basis(meshes, materials)
     if basis != BASIS:
         issues.append({"code": "reverse_view"})
-    tracks, bones, particles = {}, {}, []
+    tracks, bones, particles, colliders = {}, {}, [], []
     lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
     previous = min(scene.frame_start, times[0]) - 1
     simulated = any(
@@ -274,6 +314,11 @@ def export(path, out, times, side, clip=None):
                         raise ValueError(f"Changing topology on {obj.name} at {t}")
                     continue
                 record, (first, ids, tri, slots) = tracks[j]
+                if not k:
+                    record["skin"] = skin(
+                        obj, transform, ids[first], first, basis, issues
+                    )
+                    record["cloth"] = cloth(obj, ids[first], issues)
                 if k:
                     mesh.calc_loop_triangles()
                     current = array(mesh.loop_triangles, "loops", 3, np.int32)
@@ -305,6 +350,15 @@ def export(path, out, times, side, clip=None):
                     raise ValueError(f"Nonfinite geometry on {obj.name} at {t}")
                 lo, hi = np.minimum(lo, v.min(0)), np.maximum(hi, v.max(0))
                 sample = np.column_stack((v, n))
+                if not k and any(m.type == "COLLISION" for m in obj.modifiers):
+                    center = (v.min(0) + v.max(0)) / 2
+                    radii = np.linalg.norm(v - center, axis=1)
+                    if radii.min() > 0.98 * radii.max():
+                        colliders.append([*center, float(radii.max())])
+                    else:
+                        issues.append(
+                            {"code": "unsupported_collider", "object": obj.name}
+                        )
                 # Use source object and sample indices, never names, for local filenames.
                 dest = out / f"{j}-{k}.bin"
                 sample.astype("<f4", copy=False).tofile(dest)
@@ -315,9 +369,15 @@ def export(path, out, times, side, clip=None):
     if not tracks or max(hi - lo) < 1e-9:
         raise ValueError("Empty or collapsed geometry")
     scene.frame_set(times[0])
-    tiles = atlas(materials, side, out, issues, tiled)
+    center, scale = (lo + hi) / 2, 3.65 / max(hi - lo)
+    for record, _ in tracks.values():
+        verify_skin(record, bones, center, scale, out, issues)
+    tiles = atlas(materials, side, out, issues, tiled, combined)
     stage = {
         "size": side,
+        "colliders": [
+            [*((np.array(p[:3]) - center) * scale), p[3] * scale] for p in colliders
+        ],
         "tiles": tiles,
         "objects": [r for r, _ in tracks.values()],
         "issues": issues,
@@ -337,5 +397,12 @@ def export(path, out, times, side, clip=None):
 
 
 if __name__ == "__main__":
-    source, directory, frames, side, clip = sys.argv[sys.argv.index("--") + 1 :]
-    export(Path(source), Path(directory), json.loads(frames), int(side), clip)
+    source, directory, frames, side, clip, *mode = sys.argv[sys.argv.index("--") + 1 :]
+    export(
+        Path(source),
+        Path(directory),
+        json.loads(frames),
+        int(side),
+        clip,
+        mode == ["combined"],
+    )

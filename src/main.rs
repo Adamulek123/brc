@@ -50,6 +50,9 @@ struct Args {
     /// Texture atlas side, power of two in 32..1024.
     #[arg(long, requires = "input")]
     atlas_size: Option<usize>,
+    /// Bake static combined Cycles shading from the source scene into color.
+    #[arg(long, requires = "input")]
+    bake_lighting: bool,
     /// Score first-frame unlit color against a 256px RGB(A) PNG after compilation.
     #[arg(long, requires = "input")]
     reference: Option<PathBuf>,

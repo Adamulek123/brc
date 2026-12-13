@@ -4,6 +4,8 @@ A Rust compiler prototype for turning evaluated Blender geometry into Roblox Edi
 
 ## Convert a scene or drive the compiler from an agent
 
+Direct imports also emit an insertable `Scene.rbxmx` with native bone playback for verified rigs and optional live cloth. See [runtime setup and validation](docs/runtime.md) for client integration, the static Cycles lighting option and the additional 420-model evaluation.
+
 Build once with `cargo build --release --locked` and a C++ compiler for meshoptimizer. Use [direct scene import](docs/scenes.md) for .blend, .glb and .gltf files with Blender 4.5 on PATH or the BLENDER environment variable pointing to its executable. Evaluated JSON and an optional albedo still work without Blender. See the [agent interface](docs/agents.md) for request examples.
 
 ```powershell
