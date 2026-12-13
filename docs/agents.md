@@ -30,6 +30,27 @@ A standalone conversion writes `runs/<name>/model/1.json`, `model/1.png`, `Bench
 
 For a scored job inspect `result.backend`, `gate_passed`, `baseline_gate`, `reused`, `completed`, `selected` and each case's `first_failure` and `regressions`. Compare the first failed frame with adjacent frames in the evidence directory. Keep the case, family and full gates separate. An invalid job can leave partial files, so retry under a new name. See [the review workflow](workflow.md) and [Studio validation](studio.md).
 
+## Embed the compiler in a local agent
+
+A long-running Rust tool can depend on the `brc` crate by path and own a `Compiler`. This avoids starting a worker process for the first request. Create one compiler per agent and keep its working directory fixed. Calls are synchronous. Each compiler has its own pool of up to eight threads. Only use trusted inputs because a crash or a blocked call also affects the host.
+
+```rust
+let mut compiler = brc::Compiler::new()?;
+let reply = compiler.request(r#"{"batch":"jobs.json"}"#);
+println!("{reply}");
+```
+
+The API accepts the same `input`, `batch` and `list` requests and returns the JSON worker response including `exit`. It reads sources again on every call. Use new output names and check `exit` even if an earlier job succeeded. Use the CLI worker for benchmark suites, persistent Blender sessions, cancellation by process termination or isolation from host failures.
+
+An optional C bridge for trusted desktop agents is in [brc_host.rs](../examples/brc_host.rs). On Windows, build and test it from this checkout with
+
+```powershell
+cargo build --locked --release --bin brc --example brc_host
+python scripts/test_host.py target/release/brc.exe target/release/examples/brc_host.dll
+```
+
+The [Python test](../scripts/test_host.py) shows the ctypes signatures and response ownership. Load the bridge once and keep it loaded until process exit. Never unload it or fork the host after initialization. The bridge serializes calls to one compiler. Pass a NUL-terminated UTF-8 request and free each non-null response exactly once with `brc_free`. A null result indicates a bridge failure. Do not retry a partially written job under the same name.
+
 ## Scene development loop
 
 For static opaque turntables, set `"fit_studio_lighting":true` and check for `light_probes: 32` and `studio_light_fit`. The fitted packet requires the [neutral lighting profile](advanced.md#calibrated-studio-fitting). Inspect `angles.json` for actual Studio color. The unlit preview shows only the base layer. A fitted result cannot certify a native material or relighting.

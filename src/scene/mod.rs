@@ -218,9 +218,11 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
     let frames = frames(args.frames.as_deref())?;
     fs::create_dir(dir)?;
     if args.direct_blend {
-        return blend::export(input, frames, &[(dir.to_owned(), size)]).context(
-            "direct .blend import failed, retry without --direct-blend for Blender evaluation",
-        );
+        return blend::export(input, frames, &[(dir.to_owned(), size)])
+            .map(drop)
+            .context(
+                "direct .blend import failed, retry without --direct-blend for Blender evaluation",
+            );
     }
     let log = fs::File::create(dir.join("blender.log"))?;
     let status = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()))
@@ -753,6 +755,7 @@ impl Drop for Blender {
 }
 
 pub struct Extracted {
+    retained: Vec<blend::Snapshot>,
     jobs: Vec<(Args, std::path::PathBuf, std::path::PathBuf)>,
     ms: u128,
 }
@@ -813,13 +816,15 @@ pub fn extract_batch(
             })
             .collect::<Vec<_>>();
         let width = if shared { prepared.len() } else { 1 };
+        let mut retained = vec![];
         for (group, outputs) in prepared.chunks(width).zip(targets.chunks(width)) {
             let (job, input, _) = &group[0];
-            blend::export(input, frames(job.frames.as_deref())?, outputs).context(
+            retained.extend(blend::export(input, frames(job.frames.as_deref())?, outputs).context(
                 "direct .blend import failed, retry without direct_blend for Blender evaluation",
-            )?;
+            )?);
         }
         return Ok(Extracted {
+            retained,
             jobs: prepared,
             ms: start.elapsed().as_millis(),
         });
@@ -856,6 +861,7 @@ pub fn extract_batch(
         );
     }
     Ok(Extracted {
+        retained: vec![],
         jobs: prepared,
         ms: start.elapsed().as_millis(),
     })
@@ -863,23 +869,30 @@ pub fn extract_batch(
 
 pub fn compile_batch(batch: Extracted) -> Result<Vec<Value>> {
     let Extracted {
+        retained,
         jobs: prepared,
         ms: batch_extract_ms,
     } = batch;
     // At most two live stages, including on long batches. Preserve request
     // order and join the sibling even when one conversion fails.
-    let compile = |(job, input, dir): (Args, std::path::PathBuf, std::path::PathBuf)| {
-        compile_scene(job, &input, Prepared::Blender(dir, batch_extract_ms))
+    let compile = |(job, input, dir): (Args, std::path::PathBuf, std::path::PathBuf), snapshot| {
+        compile_scene(
+            job,
+            &input,
+            Prepared::Blender(dir, batch_extract_ms, snapshot),
+        )
     };
     let mut results = Vec::with_capacity(prepared.len());
+    let mut retained = retained.into_iter();
     let mut iter = prepared.into_iter();
     while let Some(a) = iter.next() {
         if let Some(b) = iter.next() {
-            let (left, right) = rayon::join(|| compile(a), || compile(b));
+            let (first, second) = (retained.next(), retained.next());
+            let (left, right) = rayon::join(|| compile(a, first), || compile(b, second));
             results.push(left?);
             results.push(right?);
         } else {
-            results.push(compile(a)?);
+            results.push(compile(a, retained.next())?);
         }
     }
     Ok(results)
@@ -891,7 +904,7 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
 
 enum Prepared {
     File,
-    Blender(std::path::PathBuf, u128),
+    Blender(std::path::PathBuf, u128, Option<blend::Snapshot>),
     Direct(std::path::PathBuf, Box<direct::Source>, Instant),
 }
 
@@ -1073,13 +1086,16 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         budget,
         lods,
     } = options(&args, input)?;
+    let mut native = None;
     let (dir, batch_extract_ms, decoded, start) = match prepared {
         Prepared::File => (output_dir(args.name.clone())?, None, None, start),
-        Prepared::Blender(dir, ms) => (dir, Some(ms), None, start),
+        Prepared::Blender(dir, ms, import) => {
+            native = import.map(blend::Snapshot::decode).transpose()?;
+            (dir, Some(ms), None, start)
+        }
         Prepared::Direct(dir, source, started) => (dir, None, Some(source), started),
     };
     let extracted = batch_extract_ms.is_some();
-    let mut native = None;
     let path = if ext == "brcstage" {
         ensure!(
             args.frames.is_none()

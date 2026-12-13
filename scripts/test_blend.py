@@ -283,6 +283,29 @@ def test(binary, rig, stress_seed):
                     },
                 )
                 assert single["studio_key"] == replay["studio_key"]
+                if req == inputs[0]:
+                    # Exercise both sides of the in-request buffer limit.
+                    # A second desktop atlas exceeds the remaining budget.
+                    # The smaller third profile must still use its own stage.
+                    more = [
+                        dict(native[0], name=req["name"] + "-first"),
+                        dict(native[0], name=req["name"] + "-large"),
+                        dict(native[1], name=req["name"] + "-last"),
+                    ]
+                    batch.write_text(json.dumps({"profiles": more}))
+                    rows = ask(w, {"batch": str(batch)})["jobs"]
+                    assert [row["studio_key"] for row in rows] == [
+                        result["jobs"][i]["studio_key"] for i in (0, 0, 1)
+                    ]
+                    for i, row in enumerate(rows):
+                        stage = Path(row["evidence"]) / "stage/scene.brcstage"
+                        again = ask(w, {
+                            "input": str(stage),
+                            "name": more[i]["name"] + "-replay",
+                            "mobile": more[i]["mobile"],
+                            "relightable": True,
+                        })
+                        assert row["studio_key"] == again["studio_key"]
                 print(req["name"], "passed")
         finally:
             w.stdin.close()

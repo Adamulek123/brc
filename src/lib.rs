@@ -1,3 +1,4 @@
+//! Scene compiler, command-line frontend and in-process agent API.
 mod cache;
 mod compiler;
 mod pixels;
@@ -445,9 +446,8 @@ struct Profiles {
 
 fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Value>> {
     use rayon::prelude::*;
-    // Each of the two in-flight jobs can rasterize four bands. Scope
-    // the larger pool to this batch so preview requests in the same
-    // worker keep their original CPU and memory bounds.
+    // Two jobs can rasterize four bands each. Embedded calls already
+    // have a dedicated batch pool. Keep CLI previews on the smaller pool.
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let paired = jobs.len() > 1;
     let mut convert = move || -> Result<Vec<_>> {
@@ -473,7 +473,7 @@ fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Valu
         }
         Ok(results)
     };
-    let results = if paired && threads > 4 {
+    let results = if paired && threads > rayon::current_num_threads() {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .build()?
@@ -829,24 +829,59 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     Ok(report)
 }
 
+fn request(line: &str, blender: Option<&mut scene::Blender>) -> serde_json::Value {
+    let dispatch = || -> Result<_> {
+        let mut args: Args = serde_json::from_str(line)?;
+        ensure!(
+            blender.is_some() || args.batch.is_some() || args.input.is_some() || args.list,
+            "use the CLI worker for benchmark suites"
+        );
+        args.worker = true;
+        args.no_cache = true;
+        run(args, blender)
+    };
+    match dispatch() {
+        Ok(report) => {
+            serde_json::json!({"exit":u8::from(report["gate_passed"]==false),"result":report})
+        }
+        Err(err) => serde_json::json!({"exit":2,"error":format!("{err:#}")}),
+    }
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+}
+
+/// An in-process JSON worker for trusted agent requests. The caller owns the
+/// working directory and must keep it fixed until all operations complete.
+/// Use the CLI worker when process isolation or persistent Blender is needed.
+pub struct Compiler {
+    pool: rayon::ThreadPool,
+}
+
+impl Compiler {
+    /// Start a bounded pool without initializing the caller's global Rayon pool.
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            pool: rayon::ThreadPoolBuilder::new()
+                .num_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(8)))
+                .build()?,
+        })
+    }
+
+    /// Run one fresh input, batch or list request synchronously. Invalid inputs return exit 2.
+    /// No generated data or loaded Blender scene is kept between requests.
+    pub fn request(&mut self, line: &str) -> serde_json::Value {
+        self.pool.install(|| request(line, None))
+    }
+}
+
 fn worker() -> Result<()> {
     use std::io::BufRead;
     let mut blender = scene::Blender::default();
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
-        let line = line?;
-        let mut request = || -> Result<_> {
-            let mut args: Args = serde_json::from_str(&line)?;
-            args.worker = true;
-            args.no_cache = true;
-            run(args, Some(&mut blender))
-        };
-        let response = match request() {
-            Ok(report) => {
-                serde_json::json!({"exit":u8::from(report["gate_passed"]==false),"result":report})
-            }
-            Err(err) => serde_json::json!({"exit":2,"error":format!("{err:#}")}),
-        };
+        let response = request(&line?, Some(&mut blender));
         serde_json::to_writer(&mut out, &response)?;
         writeln!(out)?;
         out.flush()?;
@@ -856,9 +891,8 @@ fn worker() -> Result<()> {
 
 fn execute() -> Result<ExitCode> {
     let args = Args::parse();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
     rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
+        .num_threads(threads())
         .build_global()?;
     if args.worker {
         worker()?;
@@ -872,7 +906,8 @@ fn execute() -> Result<ExitCode> {
     Ok(ExitCode::from(u8::from(report["gate_passed"] == false)))
 }
 
-fn main() -> ExitCode {
+/// Command line entry point.
+pub fn cli() -> ExitCode {
     execute().unwrap_or_else(|e| {
         eprintln!("ERROR: {e:#}");
         ExitCode::from(2)

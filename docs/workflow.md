@@ -18,7 +18,7 @@ Start with the same local main commit for each worker. The coordinator records t
 | experiments/particles | A separate experiment module and its tests | Measure edge errors by projected radius, then compare mesh snapshots with a native effect candidate. |
 | integration/studio | Shared packet contract, manifest, Luau adapter, baselines and Studio | Integrate in sequence and verify real captures. |
 
-These are work boundaries, not instructions to launch agents. Keep changes to src/main.rs, the CLI, packet format and shared fixture registry under a single integration owner. Split lighting from compiler.rs before assigning a separate lighting worker. Use local feature branches and orchestrator-managed Git worktrees when placement is guaranteed. Shared mode is suitable only for disjoint files, and the coordinator serializes builds when the same checkout changes. A shared checkout cannot establish isolated attribution.
+Launch agents only when authorized. Keep changes to the shared entry point in `src/lib.rs`, CLI in `src/bin/brc.rs`, packet format and shared fixture registry under a single integration owner. Split lighting from compiler.rs before assigning a separate lighting worker. Use local feature branches and orchestrator-managed Git worktrees when placement is guaranteed. Shared mode is suitable only for disjoint files, and the coordinator serializes builds when the same checkout changes. A shared checkout cannot establish isolated attribution.
 
 ## Evidence per proposal
 

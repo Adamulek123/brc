@@ -34,6 +34,10 @@ Run `python scripts/test_blend.py target/release/brc.exe` to generate independen
 
 Use `python scripts/relight.py build <name> --direct-blend --direct-glb` for a native lighting batch. This harness still uses Blender to author the test source and render independent Cycles references.
 
+For shared native Blender profiles the compiler can pass the freshly written geometry, atlas and serialized metadata directly to the first two conversions. The buffers share a 4 MiB allowance. Once a profile exceeds the remaining allowance, it and all later profiles read the stage from disk. Each profile still writes a complete replayable stage. Nothing is retained between requests.
+
+To check the retention limit directly, set `BRC_TEST_BLEND` to the path of `flat.blend` from the generated `runs/blend-<id>` directory of the import test above. Run `cargo test --release --locked retention_limit -- --ignored`. This checks how many profiles stay in memory and whether they share geometry.
+
 ## Output and batching
 
 Full animation previews render the first pose and its LODs before processing later poses. Scenes with at least three samples and up to 16,384 packed vertices can render two later poses at a time on multiple threads. The compiler writes images in frame order. It reads calibrated sample offsets directly for these poses to save memory. If the second pose needs more than 32,768 translucent fragments, it restarts that pose serially and finishes the sequence one pose at a time. This scheduling limit leaves the per-frame limit of four million translucent fragments unchanged. The optimization affects preview generation only. Blender extraction, live playback and the game module are unchanged.
