@@ -48,15 +48,18 @@ fn location(x: usize, y: usize) -> Vec2 {
 }
 // Four consecutive horizontal samples per vector. Keep original row-major
 // traversal for transparent fragments and exact calibrated positions.
+#[inline]
+fn sample_quad(x: usize, y: usize) -> (Vec4, Vec4) {
+    let points: [Vec2; 4] = std::array::from_fn(|j| location(x + j, y));
+    (
+        Vec4::from_array(points.map(|p| p.x)),
+        Vec4::from_array(points.map(|p| p.y)),
+    )
+}
+
 fn camera() -> Vec<(Vec4, Vec4)> {
     (0..S * S / 4)
-        .map(|i| {
-            let points: [Vec2; 4] = std::array::from_fn(|j| location(i * 4 % S + j, i * 4 / S));
-            (
-                Vec4::from_array(points.map(|p| p.x)),
-                Vec4::from_array(points.map(|p| p.y)),
-            )
-        })
+        .map(|i| sample_quad(i * 4 % S, i * 4 / S))
         .collect()
 }
 
@@ -110,6 +113,21 @@ fn project(p: Vec3) -> Vec3 {
     let f = W as f32 / (18f32.to_radians().tan());
     Vec3::new(W as f32 + p.x * f * z, W as f32 - p.y * f * z, z)
 }
+#[derive(Debug)]
+struct SerialPose;
+impl std::fmt::Display for SerialPose {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("extra pose exceeds parallel fragment budget")
+    }
+}
+#[derive(Clone, Copy)]
+enum Pass {
+    Preview,
+    Score,
+    Extra,
+}
+use Pass::*;
+
 fn render(
     stage: &Stage,
     parts: &[Part],
@@ -117,9 +135,9 @@ fn render(
     samples: &[(Vec4, Vec4)],
     frame: usize,
     level: usize,
-    attribution: bool,
+    pass: Pass,
 ) -> Result<Buffer> {
-    let mut out = Buffer::new(frame == 0 && level == 0, attribution);
+    let mut out = Buffer::new(frame == 0 && level == 0, matches!(pass, Score));
     use rayon::prelude::*;
     let side = stage.size;
     let decoded = parts
@@ -150,7 +168,13 @@ fn render(
         .enumerate()
         .map(
             |(index, (depth, lights, mut bases, mut owners))| -> Result<_> {
-                let mut translucent = Vec::new();
+                // Avoid growing a second large allocation while the
+                // primary pose is still live. Opaque bands need none.
+                let mut translucent = if matches!(pass, Extra) && height == S {
+                    Vec::with_capacity(32768)
+                } else {
+                    Vec::new()
+                };
                 let first = index * height;
                 let last = first + height;
                 for (id, (part, verts)) in parts.iter().zip(&decoded).enumerate() {
@@ -180,7 +204,11 @@ fn render(
                         }
                         for y in rows {
                             for start in (left & !3..right).step_by(4) {
-                                let (sx, sy) = samples[(y * S + start) / 4];
+                                let (sx, sy) = if samples.is_empty() {
+                                    sample_quad(start, y)
+                                } else {
+                                    samples[(y * S + start) / 4]
+                                };
                                 let dx = sx - pa.x;
                                 let dy = sy - pa.y;
                                 let q = (dx * f.y - dy * f.x) / area;
@@ -217,6 +245,12 @@ fn render(
                                         continue;
                                     }
                                     if alpha < 1. {
+                                        // A second pose may use at most 32K extra
+                                        // translucent fragments. Keep the original
+                                        // four-million limit for serial rendering.
+                                        if matches!(pass, Extra) && translucent.len() == 32768 {
+                                            return Err(anyhow::Error::msg(SerialPose));
+                                        }
                                         ensure!(
                                             translucent.len() < 4_000_000,
                                             "too many transparent fragments"
@@ -330,28 +364,70 @@ pub(super) fn inspect(
     reference: Option<&Path>,
 ) -> Result<Value> {
     let samples = camera();
-    let buf = render(stage, parts, atlas, &samples, 0, 0, reference.is_some())?;
+    let buf = render(
+        stage,
+        parts,
+        atlas,
+        &samples,
+        0,
+        0,
+        if reference.is_some() { Score } else { Preview },
+    )?;
     let base = buf.resolve(&buf.base);
     fs::write(dir.join("unlit.png"), base.encode()?)?;
+    let scoring = reference.map(|path| (path, base));
     let mut previous = buf.resolve(&buf.lit).encode()?;
     fs::write(dir.join("1.png"), &previous)?;
     let attribution = buf.owner;
     drop((buf.base, buf.lit, buf.z));
     for level in 1..parts[0].levels.len() {
         if parts.iter().any(|p| p.levels[level] != p.levels[level - 1]) {
-            let lod = render(stage, parts, atlas, &samples, 0, level, false)?;
+            let lod = render(stage, parts, atlas, &samples, 0, level, Preview)?;
             previous = lod.resolve(&lod.lit).encode()?;
         }
         fs::write(dir.join(format!("lod{level}.png")), &previous)?;
     }
-    for i in 1..stage.times.len() {
-        let pose = render(stage, parts, atlas, &samples, i, 0, false)?;
-        fs::write(
-            dir.join(format!("{}.png", i + 1)),
-            pose.resolve(&pose.lit).encode()?,
-        )?;
+    // Two depth + lit buffers are 1 MiB larger than the first pass.
+    // Limit extra vertices and reclaim 2 MiB of expanded camera coordinates.
+    // Decode the original offsets in the same lane order.
+    let mut parallel = stage.times.len() >= 3
+        && rayon::current_num_threads() > 1
+        && parts.iter().map(|p| p.uv.len()).sum::<usize>() <= 16384;
+    drop(previous);
+    let samples = if parallel {
+        drop(samples);
+        Vec::new()
+    } else {
+        samples
+    };
+    let encode = |i, pass| -> Result<Vec<u8>> {
+        let pose = render(stage, parts, atlas, &samples, i, 0, pass)?;
+        let image = pose.resolve(&pose.lit);
+        drop(pose);
+        image.encode()
+    };
+    let save = |i: usize, image: Vec<u8>| fs::write(dir.join(format!("{}.png", i + 1)), image);
+    let mut i = 1;
+    while i < stage.times.len() {
+        if parallel && i + 1 < stage.times.len() {
+            // Publish in frame order even when rendering or writing fails.
+            let (left, right) = rayon::join(|| encode(i, Preview), || encode(i + 1, Extra));
+            save(i, left?)?;
+            let image = match right {
+                Err(e) if e.is::<SerialPose>() => {
+                    parallel = false;
+                    encode(i + 1, Preview)?
+                }
+                other => other?,
+            };
+            save(i + 1, image)?;
+            i += 2;
+        } else {
+            save(i, encode(i, Preview)?)?;
+            i += 1;
+        }
     }
-    let Some(path) = reference else {
+    let Some((path, base)) = scoring else {
         return Ok(Value::Null);
     };
     let original = Image::read(path)?;
@@ -361,6 +437,100 @@ pub(super) fn inspect(
         json!({"metrics":metrics,"passed":metrics.iou>=0.95 && metrics.color<=0.06,
        "regions":regions(&original,&base,&attribution,stage,parts)}),
     )
+}
+
+#[test]
+fn camera_vectors_preserve_all_calibrated_samples() {
+    let table = camera();
+    for y in 0..S {
+        for x in (0..S).step_by(4) {
+            let (sx, sy) = sample_quad(x, y);
+            assert_eq!(table[(y * S + x) / 4], (sx, sy));
+            for lane in 0..4 {
+                assert_eq!(Vec2::new(sx[lane], sy[lane]), location(x + lane, y));
+            }
+        }
+    }
+}
+
+#[test]
+fn pose_writes_are_ordered_with_and_without_fragment_fallback() {
+    let stage: Stage = serde_json::from_value(json!({
+        "size":1,"tiles":[],"objects":[],"issues":[],
+        "center":[0.,0.,0.],"scale":1.,"times":[1,2,3,4],
+        "fps":24.,"bones":{},"particles":[[],[],[],[]],"clips":[]
+    }))
+    .unwrap();
+    // Two coincident, screen-filling translucent triangles require the
+    // normal fragment limit. Overlapping transparencies exercise ties.
+    let poses = [-12000i16, -6000, 0, 6000]
+        .into_iter()
+        .map(|tip| {
+            let bytes: Vec<_> = [[-32767i16, -32767], [32767, -32767], [tip, 32767]]
+                .into_iter()
+                .flat_map(|[x, y]| {
+                    [x, y, 0, 0, 0, i16::MAX]
+                        .into_iter()
+                        .flat_map(i16::to_le_bytes)
+                })
+                .collect();
+            BASE64_STANDARD.encode(bytes)
+        })
+        .collect();
+    let parts = [Part {
+        mesh_collider: false,
+        self_distance: None,
+        cloth: None,
+        skin: None,
+        name: "glass".into(),
+        double_sided: true,
+        material: 0,
+        uv: vec![[0.; 2]; 3],
+        levels: vec![vec![0, 1, 2, 2, 1, 0]],
+        poses,
+        keys: vec![1, 2, 3, 4],
+    }];
+    let camera = camera();
+    let dir = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(format!("test-poses-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    for alpha in [255, 127] {
+        let map = [220, 160, 40, alpha, 128, 128, 255, 0, 255, 0];
+        let extra = render(&stage, &parts, &map, &[], 2, 0, Extra);
+        if alpha == 255 {
+            assert!(extra.is_ok());
+        } else {
+            assert!(matches!(extra, Err(e) if e.is::<SerialPose>()));
+        }
+        fs::create_dir(dir.join("2.png")).unwrap();
+        assert!(
+            pool.install(|| inspect(&dir, &stage, &parts, &map, None))
+                .is_err()
+        );
+        assert!(!dir.join("3.png").exists());
+        fs::remove_dir(dir.join("2.png")).unwrap();
+        pool.install(|| inspect(&dir, &stage, &parts, &map, None))
+            .unwrap();
+        let mut previous = fs::read(dir.join("1.png")).unwrap();
+        for i in 2..=4 {
+            let serial = render(&stage, &parts, &map, &camera, i - 1, 0, Preview).unwrap();
+            let expected = serial.resolve(&serial.lit).encode().unwrap();
+            assert!(expected != previous);
+            assert!(fs::read(dir.join(format!("{i}.png"))).unwrap() == expected);
+            previous = expected;
+        }
+        for name in ["unlit", "1", "2", "3", "4"] {
+            fs::remove_file(dir.join(format!("{name}.png"))).unwrap();
+        }
+    }
+    fs::remove_dir(dir).unwrap();
 }
 
 #[test]
@@ -396,15 +566,15 @@ fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
     let camera = camera();
     for alpha in [255, 127] {
         let map = [220, 160, 40, alpha, 128, 128, 255, 0, 255, 0];
-        let first = render(&stage, &parts, &map, &camera, 0, 0, true).unwrap();
-        let later = render(&stage, &parts, &map, &camera, 1, 0, false).unwrap();
+        let first = render(&stage, &parts, &map, &camera, 0, 0, Score).unwrap();
+        let later = render(&stage, &parts, &map, &[], 1, 0, Preview).unwrap();
         assert!(later.owner.is_empty() && later.base.is_empty());
         assert_eq!(
             first.resolve(&first.lit).data,
             later.resolve(&later.lit).data
         );
         for level in 0..2 {
-            let buf = render(&stage, &parts, &map, &camera, 0, level, false).unwrap();
+            let buf = render(&stage, &parts, &map, &camera, 0, level, Preview).unwrap();
             let [a, b, c] = if level == 0 {
                 raw
             } else {

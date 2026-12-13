@@ -17,6 +17,8 @@ Rust samples the atlas at one resolution. Nearest magnification uses nearest sam
 
 ## Output and batching
 
+Full animation previews render the first pose and its LODs before processing later poses. Scenes with at least three samples and up to 16,384 packed vertices can render two later poses at a time on multiple threads. The compiler writes images in frame order. It reads calibrated sample offsets directly for these poses to save memory. If the second pose needs more than 32,768 translucent fragments, it restarts that pose serially and finishes the sequence one pose at a time. This scheduling limit leaves the per-frame limit of four million translucent fragments unchanged. The optimization affects preview generation only. Blender extraction, live playback and the game module are unchanged.
+
 `--module-only` writes `Scene.rbxmx` and `manifest.json` for scene inputs. Blender still needs an intermediate stage. Full mode and module-only mode produce identical game modules for the same source, importer and profile. Module-only omits diagnostics and cannot accept `--reference`. It is never a scored run.
 
 Pass a UTF-8 JSON file to `--batch jobs.json` or send `{"batch":"jobs.json"}` to the worker. Use distinct names even on case-insensitive filesystems. Paths are relative to the compiler working directory. For example, save this array as `jobs.json`.
