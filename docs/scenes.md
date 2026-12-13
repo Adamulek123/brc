@@ -1,0 +1,69 @@
+# Compiling a scene
+
+Run from the compiler repository root with Rust, a C++ toolchain for meshoptimizer and Blender 4.5 LTS. The Python tests and Studio ingestion also use Pillow. The only required source for an ordinary import is a trusted .blend, .glb or .gltf with its external buffers and textures. The importer starts factory Blender with automatic script execution disabled. Treat models as trusted local input since file import and external asset resolution still happen in Blender.
+
+```powershell
+cargo build --release --locked
+$env:BLENDER = (Get-ChildItem "$env:LOCALAPPDATA/Programs/Blender Foundation/*4.5*/blender.exe" | Select-Object -First 1).FullName
+target/release/brc --input C:/models/chair.glb --name chair --budget 18000 --atlas-size 512 --lods 3
+target/release/brc --input C:/models/drape.blend --frames 1:48:2 --name motion
+python scripts/test_scene.py target/release/brc.exe
+```
+
+All names must be fresh. The worker accepts the same options in snake_case. A single import returns the manifest as JSON. The default frame is the scene's current frame. The range is inclusive with positive step and at most 600 samples. Simulation evaluation advances through intervening frames even when exporting a sparse range. For one armature with a single-slot action use `--clip Walk`, for example. Discover action names in `clips`. The active action or NLA stack otherwise controls each animated object.
+
+## Reading the result
+
+- `runs/<name>/manifest.json` includes the source file digest, Studio key, costs, issues, frame times and any comparison. The input digest covers the main file. The Studio key covers the actual compiled packet, including sampled dependencies. Use the same Blender installation and dependencies to reproduce it.
+- `model/1.json` is the complete version 1 scene. Each part uses zero-based triangle indices into UV and pose arrays shared by all levels. Pose keys are one-based for Luau. Each base64 vertex record contains six signed little-endian 16-bit integers. Divide position by 16383 and normal by 32767. All objects share a center and scale across the clip. The importer rotates the Blender world for a three-quarter view and maps Z-up to Y-up. The longest side spans 3.65 studs. Keep the .blend for original units and hierarchy.
+- `model/1.png` and subsequent numbered previews show approximate directional lighting. `lod1.png` is the first reduced preview. `unlit.png` is the first-frame base color. The simulator plays back the same quantized data as Studio. Studio uses native SurfaceAppearance and the editor's lighting, so highlights can differ.
+- Inspect ColorMap, NormalMap, MetalnessMap and RoughnessMap PNGs under `model`. Atlases use padded tiles, sRGB color, linear data channels, and alpha in ColorMap. Uniform channels take one texel in the player. The atlas side must be a power of two from 32 to 1024. Increase resolution for many materials or repeated detail.
+- A soft finest-level budget from 16 to 2,000,000 triangles is shared proportionally. Small components keep a minimum allocation. Levels 1 through 5 halve the target each step. Simplification considers normals and UVs, retries split normals with seam protection and reorders indices for locality. Hard boundaries can keep a level over budget. Check `budget_limited` and the actual counts. Studio chunks parts at 16,000 faces.
+- `stage/blender.log` records extraction failures. `stage/scene.brcstage` and its sibling binary files form an internal snapshot. Recompile it with `--input` for fast Rust iterations. Regenerate the entire stage after importer, frame, material or atlas changes. This intermediate format can change between revisions.
+
+## Visual diagnostics
+
+Pass `--reference expected.png` for a 256×256 opaque RGB(A) unlit image in the same camera. The compiler finishes the packet before opening the reference. The gate requires silhouette IoU of at least 0.95 and normalized foreground color error at most 0.06. A failed gate returns 1. Invalid evidence returns 2. Without a reference, `gate_passed` is null. A successful import alone makes no quality claim.
+
+Read `comparison.regions` for the twelve highest total absolute RGB errors over 16×16 cells, with peak pixel and visible part, object, material and compiled triangle where available. A missing surface may have no target. Inspect `model/difference.png` for the reference, prediction and amplified error. Source degeneracies use a separate material-local source triangle index. Review `cycles_bake`, `generated_uv`, `tiled_uv`, `reverse_view` and `paired_faces` as conversion decisions. Investigate `uv_clamped`, `unsupported_*`, `fallback_surface` and `budget_limited` before release.
+
+## Local Studio player
+
+Use [managed Edit-mode validation](studio.md) with the generated `Benchmark.rbxlx`. The module is inert at load. Only invoke it inside the owned local place. In the following example replace the key with the exact `studio_key` from the manifest.
+
+```lua
+local scene = require(game.ReplicatedStorage.Benchmark)
+scene("model/1-<digest>", 1)
+scene("play", 1)
+scene("stop")
+scene("seek", 0.125)
+-- For an armature, use a key from the packet's bones table.
+local worldTransform = scene("joint", "root/b_Head_05")
+scene("clear")
+```
+
+Mount again with level 2 or 3 for lower detail. Playback interpolates adjacent sampled positions and normals on the same EditableMesh. Static poses share storage. A pool of sphere parts follows live emitter IDs. Bone queries return interpolated CFrames in the inspection scene. Capture the initial pose through the managed wrapper. Save additional intermediate samples separately with their time and level.
+
+## Development and held-out evaluation
+
+The pinned CC0 source packs are Kenney's [Furniture Kit](https://kenney.nl/assets/furniture-kit), [Food Kit](https://kenney.nl/assets/food-kit) and [Nature Kit](https://kenney.nl/assets/nature-kit). The download script verifies archive SHA-256 values and the included license notices. It preserves the Food Kit's external palette. Keep downloads, the local random split key, assignments and render artifacts outside Git.
+
+```powershell
+python scripts/holdout.py prepare
+python scripts/holdout.py development --name quick --limit 6
+python scripts/score_holdout.py development quick quick-check
+python scripts/holdout.py development --name dev
+python scripts/score_holdout.py development dev dev-check
+python scripts/holdout.py private --name validation
+python scripts/score_holdout.py private validation validation-check
+```
+
+The seeded split orders distinct source hashes by HMAC. There are 60 development models and 609 private models. The private command requires a complete batch and emits aggregate metrics in `runs/<prefix>/summary.json`. The split is local workflow isolation. Agents with filesystem access can read individual artifacts. For strict blind review run private jobs on a separate coordinator checkout with its own key and expose only summaries. Repeated evaluation on one split reduces its value as an independent test.
+
+The batch runs one Blender process, resets between imports, and renders the original unsimplified surface with Cycles. Reference and prediction share framing and source evaluation. Cycles uses emission for base color and transparent mixes for alpha. The reference explicitly culls backfaces because emission ignores the viewport flag. Coincident reversed sheets receive one shading surface per side. The Rust rasterizer separately applies winding and the project's calibrated camera offsets. The scorer verifies source assignment and stage, atlas and reference digests before each worker request. It records all missing and failed cases. Timings reported by the scorer exclude Blender generation.
+
+## Scope of version 1
+
+- Principled, diffuse and emission surfaces have direct translations. Unsupported upstream inputs can use Cycles baking at the first pose. Layered BSDFs, transmission, sheen, coat, animated textures and procedural graphs with overlapping UVs may lose detail. The preview uses approximate lighting and nearest atlas sampling. General Blender lights and world shading are outside this scene path.
+- Evaluated meshes, text and curves are flattened into parts. Dynamic topology, hair, volumes, geometry-node instances, native Roblox skinning, live cloth physics, and particle materials or instanced particle geometry are outside the playback format. Legacy emitters provide position and size. Playback linearly interpolates samples and loops at the last sample. A large clip can exceed Studio's memory budget. Reduce samples, atlas size or triangle targets when necessary.
+- The corpus checks the first unlit view of each asset. The motion probe separately checks procedural baking, transparency, simulated cloth, emitter samples, levels and diagnostic controls. It also checks a rig if the local Fox source is available. These tests complement the pinned benchmark and fresh Studio inspection. This player targets local Edit mode, with no asset publication, network replication or live game integration.

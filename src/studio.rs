@@ -39,13 +39,21 @@ pub fn write<'a>(
     dir: &Path,
     packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
 ) -> Result<()> {
+    embed(dir, packets, include_str!("../studio/Benchmark.luau"))
+}
+
+pub fn embed<'a>(
+    dir: &Path,
+    packets: impl IntoIterator<Item = (&'a str, impl AsRef<str>)>,
+    module: &str,
+) -> Result<()> {
     let mut w =
         BufWriter::with_capacity(512 * 1024, fs::File::create(dir.join("Benchmark.rbxlx"))?);
     write!(
         w,
         r#"<roblox version="4"><Item class="ReplicatedStorage" referent="RBX0"><Properties><string name="Name">ReplicatedStorage</string></Properties>
 <Item class="ModuleScript" referent="RBX1"><Properties><string name="Name">Benchmark</string><ProtectedString name="Source"><![CDATA[{}]]></ProtectedString></Properties>"#,
-        include_str!("../studio/Benchmark.luau")
+        module
     )?;
     let mut id = 2;
     let mut buffer = vec![0u8; 180_000];

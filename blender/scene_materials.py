@@ -1,0 +1,244 @@
+"""Translate the active surface to padded color, normal, metal and roughness tiles."""
+
+import math
+import runpy
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+
+def surface(mat):
+    if mat and mat.use_nodes:
+        for node in mat.node_tree.nodes:
+            if node.type == "OUTPUT_MATERIAL" and node.is_active_output:
+                links = node.inputs["Surface"].links
+                if links:
+                    return node, links[0].from_node
+    return None, None
+
+
+def pixels(image, side):
+    w, h = image.size
+    if not w or not h:
+        raise ValueError(f"Missing image data in {image.name}")
+    data = np.empty(w * h * 4, np.float32)
+    image.pixels.foreach_get(data)
+    # Blender pixels have their origin in the lower left.
+    x = ((np.arange(side) + 0.5) * w / side).astype(int)
+    y = ((np.arange(side)[::-1] + 0.5) * h / side).astype(int)
+    samples = data.reshape(h, w, 4)[y[:, None], x]
+    # Byte images expose encoded values, float bake buffers expose scene linear.
+    if not image.is_float and image.colorspace_settings.name == "sRGB":
+        c = samples[..., :3]
+        c[:] = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return samples
+
+
+def plain_uv(socket):
+    if not socket.is_linked:
+        return True
+    node = socket.links[0].from_node
+    if node.type == "UVMAP":
+        return True
+    if node.type != "MAPPING" or any(s.is_linked for s in list(node.inputs)[1:]):
+        return False
+    return (
+        not any(node.inputs[1].default_value)
+        and not any(node.inputs[2].default_value)
+        and tuple(node.inputs[3].default_value) == (1, 1, 1)
+        and plain_uv(node.inputs[0])
+    )
+
+
+def direct(socket, side, images):
+    if not socket.is_linked:
+        return np.atleast_1d(np.asarray(socket.default_value, np.float32))
+    link = socket.links[0]
+    node = link.from_node
+    if node.type == "TEX_IMAGE" and plain_uv(node.inputs["Vector"]):
+        if node.image not in images:
+            images[node.image] = pixels(node.image, side)
+        return (
+            images[node.image][..., 3:]
+            if link.from_socket.name == "Alpha"
+            else images[node.image]
+        )
+    if node.type == "SEPARATE_COLOR" and node.mode == "RGB":
+        channel = list(node.outputs).index(link.from_socket)
+        return direct(node.inputs[0], side, images)[..., channel : channel + 1]
+    if node.type == "MATH" and node.operation == "MULTIPLY":
+        return direct(node.inputs[0], side, images) * direct(
+            node.inputs[1], side, images
+        )
+    if (
+        node.type == "MIX"
+        and node.blend_type == "MULTIPLY"
+        and node.data_type == "RGBA"
+    ):
+        a, b = [s for s in node.inputs if s.enabled and s.name in ("A", "B")]
+        t = direct(node.inputs[0], side, images)
+        return direct(a, side, images) * (1 - t + t * direct(b, side, images))
+    raise NotImplementedError(node.type)
+
+
+def bake(mat, users, socket, side, normal, layer):
+    """Use Cycles for arbitrary upstream nodes. Always restore the original graph."""
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    runpy.run_path(str(Path(__file__).with_name("cycles_device.py")))["configure"](
+        scene
+    )
+    scene.cycles.samples = 1
+    image = bpy.data.images.new("BRC bake", side, side, float_buffer=True)
+    image.colorspace_settings.name = "Non-Color"
+    output, _ = surface(mat)
+    links = mat.node_tree.links
+    previous = output.inputs["Surface"].links[0].from_socket
+    temporary = []
+    sink = None
+    try:
+        # Blender requires an active texture on every used material.
+        for m in {
+            slot.material
+            for obj in users
+            for slot in obj.material_slots
+            if slot.material and slot.material.use_nodes
+        }:
+            nodes = m.node_tree.nodes
+            old = nodes.active
+            node = nodes.new("ShaderNodeTexImage")
+            if m != mat and not sink:
+                sink = bpy.data.images.new("Unused bake target", side, side)
+            node.image = image if m == mat else sink
+            nodes.active = node
+            temporary.append((nodes, node, old))
+        if not normal:
+            nodes = mat.node_tree.nodes
+            old = nodes.active
+            emission = nodes.new("ShaderNodeEmission")
+            temporary.append((nodes, emission, old))
+            links.new(socket.links[0].from_socket, emission.inputs[0])
+            links.new(emission.outputs[0], output.inputs["Surface"])
+            nodes.active = old
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in users:
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = users[0]
+        if "FINISHED" not in bpy.ops.object.bake(
+            type="NORMAL" if normal else "EMIT",
+            uv_layer=layer,
+            margin=8,
+            margin_type="EXTEND",
+            use_clear=True,
+            use_selected_to_active=False,
+        ):
+            raise ValueError("Cycles bake failed")
+        return pixels(image, side)
+    finally:
+        if not normal:
+            links.new(previous, output.inputs["Surface"])
+        for nodes, node, old in reversed(temporary):
+            nodes.remove(node)
+            nodes.active = old
+        bpy.data.images.remove(image)
+        if sink:
+            bpy.data.images.remove(sink)
+
+
+def translate(mat, users, side, issues, layer):
+    _output, node = surface(mat)
+    images = {}
+    name = mat.name if mat else "<default>"
+    tile = np.ones((side, side, 10), np.float32)
+    tile[..., :4] = mat.diffuse_color if mat else (0.8, 0.8, 0.8, 1)
+    tile[..., 4:7] = (0.5, 0.5, 1)
+    tile[..., 7:9] = (mat.metallic, mat.roughness) if mat else (0, 0.5)
+    tile[..., 9] = 0
+    if node and node.type in ("BSDF_PRINCIPLED", "BSDF_DIFFUSE", "EMISSION"):
+        for label, start, count in [
+            ("Base Color" if node.type == "BSDF_PRINCIPLED" else "Color", 0, 3),
+            ("Alpha", 3, 1),
+            ("Normal", 4, 3),
+            ("Metallic", 7, 1),
+            ("Roughness", 8, 1),
+        ]:
+            s = node.inputs.get(label)
+            if s is None or (label == "Normal" and not s.is_linked):
+                continue
+            try:
+                if layer and s.is_linked:
+                    raise NotImplementedError
+                if label == "Normal":
+                    nm = s.links[0].from_node
+                    if (
+                        nm.type != "NORMAL_MAP"
+                        or nm.space != "TANGENT"
+                        or nm.inputs["Strength"].is_linked
+                    ):
+                        raise NotImplementedError
+                    value = direct(nm.inputs["Color"], side, images)[..., :3] * 2 - 1
+                    value[..., :2] *= nm.inputs["Strength"].default_value
+                    value = 0.5 + 0.5 * value / np.maximum(
+                        np.linalg.norm(value, axis=-1, keepdims=True), 1e-8
+                    )
+                else:
+                    value = direct(s, side, images)
+            except NotImplementedError:
+                value = bake(mat, users, s, side, label == "Normal", layer)
+                issues.append(
+                    {"code": "cycles_bake", "material": name, "channel": label}
+                )
+            tile[..., start : start + count] = value[..., :count]
+        if node.type == "EMISSION":
+            tile[..., 9] = 1
+        elif node.type == "BSDF_PRINCIPLED":
+            for key in (
+                "Transmission Weight",
+                "Coat Weight",
+                "Sheen Weight",
+                "Emission Strength",
+            ):
+                s = node.inputs[key]
+                if s.is_linked or s.default_value:
+                    issues.append(
+                        {"code": "unsupported_lobe", "material": name, "channel": key}
+                    )
+    elif mat and mat.use_nodes:
+        issues.append(
+            {
+                "code": "fallback_surface",
+                "material": name,
+                "shader": node.type if node else None,
+            }
+        )
+    c = tile[..., :3].clip(0, 1)
+    tile[..., :3] = np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
+    return (tile.clip(0, 1) * 255 + 0.5).astype(np.uint8)
+
+
+def atlas(materials, side, out, issues, tiled):
+    grid = math.ceil(math.sqrt(len(materials)))
+    stride = side // grid
+    if stride < 8:
+        raise ValueError("Increase --atlas-size for this many materials")
+    w = stride - 4
+    maps = np.empty((side, side, 10), np.uint8)
+    tiles = []
+    for i, (mat, users) in enumerate(materials.items()):
+        x, y = i % grid * stride, i // grid * stride
+        tile = translate(mat, users, w, issues, tiled.get(mat, ""))
+        if not i:
+            maps[:] = tile[0, 0]
+        maps[y : y + stride, x : x + stride] = np.pad(
+            tile, ((2, 2), (2, 2), (0, 0)), mode="edge"
+        )
+        tiles.append(
+            {
+                "name": mat.name if mat else "<default>",
+                "rect": [x + 2, y + 2, w],
+                "double_sided": not (mat and mat.use_backface_culling),
+            }
+        )
+    maps.tofile(out / "atlas.bin")
+    return tiles

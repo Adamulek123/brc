@@ -1,0 +1,602 @@
+//! Scene compilation, independent of benchmark fixtures and evaluation.
+mod raster;
+use crate::{Args, hash, hex, output_dir, pixels::Image, studio};
+use anyhow::{Context, Result, ensure};
+use base64::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path, process::Command, time::Instant};
+
+#[derive(Deserialize, Serialize)]
+struct Tile {
+    name: String,
+    rect: [usize; 3],
+    double_sided: bool,
+}
+#[derive(Deserialize)]
+struct Stage {
+    size: usize,
+    tiles: Vec<Tile>,
+    objects: Vec<Object>,
+    issues: Vec<Value>,
+    center: [f32; 3],
+    scale: f32,
+    times: Vec<i32>,
+    fps: f32,
+    bones: Value,
+    particles: Vec<Vec<Particle>>,
+    clips: Vec<String>,
+}
+#[derive(Deserialize)]
+struct Object {
+    name: String,
+    groups: Vec<Group>,
+    uv: Vec<[f32; 2]>,
+    samples: Vec<[usize; 2]>,
+}
+#[derive(Deserialize)]
+struct Group {
+    material: usize,
+    indices: Vec<u32>,
+}
+#[derive(Serialize)]
+struct Part {
+    name: String,
+    double_sided: bool,
+    material: usize,
+    uv: Vec<[f32; 2]>,
+    levels: Vec<Vec<u32>>,
+    poses: Vec<String>,
+    keys: Vec<usize>,
+}
+
+type Particle = (String, f32, f32, f32, f32);
+
+#[derive(Serialize)]
+struct Bundle<'a> {
+    version: u8,
+    times: &'a [i32],
+    fps: f32,
+    parts: &'a [Part],
+    tiles: &'a [Tile],
+    bones: &'a Value,
+    center: [f32; 3],
+    scale: f32,
+    particles: &'a [Vec<Particle>],
+    maps: Value,
+}
+
+// XML CDATA chunks split at byte boundaries. Keep multi-byte names intact in JSON.
+fn ascii_json(data: String) -> String {
+    if data.is_ascii() && !data.contains('>') {
+        return data;
+    }
+    use std::fmt::Write;
+    let mut out = String::with_capacity(data.len());
+    for c in data.encode_utf16() {
+        if c < 128 && c != 62 {
+            out.push(c as u8 as char)
+        } else {
+            write!(out, "\\u{c:04x}").unwrap();
+        }
+    }
+    out
+}
+
+pub fn check_legacy(a: &Args) -> Result<()> {
+    ensure!(
+        a.frames.is_none()
+            && a.clip.is_none()
+            && a.lods.is_none()
+            && a.budget.is_none()
+            && a.reference.is_none()
+            && a.atlas_size.is_none(),
+        "scene options require .blend, .glb or .gltf input"
+    );
+    Ok(())
+}
+
+fn frames(text: Option<&str>) -> Result<Vec<i32>> {
+    let Some(text) = text else { return Ok(vec![]) };
+    let f = text
+        .split(':')
+        .map(str::parse::<i32>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let step = *f.get(2).unwrap_or(&1);
+    ensure!(
+        (2..=3).contains(&f.len())
+            && step > 0
+            && f[0] >= -1048574
+            && f[1] <= 1048574
+            && f[1] >= f[0]
+            && (f[1] - f[0]) / step < 600,
+        "expected START:END[:STEP] with 1..600 samples"
+    );
+    Ok((f[0]..=f[1]).step_by(step as usize).collect())
+}
+
+fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
+    let frames = frames(args.frames.as_deref())?;
+    fs::create_dir(dir)?;
+    let log = fs::File::create(dir.join("blender.log"))?;
+    let status = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()))
+        .args([
+            "-b",
+            "--factory-startup",
+            "--disable-autoexec",
+            "-t",
+            "4",
+            "--python-exit-code",
+            "1",
+            "--python",
+            "blender/scene_export.py",
+            "--",
+        ])
+        .arg(std::path::absolute(input)?)
+        .arg(std::path::absolute(dir)?)
+        .arg(serde_json::to_string(&frames)?)
+        .arg(size.to_string())
+        .arg(args.clip.as_deref().unwrap_or(""))
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .status()
+        .context("set BLENDER to the Blender 4.5 executable")?;
+    ensure!(
+        status.success(),
+        "Blender extraction failed, see {}/blender.log",
+        dir.display()
+    );
+    Ok(())
+}
+
+fn maps(dir: &Path, atlas: &[u8], side: usize) -> Result<Value> {
+    let mut result = json!({});
+    for (name, c) in [
+        ("ColorMap", 0),
+        ("NormalMap", 4),
+        ("MetalnessMap", 7),
+        ("RoughnessMap", 8),
+        ("EmissiveMask", 9),
+    ] {
+        let mut data = Vec::with_capacity(side * side * 4);
+        for texel in atlas.chunks_exact(10) {
+            let rgba = match c {
+                0 => [texel[0], texel[1], texel[2], texel[3]],
+                4 => [texel[4], texel[5], texel[6], 255],
+                _ => [texel[c], texel[c], texel[c], 255],
+            };
+            data.extend(rgba);
+        }
+        if c == 9 && data.chunks_exact(4).all(|p| p[0] == 0) {
+            continue;
+        }
+        let mut enc = png::Encoder::new(
+            fs::File::create(dir.join(format!("{name}.png")))?,
+            side as u32,
+            side as u32,
+        );
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
+        enc.write_header()?.write_image_data(&data)?;
+        let uniform = data.chunks_exact(4).all(|rgba| rgba == &data[..4]);
+        if uniform {
+            data.truncate(4);
+        }
+        result[name] = json!({"size":if uniform{1}else{side},"rgba":BASE64_STANDARD.encode(data)});
+    }
+    Ok(result)
+}
+
+fn sample(
+    root: &Path,
+    key: [usize; 2],
+    count: usize,
+    center: [f32; 3],
+    scale: f32,
+) -> Result<Vec<[f32; 6]>> {
+    let data = fs::read(root.join(format!("{}-{}.bin", key[0], key[1])))?;
+    ensure!(data.len() == 24 * count, "invalid vertex buffer");
+    data.chunks_exact(24)
+        .map(|p| {
+            let v: [f32; 6] = std::array::from_fn(|i| {
+                let x = f32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
+                if i < 3 { (x - center[i]) * scale } else { x }
+            });
+            ensure!(
+                v.iter().all(|x| x.is_finite() && x.abs() <= 2.),
+                "invalid normalized vertex"
+            );
+            Ok(v)
+        })
+        .collect()
+}
+
+fn seam_flags(pos: &[[f32; 3]], uv: &[[f32; 2]]) -> Vec<meshopt::SimplifyVertex> {
+    let mut seen = std::collections::HashMap::with_capacity(pos.len());
+    let mut flags = vec![meshopt::SimplifyVertex::None; pos.len()];
+    for (i, p) in pos.iter().enumerate() {
+        let first = *seen.entry(p.map(f32::to_bits)).or_insert(i);
+        if uv[i] != uv[first] {
+            flags[i] = meshopt::SimplifyVertex::Protect;
+            flags[first] = meshopt::SimplifyVertex::Protect;
+        }
+    }
+    flags
+}
+
+fn optimize(
+    idx: &[u32],
+    verts: &[[f32; 6]],
+    uv: &[[f32; 2]],
+    budget: usize,
+    lods: usize,
+) -> Vec<Vec<u32>> {
+    let mut result = vec![];
+    let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
+    let attr: Vec<f32> = verts
+        .iter()
+        .zip(uv)
+        .flat_map(|(v, t)| [v[3], v[4], v[5], t[0], t[1]])
+        .collect();
+    let locks = vec![false; verts.len()];
+    let mut seams = None;
+    let mut last = idx.to_vec();
+    for level in 0..lods {
+        let target = (budget >> level).max(1) * 3;
+        if target < last.len() {
+            let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
+                &last,
+                &pos,
+                &attr,
+                &[0.04, 0.04, 0.04, 0.25, 0.25],
+                20,
+                &locks,
+                target,
+                0.02 * (1 << level) as f32,
+                meshopt::SimplifyOptions::RegularizeLight,
+                None,
+            );
+            if !reduced.is_empty() {
+                last = reduced;
+            }
+            // Flat-shaded exporters often split every corner. Permit collapses
+            // across normal discontinuities only if the regular pass stalls.
+            if last.len() > target + target / 5 {
+                let protected = seams.get_or_insert_with(|| seam_flags(&pos, uv));
+                let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
+                    &last,
+                    &pos,
+                    &attr,
+                    &[0.04, 0.04, 0.04, 0.25, 0.25],
+                    20,
+                    protected,
+                    target,
+                    0.02 * (1 << level) as f32,
+                    meshopt::SimplifyOptions::RegularizeLight
+                        | meshopt::SimplifyOptions::Permissive,
+                    None,
+                );
+                if !reduced.is_empty() {
+                    last = reduced;
+                }
+            }
+        }
+        result.push(meshopt::optimize_vertex_cache(&last, verts.len()));
+    }
+    result
+}
+
+fn pack(verts: &[[f32; 6]], ids: &[usize]) -> String {
+    let mut bytes = Vec::with_capacity(ids.len() * 12);
+    for &id in ids {
+        for (i, x) in verts[id].iter().enumerate() {
+            let q = (x * if i < 3 { 16383. } else { 32767. }).round() as i16;
+            bytes.extend(q.to_le_bytes());
+        }
+    }
+    BASE64_STANDARD.encode(bytes)
+}
+
+// Canonical cyclic ordering keeps opposite winding distinct across UV/normal splits.
+fn winding(tri: &[u32], vertices: &[[f32; 6]]) -> [[u32; 3]; 3] {
+    let mut keys = [tri[0], tri[1], tri[2]].map(|i| {
+        let p = vertices[i as usize];
+        [p[0], p[1], p[2]].map(|v| if v == 0. { 0 } else { v.to_bits() })
+    });
+    let start = if keys[1] < keys[0] && keys[1] < keys[2] {
+        1
+    } else if keys[2] < keys[0] {
+        2
+    } else {
+        0
+    };
+    keys.rotate_left(start);
+    keys
+}
+
+fn geometry(
+    stage: &mut Stage,
+    root: &Path,
+    budget: usize,
+    lods: usize,
+) -> Result<(usize, Vec<Part>)> {
+    let total: usize = stage
+        .objects
+        .iter()
+        .flat_map(|o| &o.groups)
+        .map(|g| g.indices.len() / 3)
+        .sum();
+    ensure!(total > 0, "empty scene");
+    let mut parts = vec![];
+    for obj in &stage.objects {
+        ensure!(
+            obj.samples.len() == stage.times.len()
+                && !obj.uv.is_empty()
+                && obj.uv.iter().flatten().all(|v| (0.0..=1.0).contains(v)),
+            "invalid object stream"
+        );
+        let read = |i| {
+            sample(
+                root,
+                obj.samples[i],
+                obj.uv.len(),
+                stage.center,
+                stage.scale,
+            )
+        };
+        let bind = read(0)?;
+        let mut sides = std::collections::HashSet::new();
+        let two_sided = obj
+            .groups
+            .iter()
+            .any(|g| stage.tiles.get(g.material).is_some_and(|t| t.double_sided));
+        for g in &obj.groups {
+            ensure!(
+                g.indices.len().is_multiple_of(3)
+                    && g.indices.iter().all(|&x| (x as usize) < bind.len()),
+                "invalid face on {}",
+                obj.name
+            );
+            if two_sided {
+                sides.extend(g.indices.chunks_exact(3).map(|t| winding(t, &bind)));
+            }
+        }
+        let mut tracks = vec![];
+        for group in &obj.groups {
+            let idx = &group.indices;
+            let tile = stage
+                .tiles
+                .get(group.material)
+                .context("invalid material")?;
+            let [x, y, w] = tile.rect;
+            ensure!(
+                w > 0 && w <= stage.size && x <= stage.size - w && y <= stage.size - w,
+                "invalid atlas rectangle"
+            );
+            let mut batches = [Vec::new(), Vec::new()];
+            for (i, tri) in idx.chunks_exact(3).enumerate() {
+                if raster::degenerate(&bind, tri) {
+                    if stage.issues.len() < 1024 {
+                        stage.issues.push(json!({"code":"degenerate","object":obj.name,"material":tile.name,"source_triangle":i}));
+                    }
+                } else {
+                    let mut double = tile.double_sided;
+                    if double {
+                        let [a, b, c] = winding(tri, &bind);
+                        double = !sides.contains(&[a, c, b]);
+                    }
+                    batches[usize::from(double)].extend_from_slice(tri)
+                }
+            }
+            if tile.double_sided && !batches[0].is_empty() {
+                stage.issues.push(json!({"code":"paired_faces","object":obj.name,"material":tile.name,"faces":batches[0].len()/3}));
+            }
+            for (batch, good) in batches.into_iter().enumerate() {
+                if good.is_empty() {
+                    continue;
+                }
+                // Allocate proportional budgets. Small components keep a minimum silhouette.
+                let goal = (budget * good.len() / 3 / total)
+                    .max(16)
+                    .min(good.len() / 3);
+                let mut levels = optimize(&good, &bind, &obj.uv, goal, lods);
+                let mut remap = vec![u32::MAX; bind.len()];
+                let mut ids = vec![];
+                for id in levels.iter_mut().flatten() {
+                    let old = *id as usize;
+                    if remap[old] == u32::MAX {
+                        remap[old] = ids.len() as u32;
+                        ids.push(old);
+                    }
+                    *id = remap[old];
+                }
+                let uv = ids
+                    .iter()
+                    .map(|&i| {
+                        std::array::from_fn(|axis| {
+                            let p = [x, y][axis] as f32 + obj.uv[i][axis] * w as f32;
+                            (p / stage.size as f32 * 1e7).round() * 1e-7
+                        })
+                    })
+                    .collect();
+                let part = Part {
+                    double_sided: batch == 1,
+                    name: obj.name.clone(),
+                    material: group.material,
+                    uv,
+                    levels,
+                    poses: vec![pack(&bind, &ids)],
+                    keys: vec![1],
+                };
+                tracks.push((part, ids));
+            }
+        }
+        for i in 1..stage.times.len() {
+            let pose = read(i)?;
+            for (part, ids) in &mut tracks {
+                let data = pack(&pose, ids);
+                if part.poses.last() != Some(&data) {
+                    part.poses.push(data);
+                }
+                part.keys.push(part.poses.len());
+            }
+        }
+        parts.extend(tracks.into_iter().map(|p| p.0));
+    }
+    ensure!(!parts.is_empty(), "no usable triangles");
+    Ok((total, parts))
+}
+
+fn digest_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let mut file = fs::File::open(path)?;
+    let mut sha = Sha256::new();
+    let mut buf = vec![0; 128 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buf[..n]);
+    }
+    Ok(hex(&sha.finalize()))
+}
+
+pub fn convert(args: Args, input: &Path) -> Result<Value> {
+    let start = Instant::now();
+    let ext = input
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    ensure!(
+        matches!(ext.as_str(), "glb" | "gltf" | "blend" | "brcstage") && args.albedo.is_none(),
+        "expected Blender, glTF or GLB input without --albedo"
+    );
+    let size = args.atlas_size.unwrap_or(512);
+    let budget = args.budget.unwrap_or(18000);
+    let lods = args.lods.unwrap_or(3);
+    ensure!(
+        size.is_power_of_two()
+            && (32..=1024).contains(&size)
+            && (1..=5).contains(&lods)
+            && (16..=2_000_000).contains(&budget),
+        "invalid atlas, LOD count or budget"
+    );
+    let dir = output_dir(args.name.clone())?;
+    let path = if ext == "brcstage" {
+        ensure!(
+            args.frames.is_none() && args.clip.is_none() && args.atlas_size.is_none(),
+            "stage already sampled"
+        );
+        input.to_owned()
+    } else {
+        let d = dir.join("stage");
+        extract(&args, input, &d, size)?;
+        d.join("scene.brcstage")
+    };
+    let root = path.parent().unwrap();
+    let mut stage: Stage = serde_json::from_slice(&fs::read(&path)?)?;
+    let size = stage.size;
+    ensure!(
+        (32..=1024).contains(&size)
+            && !stage.times.is_empty()
+            && stage.times.len() <= 600
+            && stage.times.windows(2).all(|p| p[1] > p[0])
+            && stage.fps > 0.
+            && stage.scale > 0.
+            && stage.particles.len() == stage.times.len(),
+        "invalid stage"
+    );
+    let atlas = fs::read(root.join("atlas.bin"))?;
+    ensure!(atlas.len() == size * size * 10, "invalid atlas");
+    let extraction_ms = start.elapsed().as_millis();
+    let model = dir.join("model");
+    fs::create_dir(&model)?;
+    let (source, parts) = geometry(&mut stage, root, budget, lods)?;
+    for (id, x, y, z, r) in stage.particles.iter_mut().flatten() {
+        for (i, v) in [x, y, z].into_iter().enumerate() {
+            *v = (*v - stage.center[i]) * stage.scale;
+        }
+        *r *= stage.scale;
+        ensure!(!id.is_empty() && *r >= 0., "invalid particle");
+    }
+    let counts: Vec<usize> = (0..lods)
+        .map(|l| parts.iter().map(|p| p.levels[l].len() / 3).sum())
+        .collect();
+    if counts[0] > budget {
+        stage
+            .issues
+            .push(json!({"code":"budget_limited","requested":budget,"actual":counts[0]}));
+    }
+    let maps = maps(&model, &atlas, size)?;
+    let data = ascii_json(serde_json::to_string(&Bundle {
+        version: 1,
+        times: &stage.times,
+        fps: stage.fps,
+        parts: &parts,
+        tiles: &stage.tiles,
+        bones: &stage.bones,
+        center: stage.center,
+        scale: stage.scale,
+        particles: &stage.particles,
+        maps,
+    })?);
+    fs::write(model.join("1.json"), &data)?;
+    let digest = hash(data.as_bytes());
+    let packet_bytes = data.len();
+    drop(data);
+    let fixture = digest_file(input)?;
+    let key = format!("model/1-{digest}");
+    studio::embed(
+        &dir,
+        [("model/1", &digest)],
+        include_str!("../../studio/Scene.luau"),
+    )?;
+    let scores =
+        json!({"backend":"preview","frames":{"model/1":{"packet":digest,"fixture":fixture}}});
+    fs::write(dir.join("scores.json"), serde_json::to_vec(&scores)?)?;
+    let comparison = raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())?;
+    let report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
+        "triangles":counts,"parts":parts.len(),"materials":stage.tiles.len(),"frames":stage.times,"clips":stage.clips,
+        "bones":stage.bones.as_object().map(|b|b.len()),"particles":stage.particles.iter().map(Vec::len).collect::<Vec<_>>(),
+        "packet_bytes":packet_bytes,"extract_ms":extraction_ms,"elapsed_ms":start.elapsed().as_millis(),
+        "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
+    fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    Ok(report)
+}
+
+#[test]
+fn rejects_bad_ranges() {
+    assert_eq!(frames(Some("0:5:2")).unwrap(), [0, 2, 4]);
+    for s in ["1:0", "0:600", "1:3:0", "-2147483648:2147483647", "0:1:2:3"] {
+        assert!(frames(Some(s)).is_err())
+    }
+}
+
+#[test]
+fn cdata_survives_unicode_and_markup() {
+    let text = "]]> 🧵 łódź";
+    let data = ascii_json(serde_json::to_string(text).unwrap());
+    assert!(data.is_ascii() && !data.contains("]]>"));
+    assert_eq!(serde_json::from_str::<String>(&data).unwrap(), text);
+}
+
+#[test]
+fn opposite_winding_and_uv_seams() {
+    let p = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 0.]];
+    let v = p.map(|[x, y, z]| [x, y, z, 0., 0., 1.]);
+    assert_eq!(winding(&[0, 1, 2], &v), winding(&[1, 2, 3], &v));
+    assert_ne!(winding(&[0, 1, 2], &v), winding(&[3, 2, 1], &v));
+    use meshopt::SimplifyVertex as Flag;
+    let flags = seam_flags(&p, &[[0., 0.], [0., 1.], [1., 0.], [1., 1.]]);
+    assert_eq!(
+        flags,
+        [Flag::Protect, Flag::None, Flag::None, Flag::Protect]
+    );
+}

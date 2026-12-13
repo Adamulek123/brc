@@ -4,9 +4,10 @@ A Rust compiler prototype for turning evaluated Blender geometry into Roblox Edi
 
 ## Convert a scene or drive the compiler from an agent
 
-Build once with `cargo build --release --locked`. The conversion command takes evaluated JSON and an optional albedo. It works independently of the benchmark. See the [agent interface](docs/agents.md) for request examples, limitations and the next development priorities.
+Build once with `cargo build --release --locked` and a C++ compiler for meshoptimizer. Use [direct scene import](docs/scenes.md) for .blend, .glb and .gltf files with Blender 4.5 on PATH or the BLENDER environment variable pointing to its executable. Evaluated JSON and an optional albedo still work without Blender. See the [agent interface](docs/agents.md) for request examples.
 
 ```powershell
+target/release/brc --input path/to/scene.blend --frames 1:24:2 --budget 18000 --lods 3 --name my-scene
 target/release/brc --input fixtures/sneaker/1.json --albedo fixtures/sneaker/albedo.png --name my-shoe
 target/release/brc --list
 '{"only":"complex","against":"baselines/preview.json"}' | target/release/brc --worker

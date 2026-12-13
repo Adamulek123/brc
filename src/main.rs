@@ -2,6 +2,7 @@ mod cache;
 mod compiler;
 mod pixels;
 mod preview;
+mod scene;
 mod studio;
 #[cfg(test)]
 mod tests;
@@ -31,9 +32,27 @@ struct Args {
     /// List benchmark cases and frames as machine-readable JSON.
     #[arg(long, exclusive = true)]
     list: bool,
-    /// Convert one evaluated scene JSON without a reference or benchmark manifest.
+    /// Convert Blender, GLB, glTF or evaluated JSON without a benchmark manifest.
     #[arg(long)]
     input: Option<PathBuf>,
+    /// Inclusive Blender frame range START:END[:STEP].
+    #[arg(long, requires = "input")]
+    frames: Option<String>,
+    /// Select an armature action by name.
+    #[arg(long, requires = "input")]
+    clip: Option<String>,
+    /// Soft triangle target for the finest level (default 18000).
+    #[arg(long, requires = "input")]
+    budget: Option<usize>,
+    /// Number of mesh levels, 1..5.
+    #[arg(long, requires = "input")]
+    lods: Option<usize>,
+    /// Texture atlas side, power of two in 32..1024.
+    #[arg(long, requires = "input")]
+    atlas_size: Option<usize>,
+    /// Score first-frame unlit color against a 256px RGB(A) PNG after compilation.
+    #[arg(long, requires = "input")]
+    reference: Option<PathBuf>,
     /// Explicit RGB(A)8 albedo for a standalone conversion.
     #[arg(long, requires = "input")]
     albedo: Option<PathBuf>,
@@ -350,6 +369,13 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
             && args.jobs.is_none(),
         "standalone input cannot use benchmark options"
     );
+    if input
+        .extension()
+        .is_some_and(|s| s.to_string_lossy().to_lowercase() != "json")
+    {
+        return scene::convert(args, input);
+    }
+    scene::check_legacy(&args)?;
     let source = fs::read(input).with_context(|| input.display().to_string())?;
     let texture = args.albedo.as_deref().map(Image::read).transpose()?;
     let mesh = serde_json::from_slice(&source).context("expected evaluated scene JSON")?;
@@ -379,6 +405,7 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
         return convert(args, &input);
     }
     ensure!(args.albedo.is_none(), "albedo requires input");
+    scene::check_legacy(&args)?;
     let manifest: Vec<Case> =
         serde_json::from_slice(&fs::read("cases.json").context("run from project root")?)?;
     if args.list {

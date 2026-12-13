@@ -1,0 +1,341 @@
+"""Headless Blender 4.5 scene bridge. No model-specific extraction code."""
+
+import json
+import math
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix
+
+sys.path.insert(0, str(Path(__file__).parent))
+from scene_materials import atlas
+
+BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
+    math.radians(-28), 4, "Z"
+)
+BASIS = Matrix.Rotation(math.radians(-90), 4, "X") @ BASIS
+
+
+def load(path, clip):
+    if path.suffix.lower() == ".blend":
+        bpy.ops.wm.open_mainfile(filepath=str(path), load_ui=False, use_scripts=False)
+    else:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.gltf(filepath=str(path), disable_bone_shape=True)
+    scene = bpy.context.scene
+    for image in bpy.data.images:
+        if (
+            image.source == "FILE"
+            and not image.packed_file
+            and not Path(bpy.path.abspath(image.filepath)).is_file()
+        ):
+            raise ValueError(f"Missing image {image.filepath}")
+    if bpy.context.object and bpy.context.object.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    if clip:
+        action = bpy.data.actions[clip]
+        rigs = [obj for obj in scene.objects if obj.type == "ARMATURE"]
+        if len(rigs) != 1 or len(action.slots) != 1:
+            raise ValueError("--clip requires a single rig and action slot")
+        anim = rigs[0].animation_data_create()
+        anim.use_nla = False
+        anim.action = action
+        anim.action_slot = action.slots[0]
+    return scene
+
+
+def array(collection, key, width, dtype=np.float32):
+    data = np.empty(len(collection) * width, dtype=dtype)
+    collection.foreach_get(key, data)
+    return data.reshape(-1, width)
+
+
+def unwrap_repeats(materials, issues):
+    """Keep the original render UVs for shader lookups and bake into a second UV set."""
+    bounds = {}
+    for mat, objects in materials.items():
+        if (
+            not mat
+            or not mat.use_nodes
+            or not any(n.type == "TEX_IMAGE" for n in mat.node_tree.nodes)
+        ):
+            continue
+        if any(o.type != "MESH" or not o.data.uv_layers for o in objects):
+            continue
+        lo, hi = np.full(2, np.inf), np.full(2, -np.inf)
+        for obj in objects:
+            data = obj.data
+            slots = [i for i, s in enumerate(obj.material_slots) if s.material == mat]
+            which = np.isin(
+                array(data.polygons, "material_index", 1, np.int32).ravel(), slots
+            )
+            mask = np.repeat(
+                which, array(data.polygons, "loop_total", 1, np.int32).ravel()
+            )
+            uv = array(data.uv_layers.active.data, "uv", 2)[mask]
+            if len(uv):
+                lo, hi = np.minimum(lo, uv.min(0)), np.maximum(hi, uv.max(0))
+        if np.any(lo < -0.0001) or np.any(hi > 1.0001):
+            span = np.maximum(hi - lo, 0.0001)
+            bounds[mat] = (lo, span)
+            issues.append(
+                {"code": "tiled_uv", "material": mat.name, "extent": span.tolist()}
+            )
+    layer = "__brc_bake"
+    affected = {o for mat in bounds for o in materials[mat]}
+    while any(layer in o.data.uv_layers for o in affected):
+        layer += "_"
+    for obj in affected:
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+        data = obj.data
+        original = data.uv_layers.active.name
+        uv = array(data.uv_layers.active.data, "uv", 2)
+        ids = np.repeat(
+            array(data.polygons, "material_index", 1, np.int32).ravel(),
+            array(data.polygons, "loop_total", 1, np.int32).ravel(),
+        )
+        for i, slot in enumerate(obj.material_slots):
+            if slot.material in bounds:
+                lo, span = bounds[slot.material]
+                mask = ids == i
+                uv[mask] = (uv[mask] - lo) / span
+        dest = data.uv_layers.new(name=layer)
+        dest.data.foreach_set("uv", uv.ravel())
+        data.uv_layers.active = data.uv_layers[original]
+        data.uv_layers[original].active_render = True
+    return {m: layer for m in bounds}, {o: layer for o in affected}
+
+
+def extract(obj, mesh, transform, mat_ids, issues, layer):
+    mesh.calc_loop_triangles()
+    triangles = mesh.loop_triangles
+    if not triangles:
+        return None
+    ids = array(mesh.loops, "vertex_index", 1, np.int32).ravel()
+    tri = array(triangles, "loops", 3, np.int32)
+    slots = array(triangles, "material_index", 1, np.int32).ravel()
+    if transform.to_3x3().determinant() < 0:
+        tri = tri[:, ::-1]
+    source = mesh.uv_layers[layer] if layer else mesh.uv_layers.active
+    uv = array(source.data, "uv", 2) if source else np.zeros((len(ids), 2), np.float32)
+    uv[:, 1] = 1 - uv[:, 1]
+    normals = array(mesh.corner_normals, "vector", 3)
+    # Share vertices only when both split normals and UVs agree.
+    keys = np.column_stack((ids, uv.view(np.int32), normals.view(np.int32)))
+    _, first, remap = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+    groups = []
+    for slot in np.unique(slots):
+        mat = (
+            obj.material_slots[slot].material
+            if slot < len(obj.material_slots)
+            else None
+        )
+        faces = remap.ravel()[tri[slots == slot]]
+        if mat not in mat_ids:
+            raise ValueError(f"Generated material missing on {obj.name}")
+        if (
+            mat
+            and mat.use_nodes
+            and any(n.type == "TEX_IMAGE" for n in mat.node_tree.nodes)
+            and np.any(
+                (uv[tri[slots == slot]] < -0.0001) | (uv[tri[slots == slot]] > 1.0001)
+            )
+        ):
+            issues.append(
+                {"code": "uv_clamped", "object": obj.name, "material": mat_ids[mat]}
+            )
+        groups.append({"material": mat_ids[mat], "indices": faces.ravel().tolist()})
+    return {
+        "name": obj.name,
+        "groups": groups,
+        "uv": uv[first].clip(0, 1).round(7).tolist(),
+        "samples": [],
+    }, (first, ids, tri, slots)
+
+
+def camera_basis(meshes, materials):
+    # A one-sided sheet can face away from the inspection camera. Pick the side
+    # using only the source normals, before sampling geometry or rendering.
+    if any(not m or not m.use_backface_culling for m in materials):
+        return BASIS
+    for obj in meshes:
+        if obj.type != "MESH" or not obj.data.polygons:
+            return BASIS
+        axis = (BASIS @ obj.matrix_world).to_3x3().inverted_safe().col[2]
+        if np.any(array(obj.data.polygons, "normal", 3) @ np.array(axis) > 1e-6):
+            return BASIS
+    return Matrix.Diagonal((-1, 1, -1, 1)) @ BASIS
+
+
+def export(path, out, times, side, clip=None):
+    scene = load(path, clip)
+    times = times or [scene.frame_current]
+    issues, materials = [], {}
+    objects = [
+        o
+        for o in bpy.context.view_layer.objects
+        if not o.hide_render and o.visible_get()
+    ]
+    meshes = [
+        o for o in objects if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
+    ]
+    for obj in meshes:
+        if obj.type == "MESH" and not obj.data.uv_layers and obj.data.polygons:
+            bpy.ops.object.select_all(action="DESELECT")
+            obj.select_set(True)
+            bpy.context.view_layer.objects.active = obj
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.smart_project(island_margin=0.02)
+            bpy.ops.object.mode_set(mode="OBJECT")
+            issues.append({"code": "generated_uv", "object": obj.name})
+        for mat in dict.fromkeys([s.material for s in obj.material_slots] or [None]):
+            materials.setdefault(mat, []).append(obj)
+    if not meshes:
+        raise ValueError("No visible mesh or curve objects")
+    for o in objects:
+        if o.type in ("VOLUME", "GREASEPENCIL", "LIGHT") or o.is_instancer:
+            issues.append(
+                {"code": "unsupported_object", "object": o.name, "kind": o.type}
+            )
+    mat_ids = {m: i for i, m in enumerate(materials)}
+    tiled, layers = unwrap_repeats(materials, issues)
+    basis = camera_basis(meshes, materials)
+    if basis != BASIS:
+        issues.append({"code": "reverse_view"})
+    tracks, bones, particles = {}, {}, []
+    lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
+    previous = min(scene.frame_start, times[0]) - 1
+    simulated = any(
+        o.particle_systems
+        or any(m.type in ("CLOTH", "SOFT_BODY", "FLUID") for m in o.modifiers)
+        for o in objects
+    )
+    if simulated and times[-1] - previous > 10000:
+        raise ValueError("Simulation exceeds 10000 steps")
+    for k, t in enumerate(times):
+        for frame in range(previous + 1 if simulated else t, t + 1):
+            scene.frame_set(frame)
+        previous = t
+        graph = bpy.context.evaluated_depsgraph_get()
+        points = []
+        for j, obj in enumerate(objects):
+            evaluated = obj.evaluated_get(graph)
+            transform = basis @ evaluated.matrix_world
+            if obj.type == "ARMATURE":
+                for bone in evaluated.pose.bones:
+                    key = obj.name + "/" + bone.name
+                    record = bones.setdefault(
+                        key,
+                        {
+                            "parent": obj.name + "/" + bone.parent.name
+                            if bone.parent
+                            else "",
+                            "poses": [],
+                        },
+                    )
+                    record["poses"].append(
+                        [
+                            round(x, 7)
+                            for row in list(transform @ bone.matrix)[:3]
+                            for x in row
+                        ]
+                    )
+            for s, system in enumerate(evaluated.particle_systems):
+                if system.settings.type != "EMITTER":
+                    if not k:
+                        issues.append(
+                            {"code": "unsupported_particles", "object": obj.name}
+                        )
+                    continue
+                for p, particle in enumerate(system.particles):
+                    if particle.alive_state == "ALIVE":
+                        pos = np.array(basis @ particle.location)
+                        lo, hi = (
+                            np.minimum(lo, pos - particle.size),
+                            np.maximum(hi, pos + particle.size),
+                        )
+                        points.append([f"{j}/{s}/{p}", *pos, particle.size])
+            if obj not in meshes:
+                continue
+            mesh = evaluated.to_mesh()
+            try:
+                if k == 0:
+                    part = extract(
+                        obj, mesh, transform, mat_ids, issues, layers.get(obj)
+                    )
+                    if part is not None:
+                        tracks[j] = part
+                if j not in tracks:
+                    if mesh.polygons:
+                        raise ValueError(f"Changing topology on {obj.name} at {t}")
+                    continue
+                record, (first, ids, tri, slots) = tracks[j]
+                if k:
+                    mesh.calc_loop_triangles()
+                    current = array(mesh.loop_triangles, "loops", 3, np.int32)
+                    if transform.to_3x3().determinant() < 0:
+                        current = current[:, ::-1]
+                    # Triangulation diagonals can change on deformed quads. Retain the bind diagonal.
+                    if (
+                        not np.array_equal(
+                            ids, array(mesh.loops, "vertex_index", 1, np.int32).ravel()
+                        )
+                        or current.shape != tri.shape
+                        or not np.array_equal(
+                            slots,
+                            array(
+                                mesh.loop_triangles, "material_index", 1, np.int32
+                            ).ravel(),
+                        )
+                    ):
+                        raise ValueError(f"Changing topology on {obj.name} at {t}")
+                v = array(mesh.vertices, "co", 3)[ids[first]]
+                v = v @ np.array(transform.to_3x3(), np.float32).T + np.array(
+                    transform.translation, np.float32
+                )
+                n = array(mesh.corner_normals, "vector", 3)[first] @ np.array(
+                    transform.to_3x3().inverted_safe(), np.float32
+                )
+                n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-10)
+                if not np.isfinite(v).all() or not np.isfinite(n).all():
+                    raise ValueError(f"Nonfinite geometry on {obj.name} at {t}")
+                lo, hi = np.minimum(lo, v.min(0)), np.maximum(hi, v.max(0))
+                sample = np.column_stack((v, n))
+                # Use source object and sample indices, never names, for local filenames.
+                dest = out / f"{j}-{k}.bin"
+                sample.astype("<f4", copy=False).tofile(dest)
+                record["samples"].append([j, k])
+            finally:
+                evaluated.to_mesh_clear()
+        particles.append(points)
+    if not tracks or max(hi - lo) < 1e-9:
+        raise ValueError("Empty or collapsed geometry")
+    scene.frame_set(times[0])
+    tiles = atlas(materials, side, out, issues, tiled)
+    stage = {
+        "size": side,
+        "tiles": tiles,
+        "objects": [r for r, _ in tracks.values()],
+        "issues": issues,
+        "basis": [list(row) for row in basis],
+        "center": ((lo + hi) / 2).tolist(),
+        "scale": 3.65 / max(hi - lo),
+        "times": times,
+        "fps": scene.render.fps / scene.render.fps_base,
+        "bones": bones,
+        "particles": particles,
+        "clips": [a.name for a in bpy.data.actions],
+    }
+    (out / "scene.brcstage").write_text(
+        json.dumps(stage, separators=(",", ":"), allow_nan=False), encoding="utf8"
+    )
+    return stage
+
+
+if __name__ == "__main__":
+    source, directory, frames, side, clip = sys.argv[sys.argv.index("--") + 1 :]
+    export(Path(source), Path(directory), json.loads(frames), int(side), clip)
