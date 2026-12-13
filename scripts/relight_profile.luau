@@ -18,7 +18,8 @@ return function(module, opts, count)
     local function memory() return Stats:GetTotalMemoryUsageMb() end
     local before=memory()
     local ok,result=pcall(function()
-        local options={pivot=(opts and opts.pivot) or CFrame.identity}
+        local options={pivot=(opts and opts.pivot) or CFrame.identity,
+            freezeStatic=script:FindFirstChild("FreezeStatic")~=nil}
         camera.CameraType=Enum.CameraType.Scriptable
         camera.Focus=CFrame.identity
         local start=clock()
@@ -32,6 +33,16 @@ return function(module, opts, count)
         a("clear")
         a=nil
         assert(not first.Parent and b("model").Parent,"bad shared resource ownership")
+        local meshes,opaque=0,0
+        for _,part in b("model"):GetDescendants() do
+            if part:IsA("MeshPart") then
+                meshes+=1
+                if part.MeshContent.SourceType==Enum.ContentSourceType.Opaque then opaque+=1 end
+            end
+        end
+        if options.freezeStatic then
+            assert(meshes>0 and opaque==meshes,"Expected opaque static test geometry")
+        end
         local lamps,shadows=0,0
         for _,light in b("lights") do
             lamps+=1
@@ -56,6 +67,7 @@ return function(module, opts, count)
         assert(size.X>=128 and size.Y>=128,"invalid viewport")
         local step,frame=distribution(steps),distribution(frames)
         return {studio=Run:IsStudio(),running=true,touch=Input.TouchEnabled,
+            meshes=meshes,opaqueMeshes=opaque,freezeStatic=options.freezeStatic,
             viewport={size.X,size.Y},samples=count,loadMs=load,repeatLoadMs=repeatLoad,
             stepMs=step,frameMs=frame,frameBudget30=frame.p95<=1000/30,
             lamps=lamps,shadows=shadows,totalBeforeMB=before,totalTwoMB=peak,totalMountedMB=memory()}

@@ -453,10 +453,27 @@ def export(path, out, times, side, clip=None, combined=False, strict=False, fit=
     return stage
 
 
-if __name__ == "__main__" and sys.argv[sys.argv.index("--") + 1] == "--batch":
-    requests = json.loads(Path(sys.argv[sys.argv.index("--") + 2]).read_bytes())
+def export_batch(path):
+    requests = json.loads(Path(path).read_bytes())
     for source, directory, frames, side, clip in requests:
         export(Path(source), Path(directory), frames, side, clip)
+
+
+if __name__ == "__main__" and sys.argv[sys.argv.index("--") + 1] == "--stream":
+    # One caller owns this process. A failed export terminates it via
+    # --python-exit-code so no subsequent request inherits partial state.
+    for line in sys.stdin.buffer:
+        try:
+            export_batch(json.loads(line))
+        except Exception:
+            import traceback
+
+            traceback.print_exc(file=sys.stdout)
+            sys.stdout.flush()
+            raise
+        print("\nBRC_BATCH_COMPLETE", flush=True)
+elif __name__ == "__main__" and sys.argv[sys.argv.index("--") + 1] == "--batch":
+    export_batch(sys.argv[sys.argv.index("--") + 2])
 elif __name__ == "__main__":
     source, directory, frames, side, clip, *mode = sys.argv[sys.argv.index("--") + 1 :]
     export(

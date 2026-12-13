@@ -68,6 +68,8 @@ The build script verifies source hashes, renders Cycles references separately an
 
 Use the [managed capture procedure](studio.md) with the exact returned Benchmark filename in Edit mode. Supply the following callback in place of its capture callback. Use a fresh profile label describing the actual viewport and quality. Leave reuse off.
 
+Record `settings().Rendering.EditQualityLevel` in the owned editor before the sweep. Realistic lighting alone does not ensure high-quality rendering. At Level01 the six-sphere calibration scene lost metallic highlights on both editable and static meshes. Compare a Level21 desktop run separately, and restore the original editor level after testing. Low-quality failures still matter for players on those settings.
+
 ```js
 const sweep = await read("relight_capture")
 const normal = await read("studio-capture")

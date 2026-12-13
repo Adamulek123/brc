@@ -110,6 +110,27 @@ def check(worker, name, check_batch=False):
                 Path(compiled["game_module"]).read_bytes()
                 == Path(single["game_module"]).read_bytes()
             )
+        stream = {"batch": str(path), "keep_blender": True}
+        reject(worker, {"keep_blender": True}, "requires a worker batch")
+        for i in [0, 1, None, 1]:
+            if i is None:
+                # A failed load must discard this child without losing the worker.
+                bad = dict(
+                    jobs[0],
+                    input=str(run(tag) / "missing.blend"),
+                    name=tag + "-missing",
+                )
+                path.write_text(json.dumps([bad]))
+                reject(worker, stream, "Blender batch failed")
+                continue
+            job = dict(jobs[i], name=tag + "-stream-" + uuid.uuid4().hex[:8])
+            path.write_text(json.dumps([job]))
+            actual = ask(worker, stream)["jobs"][0]
+            verify(actual)
+            assert (
+                Path(actual["game_module"]).read_bytes()
+                == Path(pair["jobs"][i]["game_module"]).read_bytes()
+            )
     print(
         "Light tracks, rejected inputs, native profile isolation and mobile replay passed"
     )

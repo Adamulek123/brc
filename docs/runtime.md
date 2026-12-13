@@ -21,6 +21,16 @@ Construction yields during asset creation. Wrap it in pcall and have a lower-det
 - `handle("seek", seconds)` pauses playback and samples the animation. `handle("play", rate)` loops and `handle("stop")` pauses. A static scene needs no play command. `handle("joint", "Rig/Bone")` returns a world CFrame for the given packet name.
 - The package has been exercised in Studio Edit mode and a standalone local Studio client. Before shipping, check [EditableMesh](https://create.roblox.com/docs/reference/engine/classes/EditableMesh) and [EditableImage](https://create.roblox.com/docs/reference/engine/classes/EditableImage) permissions, device memory limits and actual client performance. A simulated phone viewport still runs on desktop hardware. Server state, multiplayer replication and published games are outside these tests.
 
+## Reducing editable memory
+
+For static scenery, try `local handle = create("new", {freezeStatic = true})` in a protected call. The default remains editable. This option converts each finished static mesh to [session-scoped content](https://devforum.roblox.com/t/4541898) and immediately destroys its editable copy. It keeps one temporary editable mesh per sequential mount. Existing rigged, sampled, cloth and collider meshes keep their editable storage, as do the image maps required by `CreateSurfaceAppearanceAsync`. The two modes have separate sharing pools. Use the same mode for repeated instances.
+
+Conversion can take extra time at first mount and has a separate storage limit. It cannot help if the first editable allocation already fails. If an asset exceeds the device budget, use the mobile profile, reduce atlas resolution, lower the triangle budget or split the environment into sections that can unload independently. Keep repeated props as instances. A single merged mesh can force offscreen details to render and still needs its vertices and textures. Display parts use box collision geometry with collision, queries and touch disabled. Cloth contacts use the simulation's own geometry.
+
+For the static relighting suite, add `--freeze-static` to `scripts/client_probe.py --relight` and use a new probe name. The probe checks the mesh content type after releasing one of two instances. Total Studio process memory includes other systems and does not measure editable asset budget.
+
+On the eight lighting modules in Studio Play, freezing converted all 26 static pieces. Median first mount grew from 22 ms to 101 ms in a pilot. Median repeat mount stayed below 0.3 ms. Use it when editable mesh capacity is the constraint and preload outside the gameplay loop. Test memory and frame times on your target device.
+
 ## Native animation
 
 ```powershell

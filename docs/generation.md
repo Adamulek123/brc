@@ -35,6 +35,21 @@ Each batch contains one kind of input.
 
 The response contains `jobs` in request order and total `ms`. Use the outer duration for throughput. Each Blender job reports shared `batch_extract_ms` and its own Rust `elapsed_ms`, which includes stage loading. Never sum shared extraction times. A failed batch may leave partial directories. A worker response with exit 2 means the batch is invalid. Exit 1 means a requested comparison failed.
 
+## Repeated headless Blender requests
+
+Blender already runs in background mode. To keep it running between PBR `.blend` batches, start `target/release/brc --worker` from the repository root and send one JSON object per line. Wait for the response before sending the next line.
+
+```json
+{"batch":"first-pair.json","keep_blender":true}
+{"batch":"second-pair.json","keep_blender":true}
+```
+
+Each file contains the job array described above. A single job in an array works too. Give each job a new directory name. Use this top-level worker option only with Blender batches. A plain batch keeps its normal one-process-per-batch behavior.
+
+The first request starts Blender. Every request reopens its sources with scripts disabled, evaluates the requested frames and writes a new stage. A failed extraction discards the child and returns an error. Read the first job's `stage/blender.log` and use new job names for any retry. Closing worker stdin stops Blender and releases the last open scene. While idle it retains that scene in memory. Prefer short-lived workers when memory is constrained.
+
+For timing, record a cold run from process launch through exit. For a ready Blender run report the initialization request separately and time each subsequent complete conversion. Do not subtract a typical startup duration from a wall-clock sample.
+
 ## Checks
 
 Prepare the pinned [surface inputs](relighting.md), then run the checks below. The relighting builder still uses Blender to produce independent reference images. Its direct mode compiles the desktop and mobile requests together.

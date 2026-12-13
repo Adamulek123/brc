@@ -680,9 +680,72 @@ fn digest_file(path: &Path) -> Result<String> {
     Ok(hex(&sha.finalize()))
 }
 
+// One serial request stream per JSONL worker. Retain the process only after
+// Blender confirms the entire batch. Never retry a partially written batch.
+#[derive(Default)]
+pub struct Blender(Option<std::process::Child>);
+
+impl Blender {
+    fn export(&mut self, mut command: Command, request: &Path, mut log: fs::File) -> Result<()> {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            process::Stdio,
+        };
+        if self.0.is_none() {
+            self.0 = Some(
+                command
+                    .arg("--stream")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()?,
+            );
+        }
+        let mut session = std::mem::take(self);
+        let child = session.0.as_mut().unwrap();
+        let input = child.stdin.as_mut().unwrap();
+        writeln!(
+            input,
+            "{}",
+            serde_json::to_string(&std::path::absolute(request)?)?
+        )?;
+        input.flush()?;
+        let mut out = BufReader::new(child.stdout.as_mut().unwrap());
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            ensure!(
+                out.read_until(b'\n', &mut line)? != 0,
+                "Blender exited during extraction"
+            );
+            if line.trim_ascii() == b"BRC_BATCH_COMPLETE" {
+                break;
+            }
+            log.write_all(&line)?;
+        }
+        *self = session;
+        Ok(())
+    }
+}
+
+impl Drop for Blender {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            drop(child.stdin.take());
+            if let Some(mut out) = child.stdout.take() {
+                let _ = std::io::copy(&mut out, &mut std::io::sink());
+            }
+            let _ = child.wait();
+        }
+    }
+}
+
 // A batch pays for one Blender process. Each job opens its own source,
 // evaluates all frames and writes a new stage in an exclusive directory.
-pub fn blend_batch(jobs: Vec<Args>, start: Instant) -> Result<Vec<Value>> {
+pub fn blend_batch(
+    jobs: Vec<Args>,
+    start: Instant,
+    blender: Option<&mut Blender>,
+) -> Result<Vec<Value>> {
     ensure!(jobs.len() <= 8, "at most eight Blender jobs");
     let mut requests = vec![];
     let mut prepared = vec![];
@@ -716,34 +779,54 @@ pub fn blend_batch(jobs: Vec<Args>, start: Instant) -> Result<Vec<Value>> {
     let request = root.join("batch.json");
     fs::write(&request, serde_json::to_vec(&requests)?)?;
     let log = fs::File::create(root.join("blender.log"))?;
-    let status = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()))
-        .args([
-            "-b",
-            "--factory-startup",
-            "--disable-autoexec",
-            "-t",
-            "4",
-            "--python-exit-code",
-            "1",
-            "--python",
-            "blender/scene_export.py",
-            "--",
-            "--batch",
-        ])
-        .arg(std::path::absolute(request)?)
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .status()?;
-    ensure!(
-        status.success(),
-        "Blender batch failed, see {}/blender.log",
-        root.display()
-    );
+    let mut command = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()));
+    command.args([
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "-t",
+        "4",
+        "--python-exit-code",
+        "1",
+        "--python",
+        "blender/scene_export.py",
+        "--",
+    ]);
+    if let Some(worker) = blender {
+        worker
+            .export(command, &request, log)
+            .with_context(|| format!("Blender batch failed, see {}/blender.log", root.display()))?;
+    } else {
+        let status = command
+            .arg("--batch")
+            .arg(std::path::absolute(request)?)
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .status()?;
+        ensure!(
+            status.success(),
+            "Blender batch failed, see {}/blender.log",
+            root.display()
+        );
+    }
     let batch_extract_ms = start.elapsed().as_millis();
-    prepared
-        .into_iter()
-        .map(|(job, input, dir)| compile_scene(job, &input, Some((dir, batch_extract_ms))))
-        .collect()
+    // At most two live stages, including on long batches. Preserve request
+    // order and join the sibling even when one conversion fails.
+    let compile = |(job, input, dir): (Args, std::path::PathBuf, std::path::PathBuf)| {
+        compile_scene(job, &input, Some((dir, batch_extract_ms)))
+    };
+    let mut results = Vec::with_capacity(prepared.len());
+    let mut iter = prepared.into_iter();
+    while let Some(a) = iter.next() {
+        if let Some(b) = iter.next() {
+            let (left, right) = rayon::join(|| compile(a), || compile(b));
+            results.push(left?);
+            results.push(right?);
+        } else {
+            results.push(compile(a)?);
+        }
+    }
+    Ok(results)
 }
 
 pub fn convert(args: Args, input: &Path) -> Result<Value> {
@@ -1035,7 +1118,7 @@ fn compile_scene(
             raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())
         }
     };
-    let (outputs, preview) = if args.direct_glb && !args.module_only {
+    let (outputs, preview) = if (args.direct_glb || extracted) && !args.module_only {
         rayon::join(write, inspect)
     } else {
         (write(), inspect())

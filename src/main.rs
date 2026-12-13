@@ -32,6 +32,9 @@ struct Args {
     /// Run a bounded JSON array of standalone scene conversions.
     #[arg(long, exclusive = true)]
     batch: Option<PathBuf>,
+    /// JSONL-only option for headless Blender batches.
+    #[arg(skip)]
+    keep_blender: bool,
     /// List benchmark cases and frames as machine-readable JSON.
     #[arg(long, exclusive = true)]
     list: bool,
@@ -428,8 +431,12 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
     Ok(manifest)
 }
 
-fn run(mut args: Args) -> Result<serde_json::Value> {
+fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
     let started = Instant::now();
+    ensure!(
+        !args.keep_blender || (blender.is_some() && args.batch.is_some()),
+        "keep_blender requires a worker batch"
+    );
     if let Some(path) = args.batch.take() {
         use rayon::prelude::*;
         scene::check_legacy(&args)?;
@@ -455,6 +462,7 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
             standalone(job)?;
             ensure!(
                 job.direct_glb == direct
+                    && !job.keep_blender
                     && job.batch.is_none()
                     && job.input.as_ref().and_then(|p| p.extension()).is_some_and(
                         |ext| ext.eq_ignore_ascii_case(if direct { "glb" } else { "blend" })
@@ -467,6 +475,7 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
             );
         }
         let results = if direct {
+            ensure!(!args.keep_blender, "keep_blender requires Blender inputs");
             // Each of the two in-flight jobs can rasterize four bands. Scope
             // the larger pool to this batch so preview requests in the same
             // worker keep their original CPU and memory bounds.
@@ -477,7 +486,7 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
                 for group in jobs.chunks_mut(2) {
                     let rows = group
                         .par_iter_mut()
-                        .map(|j| run(std::mem::take(j)))
+                        .map(|j| run(std::mem::take(j), None))
                         .collect::<Result<Vec<_>>>()?;
                     results.extend(rows);
                 }
@@ -492,7 +501,7 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
                 convert()?
             }
         } else {
-            scene::blend_batch(jobs, started)?
+            scene::blend_batch(jobs, started, blender.filter(|_| args.keep_blender))?
         };
         let failed = results.iter().any(|r| r["gate_passed"] == false);
         return Ok(
@@ -725,14 +734,15 @@ fn run(mut args: Args) -> Result<serde_json::Value> {
 
 fn worker() -> Result<()> {
     use std::io::BufRead;
+    let mut blender = scene::Blender::default();
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
         let line = line?;
-        let request = || -> Result<_> {
+        let mut request = || -> Result<_> {
             let mut args: Args = serde_json::from_str(&line)?;
             args.worker = true;
             args.no_cache = true;
-            run(args)
+            run(args, Some(&mut blender))
         };
         let response = match request() {
             Ok(report) => {
@@ -758,7 +768,7 @@ fn execute() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let list = args.list || args.input.is_some() || args.batch.is_some();
-    let report = run(args)?;
+    let report = run(args, None)?;
     if list {
         println!("{report}");
     }

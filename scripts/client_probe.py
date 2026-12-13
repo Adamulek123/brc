@@ -7,7 +7,9 @@ from pathlib import Path
 from runtime_probe import run
 
 
-def build(dest, modules, relight=False):
+def build(dest, modules, relight=False, freeze_static=False):
+    if freeze_static and not relight:
+        raise ValueError("Use --freeze-static with --relight")
     root = ET.Element("roblox", version="4")
     if relight:
         from relight import LIGHTING
@@ -44,6 +46,13 @@ def build(dest, modules, relight=False):
         ET.SubElement(props, "ProtectedString", name="Source").text = Path(
             "scripts", filename
         ).read_text()
+        if label == "Profile" and freeze_static:
+            marker = ET.SubElement(
+                entry, "Item", {"class": "BoolValue", "referent": "Mode"}
+            )
+            fields = ET.SubElement(marker, "Properties")
+            ET.SubElement(fields, "string", name="Name").text = "FreezeStatic"
+            ET.SubElement(fields, "bool", name="Value").text = "true"
     dest.mkdir()
     ET.ElementTree(root).write(dest / "ClientProbe.rbxlx", encoding="utf-8")
 
@@ -53,5 +62,6 @@ if __name__ == "__main__":
     p.add_argument("dest", type=run)
     p.add_argument("modules", type=run, nargs="+")
     p.add_argument("--relight", action="store_true")
+    p.add_argument("--freeze-static", action="store_true")
     args = p.parse_args()
-    build(args.dest, args.modules, args.relight)
+    build(args.dest, args.modules, args.relight, args.freeze_static)

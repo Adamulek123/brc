@@ -42,7 +42,7 @@ local function player()
                 local shared=active.shared
                 shared.count-=1
                 if shared.count==0 then
-                    if active.scene.shared==shared then active.scene.shared=nil end
+                    if active.scene[active.slot]==shared then active.scene[active.slot]=nil end
                     for _,resource in shared.resources do resource:Destroy() end
                 end
             end
@@ -55,6 +55,16 @@ local function player()
         assert(resource, (kind or "Editable asset").." allocation failed")
         table.insert(active.resources, resource)
         return resource
+    end
+
+    -- Release temporary editable storage as soon as the immutable content
+    -- exists. A failed conversion is still owned by clear().
+    local function freeze(resource)
+        local status,content=Assets:CreateDataModelContentAsync(Content.fromObject(resource))
+        assert(status==Enum.CreateContentResult.Success,"Static content conversion failed: "..tostring(status))
+        table.remove(active.resources,assert(table.find(active.resources,resource)))
+        resource:Destroy()
+        return content
     end
 
     -- Reconstruct the fitted lobes on a single editable color atlas.
@@ -94,8 +104,8 @@ local function player()
     local function appearance(scene)
         -- Native maps are immutable across instances. Only the fitted
         -- turntable needs a private writable texture for each camera.
-        if scene.shared then
-            active.shared=scene.shared
+        if scene[active.slot] then
+            active.shared=scene[active.slot]
             active.shared.count+=1
             return active.shared.surface
         end
@@ -109,6 +119,7 @@ local function player()
             else
                 image:WritePixelsBuffer(Vector2.zero,size,rgba)
             end
+            -- CreateSurfaceAppearanceAsync requires editable image content.
             maps[name] = Content.fromObject(image)
         end
         local surface = own(Assets:CreateSurfaceAppearanceAsync(maps))
@@ -118,7 +129,7 @@ local function player()
             -- At this point active.resources contains just the maps and surface.
             active.shared={count=1,surface=surface,resources=active.resources,templates={}}
             active.resources={}
-            scene.shared=active.shared
+            scene[active.slot]=active.shared
         end
         return surface
     end
@@ -181,10 +192,11 @@ local function player()
 
     local function build(source, level, surface)
         local indices = assert(source.levels[level],"Missing LOD")
-        -- Clone static parts that reference the same EditableMesh. Keep
+        -- Clone static parts that reference the same mesh content. Keep
         -- their template alive until the last instance releases the scene.
         local cache
-        if active.shared and #source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider then
+        local static=#source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider
+        if active.shared and static then
             local templates=active.shared.templates
             templates[source]=templates[source] or {}
             cache=templates[source]
@@ -227,7 +239,17 @@ local function player()
                 mesh:SetFaceUVs(face,{a.uv,b.uv,c.uv})
                 mesh:SetFaceNormals(face,{a.normal,b.normal,c.normal})
             end
-            local part = Assets:CreateMeshPartAsync(Content.fromObject(mesh))
+            -- Display meshes never participate in physics, touch or queries.
+            -- Cloth contacts use their own geometry in the simulation.
+            local content
+            if active.freezeStatic and static then
+                content=freeze(mesh)
+                mesh=nil
+                vertices=nil
+            else
+                content=Content.fromObject(mesh)
+            end
+            local part = Assets:CreateMeshPartAsync(content,{CollisionFidelity=Enum.CollisionFidelity.Box})
             part.Parent = active.model
             part.Name = source.name
             part.Anchored,part.CanCollide,part.DoubleSided = true,false,source.double_sided
@@ -249,8 +271,10 @@ local function player()
                 local template=piece.part:Clone()
                 table.insert(templates,template)
                 table.insert(active.shared.resources,template)
-                table.insert(active.shared.resources,piece.mesh)
-                table.remove(active.resources,table.find(active.resources,piece.mesh))
+                if piece.mesh then
+                    table.insert(active.shared.resources,piece.mesh)
+                    table.remove(active.resources,table.find(active.resources,piece.mesh))
+                end
                 piece.vertices=nil
             end
             cache[level]=templates
@@ -318,6 +342,7 @@ local function player()
         local opts=options or {}
         assert(not opts.wind or (typeof(opts.wind)=="Vector3" and opts.wind.Magnitude<=100),"Invalid wind")
         active = {scene=scene,resources={},model=Instance.new("Model"),tracks={},pool={},byId={},
+            freezeStatic=opts.freezeStatic,slot=opts.freezeStatic and "frozen" or "shared",
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
         local surface = appearance(scene)
         mountLamps(active,opts)
