@@ -283,6 +283,26 @@ def test(binary, rig, stress_seed):
                     },
                 )
                 assert single["studio_key"] == replay["studio_key"]
+                gated = [
+                    dict(job, name=job["name"] + "-gated", module_only=True,
+                         resource_limits={"packet_bytes": 0 if i == 0 else result["jobs"][i]["packet_bytes"]})
+                    for i, job in enumerate(native)
+                ]
+                decision = ask(w, {"batch": {"profiles": gated}, "brief": True}, 1)
+                assert decision["resource_passed"] is False and decision["gate_passed"] is None
+                rejected, accepted = decision["jobs"]
+                assert "game_module" not in rejected
+                assert not (Path(rejected["evidence"]) / "Scene.rbxmx").exists()
+                assert rejected["resources"]["actual"]["packet_bytes"] == single["packet_bytes"]
+                assert accepted["resources"]["passed"] and accepted["studio_key"] == result["jobs"][1]["studio_key"]
+                assert Path(accepted["game_module"]).read_bytes() == Path(result["jobs"][1]["game_module"]).read_bytes()
+                stage_check = ask(w, {
+                    "input": str(Path(single["evidence"]) / "stage/scene.brcstage"),
+                    "relightable": True, "module_only": True, "resource_limits": {"texture_rgba_bytes": 0},
+                    "name": req["name"] + "-stage-check",
+                }, 1)
+                assert stage_check["resources"]["actual"]["texture_rgba_bytes"] == single["texture_rgba_bytes"]
+                assert stage_check["resources"]["actual"]["packet_bytes"] is None
                 if req == inputs[0]:
                     # Exercise both sides of the in-request buffer limit.
                     # A second desktop atlas exceeds the remaining budget.

@@ -4,6 +4,7 @@ pub(crate) use blend::check_blend_size;
 mod direct;
 mod lighting;
 mod raster;
+pub(crate) mod resources;
 use crate::{Args, hash, hex, output_dir, pixels::Image, studio};
 use anyhow::{Context, Result, ensure};
 use base64::prelude::*;
@@ -153,9 +154,86 @@ struct Bundle<'a> {
     center: [f32; 3],
     scale: f32,
     particles: &'a [Vec<Particle>],
-    maps: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lighting: Option<Value>,
+}
+
+struct MapData {
+    rgba: String,
+    size: usize,
+}
+type Maps = std::collections::BTreeMap<&'static str, MapData>;
+
+// Standard Base64 contains no JSON escapes or CDATA terminator. Keep the
+// large payloads out of both scans. Names and user metadata still use Serde.
+fn finish_packet(mut prefix: String, maps: Maps, lighting: Option<Value>) -> Result<String> {
+    use std::fmt::Write as _;
+    ensure!(prefix.pop() == Some('}'), "invalid scene envelope");
+    let mut out = ascii_json(prefix);
+    out.reserve(maps.values().map(|m| m.rgba.len() + 64).sum::<usize>() + 16);
+    out.push_str(r#","maps":{"#);
+    for (i, (name, map)) in maps.into_iter().enumerate() {
+        if i != 0 {
+            out.push(',');
+        }
+        out.push_str(&ascii_json(serde_json::to_string(name)?));
+        out.push_str(r#":{"rgba":""#);
+        out.push_str(&map.rgba);
+        write!(&mut out, r#"","size":{}}}"#, map.size).unwrap();
+    }
+    out.push('}');
+    if let Some(value) = lighting {
+        out.push_str(r#","lighting":"#);
+        out.push_str(&ascii_json(serde_json::to_string(&value)?));
+    }
+    out.push('}');
+    Ok(out)
+}
+
+#[test]
+fn packet_tail_matches_serde() {
+    #[derive(Serialize)]
+    struct Expected<'a> {
+        name: &'a str,
+        maps: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lighting: Option<Value>,
+    }
+    let name = "Łódź 🦊 ]]> \"\\";
+    for lighting in [None, Some(json!({"custom":name}))] {
+        for n in [0, 1, 2, 3, 135_000] {
+            let maps: Maps = CHANNELS
+                .iter()
+                .map(|&(key, c)| {
+                    (
+                        key,
+                        MapData {
+                            size: if c == 0 { 512 } else { 1 },
+                            rgba: base64_simd::STANDARD.encode_to_string(vec![0xfb; n + c]),
+                        },
+                    )
+                })
+                .collect();
+            let expected = ascii_json(
+                serde_json::to_string(&Expected {
+                    name,
+                    maps: Value::Object(
+                        CHANNELS
+                            .iter()
+                            .map(|&(key, _)| {
+                                let map = &maps[key];
+                                (key.to_owned(), json!({"size":map.size,"rgba":map.rgba}))
+                            })
+                            .collect(),
+                    ),
+                    lighting: lighting.clone(),
+                })
+                .unwrap(),
+            );
+            assert_eq!(
+                finish_packet(json!({"name":name}).to_string(), maps, lighting.clone()).unwrap(),
+                expected
+            );
+        }
+    }
 }
 
 // XML CDATA chunks split at byte boundaries. Keep multi-byte names intact in JSON.
@@ -181,6 +259,7 @@ pub fn check_legacy(a: &Args) -> Result<()> {
             && !a.direct_glb
             && !a.direct_blend
             && !a.module_only
+            && a.resource_limits.is_none()
             && !a.bake_lighting
             && !a.relightable
             && !a.mobile
@@ -273,64 +352,87 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
     Ok(())
 }
 
-fn maps(dir: Option<&Path>, atlas: &[u8], side: usize, fitted: bool) -> Result<Value> {
+const CHANNELS: [(&str, usize); 5] = [
+    ("ColorMap", 0),
+    ("NormalMap", 4),
+    ("MetalnessMap", 7),
+    ("RoughnessMap", 8),
+    ("EmissiveMask", 9),
+];
+// A zero side omits the unused emissive mask. Constant maps occupy one pixel.
+fn map_size(atlas: &[u8], side: usize, fitted: bool, c: usize) -> usize {
+    let uniform = !(fitted && c == 0)
+        && atlas.chunks_exact(10).all(|p| match c {
+            0 => p[..4] == atlas[..4],
+            4 => p[4..7] == atlas[4..7],
+            _ => p[c] == atlas[c],
+        });
+    if !uniform {
+        side
+    } else if c == 9 && atlas[c] == 0 {
+        0
+    } else {
+        1
+    }
+}
+
+fn maps(
+    dir: Option<&Path>,
+    atlas: &[u8],
+    side: usize,
+    fitted: bool,
+    planned: Option<[usize; 5]>,
+) -> Result<Maps> {
     use rayon::prelude::*;
-    let channels = [
-        ("ColorMap", 0),
-        ("NormalMap", 4),
-        ("MetalnessMap", 7),
-        ("RoughnessMap", 8),
-        ("EmissiveMask", 9),
-    ];
-    let entries = channels
+    let entries = CHANNELS
         .par_iter()
-        .map(|&(name, c)| -> Result<Option<(String, Value)>> {
-            let uniform = !(fitted && c == 0)
-                && atlas.chunks_exact(10).all(|p| match c {
-                    0 => p[..4] == atlas[..4],
-                    4 => p[4..7] == atlas[4..7],
-                    _ => p[c] == atlas[c],
-                });
-            if c == 9 && uniform && atlas[c] == 0 {
-                return Ok(None);
-            }
-            let atlas = if uniform && dir.is_none() {
-                &atlas[..10]
-            } else {
-                atlas
-            };
-            let mut data = Vec::with_capacity(atlas.len() / 10 * 4);
-            for texel in atlas.chunks_exact(10) {
-                let rgba = match c {
-                    0 => [texel[0], texel[1], texel[2], texel[3]],
-                    4 => [texel[4], texel[5], texel[6], 255],
-                    _ => [texel[c], texel[c], texel[c], 255],
+        .enumerate()
+        .map(
+            |(i, &(name, c))| -> Result<Option<(&'static str, MapData)>> {
+                let size =
+                    planned.map_or_else(|| map_size(atlas, side, fitted, c), |sizes| sizes[i]);
+                if size == 0 {
+                    return Ok(None);
+                }
+                let uniform = size == 1;
+                let atlas = if uniform && dir.is_none() {
+                    &atlas[..10]
+                } else {
+                    atlas
                 };
-                data.extend(rgba);
-            }
-            if let Some(dir) = dir {
-                let file = fs::File::create(dir.join(format!("{name}.png")))?;
-                let mut enc = png::Encoder::new(BufWriter::new(file), side as u32, side as u32);
-                enc.set_color(png::ColorType::Rgba);
-                enc.set_depth(png::BitDepth::Eight);
-                enc.set_compression(png::Compression::Fastest);
-                let mut writer = enc.write_header()?;
-                writer.write_image_data(&data)?;
-                writer.finish()?;
-            }
-            if uniform {
-                data.truncate(4);
-            }
-            let mut map = serde_json::Map::new();
-            map.insert("size".into(), Value::from(if uniform { 1 } else { side }));
-            map.insert(
-                "rgba".into(),
-                Value::String(base64_simd::STANDARD.encode_to_string(&data)),
-            );
-            Ok(Some((name.to_owned(), Value::Object(map))))
-        })
+                let mut data = Vec::with_capacity(atlas.len() / 10 * 4);
+                for texel in atlas.chunks_exact(10) {
+                    let rgba = match c {
+                        0 => [texel[0], texel[1], texel[2], texel[3]],
+                        4 => [texel[4], texel[5], texel[6], 255],
+                        _ => [texel[c], texel[c], texel[c], 255],
+                    };
+                    data.extend(rgba);
+                }
+                if let Some(dir) = dir {
+                    let file = fs::File::create(dir.join(format!("{name}.png")))?;
+                    let mut enc = png::Encoder::new(BufWriter::new(file), side as u32, side as u32);
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.set_depth(png::BitDepth::Eight);
+                    enc.set_compression(png::Compression::Fastest);
+                    let mut writer = enc.write_header()?;
+                    writer.write_image_data(&data)?;
+                    writer.finish()?;
+                }
+                if uniform {
+                    data.truncate(4);
+                }
+                Ok(Some((
+                    name,
+                    MapData {
+                        size,
+                        rgba: base64_simd::STANDARD.encode_to_string(&data),
+                    },
+                )))
+            },
+        )
         .collect::<Result<Vec<_>>>()?;
-    Ok(Value::Object(entries.into_iter().flatten().collect()))
+    Ok(entries.into_iter().flatten().collect())
 }
 
 fn sample(
@@ -992,6 +1094,12 @@ struct Options {
 }
 
 fn options(args: &Args, input: &Path) -> Result<Options> {
+    if let Some(limits) = &args.resource_limits {
+        ensure!(
+            args.module_only && !limits.empty(),
+            "resource_limits requires module_only and at least one limit"
+        );
+    }
     let dynamic = args.mobile || args.relightable;
     ensure!(
         !dynamic || !(args.fit_studio_lighting || args.bake_lighting),
@@ -1271,36 +1379,85 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     } else {
         "pbr"
     };
+    let mut resources = args
+        .resource_limits
+        .as_ref()
+        .map(|limits| resources::Report::geometry(limits, &parts, &counts));
     let write = || -> Result<_> {
-        let maps = maps(
-            (!args.module_only).then_some(model.as_path()),
-            &atlas,
-            size,
-            lighting.is_some(),
-        )?;
-        let texture_bytes: u64 = maps
-            .as_object()
-            .unwrap()
-            .values()
-            .map(|map| map["size"].as_u64().unwrap().pow(2) * 4)
-            .sum();
-        let data = ascii_json(serde_json::to_string(&Bundle {
-            rig: dynamic.then_some(stage.lamps.as_slice()),
-            mobile: args.mobile,
-            obstacles: &stage.obstacles,
-            colliders: &stage.colliders,
-            version: 1,
-            times: &stage.times,
-            fps: stage.fps,
-            parts: &parts,
-            tiles: &stage.tiles,
-            bones: &stage.bones,
-            center: stage.center,
-            scale: stage.scale,
-            particles: &stage.particles,
+        if resources.as_ref().is_some_and(|r| !r.passed) {
+            return Ok(None);
+        }
+        // Inspect only the five map sizes before allocating RGBA or Base64.
+        // Reuse the scan when the module fits the caller's policy.
+        let planned = resources
+            .as_ref()
+            .map(|_| CHANNELS.map(|(_, c)| map_size(&atlas, size, lighting.is_some(), c)));
+        let mut omitted = 0;
+        if let (Some(r), Some(sizes)) = (&mut resources, planned) {
+            let bytes = sizes.map(|s| s * s * 4);
+            if !r.texture(bytes.iter().sum::<usize>() as u64) {
+                return Ok(None);
+            }
+            // Standard padded Base64 needs no JSON or CDATA escaping.
+            // If the payload alone is too large, serialize only the envelope
+            // and add the exact payload lengths, including per-map padding.
+            let encoded = bytes.iter().map(|n| n.div_ceil(3) * 4).sum();
+            if r.payload_exhausts_limit(encoded) {
+                omitted = encoded;
+            }
+        }
+        let maps = if omitted > 0 {
+            let sizes = planned.unwrap();
+            CHANNELS
+                .into_iter()
+                .zip(sizes)
+                .filter(|(_, s)| *s != 0)
+                .map(|((name, _), size)| {
+                    (
+                        name,
+                        MapData {
+                            size,
+                            rgba: String::new(),
+                        },
+                    )
+                })
+                .collect()
+        } else {
+            maps(
+                (!args.module_only).then_some(model.as_path()),
+                &atlas,
+                size,
+                lighting.is_some(),
+                planned,
+            )?
+        };
+        let texture_bytes: u64 = maps.values().map(|map| (map.size as u64).pow(2) * 4).sum();
+        let data = finish_packet(
+            serde_json::to_string(&Bundle {
+                rig: dynamic.then_some(stage.lamps.as_slice()),
+                mobile: args.mobile,
+                obstacles: &stage.obstacles,
+                colliders: &stage.colliders,
+                version: 1,
+                times: &stage.times,
+                fps: stage.fps,
+                parts: &parts,
+                tiles: &stage.tiles,
+                bones: &stage.bones,
+                center: stage.center,
+                scale: stage.scale,
+                particles: &stage.particles,
+            })?,
             maps,
             lighting,
-        })?);
+        )?;
+        if resources
+            .as_mut()
+            .is_some_and(|r| !r.packet(data.len() + omitted))
+        {
+            return Ok(None);
+        }
+        ensure!(omitted == 0, "cannot publish a size-only measurement");
         if !args.module_only {
             fs::write(model.join("1.json"), &data)?;
         }
@@ -1336,7 +1493,7 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             data.as_bytes(),
         )?;
         drop(data);
-        Ok((texture_bytes, packet_bytes, key, fixture))
+        Ok(Some((texture_bytes, packet_bytes, key, fixture)))
     };
     let inspect = || -> Result<_> {
         if args.module_only {
@@ -1351,7 +1508,7 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         } else {
             (write(), inspect())
         };
-    let (texture_bytes, packet_bytes, key, fixture) = outputs?;
+    let outputs = outputs?;
     let comparison = preview?;
     let moving_meshes = parts
         .iter()
@@ -1359,11 +1516,11 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         .map(|p| &p.name)
         .collect::<std::collections::HashSet<_>>()
         .len();
-    let mut report = json!({"evidence":dir,"studio_key":key,"source_sha256":fixture,"source_triangles":source,
+    let mut report = json!({"evidence":dir,"source_triangles":source,
         "module_only":args.module_only,"direct_glb":args.direct_glb,
-        "game_module":dir.join("Scene.rbxmx"),"skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
+        "skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
         "light_probes":stage.probes.len(),
-        "profile":profile,"lamps":lamps,"texture_rgba_bytes":texture_bytes,
+        "profile":profile,"lamps":lamps,
         "material_blockers":stage.material_audit,
         "mesh_colliders":stage.objects.iter().filter(|o|o.mesh_collider).count(),
         "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len())+stage.objects.iter().filter(|o|o.mesh_collider).count(),
@@ -1371,12 +1528,25 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         "self_collision_parts":parts.iter().filter(|p|p.self_distance.is_some()).count(),
         "triangles":counts,"parts":parts.len(),"materials":stage.tiles.len(),"frames":stage.times,"clips":stage.clips,
         "bones":stage.bones.as_object().map(|b|b.len()),"particles":stage.particles.iter().map(Vec::len).collect::<Vec<_>>(),
-        "packet_bytes":packet_bytes,"batch_extract_ms":batch_extract_ms,
-        "extract_ms":extraction_ms,"elapsed_ms":start.elapsed().as_millis(),
+        "batch_extract_ms":batch_extract_ms,
+        "extract_ms":extraction_ms,
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
+    if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
+        report["game_module"] = json!(dir.join("Scene.rbxmx"));
+        report["studio_key"] = key.into();
+        report["source_sha256"] = fixture.into();
+        report["packet_bytes"] = packet_bytes.into();
+        report["texture_rgba_bytes"] = texture_bytes.into();
+    } else {
+        report["source_sha256"] = digest_file(input)?.into();
+    }
+    if let Some(resources) = resources {
+        report["resources"] = json!(resources);
+    }
     if args.direct_blend {
         report["direct_blend"] = json!(true);
     }
+    report["elapsed_ms"] = json!(start.elapsed().as_millis());
     fs::write(
         dir.join("manifest.json"),
         serde_json::to_vec_pretty(&report)?,

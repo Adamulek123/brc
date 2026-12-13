@@ -26,7 +26,22 @@ The next two lines check and build the same one-job batch. Run from a checkout w
 
 Run `cargo build --release --locked --bin brc --example brc_host` and then `python scripts/test_agent.py target/release/brc.exe target/release/examples/brc_host.dll` on Windows to check both transports.
 
+### Block oversized game modules
+
+When capabilities include `resource_limits:true`, put [module limits](generation.md#enforce-module-limits) on each scene job that needs them. Use `module_only:true` on those jobs. A check echoes the policy without measuring or reserving output. Send the second line to build.
+
+```jsonl
+{"check":true,"batch":[{"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"mobile":true,"module_only":true,"name":"metal-limit","resource_limits":{"mesh_parts":12,"packet_bytes":2097152}}]}
+{"brief":true,"batch":[{"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"mobile":true,"module_only":true,"name":"metal-limit","resource_limits":{"mesh_parts":12,"packet_bytes":2097152}}]}
+```
+
+For exit 1, check `jobs[i].resources.violations` and compare the named fields in `actual` and `limits` before retrying with a fresh name. The batch completes other jobs and includes `resource_passed` when any job has a policy. Single conversions use `resources.passed`. Both full and brief replies preserve these decisions. Keep checking visual `gate_passed` independently. Only use a module when the reply includes its path.
+
+With the public GLBs installed, run `python scripts/test_resources.py target/release/brc.exe target/release/examples/brc_host.dll` to check CLI, worker and embedded parity.
+
 ### Reproduce the worker measurements
+
+Use `python scripts/bench_agent.py target/release/brc.exe --resources --repeat 9` with the public GLBs to compare six ordinary module builds with six accepted and six deliberately rejected builds. This uses brief replies and the default desktop and mobile atlas sizes. It checks each packet size against the ordinary export, verifies successful module payload hashes and checks that rejected modules were withheld. Compare rejection time separately from successful generation.
 
 Run `python scripts/bench_agent.py target/release/brc.exe --snapshots --repeat 7` with the tracked fixtures to compare 12 individual requests with a single batch sent by file, inline or inline with compact replies. All four modes run the same binary and verify all pose artifacts.
 

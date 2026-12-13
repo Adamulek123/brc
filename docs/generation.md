@@ -46,7 +46,28 @@ All batch forms validate job options before starting conversion. Filesystem fail
 
 Full animation previews render the first pose and its LODs before processing later poses. Scenes with at least three samples and up to 16,384 packed vertices can render two later poses at a time on multiple threads. The compiler writes images in frame order. It reads calibrated sample offsets directly for these poses to save memory. If the second pose needs more than 32,768 translucent fragments, it restarts that pose serially and finishes the sequence one pose at a time. This scheduling limit leaves the per-frame limit of four million translucent fragments unchanged. The optimization affects preview generation only. Blender extraction, live playback and the game module are unchanged.
 
-`--module-only` writes `Scene.rbxmx` and `manifest.json` for scene inputs. Blender still needs an intermediate stage. Full mode and module-only mode produce identical game modules for the same source, importer and profile. Module-only omits diagnostics and cannot accept `--reference`. It is never a scored run.
+`--module-only` writes `Scene.rbxmx` and `manifest.json` for scene inputs. Blender still needs an intermediate stage. Full mode and module-only mode produce identical game modules for the same source, importer and profile. Module-only omits preview images and cannot accept `--reference`. Its visual gate stays null.
+
+### Enforce module limits
+
+Supply a JSON object with one or more nonnegative integer limits. For example, in PowerShell 7.3 or later a mobile build can use
+
+```powershell
+target/release/brc --input .local/surfaces/CompareMetallic.glb --direct-glb --mobile --module-only --name metal-budget --resource-limits '{"triangles":6000,"mesh_parts":12,"texture_rgba_bytes":1048576,"packet_bytes":2097152}'
+```
+
+These are illustrative project limits. Pick values from measurements on your target devices. The compiler tests them in order and includes equality in the allowed range.
+
+| Limit | Measured cost |
+|---|---|
+| `triangles` | Maximum total triangle count across levels of detail, after the soft `budget` target |
+| `mesh_parts` | Maximum mesh count for one level. Each part splits independently every 48,000 indices. See `resources.mesh_parts_by_lod` for each count. |
+| `texture_rgba_bytes` | Total decoded RGBA8 bytes for emitted maps. A map reduced to one pixel costs four bytes. Fitted color maps stay full size. An omitted emissive mask costs zero. |
+| `packet_bytes` | Serialized ASCII JSON bytes including Base64 and escaping, excluding XML, the player script and the manifest |
+
+A failed limit stops that module before publication. Exit 1 leaves a manifest and any extraction stage, with no game module or Studio key. Both geometry limits are checked together. Later checks that were skipped have null actuals. If encoded textures alone meet or exceed the packet limit, the compiler adds their padded Base64 lengths to the serialized envelope to measure the exact packet without building the payload. A failed build consumes its run name. Invalid options return exit 2 before generation.
+
+The counts describe one compiled asset. Device memory also depends on the runtime, concurrent mounts, texture allocation, LOD transitions and other content in the game. Validate on real clients before choosing a shipping policy.
 
 Pass a UTF-8 JSON file to `--batch jobs.json` or send `{"batch":"jobs.json"}` to the worker. Use distinct names even on case-insensitive filesystems. Paths are relative to the compiler working directory. For example, save this array as `jobs.json`.
 
@@ -62,7 +83,7 @@ An array runs independent jobs of one input kind.
 - Up to 64 direct GLB jobs run in groups of two. Each reads and decodes its own source. Jobs in a pair may finish out of order. Paired GLB jobs use up to eight compute threads for the duration of the batch. The regular worker keeps its four-thread limit for other jobs.
 - By default up to eight PBR `.blend` jobs use one background Blender process with auto-execution disabled. Omit `direct_glb`. Each job opens its file and evaluates its frames independently, including when both jobs name the same source. The first job's stage holds the shared request file and Blender log. The native route above omits the Blender process and log. Use separate jobs outside a batch for strict material audits, lighting fits or combined bakes.
 
-The response contains `jobs` in request order and total `ms`. Use the outer duration for throughput. Each Blender job reports shared `batch_extract_ms` and its own Rust `elapsed_ms`, which includes stage loading. Never sum shared extraction times. A failed batch may leave partial directories. A worker response with exit 2 means the batch is invalid. Exit 1 means a requested comparison failed.
+The response contains `jobs` in request order and total `ms`. Use the outer duration for throughput. Each Blender job reports shared `batch_extract_ms` and its own Rust `elapsed_ms`, which includes stage loading. Never sum shared extraction times. A failed batch may leave partial directories. A worker response with exit 2 means the batch is invalid or could not complete. Exit 1 means a comparison failed or a module exceeded a requested resource limit.
 
 ## Evaluated mesh snapshots
 

@@ -90,6 +90,10 @@ struct Args {
     /// Emit only the insertable game module and its manifest.
     #[arg(long, requires = "input", conflicts_with = "reference")]
     module_only: bool,
+    /// Reject oversized module builds using caller-defined JSON limits.
+    #[arg(long, requires = "module_only")]
+    #[serde(default, deserialize_with = "scene::resources::policy")]
+    resource_limits: Option<scene::resources::Limits>,
     /// Reject material graphs that would require non-native shading approximations.
     #[arg(long, requires = "input", conflicts_with = "bake_lighting")]
     native_materials_only: bool,
@@ -1137,6 +1141,12 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             batch["first_failure"] =
                 serde_json::json!(results.iter().position(|row| row["gate_passed"] == false));
         }
+        if results.iter().any(|r| r.get("resources").is_some()) {
+            batch["resource_passed"] = results
+                .iter()
+                .all(|r| r["resources"]["passed"] != false)
+                .into();
+        }
         batch["jobs"] = serde_json::Value::Array(results);
         return Ok(batch);
     }
@@ -1433,7 +1443,7 @@ fn request(line: &str, blender: Option<&mut scene::Blender>) -> serde_json::Valu
     };
     match dispatch() {
         Ok(report) => {
-            let mut reply = serde_json::json!({"exit":u8::from(report["gate_passed"]==false)});
+            let mut reply = serde_json::json!({"exit":quality_exit(&report)});
             reply["result"] = report;
             reply
         }
@@ -1502,7 +1512,15 @@ fn execute() -> Result<ExitCode> {
     if list {
         println!("{report}");
     }
-    Ok(ExitCode::from(u8::from(report["gate_passed"] == false)))
+    Ok(ExitCode::from(quality_exit(&report)))
+}
+
+fn quality_exit(report: &serde_json::Value) -> u8 {
+    u8::from(
+        report["gate_passed"] == false
+            || report["resources"]["passed"] == false
+            || report["resource_passed"] == false,
+    )
 }
 
 /// Command line entry point.

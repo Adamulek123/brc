@@ -12,6 +12,7 @@ pub(super) fn project(report: &mut Value) {
             matches!(
                 key.as_str(),
                 "jobs"
+                    | "resource_passed"
                     | "verdict_only"
                     | "selected"
                     | "completed"
@@ -56,7 +57,10 @@ pub(super) fn project(report: &mut Value) {
                     | "cases"
             )
         });
-    } else if fields.contains_key("studio_key") || fields.contains_key("preview_only") {
+    } else if fields.contains_key("studio_key")
+        || fields.contains_key("preview_only")
+        || fields.contains_key("resources")
+    {
         conversion(fields);
     }
 }
@@ -93,6 +97,7 @@ fn conversion(fields: &mut Map<String, Value>) {
         | "preview_sha256"
         | "studio_key"
         | "game_module"
+        | "resources"
         | "profile"
         | "direct_blend"
         | "direct_glb"

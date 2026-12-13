@@ -184,7 +184,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "max_jobs":MAX_JOBS,"max_blender_jobs":MAX_BLENDER,
         "inputs":["json","brcmesh","blend","glb","gltf","brcstage"],
         "brcmesh":{"version":1,"max_bytes":crate::MAX_BINARY},
-        "native_flags":["direct_blend","direct_glb"],
+        "native_flags":["direct_blend","direct_glb"],"resource_limits":true,
         "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
         "focus":worker,
         "exits":{"0":"success","1":"quality","2":"error"}
@@ -217,6 +217,9 @@ fn plan(job: &Args) -> Result<Value> {
         scene::plan(job, input)?
     };
     let metadata = fs::metadata(input).with_context(|| input.display().to_string())?;
+    if let Some(limits) = &job.resource_limits {
+        row["resource_limits"] = json!(limits);
+    }
     if binary {
         ensure!(
             metadata.len() <= crate::MAX_BINARY,

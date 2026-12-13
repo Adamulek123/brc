@@ -29,10 +29,43 @@ def check_result(folder, job, row):
     return stable, files
 
 
+def check_resources(folder, pairs, mode, result):
+    """Keep package decoding outside the timed request."""
+    import xml.etree.ElementTree as ET
+
+    accepted = mode != "oversize"
+    if mode != "ordinary" and result.get("resource_passed") is not accepted:
+        raise RuntimeError("incorrect batch resource decision")
+    checks = []
+    for job, row in pairs:
+        root = folder / "runs" / job["name"]
+        record = json.loads((root / "manifest.json").read_bytes())
+        if row["evidence"] != record["evidence"] or row["gate_passed"] is not None:
+            raise RuntimeError("incorrect brief report")
+        module = root / "Scene.rbxmx"
+        if accepted:
+            data = "".join(el.text for el in ET.parse(module).iter("string") if el.get("name") == "Value").encode()
+            if len(data) != record["packet_bytes"] or row["studio_key"] != "model/1-" + hashlib.sha256(data).hexdigest():
+                raise RuntimeError("invalid module packet")
+        elif module.exists() or "game_module" in row or "game_module" in record:
+            raise RuntimeError("oversized module published")
+        if mode == "ordinary":
+            size = record["packet_bytes"]
+        else:
+            gate = row["resources"]
+            if gate != record["resources"] or gate["passed"] is not accepted:
+                raise RuntimeError("incorrect module decision")
+            size = gate["actual"]["packet_bytes"]
+        checks.append((row["evidence"], record["source_sha256"], row["triangles"], size))
+    return checks
+
+
 def consume(replies):
     results = [json.loads(raw)["result"] for raw in replies]
     batch = results[0] if "jobs" in results[0] else None
     rows = batch["jobs"] if batch else results
+    if batch and "resource_passed" in batch:
+        return batch["resource_passed"], [row["resources"] for row in rows]
     if rows[0].get("verdict_only") or rows[0].get("preview_only"):
         return (batch["gate_passed"], [
             (j["snapshot_samples"], j["gate_passed"], j["scored"], j["comparison"]) for j in rows
@@ -61,6 +94,7 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("--repeat", type=int, default=7)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--resources", action="store_true", help="compare ordinary, passing and rejected modules")
     group.add_argument("--verdicts", action="store_true", help="compare scored previews and file-free verdicts")
     group.add_argument("--snapshots", action="store_true", help="use 12 tracked mesh poses")
     args = parser.parse_args()
@@ -68,7 +102,12 @@ def main():
     if args.repeat < 1:
         parser.error("--repeat must be positive")
     modes = ("file", "inline", "brief")
-    if args.verdicts:
+    if args.resources:
+        batch = jobs("profile", lean=True)
+        for job in batch:
+            job["input"] = str(Path(job["input"]).resolve(strict=True))
+        modes = ("ordinary", "accepted", "oversize")
+    elif args.verdicts:
         from PIL import Image
 
         batch = snapshots(scored=True)
@@ -87,12 +126,12 @@ def main():
     with tempfile.TemporaryDirectory(dir=Path.cwd().resolve()) as temp, subprocess.Popen(
         [binary, "--worker"], cwd=temp, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as worker:
-        def send(req):
+        def send(req, expected=0):
             worker.stdin.write(json.dumps(req, separators=(",", ":")).encode() + b"\n")
             worker.stdin.flush()
             raw = worker.stdout.readline()
             reply = json.loads(raw)
-            if reply["exit"]:
+            if reply["exit"] != expected:
                 raise RuntimeError(reply)
             return raw, reply["result"]
 
@@ -106,7 +145,12 @@ def main():
                         root = Path(temp, "runs")
                         start = time.perf_counter_ns()
                         req = {"batch": batch}
-                        if args.verdicts:
+                        if args.resources:
+                            req["brief"] = True
+                            if mode != "ordinary":
+                                limit = 1024 if mode == "oversize" else 64 * 1024 * 1024
+                                req["batch"] = [dict(j, resource_limits={"packet_bytes": limit}) for j in batch]
+                        elif args.verdicts:
                             req["preview_only" if mode == "preview" else "verdict_only"] = True
                             if mode == "verdict-brief":
                                 req["brief"] = True
@@ -119,13 +163,16 @@ def main():
                         if mode == "individual":
                             replies, rows = zip(*(send(job) for job in batch))
                         else:
-                            raw, result = send(req)
+                            raw, result = send(req, int(mode == "oversize"))
                             replies, rows = [raw], result["jobs"]
                         wall = (time.perf_counter_ns() - start) / 1e6
                         if root.resolve() != root or folder.resolve().parent != Path(temp):
                             raise RuntimeError("unexpected scratch path")
                         pairs = list(zip(batch, rows, strict=True))
-                        if not args.verdicts:
+                        if args.resources:
+                            root.rename(folder / "runs")
+                            checks = check_resources(folder, pairs, mode, result)
+                        elif not args.verdicts:
                             root.rename(folder / "runs")
                             checks = [check_result(folder, job, row) for job, row in pairs]
                         elif mode == "preview":
@@ -149,7 +196,7 @@ def main():
                             if verdict_digests is not None and verdict_digests != digests:
                                 raise RuntimeError("verdict RGB drift")
                             verdict_digests = digests
-                        current = consume(replies), checks
+                        current = checks if args.resources else (consume(replies), checks)
                         if oracle is None:
                             oracle = current
                         elif current != oracle:
@@ -157,7 +204,7 @@ def main():
                         decode = timeit.timeit(lambda: consume(replies), number=500) * 2000
                         size = sum(len(raw.rstrip(b"\r\n")) for raw in replies)
                         sample = dict(wall_ms=wall, reply_bytes=size, decode_us=decode, requests=len(replies))
-                        if args.verdicts:
+                        if args.verdicts or args.resources:
                             sample["file_bytes"] = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
                         samples[mode].append(sample)
         finally:
