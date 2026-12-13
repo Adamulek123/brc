@@ -1,0 +1,5 @@
+/target
+/.local/
+/runs/
+/assets/*.glb
+__pycache__/

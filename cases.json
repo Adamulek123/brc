@@ -1,0 +1,11 @@
+[
+ {"id":"shape","group":"geometry","frames":[1],"smoke":true},
+ {"id":"drape","group":"cloth","frames":[1,9,18,30],"smoke":true},
+ {"id":"burst","group":"particles","frames":[2,6,12,18],"smoke":true},
+ {"id":"key","group":"lighting","frames":[1],"smoke":true},
+ {"id":"fold","group":"cloth","frames":[1,5,12,20,27,34,41]},
+ {"id":"spray","group":"particles","frames":[2,4,8,11,14,17,20]},
+ {"id":"rim","group":"lighting","frames":[1]},
+ {"id":"overlap","group":"geometry","frames":[1]},
+ {"id":"avocado","group":"textures","frames":[1]}
+]

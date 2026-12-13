@@ -1,0 +1,22 @@
+# Blender to Roblox compiler
+
+This is a standalone Rust tool and benchmark. Work in this Git repository. The adjacent games, assets, running game sessions and template are unrelated. Keep checkouts, evidence and temporary files under C:/rouglike. No publishing or asset uploads.
+
+## One iteration
+
+1. Read README.md and docs/studio.md for target work. Record the branch, base SHA, git status, case, failing frame and one hypothesis. Use the release binary. Run `pwsh -File scripts/check.ps1 -Only burst -Quality -FailFast` with your own case. Exit 1 means a measured miss. Exit 2 means invalid evidence or invocation.
+2. Open the reported index.html. Inspect the first bad frame, adjacent samples and the worst metric. Distinguish extraction, conversion, camera, edge sampling, capture and scoring defects. A preview is a prediction. Only Studio captures count as Roblox evidence.
+3. Change one general rule in the assigned module. The compiler gets source geometry, camera, material inputs and lights. Do not read reference pixels, scores, case names or frame IDs to choose output. Keep resource costs bounded. Never save a benchmark scene as part of a game.
+4. Repeat the same case. Compare against the unmodified base run with `--against runs/<before>/scores.json`. Then check the family, smoke and all cases against the pinned baseline. Reject regressions even when the average improves. Record any deliberate tradeoff for review. Run cargo fmt --check, cargo test --release --locked and cargo clippy --release --all-targets --locked -- -D warnings.
+5. The coordinator queues Studio validation for changed families, both a learning case and a separate validation case when available. Run all cases before advancing baselines. Include base and candidate SHAs, commands, actual backend, timings, failures, worst frame, scores and artifact paths. State what is untested.
+
+## Fair comparisons
+
+- Never loosen limits, mask errors, drop cases or overwrite fixtures to make a conversion change pass. Keep metric, camera and golden-image changes separate for review. Only the coordinator promotes baselines after checking per-frame deltas and actual Studio evidence. A passing regression gate can include known quality failures.
+- A capture missing its matching packet, a failed render, a wrong viewport or a blank reference blocks comparison. Never substitute the CPU result. Use a fresh run and keep the original capture bytes.
+- Keep the simulation source and camera fixed while tuning. A sequence of evaluated poses tests sampled playback. It cannot prove a cloth solver, continuous animation, runtime performance or native emitter behavior. Check those separately.
+- Add assets only with provenance, permission for redistribution, a pinned digest and a reproducible extraction recipe. Keep external downloads out of Git by default. Disable auto-execution in Blender. Stage rebuilt references and inspect changes before accepting them.
+
+## Parallel work
+
+Use one owner per file and one Studio operator. See docs/workflow.md for the queue. Do not start delegates without authorization. When authorized, use T3 Code delegate_task for durable tasks. Check capabilities and supported worktree placement first. Use a worktree only if the orchestrator guarantees a path under C:/rouglike, preferably .worktrees/blender-roblox-compiler/<branch>. Otherwise use disjoint scoped shared work if safe, or report the limitation. Never create a child's checkout through a shell or its prompt. Use the same committed local base. No nested delegation. Keep target/ and runs/ local to each checkout.
