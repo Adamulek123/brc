@@ -40,6 +40,7 @@ impl Pixels {
         bin: &[u8],
         root: &Path,
         budget: &std::sync::atomic::AtomicUsize,
+        dependency: &mut Option<Value>,
     ) -> Result<Self> {
         let contents;
         let (raw, mime_type) = match image.source() {
@@ -76,6 +77,9 @@ impl Pixels {
                     _ => bail!("unsupported local image"),
                 };
                 contents = fs::read(path)?;
+                *dependency = Some(json!({
+                    "index": image.index(), "uri": uri, "sha256": crate::hash(&contents)
+                }));
                 (contents.as_slice(), mime)
             }
         };
@@ -380,6 +384,13 @@ impl Material {
 
 #[derive(Clone)]
 pub(super) struct Source {
+    pub sha256: String,
+    pub external_images: Vec<Value>,
+    pub scene: Scene,
+}
+
+#[derive(Clone)]
+pub(super) struct Scene {
     objects: Vec<Object>,
     samples: std::sync::Arc<[Vec<[f32; 6]>]>,
     audit: Vec<String>,
@@ -392,13 +403,56 @@ pub(super) struct Source {
 }
 
 pub(super) fn decode(input: &Path, smallest: usize) -> Result<Source> {
-    std::panic::catch_unwind(|| read_scene(input, smallest))
-        .map_err(|_| anyhow::anyhow!("invalid GLB structure"))?
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let input = input.canonicalize()?;
+    let root = input.parent().context("missing GLB directory")?;
+    let mut file = fs::File::open(&input)?;
+    let physical = file.metadata()?.len();
+    let mut header = [0; 12];
+    file.read_exact(&mut header)?;
+    ensure!(
+        &header[..8] == b"glTF\x02\0\0\0",
+        "expected a binary glTF 2.0 file"
+    );
+    let length = u32::from_le_bytes(header[8..].try_into().unwrap()) as usize;
+    ensure!(
+        length >= header.len() && length as u64 <= physical,
+        "invalid GLB length"
+    );
+    // Keep only the declared container. The reader API ignores trailing bytes
+    // when parsing, but source_sha256 covers them too.
+    let mut bytes = vec![0; length];
+    bytes[..12].copy_from_slice(&header);
+    file.read_exact(&mut bytes[12..])?;
+    let (decoded, digest) = rayon::join(
+        || std::panic::catch_unwind(|| read_scene(root, &bytes, smallest)),
+        || Sha256::new_with_prefix(&bytes),
+    );
+    let (scene, external_images) =
+        decoded.map_err(|_| anyhow::anyhow!("invalid GLB structure"))??;
+    // Hash only the original extent. An invalid scene must never drain a
+    // large suffix and appends must not keep the worker busy indefinitely.
+    let sha256 = if physical == length as u64 {
+        crate::hex(&digest.finalize())
+    } else {
+        let mut tail = file.take(physical - length as u64);
+        let hash = super::digest_stream(digest, &mut tail)?;
+        ensure!(tail.limit() == 0, "truncated GLB suffix");
+        hash
+    };
+    Ok(Source {
+        scene,
+        external_images,
+        sha256,
+    })
 }
 
-fn read_scene(input: &Path, smallest: usize) -> Result<Source> {
-    let file = gltf::Gltf::open(input)?;
-    let bin = file.blob.as_deref().context("missing GLB binary chunk")?;
+fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<Value>)> {
+    // Gltf::from_slice would copy the entire BIN. Borrow it through image decode.
+    let glb = gltf::binary::Glb::from_slice(bytes)?;
+    let file = gltf::Document::from_json(gltf::json::deserialize::from_slice(&glb.json)?)?;
+    let bin = glb.bin.as_deref().context("missing GLB binary chunk")?;
     ensure!(file.buffers().len()==1 && file.buffers().all(|b|matches!(b.source(),gltf::buffer::Source::Bin) && b.length()<=bin.len()),"expected one embedded GLB buffer");
     for view in file.views() {
         ensure!(
@@ -633,40 +687,43 @@ fn read_scene(input: &Path, smallest: usize) -> Result<Source> {
             used[id.index] = true
         }
     }
-    let root = input.canonicalize()?;
-    let root = root.parent().context("missing GLB directory")?;
     let budget = std::sync::atomic::AtomicUsize::new(0);
     let images: Vec<_> = file.images().collect();
+    let mut dependencies = vec![None; images.len()];
     let images = images
         .into_par_iter()
         .zip(used)
-        .map(|(image, needed)| {
+        .zip(&mut dependencies)
+        .map(|((image, needed), dependency)| {
             needed
-                .then(|| Pixels::read(image, bin, root, &budget))
+                .then(|| Pixels::read(image, bin, root, &budget, dependency))
                 .transpose()
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Source {
-        objects,
-        samples: samples.into(),
-        audit,
-        basis,
-        lo,
-        hi,
-        grid,
-        materials: materials.into(),
-        images: images.into(),
-    })
+    Ok((
+        Scene {
+            objects,
+            samples: samples.into(),
+            audit,
+            basis,
+            lo,
+            hi,
+            grid,
+            materials: materials.into(),
+            images: images.into(),
+        },
+        dependencies.into_iter().flatten().collect(),
+    ))
 }
 
-impl Source {
+impl Scene {
     pub fn paint(self, size: usize) -> Result<Import> {
         std::panic::catch_unwind(|| self.build(size))
             .map_err(|_| anyhow::anyhow!("invalid GLB structure"))
     }
 
     fn build(self, size: usize) -> Import {
-        let Source {
+        let Scene {
             objects,
             samples,
             audit,

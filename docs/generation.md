@@ -11,9 +11,15 @@ target/release/brc --input .local/surfaces/CompareMetallic.glb --direct-glb --mo
 
 By default a GLB goes through Blender. Opt in to the Rust path with `--direct-glb` or the worker field `direct_glb`. This path reads the default scene, or the first scene when there is no default. It evaluates node transforms, remaps indexed triangles, removes unused vertices, packs a square material atlas and uses the same scene compiler as a Blender stage. A full export writes the stage, material PNGs, preview, packet, benchmark place, game module and manifest. The stage can be compiled independently.
 
-The supported subset is static triangle meshes with normals, embedded geometry, metallic/roughness materials with opaque or constant alpha, repeating UV set 0, optional base color, normal and metallic/roughness maps. Use RGB JPEG or RGB, RGBA or indexed PNG. Relative images must stay inside the source directory. Use simple local filenames, no absolute paths or parent traversal. The GLB digest identifies only the container. Pin external images separately when reproducing a build. A change to a local texture is read on the next conversion.
+The supported subset is static triangle meshes with normals, embedded geometry, metallic/roughness materials with opaque or constant alpha, repeating UV set 0, optional base color, normal and metallic/roughness maps. Use RGB JPEG or RGB, RGBA or indexed PNG. Relative images must stay inside the source directory. Use simple local filenames, no absolute paths or parent traversal.
 
 Rust samples the atlas at one resolution. Nearest magnification uses nearest samples, other textures use bilinear filtering. It does not evaluate Blender node graphs or reproduce hardware mip filtering. Clearcoat and sheen factors are approximations, and a declared IOR is reported. Use `--native-materials-only` to reject these extensions. Use the Blender route for rigs, animation, lighting bakes, emission, textured transparency, transformed UVs and unsupported extensions. Unsupported input returns an error without silently launching Blender. A native packet can differ from a Blender packet, so verify a new asset family against independent renders.
+
+### Verify the inputs to a build
+
+For native GLB imports, `source_sha256` covers the whole container, including trailing bytes. When the importer consumes relative textures, the full reply and `manifest.json` also include `external_images` in GLB image index order. Each entry gives the zero-based `index`, original relative `uri` and `sha256` of the encoded image bytes. Unused and embedded images have no entries. The field is absent if all consumed images are embedded. For compact replies, read the manifest under `evidence`. Compare both the container hash and this list when reproducing a build. A changed texture can leave the container hash unchanged.
+
+Native GLB and native Blender builds compute the source digest from the bytes used for extraction. Profiles sharing an import share its digest, even when a module exceeds its resource limits. A stage replay hashes the stage JSON only. Pin the atlas and mesh files separately. The external Blender route still reads the source for hashing after extraction. Keep sources and dependencies stable throughout a request. Each new request reads them afresh.
 
 ## Native Blender 4.5 source import
 

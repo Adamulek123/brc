@@ -294,12 +294,12 @@ fn frames(text: Option<&str>) -> Result<Vec<i32>> {
     Ok((f[0]..=f[1]).step_by(step as usize).collect())
 }
 
-fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
+fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<Option<String>> {
     let frames = frames(args.frames.as_deref())?;
     fs::create_dir(dir)?;
     if args.direct_blend {
         return blend::export(input, frames, &[(dir.to_owned(), size)])
-            .map(drop)
+            .map(|(_, digest)| Some(digest))
             .context(
                 "direct .blend import failed, retry without --direct-blend for Blender evaluation",
             );
@@ -349,7 +349,7 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<()> {
         "Blender extraction failed, see {}/blender.log",
         dir.display()
     );
-    Ok(())
+    Ok(None)
 }
 
 const CHANNELS: [(&str, usize); 5] = [
@@ -783,9 +783,10 @@ fn geometry(
 }
 
 fn digest_file(path: &Path) -> Result<String> {
-    use std::io::Read;
-    let mut file = fs::File::open(path)?;
-    let mut sha = Sha256::new();
+    digest_stream(Sha256::new(), fs::File::open(path)?)
+}
+
+fn digest_stream(mut sha: Sha256, mut file: impl std::io::Read) -> Result<String> {
     let mut buf = vec![0; 128 * 1024];
     loop {
         let n = file.read(&mut buf)?;
@@ -858,6 +859,7 @@ impl Drop for Blender {
 
 pub struct Extracted {
     retained: Vec<blend::Snapshot>,
+    digests: Vec<String>,
     jobs: Vec<(Args, std::path::PathBuf, std::path::PathBuf)>,
     ms: u128,
 }
@@ -922,14 +924,18 @@ pub fn extract_batch(
             .collect::<Vec<_>>();
         let width = if shared { prepared.len() } else { 1 };
         let mut retained = vec![];
+        let mut digests = Vec::with_capacity(prepared.len());
         for (group, outputs) in prepared.chunks(width).zip(targets.chunks(width)) {
             let (job, input, _) = &group[0];
-            retained.extend(blend::export(input, frames(job.frames.as_deref())?, outputs).context(
+            let (snapshots, digest) = blend::export(input, frames(job.frames.as_deref())?, outputs).context(
                 "direct .blend import failed, retry without direct_blend for Blender evaluation",
-            )?);
+            )?;
+            retained.extend(snapshots);
+            digests.extend(std::iter::repeat_n(digest, group.len()));
         }
         return Ok(Extracted {
             retained,
+            digests,
             jobs: prepared,
             ms: start.elapsed().as_millis(),
         });
@@ -967,6 +973,7 @@ pub fn extract_batch(
     }
     Ok(Extracted {
         retained: vec![],
+        digests: vec![],
         jobs: prepared,
         ms: start.elapsed().as_millis(),
     })
@@ -975,29 +982,33 @@ pub fn extract_batch(
 pub fn compile_batch(batch: Extracted) -> Result<Vec<Value>> {
     let Extracted {
         retained,
+        digests,
         jobs: prepared,
         ms: batch_extract_ms,
     } = batch;
     // At most two live stages, including on long batches. Preserve request
     // order and join the sibling even when one conversion fails.
-    let compile = |(job, input, dir): (Args, std::path::PathBuf, std::path::PathBuf), snapshot| {
+    let compile = |(job, input, dir): (Args, std::path::PathBuf, std::path::PathBuf),
+                   (snapshot, digest)| {
         compile_scene(
             job,
             &input,
-            Prepared::Blender(dir, batch_extract_ms, snapshot),
+            Prepared::Blender(dir, batch_extract_ms, snapshot, digest),
         )
     };
     let mut results = Vec::with_capacity(prepared.len());
     let mut retained = retained.into_iter();
+    let mut digests = digests.into_iter();
+    let mut next = || (retained.next(), digests.next());
     let mut iter = prepared.into_iter();
     while let Some(a) = iter.next() {
         if let Some(b) = iter.next() {
-            let (first, second) = (retained.next(), retained.next());
+            let (first, second) = (next(), next());
             let (left, right) = rayon::join(|| compile(a, first), || compile(b, second));
             results.push(left?);
             results.push(right?);
         } else {
-            results.push(compile(a, retained.next())?);
+            results.push(compile(a, next())?);
         }
     }
     Ok(results)
@@ -1009,7 +1020,12 @@ pub fn convert(args: Args, input: &Path) -> Result<Value> {
 
 enum Prepared {
     File,
-    Blender(std::path::PathBuf, u128, Option<blend::Snapshot>),
+    Blender(
+        std::path::PathBuf,
+        u128,
+        Option<blend::Snapshot>,
+        Option<String>,
+    ),
     Direct(std::path::PathBuf, Box<direct::Source>, Instant),
 }
 
@@ -1233,9 +1249,12 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         lods,
     } = options(&args, input)?;
     let mut native = None;
+    let mut source_digest = None;
+    let mut external_images = Vec::new();
     let (dir, batch_extract_ms, decoded, start) = match prepared {
         Prepared::File => (output_dir(args.name.clone())?, None, None, start),
-        Prepared::Blender(dir, ms, import) => {
+        Prepared::Blender(dir, ms, import, digest) => {
+            source_digest = digest;
             native = import.map(blend::Snapshot::decode).transpose()?;
             (dir, Some(ms), None, start)
         }
@@ -1247,16 +1266,19 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     } else {
         let d = dir.join("stage");
         if args.direct_glb {
-            let import = match decoded {
-                Some(source) => source.paint(size)?,
-                None => direct::decode(input, size)?.paint(size)?,
+            let source = match decoded {
+                Some(source) => *source,
+                None => direct::decode(input, size)?,
             };
+            source_digest = Some(source.sha256);
+            external_images = source.external_images;
+            let import = source.scene.paint(size)?;
             if !args.module_only {
                 import.save(&d)?
             }
             native = Some(import);
         } else if !extracted {
-            extract(&args, input, &d, size)?;
+            source_digest = extract(&args, input, &d, size)?;
         }
         d.join("scene.brcstage")
     };
@@ -1264,7 +1286,11 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     let (mut stage, samples, direct_atlas) = if let Some(d) = native {
         (d.stage, Some(d.samples), Some(d.atlas))
     } else {
-        (serde_json::from_slice(&fs::read(&path)?)?, None, None)
+        let data = fs::read(&path)?;
+        if ext == "brcstage" {
+            source_digest = Some(hash(&data));
+        }
+        (serde_json::from_slice(&data)?, None, None)
     };
     if dynamic {
         ensure!(
@@ -1463,7 +1489,9 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         }
         let digest = hash(data.as_bytes());
         let packet_bytes = data.len();
-        let fixture = digest_file(input)?;
+        let fixture = source_digest
+            .clone()
+            .map_or_else(|| digest_file(input), Ok)?;
         let key = format!("model/1-{digest}");
         let player = concat!(
             include_str!("../../studio/SurfaceContacts.luau"),
@@ -1538,7 +1566,10 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         report["packet_bytes"] = packet_bytes.into();
         report["texture_rgba_bytes"] = texture_bytes.into();
     } else {
-        report["source_sha256"] = digest_file(input)?.into();
+        report["source_sha256"] = source_digest.map_or_else(|| digest_file(input), Ok)?.into();
+    }
+    if !external_images.is_empty() {
+        report["external_images"] = Value::Array(external_images);
     }
     if let Some(resources) = resources {
         report["resources"] = json!(resources);
@@ -1552,6 +1583,57 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         serde_json::to_vec_pretty(&report)?,
     )?;
     Ok(report)
+}
+
+#[test]
+fn prepared_glb_keeps_the_decoded_source_identity() -> Result<()> {
+    let dir = Path::new(".local").join(format!("glb-digest-{}", std::process::id()));
+    fs::create_dir_all(".local")?;
+    fs::create_dir(&dir)?;
+    let input = dir.join("scene.glb");
+    let mut json = serde_json::to_vec(&json!({
+        "asset":{"version":"2.0"}, "scenes":[{"nodes":[0]}], "nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],
+        "buffers":[{"byteLength":72}],
+        "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}
+        ]
+    }))?;
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let mut bytes = b"glTF\x02\0\0\0".to_vec();
+    bytes.extend((100 + json.len() as u32).to_le_bytes());
+    bytes.extend((json.len() as u32).to_le_bytes());
+    bytes.extend(b"JSON");
+    bytes.extend(json);
+    bytes.extend(72u32.to_le_bytes());
+    bytes.extend(b"BIN\0");
+    let vertices = [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    bytes.extend(
+        vertices
+            .into_iter()
+            .chain([[0., 0., 1.]; 3])
+            .flatten()
+            .flat_map(f32::to_le_bytes),
+    );
+    fs::write(&input, &bytes)?;
+    let source = Box::new(direct::decode(&input, 32)?);
+    fs::write(&input, b"replaced after decode")?;
+    let args = Args {
+        direct_glb: true,
+        module_only: true,
+        atlas_size: Some(32),
+        ..Args::default()
+    };
+    let row = compile_scene(
+        args,
+        &input,
+        Prepared::Direct(dir.clone(), source, Instant::now()),
+    )?;
+    assert_eq!(row["source_sha256"], hash(&bytes));
+    fs::remove_dir_all(dir)?;
+    Ok(())
 }
 
 #[test]

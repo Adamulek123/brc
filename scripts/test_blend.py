@@ -1,6 +1,7 @@
 """Exercise native Blender 4.5 source import against fresh headless Blender exports."""
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -250,6 +251,7 @@ def test(binary, rig, stress_seed):
             if stress_seed is not None:
                 inputs.extend(job(f"stress{i}", "1:9:8") for i in range(STRESS_CASES))
             for req in inputs:
+                digest = hashlib.sha256(Path(req["input"]).read_bytes()).hexdigest()
                 stress = Path(req["input"]).stem.startswith("stress")
                 pair = [
                     dict(req, mobile=m, name=req["name"] + str(int(m)))
@@ -269,10 +271,12 @@ def test(binary, rig, stress_seed):
                 assert result["shared_evaluation"]
                 for left, right in zip(base, result["jobs"], strict=True):
                     compare(left, right)
+                    assert right["source_sha256"] == digest
                 if stress:
                     print(req["name"], "passed")
                     continue
                 single = ask(w, dict(native[0], name=req["name"] + "-solo"))
+                assert single["source_sha256"] == digest
                 assert single["studio_key"] == result["jobs"][0]["studio_key"]
                 replay = ask(
                     w,
@@ -283,6 +287,8 @@ def test(binary, rig, stress_seed):
                     },
                 )
                 assert single["studio_key"] == replay["studio_key"]
+                stage = Path(single["evidence"]) / "stage/scene.brcstage"
+                assert replay["source_sha256"] == hashlib.sha256(stage.read_bytes()).hexdigest()
                 gated = [
                     dict(job, name=job["name"] + "-gated", module_only=True,
                          resource_limits={"packet_bytes": 0 if i == 0 else result["jobs"][i]["packet_bytes"]})
@@ -291,6 +297,9 @@ def test(binary, rig, stress_seed):
                 decision = ask(w, {"batch": {"profiles": gated}, "brief": True}, 1)
                 assert decision["resource_passed"] is False and decision["gate_passed"] is None
                 rejected, accepted = decision["jobs"]
+                for row in (rejected, accepted):
+                    manifest = Path(row["evidence"]) / "manifest.json"
+                    assert json.loads(manifest.read_bytes())["source_sha256"] == digest
                 assert "game_module" not in rejected
                 assert not (Path(rejected["evidence"]) / "Scene.rbxmx").exists()
                 assert rejected["resources"]["actual"]["packet_bytes"] == single["packet_bytes"]
@@ -318,6 +327,7 @@ def test(binary, rig, stress_seed):
                         result["jobs"][i]["studio_key"] for i in (0, 0, 1)
                     ]
                     for i, row in enumerate(rows):
+                        assert row["source_sha256"] == digest
                         stage = Path(row["evidence"]) / "stage/scene.brcstage"
                         again = ask(w, {
                             "input": str(stage),

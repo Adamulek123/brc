@@ -231,7 +231,7 @@ pub(super) fn export(
     input: &Path,
     mut times: Vec<i32>,
     targets: &[(PathBuf, usize)],
-) -> Result<Vec<Snapshot>> {
+) -> Result<(Vec<Snapshot>, String)> {
     let mut bytes = Vec::new();
     let file = fs::File::open(input)?;
     check_blend_size(file.metadata()?.len())?;
@@ -394,7 +394,7 @@ pub(super) fn export(
             });
         }
     }
-    Ok(retained)
+    Ok((retained, crate::hash(&bytes)))
 }
 
 #[test]
@@ -413,18 +413,45 @@ fn retention_limit() -> Result<()> {
     // A single export never retains. Three small profiles fit the byte
     // budget but only the first two may survive. Two 512px atlases alone
     // exceed 4 MiB, so the small third profile must stay on disk as well.
-    assert!(export(&input, vec![1], &targets[..1])?.is_empty());
-    let small = export(&input, vec![1], &targets)?;
+    assert!(export(&input, vec![1], &targets[..1])?.0.is_empty());
+    let (small, digest) = export(&input, vec![1], &targets)?;
+    assert_eq!(digest, crate::hash(&fs::read(&input)?));
     assert_eq!(small.len(), 2);
     assert!(std::sync::Arc::ptr_eq(&small[0].samples, &small[1].samples));
     drop(small);
     targets[0].1 = 512;
     targets[1].1 = 512;
-    let first = export(&input, vec![1], &targets)?;
+    let (first, captured) = export(&input, vec![1], &targets)?;
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].atlas.len(), 512 * 512 * 10);
-    for (dir, _) in targets {
-        assert!(dir.join("scene.brcstage").is_file());
+    // Both the in-memory and disk stages must still work when the source
+    // no longer exists at publication time.
+    let missing = root.join("removed.blend");
+    let jobs = targets
+        .into_iter()
+        .map(|(dir, size)| {
+            assert!(dir.join("scene.brcstage").is_file());
+            let run = dir.with_extension("run");
+            fs::create_dir(&run)?;
+            fs::rename(dir, run.join("stage"))?;
+            let args = crate::Args {
+                direct_blend: true,
+                module_only: true,
+                atlas_size: Some(size),
+                ..Default::default()
+            };
+            Ok((args, missing.clone(), run))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let rows = super::compile_batch(super::Extracted {
+        retained: first,
+        digests: vec![captured; jobs.len()],
+        jobs,
+        ms: 0,
+    })?;
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(row["source_sha256"], digest);
     }
     fs::remove_dir_all(root)?;
     Ok(())
