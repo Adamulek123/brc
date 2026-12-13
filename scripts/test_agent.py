@@ -101,6 +101,48 @@ def sequence_checks(ask, fixtures, first, second):
     assert "progress" not in ask({"batch": jobs[:1]}, 2)
 
 
+def binary_checks(ask):
+    folder = Path("poses")
+    folder.mkdir()
+    ok = folder / "0.brcmesh"
+    # Encode independently of the Python producer, including a light and two palette entries.
+    source = dict(fov=36, distance=8, meshes=[dict(
+        vertices=[[-1, 0, 0], [1, 0, 0], [0, 0, 1]], triangles=[[0, 1, 2, 1]],
+        colors=[[1, 0, 0], [0, 1, 0]])], lights=[dict(position=[0, -2, 2], energy=20, size=1)])
+    (folder / "0.json").write_text(json.dumps(source))
+    data = struct.pack("<8sffII8f4I9f4I6f", b"BRCMESH1", 36, 8, 1, 1,
+                       0, -2, 2, 20, 1, 1, 1, 1, 3, 1, 2, 0,
+                       -1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 1, 1, 0, 0, 0, 1, 0)
+    ok.write_bytes(data)
+    sequence = dict(directory=str(folder), prefix="typed", format="brcmesh", frames=[0])
+    plan = ask({"batch": {"sequence": sequence}, "check": True})
+    assert plan["jobs"][0]["route"] == "brcmesh"
+    assert plan["jobs"][0]["source_bytes"] == len(data)
+    ask({"batch": {"sequence": dict(sequence, format="../bin")}}, 2)
+    assert not Path("runs/typed-0").exists()
+    row = ask({"batch": {"sequence": sequence}})["jobs"][0]
+    assert row["source_sha256"] == hashlib.sha256(data).hexdigest()
+    other = ask({"input": str(folder / "0.json"), "name": "ordinary"})
+    assert row["packet_sha256"] == other["packet_sha256"]
+    assert row["source_sha256"] != other["source_sha256"]
+    bad = folder / "1.brcmesh"
+    with bad.open("wb") as file:
+        file.truncate(64 * 1024 * 1024 + 1)
+    for check in (False, True):
+        reply = ask({"input": str(bad), "name": "oversize", "check": check}, 2)
+        assert "64 MiB" in reply["error"]
+    bad.write_bytes(data[:-1])
+    jobs = [dict(input=str(folder / "0.json"), name="mixed-first"),
+            dict(input=str(bad), name="truncated"), dict(input=str(ok), name="untouched")]
+    reply = ask({"batch": jobs, "recover": True}, 2)
+    assert "BRCMESH" in reply["error"] and reply["progress"]["failed"]["index"] == 1
+    assert reply["progress"]["next"] == 2 and not Path("runs/untouched").exists()
+    assert not Path("runs/truncated").exists()
+    bad.write_bytes(data)
+    retry = ask({"batch": [jobs[1], dict(jobs[0], name="mixed-last")], "brief": True})
+    assert [r["studio_key"] for r in retry["jobs"]] == [row["studio_key"]] * 2
+
+
 def snapshots(ask):
     fixtures = Path(__file__).resolve().parents[1] / "fixtures"
     first = dict(name="cloth", input=str(fixtures / "dropped/1.json"))
@@ -237,6 +279,9 @@ def exercise(request, embedded):
     assert failed["comparison"]["metrics"] == actual["comparison"]["metrics"]
     assert failed["comparison"]["regions"] == actual["comparison"]["regions"][:1]
     assert "evaluated_json" in caps["batch_inputs"]
+    assert "brcmesh" in caps["batch_inputs"] and "brcmesh" in caps["inputs"]
+    assert caps["brcmesh"] == {"version": 1, "max_bytes": 64 * 1024 * 1024}
+    binary_checks(ask)
     snapshots(ask)
     assert ask({"capabilities": True}) == caps
 

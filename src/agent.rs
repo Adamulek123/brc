@@ -87,11 +87,17 @@ pub(super) struct Sequence {
     prefix: String,
     frames: Jobs<u32>,
     albedo: Option<PathBuf>,
+    format: Option<String>,
 }
 
 impl Sequence {
     pub fn expand(self) -> Result<Vec<Args>> {
         ensure!(safe(&self.prefix), "invalid sequence prefix");
+        let extension = self.format.as_deref().unwrap_or("json");
+        ensure!(
+            matches!(extension, "json" | "brcmesh"),
+            "expected json or brcmesh sequence format"
+        );
         ensure!(
             !self.directory.as_os_str().is_empty(),
             "empty sequence directory"
@@ -106,7 +112,7 @@ impl Sequence {
             .0
             .into_iter()
             .map(|frame| Args {
-                input: Some(self.directory.join(format!("{frame}.json"))),
+                input: Some(self.directory.join(format!("{frame}.{extension}"))),
                 name: Some(format!("{}-{frame}", self.prefix)),
                 albedo: self.albedo.clone(),
                 ..Default::default()
@@ -153,10 +159,11 @@ pub(super) fn capabilities(worker: bool) -> Value {
     json!({
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
         "requests":["input","batch","list","capabilities"],
-        "batch":["path","array","object"],"batch_inputs":["evaluated_json","direct_glb","blend"],
+        "batch":["path","array","object"],"batch_inputs":["evaluated_json","brcmesh","direct_glb","blend"],
         "options":["brief","check"],"snapshot_sequence":true,"snapshot_recovery":true,
         "max_jobs":MAX_JOBS,"max_blender_jobs":MAX_BLENDER,
-        "inputs":["json","blend","glb","gltf","brcstage"],
+        "inputs":["json","brcmesh","blend","glb","gltf","brcstage"],
+        "brcmesh":{"version":1,"max_bytes":crate::MAX_BINARY},
         "native_flags":["direct_blend","direct_glb"],
         "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
         "focus":worker,
@@ -181,16 +188,20 @@ pub(super) fn preflight<'a>(
 }
 fn plan(job: &Args) -> Result<Value> {
     let input = job.input.as_deref().context("missing input")?;
-    let evaluated = input
-        .extension()
-        .is_none_or(|e| e.eq_ignore_ascii_case("json"));
-    let mut row = if evaluated {
+    let binary = crate::binary_pose(input);
+    let mut row = if input.extension().is_none() || crate::evaluated_pose(input) {
         scene::check_legacy(job)?;
-        json!({"route":"evaluated_json","module_only":false})
+        json!({"route":if binary {"brcmesh"} else {"evaluated_json"},"module_only":false})
     } else {
         scene::plan(job, input)?
     };
     let metadata = fs::metadata(input).with_context(|| input.display().to_string())?;
+    if binary {
+        ensure!(
+            metadata.len() <= crate::MAX_BINARY,
+            "binary snapshot exceeds 64 MiB"
+        );
+    }
     if job.direct_blend {
         scene::check_blend_size(metadata.len())?;
     }

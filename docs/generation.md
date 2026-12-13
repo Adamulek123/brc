@@ -66,7 +66,7 @@ The response contains `jobs` in request order and total `ms`. Use the outer dura
 
 ## Evaluated mesh snapshots
 
-For cloth, effects or any exporter producing one evaluated mesh JSON per pose, send an array of 1–64 jobs. The array can be inline as below, or the contents of a file passed to `--batch`. Each entry needs its own name and a `.json` input. Supply an explicit PNG albedo for a UV mesh. Keep Blender and direct GLB jobs in separate requests.
+For cloth, effects or any exporter producing one evaluated mesh file per pose, send an array of 1–64 jobs. The array can be inline as below, or the contents of a file passed to `--batch`. Each entry needs its own name and a `.json` or [`.brcmesh`](brcmesh.md) input. Both formats can occur in the same array. Supply an explicit PNG albedo for a UV mesh. Keep Blender and direct GLB jobs in separate requests.
 
 ```jsonl
 {"batch":[{"name":"cloth-a","input":"fixtures/dropped/1.json"},{"name":"shoe-a","input":"fixtures/sneaker/1.json","albedo":"fixtures/sneaker/albedo.png"}],"brief":true}
@@ -76,11 +76,13 @@ Look for `evaluated_json` in the host's `batch_inputs`. As with standalone snaps
 
 The compiler publishes one pose at a time. While rendering the preview and writing its packet, it can read and decode the next pose on the existing worker pool. Keep source files stable until the request finishes. This can hold a second decoded mesh. Lookahead is limited to 2 MiB of JSON and an optional PNG up to 512 KiB and 512 × 512 pixels. These limits apply to input bytes. Decoded arrays can use more memory. Larger inputs still run through the regular path. A speculative read failure defers the job to its ordinary turn. Earlier outputs remain available on failure and later names stay unused.
 
-For a textured pose, the compiler releases the geometry and texture after rendering and packet serialization. It can then prepare the next pose while saving the preview and packaging the place. This keeps the two decoded textures from overlapping.
+For binary input, the equivalent lookahead threshold is 512 KiB. For a textured pose, the compiler releases the geometry and texture after rendering and packet serialization. It can then prepare the next pose while saving the preview and packaging the place. This keeps the two decoded textures from overlapping.
 
 ### Submit an evaluated sequence
 
 When filenames are decimal frame numbers, use a single directory, name prefix and ordered frame list. This works with a batch file on the CLI or inline on the worker and embedded host. Supply an explicit albedo path when needed. Paths are relative to the compiler working directory.
+
+The sequence field `format` defaults to `"json"`. Set it to `"brcmesh"` for numbered binary files.
 
 ```jsonl
 {"batch":{"sequence":{"directory":"fixtures/sneaker","frames":[3,1,2],"prefix":"shoe","albedo":"fixtures/sneaker/albedo.png"}},"check":true}

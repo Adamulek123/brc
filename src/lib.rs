@@ -51,7 +51,7 @@ struct Args {
     /// List benchmark cases and frames as machine-readable JSON.
     #[arg(long, exclusive = true)]
     list: bool,
-    /// Convert Blender, GLB, glTF or evaluated JSON without a benchmark manifest.
+    /// Convert Blender, GLB, glTF or evaluated JSON/BRCMESH without a benchmark manifest.
     #[arg(long)]
     input: Option<PathBuf>,
     /// Inclusive Blender frame range START:END[:STEP].
@@ -521,12 +521,24 @@ fn standalone(args: &Args) -> Result<()> {
     Ok(())
 }
 
+const MAX_BINARY: u64 = 64 * 1024 * 1024;
+
+fn binary_pose(input: &Path) -> bool {
+    input
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("brcmesh"))
+}
+
+fn evaluated_pose(input: &Path) -> bool {
+    binary_pose(input)
+        || input
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+}
+
 fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
     standalone(&args)?;
-    if input
-        .extension()
-        .is_some_and(|s| s.to_string_lossy().to_lowercase() != "json")
-    {
+    if input.extension().is_some() && !evaluated_pose(input) {
         return scene::convert(args, input);
     }
     scene::check_legacy(&args)?;
@@ -540,21 +552,39 @@ struct Pose {
 }
 
 fn read_pose(input: &Path, albedo: Option<&Path>) -> Result<Pose> {
-    let source = fs::read(input).with_context(|| input.display().to_string())?;
-    decode_pose(source, || albedo.map(Image::read).transpose())
+    let binary = binary_pose(input);
+    let source = if binary {
+        use std::io::Read;
+        let file = fs::File::open(input).with_context(|| input.display().to_string())?;
+        let size = file.metadata()?.len();
+        ensure!(size <= MAX_BINARY, "binary snapshot exceeds 64 MiB");
+        let mut bytes = Vec::with_capacity(size as usize + 1);
+        file.take(MAX_BINARY + 1).read_to_end(&mut bytes)?;
+        bytes
+    } else {
+        fs::read(input).with_context(|| input.display().to_string())?
+    };
+    decode_pose(source, binary, || albedo.map(Image::read).transpose())
 }
 
 fn decode_pose(
     source: Vec<u8>,
+    binary: bool,
     read_texture: impl FnOnce() -> Result<Option<Image>> + Send,
 ) -> Result<Pose> {
     let (mesh, (texture, source_sha256)) = rayon::join(
-        || serde_json::from_slice(&source),
+        || {
+            if binary {
+                compiler::binary::decode(&source).context("invalid BRCMESH snapshot")
+            } else {
+                serde_json::from_slice(&source).context("expected evaluated scene JSON")
+            }
+        },
         || rayon::join(read_texture, || hash(&source)),
     );
     drop(source);
     let texture = texture?;
-    let mesh = mesh.context("expected evaluated scene JSON")?;
+    let mesh = mesh?;
     Ok(Pose {
         mesh,
         texture,
@@ -644,8 +674,10 @@ fn ahead(job: &Args) -> Option<Pose> {
     } else {
         None
     };
-    let bytes = small(job.input.as_deref()?, 2 * 1024 * 1024)?;
-    decode_pose(bytes, || {
+    let path = job.input.as_deref()?;
+    let binary = binary_pose(path);
+    let bytes = small(path, if binary { 512 * 1024 } else { 2 * 1024 * 1024 })?;
+    decode_pose(bytes, binary, || {
         albedo
             .map(|png| Image::decode(std::io::Cursor::new(png)))
             .transpose()
@@ -836,11 +868,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             (1..=agent::MAX_JOBS).contains(&(jobs.len() + native.len())),
             "expected 1..64 batch jobs"
         );
-        let evaluated = !object
-            && jobs[0].input.as_deref().is_some_and(|path| {
-                path.extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-            });
+        let evaluated = !object && jobs[0].input.as_deref().is_some_and(evaluated_pose);
         ensure!(
             !args.recover || evaluated,
             "recover requires an evaluated snapshot batch"
@@ -863,22 +891,18 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                     && !job.brief
                     && !job.recover
                     && !job.capabilities
-                    && job
-                        .input
-                        .as_ref()
-                        .and_then(|p| p.extension())
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case(if evaluated {
-                            "json"
-                        } else if direct {
-                            "glb"
-                        } else {
-                            "blend"
-                        }))
+                    && job.input.as_deref().is_some_and(|path| if evaluated {
+                        evaluated_pose(path)
+                    } else {
+                        path.extension().is_some_and(|ext| {
+                            ext.eq_ignore_ascii_case(if direct { "glb" } else { "blend" })
+                        })
+                    })
                     && job
                         .name
                         .as_ref()
                         .is_some_and(|id| safe(id) && names.insert(id.to_ascii_lowercase())),
-                "job {index}: expected uniquely named evaluated JSON, direct GLBs or a Blender scene batch"
+                "job {index}: expected uniquely named evaluated snapshots, direct GLBs or a Blender scene batch"
             );
         }
         if shared {

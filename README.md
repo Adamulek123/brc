@@ -4,6 +4,8 @@ A Rust compiler prototype for turning evaluated Blender geometry into Roblox Edi
 
 ## Convert a scene or drive the compiler from an agent
 
+For evaluated poses, the [binary snapshot exporter](docs/brcmesh.md) reads Blender geometry into arrays and writes a batch for the Rust CLI, worker or embedded host. Use it for per-frame benchmark places and previews.
+
 For static GLBs, [native Rust import and batch generation](docs/generation.md) can skip Blender. Use `--direct-glb` for full exports or add `--module-only` for a game module and manifest. Multiple Blender jobs can share one process while reopening each source.
 
 Direct imports also emit an insertable `Scene.rbxmx` with native bone playback for verified rigs and optional live cloth. See [runtime setup and validation](docs/runtime.md) for client integration, the static Cycles lighting option and the additional 420-model evaluation.

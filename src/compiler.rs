@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+pub(crate) mod binary;
 mod shadows;
 
 type Point = [f32; 3];
