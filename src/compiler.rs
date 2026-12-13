@@ -4,6 +4,7 @@ use crate::pixels::Image;
 use anyhow::{Result, ensure};
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 mod shadows;
 
 type Point = [f32; 3];
@@ -36,16 +37,11 @@ pub struct Packet<'a> {
     pub faces: Vec<Face>,
     pub fov: f32,
     pub distance: f32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub texture: Option<Texture<'a>>,
-}
-#[derive(Serialize)]
-pub struct Texture<'a> {
-    #[serde(skip)]
-    pub image: &'a Image,
-    width: usize,
-    height: usize,
-    rgba: String,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "texture_json"
+    )]
+    pub texture: Option<&'a Image>,
 }
 #[derive(Serialize)]
 pub struct Face {
@@ -53,6 +49,42 @@ pub struct Face {
     pub rgb: [u8; 3],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uv: Option<[[f32; 2]; 3]>,
+}
+fn texture_json<S: serde::Serializer>(
+    texture: &Option<&Image>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeStruct;
+    struct Rgba<'a>(&'a Image);
+    impl Serialize for Rgba<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.collect_str(self)
+        }
+    }
+    impl fmt::Display for Rgba<'_> {
+        fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+            // Each full chunk contains a multiple of three bytes, so only
+            // the final base64 chunk can be padded.
+            let mut raw = [255u8; 12 * 1024];
+            let mut buf = [0u8; 16 * 1024];
+            for pixels in self.0.data.chunks(raw.len() / 4) {
+                for (src, dst) in pixels.iter().zip(raw.chunks_exact_mut(4)) {
+                    dst[..3].copy_from_slice(src);
+                }
+                let count = BASE64_STANDARD
+                    .encode_slice(&raw[..pixels.len() * 4], &mut buf)
+                    .map_err(|_| fmt::Error)?;
+                out.write_str(std::str::from_utf8(&buf[..count]).map_err(|_| fmt::Error)?)?;
+            }
+            Ok(())
+        }
+    }
+    let image = texture.unwrap();
+    let mut fields = serializer.serialize_struct("Texture", 3)?;
+    fields.serialize_field("width", &image.w)?;
+    fields.serialize_field("height", &image.h)?;
+    fields.serialize_field("rgba", &Rgba(image))?;
+    fields.end()
 }
 
 fn sub(a: Point, b: Point) -> Point {
@@ -78,16 +110,15 @@ fn unit(p: Point) -> Point {
     p.map(|x| x / len)
 }
 
-// Integrate a uniform disk facing the origin. Both incidence and emitter
-// foreshortening vary across the disk, especially near the terminator.
-fn illumination(lights: &[Light], [a, b, c]: [Point; 3], shadows: Option<&shadows::Tree>) -> Point {
-    if lights.is_empty() {
-        return [1.; 3];
-    }
-    let center: Point = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.);
-    let n = unit(cross(sub(b, a), sub(c, a)));
-    let mut total = [0.; 3];
-    for l in lights {
+const COUNT: usize = 96;
+struct Disk {
+    axis: Point,
+    positions: [Point; COUNT],
+    color: Point,
+    energy: f32,
+}
+impl Disk {
+    fn new(l: &Light) -> Self {
         let axis = unit(l.position);
         let side = unit(cross(
             axis,
@@ -98,21 +129,36 @@ fn illumination(lights: &[Light], [a, b, c]: [Point; 3], shadows: Option<&shadow
             },
         ));
         let up = cross(axis, side);
-        let mut flux = 0.;
-        const COUNT: usize = 96;
-        for i in 0..COUNT {
+        let positions = std::array::from_fn(|i| {
             let (s, c) = (i as f32 * 2.3999631).sin_cos();
             let r = l.size * 0.5 * ((i as f32 + 0.5) / COUNT as f32).sqrt();
-            let d =
-                std::array::from_fn(|j| l.position[j] + r * (c * side[j] + s * up[j]) - center[j]);
+            std::array::from_fn(|j| l.position[j] + r * (c * side[j] + s * up[j]))
+        });
+        Self {
+            axis,
+            positions,
+            color: l.color.unwrap_or([1.; 3]),
+            energy: l.energy,
+        }
+    }
+}
+
+fn illumination(lights: &[Disk], [a, b, c]: [Point; 3], shadows: &shadows::Tree) -> Point {
+    let center: Point = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.);
+    let n = unit(cross(sub(b, a), sub(c, a)));
+    let mut total = [0.; 3];
+    for l in lights {
+        let mut flux = 0.;
+        for &sample in &l.positions {
+            let d = sub(sample, center);
             let dist2 = dot(d, d).max(1e-8);
-            let energy = dot(d, n).max(0.) * dot(d, axis).max(0.) / (dist2 * dist2);
-            if energy > 0. && !shadows.is_some_and(|tree| tree.blocked(center, d)) {
+            let energy = dot(d, n).max(0.) * dot(d, l.axis).max(0.) / (dist2 * dist2);
+            if energy > 0. && !shadows.blocked(center, d) {
                 flux += energy;
             }
         }
         let power = l.energy * flux / (COUNT as f32 * std::f32::consts::PI.powi(2));
-        let color = l.color.unwrap_or([1.; 3]);
+        let color = l.color;
         for i in 0..3 {
             total[i] += power * color[i];
         }
@@ -126,29 +172,13 @@ pub fn compile(src: Source, albedo: Option<&Image>) -> Result<Packet<'_>> {
         "invalid camera"
     );
     let mut packet = Packet {
-        vertices: vec![],
-        faces: vec![],
+        vertices: Vec::with_capacity(src.meshes.iter().map(|m| m.vertices.len()).sum()),
+        faces: Vec::with_capacity(src.meshes.iter().map(|m| m.triangles.len()).sum()),
         fov: src.fov,
         distance: src.distance,
-        texture: albedo.map(|image| Texture {
-            image,
-            width: image.w,
-            height: image.h,
-            rgba: BASE64_STANDARD.encode(
-                image
-                    .data
-                    .iter()
-                    .flat_map(|&[r, g, b]| [r, g, b, 255])
-                    .collect::<Vec<_>>(),
-            ),
-        }),
+        texture: albedo,
     };
-    let shadows = if src.lights.is_empty() {
-        None
-    } else {
-        Some(shadows::Tree::new(&src.meshes)?)
-    };
-    for mesh in src.meshes {
+    for mesh in &src.meshes {
         let start = packet.vertices.len();
         ensure!(
             mesh.uv.is_empty() || mesh.uv.len() == mesh.triangles.len(),
@@ -158,7 +188,8 @@ pub fn compile(src: Source, albedo: Option<&Image>) -> Result<Packet<'_>> {
             ensure!(src.distance + y > 0.01, "crosses camera plane");
             packet.vertices.push([*x, *z, -y]);
         }
-        for (index, [a, b, c, m]) in mesh.triangles.into_iter().enumerate() {
+        let palette = mesh.colors.iter().map(|p| p.map(srgb)).collect::<Vec<_>>();
+        for (index, &[a, b, c, m]) in mesh.triangles.iter().enumerate() {
             let ids = [a, b, c];
             ensure!(
                 ids.iter().all(|i| *i < mesh.vertices.len()) && m < mesh.colors.len(),
@@ -169,9 +200,7 @@ pub fn compile(src: Source, albedo: Option<&Image>) -> Result<Packet<'_>> {
                 ensure!(albedo.is_some(), "missing albedo");
                 [255; 3]
             } else {
-                let light =
-                    illumination(&src.lights, ids.map(|i| mesh.vertices[i]), shadows.as_ref());
-                std::array::from_fn(|i| srgb(mesh.colors[m][i] * light[i]))
+                palette[m]
             };
             packet.faces.push(Face {
                 ids: ids.map(|i| start + i),
@@ -181,5 +210,41 @@ pub fn compile(src: Source, albedo: Option<&Image>) -> Result<Packet<'_>> {
         }
     }
     ensure!(!packet.faces.is_empty(), "empty mesh");
+    if !src.lights.is_empty() {
+        shade(&src, &mut packet.faces)?;
+    }
     Ok(packet)
+}
+
+// Partition across meshes once per frame. Each worker writes disjoint faces,
+// sharing the shadow tree and preserving the sample order within each face.
+fn shade(src: &Source, faces: &mut [Face]) -> Result<()> {
+    let tree = shadows::Tree::new(&src.meshes)?;
+    let lamps = src.lights.iter().map(Disk::new).collect::<Vec<_>>();
+    let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 3).clamp(1, 4));
+    let chunk = faces.len().div_ceil(workers).max(128);
+    let render = |index: usize, output: &mut [Face]| {
+        let mut triangles = src
+            .meshes
+            .iter()
+            .flat_map(|mesh| mesh.triangles.iter().map(move |t| (mesh, t)))
+            .skip(index * chunk);
+        for face in output {
+            let (mesh, &[a, b, c, m]) = triangles.next().unwrap();
+            if face.uv.is_none() {
+                let light = illumination(&lamps, [a, b, c].map(|i| mesh.vertices[i]), &tree);
+                face.rgb = std::array::from_fn(|i| srgb(mesh.colors[m][i] * light[i]));
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        let mut slices = faces.chunks_mut(chunk).enumerate();
+        let (_, head) = slices.next().unwrap();
+        for (index, slice) in slices {
+            let render = &render;
+            scope.spawn(move || render(index, slice));
+        }
+        render(0, head);
+    });
+    Ok(())
 }

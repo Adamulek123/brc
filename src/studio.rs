@@ -2,13 +2,14 @@ use crate::Scores;
 use anyhow::Result;
 use std::{
     fs,
-    io::{BufWriter, Write},
+    io::{BufWriter, Read, Write},
     path::Path,
 };
 
 // A local, unpublished place. ModuleScripts are inert until explicitly required in Studio.
 pub fn write(dir: &Path, scores: &Scores) -> Result<()> {
-    let mut w = BufWriter::new(fs::File::create(dir.join("Benchmark.rbxlx"))?);
+    let mut w =
+        BufWriter::with_capacity(512 * 1024, fs::File::create(dir.join("Benchmark.rbxlx"))?);
     write!(
         w,
         r#"<roblox version="4"><Item class="ReplicatedStorage" referent="RBX0"><Properties><string name="Name">ReplicatedStorage</string></Properties>
@@ -16,10 +17,15 @@ pub fn write(dir: &Path, scores: &Scores) -> Result<()> {
         include_str!("../studio/Benchmark.luau")
     )?;
     let mut id = 2;
+    let mut buffer = vec![0u8; 180_000];
     for (key, record) in &scores.frames {
-        let bytes = fs::read(dir.join(format!("{key}.json")))?;
+        let mut file = fs::File::open(dir.join(format!("{key}.json")))?;
+        let len = usize::try_from(file.metadata()?.len())?;
         // Keep individual Studio string properties small even for RGBA textures.
-        for (i, chunk) in bytes.chunks(180_000).enumerate() {
+        for i in 0..len.div_ceil(buffer.len()) {
+            let size = (len - i * buffer.len()).min(buffer.len());
+            let chunk = &mut buffer[..size];
+            file.read_exact(chunk)?;
             let name = if i == 0 {
                 format!("{key}-{}", record.packet)
             } else {

@@ -12,9 +12,12 @@ pwsh -File scripts/check.ps1 -Only burst -Quality    # inspect one sequence
 pwsh -File scripts/check.ps1 -Only cloth             # one family
 pwsh -File scripts/check.ps1 -All -Shard 1/3         # independent batch
 pwsh -File scripts/check.ps1 -All                    # all pinned cases
+pwsh -File scripts/check.ps1 -All -NoCache           # rebuild every packet and preview
 ```
 
 The first build downloads locked crates. Subsequent runs need no Blender, network, Python or Studio. To bypass Cargo startup, run `target/release/brc --help`. The binary checks absolute quality by default. The wrapper checks regressions by default. Use `-FailFast` to stop after the first failed case in the selected gate. Each case finishes its sequence so motion errors remain visible.
+
+Preview runs reuse verified per-frame artifacts in `.local/preview` and recompute every score. A different executable invalidates all entries. A changed input invalidates its affected frames. Pass `--no-cache` to the release binary for a clean run. Studio scoring always bypasses the preview cache. See [performance measurements](docs/performance.md).
 
 Exit 0 passes the selected gate. Exit 1 means a quality miss or a regression. Exit 2 indicates broken input, missing evidence or a usage error. An interrupted or errored run without a report is incomplete. See [agent instructions](AGENTS.md), [parallel workflow](docs/workflow.md) and [Studio capture procedure](docs/studio.md).
 

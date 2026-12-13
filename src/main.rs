@@ -1,3 +1,4 @@
+mod cache;
 mod compiler;
 mod pixels;
 mod preview;
@@ -13,6 +14,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
+    io::{self, BufWriter, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -42,6 +44,9 @@ struct Args {
     /// Compare to a trusted score file, rejecting per-frame regressions
     #[arg(long)]
     against: Option<PathBuf>,
+    /// Force a full conversion and rasterization, bypassing preview reuse.
+    #[arg(long)]
+    no_cache: bool,
 }
 
 #[derive(Deserialize)]
@@ -80,9 +85,31 @@ const LIMIT: Metrics = Metrics {
     motion: 0.08,
 };
 fn hash(data: &[u8]) -> String {
+    hex(&Sha256::digest(data))
+}
+fn write_packet(path: &Path, packet: &compiler::Packet<'_>) -> Result<String> {
+    struct Sink(fs::File, Sha256);
+    impl Write for Sink {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            let n = self.0.write(data)?;
+            self.1.update(&data[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+    let mut sink = Sink(fs::File::create(path)?, Sha256::new());
+    let mut writer = BufWriter::with_capacity(128 * 1024, &mut sink);
+    serde_json::to_writer(&mut writer, packet)?;
+    writer.flush()?;
+    drop(writer);
+    Ok(hex(&sink.1.finalize()))
+}
+fn hex(data: &[u8]) -> String {
     use std::fmt::Write;
     let mut s = String::with_capacity(64);
-    for byte in Sha256::digest(data) {
+    for byte in data {
         write!(s, "{byte:02x}").unwrap();
     }
     s
@@ -123,6 +150,7 @@ fn evaluate(
     captures: Option<&Path>,
     scores: &mut Scores,
     base: Option<&Scores>,
+    mut cache: Option<&mut cache::Cache>,
 ) -> Result<Outcome> {
     let start = Instant::now();
     ensure!(
@@ -138,6 +166,11 @@ fn evaluate(
     } else {
         None
     };
+    let texture_hash = texture
+        .as_ref()
+        .map(|x| hash(x.data.as_flattened()))
+        .unwrap_or_default();
+    let samples = case.samples.unwrap_or(4);
     let mut previous = None;
     let mut worst = Metrics {
         iou: 1.,
@@ -148,10 +181,6 @@ fn evaluate(
     for &frame in &case.frames {
         let key = format!("{}/{frame}", case.id);
         let source = fs::read(src.join(format!("{frame}.json")))?;
-        let packet = compiler::compile(serde_json::from_slice(&source)?, texture.as_ref())?;
-        let bytes = serde_json::to_vec(&packet)?;
-        let digest = hash(&bytes);
-        fs::write(dst.join(format!("{frame}.json")), &bytes)?;
         let expected = Image::read(&src.join(format!("{frame}.png")))?;
         ensure!(
             expected.w == 256 && expected.h == 256,
@@ -162,29 +191,65 @@ fn evaluate(
                 "{}:{}:{}",
                 hash(&source),
                 hash(expected.data.as_flattened()),
-                texture
-                    .as_ref()
-                    .map(|x| hash(x.data.as_flattened()))
-                    .unwrap_or_default()
+                texture_hash
             )
             .as_bytes(),
         );
-        let actual = if let Some(folder) = captures {
-            let path = folder.join(format!("{key}-{digest}.png"));
-            let img = Image::read(&path)?;
-            fs::copy(path, dst.join(format!("{frame}-raw.png")))?;
-            let resolved = img.resolve(expected.w, case.samples.unwrap_or(4))?;
-            ensure!(
-                resolved.data.iter().any(|p| p.iter().any(|&v| v >= 48)),
-                "empty Studio viewport for {key}"
-            );
-            resolved
+        let stem = dst.join(frame.to_string());
+        let slot = cache
+            .as_ref()
+            .map(|c| c.slot(&key, &fixture, samples, texture.as_ref()));
+        let hit = slot.as_ref().and_then(|s| s.load(&stem));
+        let (actual, digest, pending) = if let Some(hit) = hit {
+            drop(source);
+            let (actual, digest) = hit.render(&stem)?;
+            cache.as_mut().unwrap().hits += 1;
+            (actual, digest, false)
         } else {
-            preview::render(&packet, expected.w, case.samples.unwrap_or(4))?
+            let mesh = serde_json::from_slice(&source)?;
+            drop(source);
+            let packet = compiler::compile(mesh, texture.as_ref())?;
+            let preview = if captures.is_none() {
+                Some(preview::render(&packet, expected.w, samples)?)
+            } else {
+                None
+            };
+            let digest = write_packet(&stem.with_extension("json"), &packet)?;
+            drop(packet);
+            let actual = if let Some(folder) = captures {
+                let path = folder.join(format!("{key}-{digest}.png"));
+                let img = Image::read(&path)?;
+                fs::copy(path, dst.join(format!("{frame}-raw.png")))?;
+                let resolved = img.resolve(expected.w, samples)?;
+                ensure!(
+                    resolved.data.iter().any(|p| p.iter().any(|&v| v >= 48)),
+                    "empty Studio viewport for {key}"
+                );
+                resolved
+            } else {
+                preview.unwrap()
+            };
+            (actual, digest, true)
         };
-        let (m, panel) = pixels::compare(&expected, &actual, previous.as_ref())?;
-        panel.save(&dst.join(format!("{frame}-compare.png")))?;
-        actual.save(&dst.join(format!("{frame}.png")))?;
+        let (m, panel) = if pending {
+            pixels::compare::<true>(&expected, &actual, previous.as_ref())?
+        } else {
+            pixels::compare::<false>(&expected, &actual, previous.as_ref())?
+        };
+        drop(previous);
+        if pending {
+            let comparison = panel.encode()?;
+            drop(panel);
+            let image = actual.encode()?;
+            fs::write(dst.join(format!("{frame}-compare.png")), &comparison)?;
+            fs::write(stem.with_extension("png"), &image)?;
+            if let Some(entry) = slot
+                && let Err(error) =
+                    entry.store(&stem.with_extension("json"), &digest, &image, &comparison)
+            {
+                eprintln!("Skipping cache write for {key}: {error}");
+            }
+        }
         worst.worst(m);
         if !m.passes(LIMIT) {
             first_failure.get_or_insert(frame);
@@ -265,17 +330,92 @@ fn run(args: Args) -> Result<ExitCode> {
     if let Some(b) = &base {
         ensure!(b.backend == scores.backend, "backend mismatch");
     }
+    let cache = if !args.no_cache && args.captures.is_none() {
+        Some(cache::Cache::new(PathBuf::from(".local/preview"))?)
+    } else {
+        None
+    };
+    // Keep each sequence ordered. Give textures a single lane to avoid
+    // simultaneously expanding multiple atlases. Studio and fail-fast stay serial.
+    let jobs = if args.captures.is_some() || args.fail_fast {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(1, |n| n.get().min(3))
+            .min(cases.len())
+    };
+    let mut lanes = vec![Vec::new(); jobs];
+    let textured: Vec<_> = cases
+        .iter()
+        .map(|c| {
+            Path::new("fixtures")
+                .join(&c.id)
+                .join("albedo.png")
+                .is_file()
+        })
+        .collect();
+    let first_plain = usize::from(jobs > 1 && textured.contains(&true));
+    let mut loads = vec![0; jobs];
+    for (index, c) in cases.iter().enumerate() {
+        let lane = if textured[index] {
+            0
+        } else {
+            (first_plain..jobs).min_by_key(|&j| loads[j]).unwrap()
+        };
+        loads[lane] += c.frames.len();
+        lanes[lane].push((index, c));
+    }
+    let process = |lane: Vec<(usize, &Case)>| -> Result<_> {
+        let mut local = Scores {
+            backend: scores.backend.clone(),
+            frames: BTreeMap::new(),
+        };
+        let mut memo = cache.clone();
+        let mut results = vec![];
+        for (index, c) in lane {
+            let outcome = evaluate(
+                c,
+                &dir,
+                args.captures.as_deref(),
+                &mut local,
+                base.as_ref(),
+                memo.as_mut(),
+            )
+            .with_context(|| format!("case {}", c.id))?;
+            let stop = args.fail_fast && outcome.status != "PASS";
+            results.push((index, outcome));
+            if stop {
+                break;
+            }
+        }
+        Ok((results, local.frames, memo.map_or(0, |m| m.hits)))
+    };
+    let mut combined = vec![];
+    let mut hits = 0;
+    std::thread::scope(|scope| -> Result<()> {
+        let mut lanes = lanes.into_iter();
+        let first = lanes.next().unwrap();
+        let workers = lanes
+            .map(|lane| scope.spawn(|| process(lane)))
+            .collect::<Vec<_>>();
+        let results = process(first)?;
+        for (rows, frames, n) in std::iter::once(results).chain(
+            workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Result<Vec<_>>>()?,
+        ) {
+            combined.extend(rows);
+            scores.frames.extend(frames);
+            hits += n;
+        }
+        Ok(())
+    })?;
+    combined.sort_by_key(|(index, _)| *index);
     let mut outcomes = vec![];
     let mut failed = false;
-    for c in &cases {
-        let result = evaluate(
-            c,
-            &dir,
-            args.captures.as_deref(),
-            &mut scores,
-            base.as_ref(),
-        )
-        .with_context(|| format!("case {}", c.id))?;
+    for (index, result) in combined {
+        let c = &cases[index];
         let m = result.worst;
         println!(
             "{:10} {:10} IoU {:.4}  color {:.4}  motion {:.4}  {} ms  first {:?}  regressions {:?}",
@@ -291,9 +431,6 @@ fn run(args: Args) -> Result<ExitCode> {
         // A better baseline must never pardon a quality miss.
         failed |= result.status != "PASS";
         outcomes.push(result);
-        if args.fail_fast && failed {
-            break;
-        }
     }
     if let Some(b) = &base
         && args.all
@@ -311,7 +448,12 @@ fn run(args: Args) -> Result<ExitCode> {
     }
     fs::write(dir.join("scores.json"), serde_json::to_vec_pretty(&scores)?)?;
     let elapsed = started.elapsed().as_millis();
+    println!(
+        "{hits} of {} previews reused, every frame scored",
+        scores.frames.len()
+    );
     let report = serde_json::json!({
+        "reused":hits,
         "backend":scores.backend,"limits":LIMIT,"selected":cases.len(),
         "completed":outcomes.len(),"cases":outcomes,"ms":elapsed,
         "baseline_gate":base.is_some(),"gate_passed":!failed

@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
-    io::{BufReader, BufWriter},
+    io::{BufRead, BufReader, Seek},
     path::Path,
 };
 
@@ -34,10 +34,12 @@ impl Image {
         })
     }
     pub fn read(path: &Path) -> Result<Self> {
-        let mut r = png::Decoder::new(BufReader::new(
+        Self::decode(BufReader::new(
             File::open(path).with_context(|| path.display().to_string())?,
         ))
-        .read_info()?;
+    }
+    pub fn decode(reader: impl BufRead + Seek) -> Result<Self> {
+        let mut r = png::Decoder::new(reader).read_info()?;
         let info = r.info();
         ensure!(
             info.width <= 4096
@@ -46,6 +48,11 @@ impl Image {
                 && matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba),
             "expected RGB(A)8 PNG <=4096px"
         );
+        if info.color_type == png::ColorType::Rgb {
+            let mut img = Self::new(info.width as usize, info.height as usize);
+            r.next_frame(img.data.as_flattened_mut())?;
+            return Ok(img);
+        }
         let mut buf = vec![0; r.output_buffer_size().context("PNG too large")?];
         let f = r.next_frame(&mut buf)?;
         let mut img = Self::new(f.width as usize, f.height as usize);
@@ -59,37 +66,48 @@ impl Image {
         }
         Ok(img)
     }
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let mut e = png::Encoder::new(
-            BufWriter::new(File::create(path)?),
-            self.w as u32,
-            self.h as u32,
-        );
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        let mut data = Vec::new();
+        let mut e = png::Encoder::new(&mut data, self.w as u32, self.h as u32);
         e.set_color(png::ColorType::Rgb);
         e.set_depth(png::BitDepth::Eight);
         e.set_compression(png::Compression::Fast);
         let mut w = e.write_header()?;
         w.write_image_data(self.data.as_flattened())?;
         w.finish()?;
-        Ok(())
+        Ok(data)
     }
     pub fn resolve(&self, size: usize, samples: u32) -> Result<Self> {
+        let resolver = Resolver::new(self.w, self.h, size, samples)?;
+        let mut result = Self::new(size, size);
+        resolver.rows(self, 0, &mut result, 0..size);
+        Ok(result)
+    }
+}
+
+type Axis = Vec<Vec<(usize, f32)>>;
+pub struct Resolver {
+    scale: f32,
+    left: f32,
+    height: usize,
+    samples: u32,
+    cols: Axis,
+    rows: Axis,
+}
+impl Resolver {
+    pub fn new(width: usize, height: usize, size: usize, samples: u32) -> Result<Self> {
         ensure!(
-            self.w >= self.h && self.h >= size,
+            width >= height && height >= size,
             "need landscape viewport at least {size}px high"
         );
         ensure!(size == 256 && samples >= 4, "unsupported camera profile");
-        let mut out = Self::new(size, size);
-        let scale = self.h as f32 / size as f32;
-        // A 4-sample Cycles camera has a different jitter pattern per pixel.
-        // Measured once on a blank coordinate plane, independently of any scene.
-        const OFFSETS: &[u8; 256 * 256 * 8] = include_bytes!("../camera/cycles4.bin");
-        let left = (self.w - self.h) as f32 / 2.;
-        let to_pixel = |x: f32, y: f32| {
-            self.data[(y as usize).min(self.h - 1) * self.w + (x as usize).min(self.w - 1)]
-        };
+        let scale = height as f32 / size as f32;
+        let left = (width - height) as f32 / 2.;
         // Higher sample counts converge towards the reconstruction filter.
-        let kernel = |offset: f32| {
+        let kernel = |offset: f32, limit: usize| {
+            if samples == 4 {
+                return vec![];
+            }
             (0..size)
                 .map(|p| {
                     let center = offset + (p as f32 + 0.5) * scale;
@@ -98,41 +116,118 @@ impl Image {
                     (start..end)
                         .map(|i| {
                             let delta = (i as f32 + 0.5 - center) / scale;
-                            (i as f32, (-0.5 * (delta / 0.395).powi(2)).exp())
+                            (
+                                (i.max(0) as usize).min(limit - 1),
+                                (-0.5 * (delta / 0.395).powi(2)).exp(),
+                            )
                         })
                         .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>()
         };
-        let cols = kernel(left);
-        let rows = kernel(0.);
-        for (k, dst) in out.data.iter_mut().enumerate() {
-            let mut sum = [0f32; 3];
-            let mut weight = 0.;
-            let mut add = |p: [u8; 3], w: f32| {
-                for j in 0..3 {
-                    sum[j] += (p[j] as f32).powi(2) * w;
-                }
-                weight += w;
-            };
-            if samples == 4 {
+        Ok(Self {
+            scale,
+            left,
+            height,
+            samples,
+            cols: kernel(left, width),
+            rows: kernel(0., height),
+        })
+    }
+
+    pub fn rows(&self, src: &Image, start: usize, out: &mut Image, range: std::ops::Range<usize>) {
+        let size = out.w;
+        if self.samples == 4 {
+            const OFFSETS: &[u8; 256 * 256 * 8] = include_bytes!("../camera/cycles4.bin");
+            let xy = |p: usize, q: u8| (p as f32 + 0.5 + q as i8 as f32 / 84.) * self.scale;
+            for k in range.start * size..range.end * size {
+                let mut sum = [0u32; 3];
                 for pair in OFFSETS[k * 8..k * 8 + 8].chunks_exact(2) {
-                    let xy = |p: usize, q: u8| (p as f32 + 0.5 + q as i8 as f32 / 84.) * scale;
-                    add(
-                        to_pixel(left + xy(k % size, pair[0]), xy(k / size, pair[1])),
-                        1.,
-                    );
+                    let x = ((self.left + xy(k % size, pair[0])) as usize).min(src.w - 1);
+                    let y = (xy(k / size, pair[1]) as usize).min(self.height - 1);
+                    let p = src.data[(y - start) * src.w + x];
+                    for j in 0..3 {
+                        sum[j] += (p[j] as u32).pow(2);
+                    }
                 }
-            } else {
-                for &(y, wy) in &rows[k / size] {
-                    for &(x, wx) in &cols[k % size] {
-                        add(to_pixel(x, y), wx * wy);
+                out.data[k] = sum.map(|s| (s as f32 * 0.25).sqrt().round() as u8);
+            }
+            return;
+        }
+        // Horizontal sums are shared by all overlapping reconstruction windows.
+        // The small ring also bounds storage when scoring large Studio captures.
+        let slots = (self.scale * 2.6).ceil() as usize + 3;
+        let mut cached = vec![usize::MAX; slots];
+        let mut scratch = vec![[0f32; 4]; slots * size];
+        let mut vertical = vec![[0f32; 4]; size];
+        for y in range {
+            vertical.fill([0.; 4]);
+            for &(row, wy) in &self.rows[y] {
+                let slot = row % slots;
+                let line = &mut scratch[slot * size..(slot + 1) * size];
+                if cached[slot] != row {
+                    let pixels = &src.data[(row - start) * src.w..(row - start + 1) * src.w];
+                    for (dst, cols) in line.iter_mut().zip(&self.cols) {
+                        // At 4x resolution the interior kernel always spans 12
+                        // contiguous pixels. Skip empty windows in sparse FX.
+                        if let Ok(taps) = <&[(usize, f32); 12]>::try_from(cols.as_slice())
+                            && taps[11].0 == taps[0].0 + 11
+                        {
+                            let window = &pixels[taps[0].0..=taps[11].0];
+                            let mut sums = [0f32; 4];
+                            if window != [[0u8; 3]; 12] {
+                                for i in 0..12 {
+                                    for (j, value) in window[i].iter().enumerate() {
+                                        sums[j] += (*value as f32).powi(2) * taps[i].1;
+                                    }
+                                }
+                            }
+                            sums[3] = taps.iter().map(|t| t.1).sum();
+                            *dst = sums;
+                            continue;
+                        }
+                        let mut sums = [0f32; 4];
+                        for &(col, wx) in cols {
+                            let p = pixels[col];
+                            for j in 0..3 {
+                                sums[j] += (p[j] as f32).powi(2) * wx;
+                            }
+                            sums[3] += wx;
+                        }
+                        *dst = sums;
+                    }
+                    cached[slot] = row;
+                }
+                for (sum, h) in vertical.iter_mut().zip(line) {
+                    for j in 0..4 {
+                        sum[j] += h[j] * wy;
                     }
                 }
             }
-            *dst = sum.map(|v| (v / weight).sqrt().round() as u8);
+            for (x, sum) in vertical.iter().enumerate() {
+                if sum[0] + sum[1] + sum[2] == 0. {
+                    continue;
+                }
+                let values: [f32; 3] = std::array::from_fn(|j| (sum[j] / sum[3]).sqrt());
+                // Preserve the original accumulation order at u8 rounding ties.
+                out.data[y * size + x] = if values.iter().any(|v| (v.fract() - 0.5).abs() < 0.008) {
+                    let mut exact = [0f32; 4];
+                    for &(row, wy) in &self.rows[y] {
+                        for &(col, wx) in &self.cols[x] {
+                            let p = src.data[(row - start) * src.w + col];
+                            let weight = wx * wy;
+                            for j in 0..3 {
+                                exact[j] += (p[j] as f32).powi(2) * weight;
+                            }
+                            exact[3] += weight;
+                        }
+                    }
+                    std::array::from_fn(|j| (exact[j] / exact[3]).sqrt().round() as u8)
+                } else {
+                    values.map(|v| v.round() as u8)
+                };
+            }
         }
-        Ok(out)
     }
 }
 
@@ -152,7 +247,11 @@ impl Metrics {
         self.motion = self.motion.max(other.motion);
     }
 }
-pub fn compare(a: &Image, b: &Image, prev: Option<&(Image, Image)>) -> Result<(Metrics, Image)> {
+pub fn compare<const PANEL: bool>(
+    a: &Image,
+    b: &Image,
+    prev: Option<&(Image, Image)>,
+) -> Result<(Metrics, Image)> {
     ensure!((a.w, a.h) == (b.w, b.h), "resolution mismatch");
     if let Some((p, q)) = prev {
         ensure!(
@@ -160,16 +259,24 @@ pub fn compare(a: &Image, b: &Image, prev: Option<&(Image, Image)>) -> Result<(M
             "temporal mismatch"
         );
     }
-    let mut panel = Image::new(a.w * 3, a.h);
+    let mut panel = Image::new(if PANEL { a.w * 3 } else { 0 }, a.h);
     let (mut union, mut intersection, mut total, mut motion, mut active, mut visible) =
         (0u64, 0, 0u64, 0u64, 0, 0);
     let on = |p: [u8; 3]| p.into_iter().max().unwrap() >= 48;
     for (i, (&x, &y)) in a.data.iter().zip(&b.data).enumerate() {
-        let k = i / a.w * panel.w + i % a.w;
-        panel.data[k] = x;
-        panel.data[k + a.w] = y;
+        if x == [0; 3]
+            && y == [0; 3]
+            && prev.is_none_or(|(p, q)| p.data[i] == [0; 3] && q.data[i] == [0; 3])
+        {
+            continue;
+        }
         let delta: [u8; 3] = std::array::from_fn(|j| x[j].abs_diff(y[j]));
-        panel.data[k + 2 * a.w] = delta.map(|v| v.saturating_mul(4));
+        if PANEL {
+            let k = i / a.w * panel.w + i % a.w;
+            panel.data[k] = x;
+            panel.data[k + a.w] = y;
+            panel.data[k + 2 * a.w] = delta.map(|v| v.saturating_mul(4));
+        }
         visible += on(x) as usize;
         intersection += (on(x) && on(y)) as u64;
         if on(x) || on(y) {
