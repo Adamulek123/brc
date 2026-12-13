@@ -115,6 +115,75 @@ def check_retry():
             }
 
 
+def check_pairs(w, path, shape, batch, baseline):
+    def submit(requests, code=0):
+        path.write_text(json.dumps({"direct_glbs": requests}))
+        return ask(w, {"batch": str(path)}, code)
+
+    # Reverse tiers, then mix paths and include a final unpaired full job.
+    for prefix, order in (("tiers", (1, 0, 3, 2, 5, 4)), ("odd", (0, 4, 2))):
+        requests = [dict(batch[i], name=f"{prefix}-{i}") for i in order]
+        response = submit(requests)
+        assert not response["shared_evaluation"]
+        for i, actual, job in zip(order, response["jobs"], requests, strict=True):
+            root, _ = verify(actual)
+            assert root.name == job["name"]
+            assert actual["studio_key"] == baseline[i]["studio_key"]
+            old = Path(baseline[i]["evidence"])
+            assert actual["source_sha256"] == baseline[i]["source_sha256"]
+            for p in old.rglob("*"):
+                if p.is_file() and p.name != "manifest.json":
+                    assert (root / p.relative_to(old)).read_bytes() == p.read_bytes()
+
+    def profiles(prefix):
+        return [
+            {
+                "direct_glb": True,
+                "input": str(shape),
+                "atlas_size": 64,
+                "module_only": bool(i),
+                "name": f"{prefix}-{i}",
+            }
+            for i in range(2)
+        ]
+
+    # A bad accessor at the same path must fail on the next request.
+    first = submit(profiles("shape"))["jobs"]
+    assert first[0]["studio_key"] == first[1]["studio_key"]
+    triangle(shape, index_type=5122)
+    submit(profiles("invalid-pair"), 2)
+    triangle(shape)
+    after = submit(profiles("shape-restored"))["jobs"]
+    for a, b in zip(first, after, strict=True):
+        assert a["studio_key"] == b["studio_key"]
+        assert a["source_sha256"] != b["source_sha256"]
+        assert b["source_sha256"] == hashlib.sha256(shape.read_bytes()).hexdigest()
+    bad = profiles("invalid-profile")
+    bad[1]["frames"] = "1:2"
+    submit(bad, 2)
+    assert not any((Path("runs") / job["name"]).exists() for job in bad)
+    # A missing second input cannot publish later pairs or poison the worker.
+    prefix = profiles("earlier")
+    missing = [dict(job, input="absent.glb") for job in profiles("missing")]
+    tail = profiles("tail")
+    submit(prefix + missing + tail, 2)
+    assert all((Path("runs") / j["name"] / "Scene.rbxmx").is_file() for j in prefix)
+    assert not any((Path("runs") / j["name"]).exists() for j in missing + tail)
+    submit(profiles("retry") + prefix, 2)
+    # A bad current reference outranks the failed next decode, even when
+    # the module-only profile is already done and has begun looking ahead.
+    current = list(reversed(profiles("precedence")))
+    current[1]["reference"] = "runs/shape-0/model/ColorMap.png"
+    path.write_text(json.dumps({"direct_glbs": current + missing}))
+    print(json.dumps({"batch": str(path)}), file=w.stdin, flush=True)
+    response = json.loads(w.stdout.readline())
+    assert response["exit"] == 2 and "resolution mismatch" in response["error"], (
+        response
+    )
+    result = submit(tail)
+    assert [r["studio_key"] for r in result["jobs"]] == [r["studio_key"] for r in after]
+
+
 def check(w, path):
     check_retry()
     shape = path.with_suffix(".glb")
@@ -135,6 +204,7 @@ def check(w, path):
         ask(w, dict(batch=str(path), **bad), 2)
     result = ask(w, {"batch": str(path)})
     assert len(result["jobs"]) == 6
+    check_pairs(w, path, shape, batch, result["jobs"])
     for full, req in zip(result["jobs"], jobs("lean", True), strict=True):
         folder, _packet = verify(full)
         assert full["direct_glb"] and not full["module_only"]

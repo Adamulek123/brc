@@ -434,12 +434,13 @@ fn convert(args: Args, input: &Path) -> Result<serde_json::Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Profiles {
+    #[serde(default)]
     profiles: Vec<Args>,
     #[serde(default)]
     direct_glbs: Vec<Args>,
 }
 
-fn direct_batch(mut jobs: Vec<Args>) -> Result<Vec<serde_json::Value>> {
+fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Value>> {
     use rayon::prelude::*;
     // Each of the two in-flight jobs can rasterize four bands. Scope
     // the larger pool to this batch so preview requests in the same
@@ -448,7 +449,19 @@ fn direct_batch(mut jobs: Vec<Args>) -> Result<Vec<serde_json::Value>> {
     let paired = jobs.len() > 1;
     let mut convert = move || -> Result<Vec<_>> {
         let mut results = Vec::with_capacity(jobs.len());
-        for group in jobs.chunks_mut(2) {
+        let mut groups = jobs.chunks_mut(2).peekable();
+        let mut decoded = None;
+        while let Some(group) = groups.next() {
+            if share && scene::same_source(group) {
+                let next = groups
+                    .peek()
+                    .map(|p| &p[..])
+                    .filter(|p| scene::same_source(p));
+                let (rows, ready) = scene::direct_pair(group, decoded.take(), next)?;
+                results.extend(rows);
+                decoded = ready;
+                continue;
+            }
             let rows = group
                 .par_iter_mut()
                 .map(|j| run(std::mem::take(j), None))
@@ -493,8 +506,8 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         let data = fs::read(path)?;
         // Deserialize arrays directly so an invalid job still reports
         // the failing field and position to the worker client.
-        let shared = data.trim_ascii_start().starts_with(b"{");
-        let (jobs, native): (Vec<Args>, Vec<Args>) = if shared {
+        let object = data.trim_ascii_start().starts_with(b"{");
+        let (jobs, native): (Vec<Args>, Vec<Args>) = if object {
             let batch = serde_json::from_slice::<Profiles>(&data)?;
             (batch.profiles, batch.direct_glbs)
         } else {
@@ -502,11 +515,12 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         };
         drop(data);
         ensure!(
-            !jobs.is_empty() && jobs.len() + native.len() <= 64,
+            (1..=64).contains(&(jobs.len() + native.len())),
             "expected 1..64 batch jobs"
         );
         let mut names = std::collections::HashSet::new();
-        let direct = jobs[0].direct_glb;
+        let direct = jobs.first().is_some_and(|job| job.direct_glb);
+        let shared = object && !jobs.is_empty();
         for (job, direct) in jobs
             .iter()
             .map(|j| (j, direct))
@@ -546,9 +560,12 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 scene::check_batch_job(job)?;
             }
         }
-        let results = if direct {
+        let results = if jobs.is_empty() {
             ensure!(!args.keep_blender, "keep_blender requires Blender inputs");
-            direct_batch(jobs)?
+            direct_batch(native, true)?
+        } else if direct {
+            ensure!(!args.keep_blender, "keep_blender requires Blender inputs");
+            direct_batch(jobs, false)?
         } else {
             let extract = || {
                 scene::extract_batch(jobs, started, blender.filter(|_| args.keep_blender), shared)
@@ -560,7 +577,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 // compiling the extracted stages or accepting another request.
                 let (prepared, extra) = std::thread::scope(|scope| -> Result<_> {
                     let child = std::thread::Builder::new().spawn_scoped(scope, extract)?;
-                    let extra = direct_batch(native);
+                    let extra = direct_batch(native, true);
                     let prepared = child
                         .join()
                         .map_err(|_| anyhow::anyhow!("Blender extraction panicked"))??;

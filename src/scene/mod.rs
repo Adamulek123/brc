@@ -41,7 +41,7 @@ struct Stage {
     particles: Vec<Vec<Particle>>,
     clips: Vec<String>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Object {
     #[serde(default)]
     mesh_collider: bool,
@@ -53,7 +53,7 @@ struct Object {
     uv: Vec<[f32; 2]>,
     samples: Vec<[usize; 2]>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Skin {
     names: Vec<String>,
     weights: Vec<Vec<(usize, f32)>>,
@@ -61,7 +61,7 @@ struct Skin {
     rest: Vec<[f32; 12]>,
     max_error: f32,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Group {
     material: usize,
     indices: Vec<u32>,
@@ -834,7 +834,7 @@ pub fn compile_batch(batch: Extracted) -> Result<Vec<Value>> {
     // At most two live stages, including on long batches. Preserve request
     // order and join the sibling even when one conversion fails.
     let compile = |(job, input, dir): (Args, std::path::PathBuf, std::path::PathBuf)| {
-        compile_scene(job, &input, Some((dir, batch_extract_ms)))
+        compile_scene(job, &input, Prepared::Blender(dir, batch_extract_ms))
     };
     let mut results = Vec::with_capacity(prepared.len());
     let mut iter = prepared.into_iter();
@@ -851,7 +851,85 @@ pub fn compile_batch(batch: Extracted) -> Result<Vec<Value>> {
 }
 
 pub fn convert(args: Args, input: &Path) -> Result<Value> {
-    compile_scene(args, input, None)
+    compile_scene(args, input, Prepared::File)
+}
+
+enum Prepared {
+    File,
+    Blender(std::path::PathBuf, u128),
+    Direct(std::path::PathBuf, Box<direct::Source>, Instant),
+}
+
+pub fn same_source(group: &[Args]) -> bool {
+    matches!(group,[a,b] if a.input.as_deref().map(Path::as_os_str)==b.input.as_deref().map(Path::as_os_str))
+}
+
+pub struct Decoded {
+    source: Box<direct::Source>,
+    start: Instant,
+}
+fn decode_pair(pair: &[Args]) -> Result<Decoded> {
+    let start = Instant::now();
+    let input = pair[0].input.as_deref().context("missing GLB input")?;
+    let smallest = options(&pair[0], input)?
+        .size
+        .min(options(&pair[1], input)?.size);
+    Ok(Decoded {
+        source: Box::new(direct::decode(input, smallest)?),
+        start,
+    })
+}
+
+fn prepare_next(pair: &[Args]) -> Result<Decoded> {
+    for job in pair {
+        let name = job.name.as_ref().context("missing run name")?;
+        ensure!(
+            !Path::new("runs").join(name).try_exists()?,
+            "use a fresh run name"
+        );
+    }
+    decode_pair(pair)
+}
+
+// Only a finished job can start the next decode. The second finisher must
+// never wait for the first, since image decoding can itself use Rayon.
+// No files for the next pair are created until both jobs have succeeded.
+pub fn direct_pair(
+    group: &mut [Args],
+    ready: Option<Decoded>,
+    next: Option<&[Args]>,
+) -> Result<([Value; 2], Option<Decoded>)> {
+    let left = output_dir(group[0].name.take())?;
+    let right = output_dir(group[1].name.take())?;
+    let Decoded { source, start } = match ready {
+        Some(d) => d,
+        None => decode_pair(group)?,
+    };
+    let other = source.clone();
+    let first = std::mem::take(&mut group[0]);
+    let second = std::mem::take(&mut group[1]);
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let claimed = AtomicBool::new(false);
+    let compile = |mut job: Args, dir, source| -> Result<_> {
+        let input = job.input.take().context("missing GLB input")?;
+        let report = compile_scene(job, &input, Prepared::Direct(dir, source, start))?;
+        let next_source = if let Some(pair) = next
+            && !claimed.swap(true, Ordering::Relaxed)
+        {
+            Some(prepare_next(pair))
+        } else {
+            None
+        };
+        Ok((report, next_source))
+    };
+    let (a, b) = rayon::join(
+        || compile(first, left, source),
+        || compile(second, right, other),
+    );
+    let (a, left_next) = a?;
+    let (b, right_next) = b?;
+    // Both current errors take priority over a speculative decode error.
+    Ok(([a, b], left_next.or(right_next).transpose()?))
 }
 
 struct Options {
@@ -942,13 +1020,8 @@ pub fn check_batch_job(args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn compile_scene(
-    args: Args,
-    input: &Path,
-    prepared: Option<(std::path::PathBuf, u128)>,
-) -> Result<Value> {
+fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> {
     let start = Instant::now();
-    let batch_extract_ms = prepared.as_ref().map(|(_, ms)| *ms);
     let Options {
         dynamic,
         ext,
@@ -956,11 +1029,12 @@ fn compile_scene(
         budget,
         lods,
     } = options(&args, input)?;
-    let extracted = prepared.is_some();
-    let dir = match prepared {
-        Some((dir, _)) => dir,
-        None => output_dir(args.name.clone())?,
+    let (dir, batch_extract_ms, decoded, start) = match prepared {
+        Prepared::File => (output_dir(args.name.clone())?, None, None, start),
+        Prepared::Blender(dir, ms) => (dir, Some(ms), None, start),
+        Prepared::Direct(dir, source, started) => (dir, None, Some(source), started),
     };
+    let extracted = batch_extract_ms.is_some();
     let mut native = None;
     let path = if ext == "brcstage" {
         ensure!(
@@ -975,7 +1049,10 @@ fn compile_scene(
     } else {
         let d = dir.join("stage");
         if args.direct_glb {
-            let import = direct::extract(input, size)?;
+            let import = match decoded {
+                Some(source) => source.paint(size)?,
+                None => direct::decode(input, size)?.paint(size)?,
+            };
             if !args.module_only {
                 import.save(&d)?
             }

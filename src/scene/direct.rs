@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 pub(super) struct Import {
     pub stage: Stage,
     pub atlas: Vec<u8>,
-    pub samples: Vec<Vec<[f32; 6]>>,
+    pub samples: std::sync::Arc<[Vec<[f32; 6]>]>,
 }
 
 impl Import {
@@ -378,12 +378,25 @@ impl Material {
     }
 }
 
-pub(super) fn extract(input: &Path, size: usize) -> Result<Import> {
-    std::panic::catch_unwind(|| read_scene(input, size))
+#[derive(Clone)]
+pub(super) struct Source {
+    objects: Vec<Object>,
+    samples: std::sync::Arc<[Vec<[f32; 6]>]>,
+    audit: Vec<String>,
+    basis: Mat4,
+    lo: Vec3,
+    hi: Vec3,
+    grid: usize,
+    materials: std::sync::Arc<[Material]>,
+    images: std::sync::Arc<[Option<Pixels>]>,
+}
+
+pub(super) fn decode(input: &Path, smallest: usize) -> Result<Source> {
+    std::panic::catch_unwind(|| read_scene(input, smallest))
         .map_err(|_| anyhow::anyhow!("invalid GLB structure"))?
 }
 
-fn read_scene(input: &Path, size: usize) -> Result<Import> {
+fn read_scene(input: &Path, smallest: usize) -> Result<Source> {
     let file = gltf::Gltf::open(input)?;
     let bin = file.blob.as_deref().context("missing GLB binary chunk")?;
     ensure!(file.buffers().len()==1 && file.buffers().all(|b|matches!(b.source(),gltf::buffer::Source::Bin) && b.length()<=bin.len()),"expected one embedded GLB buffer");
@@ -602,8 +615,7 @@ fn read_scene(input: &Path, size: usize) -> Result<Import> {
         "empty scene"
     );
     let grid = (materials.len() as f64).sqrt().ceil() as usize;
-    let stride = size / grid;
-    ensure!(stride >= 8, "increase atlas size");
+    ensure!(smallest / grid >= 8, "increase atlas size");
     for o in &mut objects {
         let m = &materials[o.groups[0].material];
         let repeat = m.min.min_element() < -0.0001 || m.max.max_element() > 1.0001;
@@ -634,58 +646,93 @@ fn read_scene(input: &Path, size: usize) -> Result<Import> {
                 .transpose()
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut tiles = vec![];
-    let mut atlas = vec![[0; 10]; size * size];
-    let mut issues = vec![];
-    if audit.iter().any(|ext| ext == "KHR_materials_ior") {
-        issues.push(json!({"code":"approximate_lobe","channel":"IOR"}));
-    }
-    for (i, m) in materials.iter().enumerate() {
-        let x = i % grid * stride;
-        let y = i / grid * stride;
-        let pixels = m.paint(&images, stride);
-        if i == 0 {
-            atlas.fill(pixels[0])
-        }
-        for (row, data) in pixels.chunks_exact(stride).enumerate() {
-            let a = (y + row) * size + x;
-            atlas[a..a + stride].copy_from_slice(data);
-        }
-        for (channel, active) in [
-            ("Sheen Weight", m.sheen.max_element() > 0.),
-            ("Coat Weight", m.coat > 0.),
-        ] {
-            if active {
-                issues.push(json!({"code":"approximate_lobe","material":m.name,"channel":channel}));
-            }
-        }
-        tiles.push(Tile {
-            name: m.name.clone(),
-            rect: [x + 2, y + 2, stride - 4],
-            double_sided: m.sides,
-        });
-    }
-    Ok(Import {
-        samples,
-        atlas: atlas.into_flattened(),
-        stage: Stage {
-            basis: Some(basis.transpose().to_cols_array_2d()),
-            size,
-            tiles,
-            objects,
-            issues,
-            center: ((lo + hi) * 0.5).to_array(),
-            scale: 3.65 / (hi - lo).max_element(),
-            lamps: vec![],
-            probes: vec![],
-            obstacles: vec![],
-            colliders: vec![],
-            times: vec![1],
-            fps: 24.,
-            bones: json!({}),
-            particles: vec![vec![]],
-            clips: vec![],
-            material_audit: Some(audit),
-        },
+    Ok(Source {
+        objects,
+        samples: samples.into(),
+        audit,
+        basis,
+        lo,
+        hi,
+        grid,
+        materials: materials.into(),
+        images: images.into(),
     })
+}
+
+impl Source {
+    pub fn paint(self, size: usize) -> Result<Import> {
+        std::panic::catch_unwind(|| self.build(size))
+            .map_err(|_| anyhow::anyhow!("invalid GLB structure"))
+    }
+
+    fn build(self, size: usize) -> Import {
+        let Source {
+            objects,
+            samples,
+            audit,
+            basis,
+            lo,
+            hi,
+            grid,
+            materials,
+            images,
+        } = self;
+        let stride = size / grid;
+        let mut tiles = vec![];
+        let mut atlas = vec![[0; 10]; size * size];
+        let mut issues = vec![];
+        if audit.iter().any(|ext| ext == "KHR_materials_ior") {
+            issues.push(json!({"code":"approximate_lobe","channel":"IOR"}));
+        }
+        for (i, m) in materials.iter().enumerate() {
+            let x = i % grid * stride;
+            let y = i / grid * stride;
+            let pixels = m.paint(&images, stride);
+            if i == 0 {
+                atlas.fill(pixels[0])
+            }
+            for (row, data) in pixels.chunks_exact(stride).enumerate() {
+                let a = (y + row) * size + x;
+                atlas[a..a + stride].copy_from_slice(data);
+            }
+            for (channel, active) in [
+                ("Sheen Weight", m.sheen.max_element() > 0.),
+                ("Coat Weight", m.coat > 0.),
+            ] {
+                if active {
+                    issues.push(
+                        json!({"code":"approximate_lobe","material":m.name,"channel":channel}),
+                    );
+                }
+            }
+            tiles.push(Tile {
+                name: m.name.clone(),
+                rect: [x + 2, y + 2, stride - 4],
+                double_sided: m.sides,
+            });
+        }
+        Import {
+            samples,
+            atlas: atlas.into_flattened(),
+            stage: Stage {
+                basis: Some(basis.transpose().to_cols_array_2d()),
+                size,
+                tiles,
+                objects,
+                issues,
+                center: ((lo + hi) * 0.5).to_array(),
+                scale: 3.65 / (hi - lo).max_element(),
+                lamps: vec![],
+                probes: vec![],
+                obstacles: vec![],
+                colliders: vec![],
+                times: vec![1],
+                fps: 24.,
+                bones: json!({}),
+                particles: vec![vec![]],
+                clips: vec![],
+                material_audit: Some(audit),
+            },
+        }
+    }
 }

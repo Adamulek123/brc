@@ -37,6 +37,23 @@ An array runs independent jobs of one input kind.
 
 The response contains `jobs` in request order and total `ms`. Use the outer duration for throughput. Each Blender job reports shared `batch_extract_ms` and its own Rust `elapsed_ms`, which includes stage loading. Never sum shared extraction times. A failed batch may leave partial directories. A worker response with exit 2 means the batch is invalid. Exit 1 means a requested comparison failed.
 
+## Paired static GLB profiles
+
+For desktop and mobile versions of the same static object, put the array under `direct_glbs` in a batch file. This form works both with `--batch` and the worker.
+
+```json
+{
+  "direct_glbs": [
+    {"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"relightable":true,"name":"metal-high"},
+    {"input":".local/surfaces/CompareMetallic.glb","direct_glb":true,"mobile":true,"name":"metal-low"}
+  ]
+}
+```
+
+Jobs are grouped as entries 1–2, 3–4 and so on. When both paths in a pair match exactly, the compiler decodes geometry and images once. It paints each atlas at its requested resolution and builds separate stages, LODs, packets and modules. Different paths and an odd final entry use independent imports. The same rules apply to `direct_glbs` in a mixed batch. A plain array retains independent reads.
+
+The first profile to finish can use its free slot to decode the next matching pair. Results stay in request order. Keep sources and references stable during the request. Nothing carries over to another batch. Per-job elapsed and extraction times include shared work and can overlap. Use total batch time to measure speed. The `shared_evaluation` response field refers to Blender only.
+
 ## Multiple profiles from one Blender evaluation
 
 When desktop and mobile should share the same simulation, save the following object as `profiles.json` and run `target/release/brc --batch profiles.json`. Replace the input with a local Blender file. The same file works with the worker's `batch` field.
@@ -54,7 +71,7 @@ Provide two to eight Blender jobs with exactly matching `input`, `frames` and `c
 
 Blender loads the source once per request and samples the animation, cloth, particles and lights once. It writes the resulting vertices to each stage as it evaluates the scene. Each profile builds its own atlas at its requested resolution, including any required Cycles bakes. The compiler builds independent packets and modules. The batch response sets `shared_evaluation` to true for this form and false for arrays. No evaluation carries across requests. The direct lighting benchmark uses this form for its paired Blender rig.
 
-### Run independent GLBs during extraction
+### Run static GLBs during extraction
 
 If a build also needs static GLBs, include a `direct_glbs` array alongside `profiles`. For example, save this as `mixed.json` and run `target/release/brc --batch mixed.json`.
 
@@ -71,7 +88,7 @@ If a build also needs static GLBs, include a `direct_glbs` array alongside `prof
 }
 ```
 
-Use at most 64 total jobs with unique names across both lists. Direct jobs must meet the static GLB restrictions. Use independent source files and references that already exist. Blender extraction overlaps the direct conversions. Once both finish, Rust compiles the Blender stages. At most two Rust conversions run concurrently. Results list profiles first, then direct jobs, in their original order. Both branches finish before an error returns. A runtime failure in either branch can leave outputs from the other branch. Always use new names when retrying. The relighting harness uses this form with `--direct-glb`.
+Use at most 64 total jobs with unique names across both lists. Direct jobs must meet the static GLB restrictions. All inputs and references must already exist. The pairing rules above apply to `direct_glbs`. Blender extraction overlaps the direct conversions. Once both finish, Rust compiles the Blender stages. At most two Rust conversions run concurrently. Results list profiles first, then direct jobs, in their original order. Both branches finish before an error returns. A runtime failure in either branch can leave outputs from the other branch. Always use new names when retrying. The relighting harness uses this form with `--direct-glb`.
 
 ## Repeated headless Blender requests
 
