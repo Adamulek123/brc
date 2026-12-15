@@ -22,6 +22,12 @@ These example limits apply to the emitted module. Get the policy from the game. 
 | 1 | No candidate passed. Inspect violations, metrics and the suggested next step. Preserve caller limits. |
 | 2 | Correct paths, malformed options or unsupported input. If static import fails, open the asset in Blender and save a .blend copy for evaluation. |
 
+## How static fitting handles a tight budget
+
+When reducing a multi-object GLB, fit allocates 75% of the triangle target by source triangle count and 25% by world-space surface area. This gives large, sparsely triangulated panels more weight. Small groups retain a floor. A stalled reduction can retry from the original mesh with lower normal weights and higher geometric tolerance while protecting UV seams and checking extent. For overruns up to 25%, fit can redistribute the target up to three times before trying a smaller profile. Look for `redistributed_budget` in the issues.
+
+If the part cap is exceeded and the atlas is fully opaque, fit can combine static parts with the same material and sidedness up to 16,000 triangles per combined part. A merged part retains the first name and has coarser culling. Look for `merged_static_parts`. Use a normal direct export when you need separate objects. The [mobile matrix](mobile-matrix.md) checks the selected module against the original GLB from five angles.
+
 ## If nothing fits
 
 | Symptom | Next action |

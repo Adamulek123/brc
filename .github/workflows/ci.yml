@@ -23,6 +23,7 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --release --all-targets --locked -- -D warnings
       - run: cargo +stable test --release --locked
+      - run: python scripts/test_mobile_suite.py
       - run: cargo +stable build --release --locked --bin brc
       - name: Pinned preview gate
         run: ./target/release/brc --json --all --brief --scores-only --against baselines/preview.json --name ci
@@ -42,8 +43,12 @@ jobs:
           python scripts/test_kit.py brc-kit/brc.exe
       - name: Measure pinned mobile GLBs on manual runs
         if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
-        run: python scripts/bench_mobile.py brc-kit/brc --fetch > target/dist/mobile.json
+        run: |
+          python scripts/bench_mobile.py brc-kit/brc --fetch > target/dist/mobile.json
+          python scripts/mobile_assets.py --fetch
+          python scripts/mobile_suite.py brc-kit/brc target/dist/mobile-compiler.json --compile-only
       - uses: actions/upload-artifact@v7
+        if: success() || (failure() && github.event_name == 'workflow_dispatch' && runner.os == 'Linux')
         with:
           name: brc-${{ matrix.os }}
           path: target/dist/

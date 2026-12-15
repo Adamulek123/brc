@@ -1,5 +1,7 @@
 # Mobile budget benchmark
 
+This four-model test preserves difficult PBR refusals. Run the [200-model matrix](mobile-matrix.md) for broader budget coverage and the [geometry comparison](mobile-compare.md) for alternative workflows.
+
 Use this benchmark to answer two questions. Does the compiler produce a usable module under the exact policy? If it refuses, which constraint failed and how much time and memory did the refusal cost?
 
 ## Reproduce

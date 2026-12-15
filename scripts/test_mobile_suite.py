@@ -1,0 +1,137 @@
+"""Audit mobile reports and exercise negative controls without a compiler or downloads."""
+
+import base64
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import mobile_suite as suite
+
+
+class MobileTests(unittest.TestCase):
+    def test_packet_accounting(self):
+        with tempfile.TemporaryDirectory(dir=suite.ROOT) as folder:
+            module = Path(folder) / "Scene.rbxmx"
+            packet = {
+                "parts": [{"levels": [[0, 1, 2] * n]} for n in (1, 16000, 16001)],
+                "maps": {
+                    "ColorMap": {"size": 1, "rgba": base64.b64encode(bytes(4)).decode()}
+                },
+            }
+
+            def write():
+                raw = json.dumps(packet)
+                chunks = [raw[:918], raw[918:]]
+                module.write_text(
+                    "<root>"
+                    + "".join(
+                        f'<string name="Value">{chunk}</string>' for chunk in chunks
+                    )
+                    + "</root>",
+                    encoding="utf-8",
+                )
+                return raw.encode()
+
+            raw = write()
+            costs, key = suite.packet_cost(module)
+            self.assertEqual(
+                costs,
+                {
+                    "triangles": 32002,
+                    "mesh_parts": 4,
+                    "packet_bytes": len(raw),
+                    "texture_rgba_bytes": 4,
+                },
+            )
+            self.assertEqual(key, hashlib.sha256(raw).hexdigest())
+            packet["maps"]["ColorMap"]["size"] = 2
+            write()
+            with self.assertRaisesRegex(ValueError, "bad map size"):
+                suite.packet_cost(module)
+
+    def test_missing_and_failed_views(self):
+        rows = {"sample": {}}
+        score = {
+            "id": "sample",
+            "ious": [1] * 4,
+            "directions": [[1, 0, 0]] * 5,
+            "passed": True,
+        }
+        with self.assertRaisesRegex(ValueError, "invalid silhouette"):
+            suite.apply_views(rows, [score])
+        score["ious"].append(0.94999)
+        with self.assertRaisesRegex(ValueError, "gate mismatch"):
+            suite.apply_views(rows, [score])
+        score["passed"] = False
+        suite.apply_views(rows, [score])
+        self.assertEqual(rows["sample"]["status"], "silhouette")
+        score.update(error="packet digest mismatch", ious=[])
+        suite.apply_views(rows, [score])
+        self.assertEqual(rows["sample"]["status"], "invalid")
+
+    def test_recorded_matrix(self):
+        report = json.loads(
+            (suite.ROOT / "docs/measurements/mobile-matrix-windows.json").read_bytes()
+        )
+        models = json.loads(suite.MANIFEST.read_bytes())["models"]
+        self.assertEqual(report["manifest_sha256"], suite.sha(suite.MANIFEST))
+        self.assertEqual(
+            report["views_sha256"], suite.sha(suite.ROOT / "scripts/mobile_views.py")
+        )
+        self.assertEqual(report["policies"], suite.POLICIES)
+        self.assertEqual(report["coverage"], "compiler-and-blender-geometry")
+        self.assertEqual(report["models"], len(models))
+        self.assertGreaterEqual(len({m["sha256"] for m in models}), 200)
+        rows = report["rows"]
+        self.assertEqual(
+            set(rows), {f"{m['id']}/{tier}" for m in models for tier in suite.POLICIES}
+        )
+        self.assertEqual(report["summary"], suite.summarize(rows))
+        for key, row in rows.items():
+            with self.subTest(case=key):
+                self.assertEqual(row["status"], "passed")
+                self.assertEqual(len(row["samples"]), report["trials"])
+                self.assertTrue(0.95 <= row["iou"] <= 1 and 0 <= row["color"] <= 0.06)
+                self.assertEqual(len(row["views"]), 5)
+                self.assertEqual(len({tuple(d) for d in row["directions"]}), 5)
+                self.assertTrue(all(0.95 <= v <= 1 for v in row["views"]))
+                limits = suite.POLICIES[key.rsplit("/", 1)[1]]
+                actual = row["actual"]
+                for metric, limit in (
+                    ("mesh_parts", "parts"),
+                    ("texture_rgba_bytes", "texture_bytes"),
+                    ("triangles", "triangles"),
+                    ("packet_bytes", "packet_bytes"),
+                ):
+                    self.assertTrue(0 < actual[metric] <= limits[limit])
+
+    def test_recorded_comparison(self):
+        report = json.loads(
+            (
+                suite.ROOT / "docs/measurements/mobile-comparison-windows.json"
+            ).read_bytes()
+        )
+        self.assertEqual(
+            report["views_sha256"], suite.sha(suite.ROOT / "scripts/mobile_views.py")
+        )
+        self.assertEqual(len(report["results"]), 12)
+        for key, row in report["results"].items():
+            self.assertEqual(row["status"], "ok")
+            self.assertEqual(len(row["samples"]), report["trials"])
+            self.assertTrue(row["geometry_passed"])
+            evidence = row["evidence"]
+            self.assertTrue(0 < evidence["module_triangles"] <= 3000)
+            if not key.endswith("_brc"):
+                self.assertEqual(
+                    evidence["glb_triangles"], evidence["module_triangles"]
+                )
+            views = row["silhouettes"]
+            self.assertEqual(views["id"], key)
+            self.assertEqual(len(views["ious"]), 5)
+            self.assertTrue(all(0.95 <= v <= 1 for v in views["ious"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

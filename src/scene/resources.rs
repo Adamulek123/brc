@@ -66,6 +66,10 @@ impl FromStr for Limits {
 }
 
 impl Limits {
+    pub(super) fn exceeds_parts(&self, count: usize) -> bool {
+        self.mesh_parts.is_some_and(|max| count as u64 > max)
+    }
+
     pub(crate) fn mobile(
         triangles: usize,
         texture: u64,

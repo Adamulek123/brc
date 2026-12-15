@@ -584,6 +584,7 @@ fn optimize(
     budget: usize,
     lods: usize,
     conservative: bool,
+    fit: bool,
 ) -> Vec<Vec<u32>> {
     let mut result: Vec<Vec<u32>> = vec![];
     let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
@@ -624,7 +625,7 @@ fn optimize(
             }
             // Flat-shaded exporters often split every corner. Permit collapses
             // across normal discontinuities only if the regular pass stalls.
-            if last.len() > target + target / 5 {
+            if last.len() > target + if fit { 0 } else { target / 5 } {
                 let protected = seams.get_or_insert_with(|| seam_flags(&pos, uv));
                 let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
                     &last,
@@ -641,6 +642,29 @@ fn optimize(
                 );
                 if !reduced.is_empty() && safe(&reduced, error) {
                     last = reduced;
+                }
+            }
+            // Static fit only. Retry a stalled reduction from the original mesh
+            // with a smaller normal penalty and a larger geometric tolerance.
+            // Retain UV seams and reject collapses that lose an extremity.
+            if fit && last.len() > target {
+                let protected = seams.get_or_insert_with(|| seam_flags(&pos, uv));
+                let retry = meshopt::simplify_with_attributes_and_locks_decoder(
+                    idx,
+                    &pos,
+                    &attr,
+                    &[0.01, 0.01, 0.01, 0.25, 0.25],
+                    20,
+                    protected,
+                    target,
+                    0.06,
+                    meshopt::SimplifyOptions::Permissive
+                        | meshopt::SimplifyOptions::RegularizeLight,
+                    None,
+                );
+                if !retry.is_empty() && retry.len() < last.len() && !loses_extent(&pos, idx, &retry)
+                {
+                    last = retry;
                 }
             }
         }
@@ -704,6 +728,7 @@ fn geometry(
     budget: usize,
     lods: usize,
     conservative: bool,
+    fit: bool,
 ) -> Result<(usize, Vec<Part>)> {
     let total: usize = stage
         .objects
@@ -712,8 +737,39 @@ fn geometry(
         .map(|g| g.indices.len() / 3)
         .sum();
     ensure!(total > 0, "empty scene");
+    // Dense small details can consume most of a proportional budget. For
+    // static requests reserve a quarter by world-space surface area so large
+    // low-density panels can retain their hard edges and material boundaries.
+    let areas = samples
+        .filter(|_| fit && budget < total && stage.objects.len() > 1)
+        .map(|samples| {
+            stage
+                .objects
+                .iter()
+                .map(|obj| {
+                    let verts = &samples[obj.samples[0][0]];
+                    let pos = |i: u32| glam::Vec3::from_slice(&verts[i as usize]).as_dvec3();
+                    obj.groups
+                        .iter()
+                        .flat_map(|g| g.indices.chunks_exact(3))
+                        .map(|triangle| {
+                            let a = pos(triangle[0]);
+                            (pos(triangle[1]) - a).cross(pos(triangle[2]) - a).length()
+                        })
+                        .sum::<f64>()
+                })
+                .collect::<Vec<_>>()
+        });
+    let surface = areas.as_ref().map_or(0., |a| a.iter().sum::<f64>());
     let mut parts = vec![];
-    for obj in stage.objects.iter() {
+    for (object_index, obj) in stage.objects.iter().enumerate() {
+        let object_count: usize = obj.groups.iter().map(|g| g.indices.len() / 3).sum();
+        let density = match &areas {
+            Some(values) if surface > 0. && object_count > 0 => {
+                0.75 + 0.25 * values[object_index] / surface * total as f64 / object_count as f64
+            }
+            _ => 1.,
+        };
         ensure!(
             obj.samples.len() == stage.times.len()
                 && !obj.uv.is_empty()
@@ -834,10 +890,11 @@ fn geometry(
                     continue;
                 }
                 // Allocate proportional budgets. Small components keep a minimum silhouette.
-                let goal = (budget * good.len() / 3 / total)
+                let goal = ((density * budget as f64 * (good.len() / 3) as f64 / total as f64)
+                    as usize)
                     .max(16)
                     .min(good.len() / 3);
-                let mut levels = optimize(&good, &bind, &obj.uv, goal, lods, conservative);
+                let mut levels = optimize(&good, &bind, &obj.uv, goal, lods, conservative, fit);
                 let mut remap = vec![u32::MAX; bind.len()];
                 let mut ids = vec![];
                 for id in levels.iter_mut().flatten() {
@@ -1626,14 +1683,61 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     {
         fs::create_dir(dir.join("model"))?;
     }
-    let (source, parts) = geometry(
+    let static_fit = args.fit_search && !args.fit_baseline && args.direct_glb;
+    let existing_issues = stage.issues.len();
+    let (source, mut parts) = geometry(
         &mut stage,
         root,
         samples.as_deref(),
         budget,
         lods,
         args.conservative_lods,
+        static_fit,
     )?;
+    // Per-group floors and indivisible edge collapses can leave a small
+    // overshoot. Redistribute it before the planner halves the target.
+    // Always use the original geometry. A stalled part can't force retries
+    // indefinitely, even when its topology makes a collapse impossible.
+    if static_fit {
+        let count = |parts: &[Part]| parts.iter().map(|p| p.levels[0].len() / 3).sum::<usize>();
+        let initial = count(&parts);
+        let mut target = budget;
+        let mut actual = initial;
+        for _ in 0..3 {
+            if actual <= budget || actual > budget + budget / 4 {
+                break;
+            }
+            let adjusted = (target * budget / actual)
+                .saturating_sub(parts.len() * 2)
+                .max(16);
+            if adjusted >= target {
+                break;
+            }
+            target = adjusted;
+            drop(parts);
+            stage.issues.truncate(existing_issues);
+            parts = geometry(
+                &mut stage,
+                root,
+                samples.as_deref(),
+                target,
+                lods,
+                false,
+                true,
+            )?
+            .1;
+            let next = count(&parts);
+            if next >= actual {
+                break;
+            }
+            actual = next;
+        }
+        if target != budget {
+            stage
+                .issues
+                .push(json!({"code":"redistributed_budget","initial":initial,"target":target}));
+        }
+    }
     drop(samples);
     let (atlas, lighting) = if let Some(atlas) = direct_atlas {
         (atlas, None)
@@ -1643,6 +1747,21 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         lighting::fit(&stage, root)?
     };
     ensure!(atlas.len() == size * size * 10, "invalid atlas");
+    if static_fit
+        && args
+            .resource_limits
+            .as_ref()
+            .is_some_and(|r| r.exceeds_parts(parts.len()))
+        && atlas.chunks_exact(10).all(|p| p[3] == 255)
+    {
+        let before = parts.len();
+        parts = search::merge_static(parts);
+        if parts.len() < before {
+            stage
+                .issues
+                .push(json!({"code":"merged_static_parts","before":before,"after":parts.len()}));
+        }
+    }
     for (id, x, y, z, r) in stage.particles.iter_mut().flatten() {
         for (i, v) in [x, y, z].into_iter().enumerate() {
             *v = (*v - stage.center[i]) * stage.scale;
