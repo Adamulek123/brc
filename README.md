@@ -6,7 +6,7 @@ BRC is a Rust command-line compiler and visual benchmark for agents. Give it a t
 
 ## Reduce a model for mobile
 
-The [200-model benchmark](docs/mobile-matrix.md) checks three budgets, decoded texture sizes and five independent silhouette views. See the [tool comparison](docs/mobile-compare.md) for Blender Decimate and gltfpack.
+The [200-model benchmark](docs/mobile-matrix.md) checks three budgets, decoded texture sizes and five independent silhouette views. The [production benchmark](docs/production.md) adds dense scans, complex materials and scenes up to 1.5 million triangles. See the [tool comparison](docs/mobile-compare.md) for Blender Decimate and gltfpack.
 
 Use a native kit or build with stable Rust, Cargo and a C++ compiler. Run from a writable directory. The native GLB route needs no Blender, Python, PowerShell, account or network. A .blend input uses headless Blender 4.5 at the saved frame. Set `BLENDER` to the executable if needed.
 

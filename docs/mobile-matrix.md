@@ -2,6 +2,8 @@
 
 This benchmark answers a practical question for a build agent. Can a fresh JSON request turn a textured GLB into one Roblox module within four hard limits while keeping its appearance and shape?
 
+For denser geometry, scanned textures and complex materials, run the [production benchmark](production.md) with the same limits.
+
 ## Run it
 
 Use Python 3.11+, a release build, and Blender 4.5 on PATH or set `BLENDER` to its absolute executable path. On Windows append `.exe` to the compiler path.

@@ -164,7 +164,7 @@ def verify_fit(model, tier, work, module, code, result):
     return row
 
 
-def verify_views(blender, workspace, jobs):
+def verify_views(blender, workspace, jobs, *, script="mobile_views.py"):
     src = workspace / "jobs.json"
     dest = workspace / "views.json"
     src.write_text(json.dumps(jobs), encoding="utf-8")
@@ -176,7 +176,7 @@ def verify_views(blender, workspace, jobs):
         "--python-exit-code",
         "1",
         "--python",
-        str(ROOT / "scripts/mobile_views.py"),
+        str(ROOT / "scripts" / script),
         "--",
         str(src),
         str(dest),

@@ -76,7 +76,7 @@ def _sample(proc, usage, raw, wall):
     return {"wall_ms": round(wall, 3), "peak_bytes": peak, "reply_bytes": len(raw)}
 
 
-def invoke_ready(exe, work, request):
+def invoke_ready(exe, work, request, *, allow_fit_errors=False):
     """Time one JSON Lines request after a capabilities handshake."""
     from threading import Timer
 
@@ -109,13 +109,23 @@ def invoke_ready(exe, work, request):
             timer.cancel()
             timer.join()
         code, usage = _finish(proc)
-        if code or reply["exit"] not in (0, 1):
+        if code or not accepted(reply, allow_fit_errors):
             raise ValueError(reply)
         return reply["exit"], reply["result"], _sample(proc, usage, raw, wall)
 
 
-def invoke(exe, work, request):
-    # The OS high-water mark includes process startup. This route has no child process.
+def accepted(reply, allow_fit_errors):
+    # Some production sources need Blender. Accept a completed batch with
+    # per-job diagnostics only when the caller inspects each row separately.
+    return reply["exit"] in (0, 1) or (
+        allow_fit_errors
+        and reply["exit"] == 2
+        and bool(reply.get("result", {}).get("fits"))
+    )
+
+
+def invoke(exe, work, request, *, allow_fit_errors=False):
+    # The OS high-water mark includes startup and excludes Blender child processes.
     with (
         tempfile.TemporaryFile(dir=work) as inp,
         tempfile.TemporaryFile(dir=work) as out,
@@ -132,7 +142,7 @@ def invoke(exe, work, request):
             reply = json.loads(raw)
             wall = (time.perf_counter_ns() - start) / 1e6
             sample = _sample(proc, usage, raw, wall)
-    if code not in (0, 1) or code != reply["exit"]:
+    if not accepted(reply, allow_fit_errors) or code != reply["exit"]:
         raise ValueError(reply)
     return code, reply["result"], sample
 

@@ -1,0 +1,314 @@
+"""Benchmark the original production GLBs, retaining failures alongside successes."""
+
+import argparse
+import collections
+import json
+import math
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from bench_mobile import ROOT, invoke, invoke_ready
+from mobile_suite import POLICIES, apply_views, require, sha, verify_fit, verify_views
+
+SOURCES = ("polyhaven", "khronos")
+SCRATCH = ROOT / ".local/production"
+
+
+def load(names):
+    sources = {}
+    models = []
+    for name in names:
+        manifest = ROOT / "assets/production" / (name + ".json")
+        sources[name] = sha(manifest)
+        for m in json.loads(manifest.read_bytes())["models"]:
+            path = ROOT / m["path"]
+            require(
+                path.resolve().is_relative_to((SCRATCH / name).resolve())
+                and path.suffix.lower() == ".glb"
+                and path.stat().st_size == m["bytes"]
+                and sha(path) == m["sha256"],
+                f"missing or changed source {m['id']}",
+            )
+            models.append(m)
+    for field in ("id", "sha256"):
+        require(
+            len(models) == len({m[field] for m in models}) > 0,
+            f"duplicate {field} or empty corpus",
+        )
+    return sources, models
+
+
+def rejection(message):
+    # Only known, explicit importer limitations count as unsupported.
+    # Bad evidence, malformed sources, process errors and crashes fail the run.
+    prefix = "static GLB import failed, try Blender evaluation with --input or save as .blend: "
+    require(message.startswith(prefix), message)
+    detail = message[len(prefix) :]
+    require(
+        detail.startswith("unsupported extension KHR_")
+        or detail
+        in {
+            "textured extension",
+            'invalid glTF: extensionsRequired[0] = "KHR_texture_transform": Unsupported extension;',
+        },
+        message,
+    )
+    return {"status": "unsupported", "reason": detail}
+
+
+def refusal(row, result):
+    attempts = row.pop("misses")
+    scores = [m["metrics"] for m in attempts if m["metrics"] is not None]
+    require(
+        bool(attempts) and (bool(scores) == result["resource_passed"]),
+        "inconsistent refusal",
+    )
+    for score in scores:
+        require(
+            0 <= score["iou"] <= 1
+            and 0 <= score["color"] <= 1
+            and (score["iou"] < 0.95 or score["color"] > 0.06),
+            "invalid visual refusal",
+        )
+    require(
+        all(m["violations"] or m["metrics"] for m in attempts), "unexplained refusal"
+    )
+    row["status"] = "visual" if scores else "budget"
+    row["violations"] = dict(
+        collections.Counter(v for m in attempts for v in m["violations"])
+    )
+    row["misses"] = attempts
+
+
+def verify_pack(model, tiers, work, dest, code, replies):
+    require(
+        len(tiers) == len(replies) and max(r["exit"] for r in replies) == code,
+        "bad pack exit or length",
+    )
+    published = set()
+    results = {}
+    for tier, reply in zip(tiers, replies, strict=True):
+        if reply["exit"] == 2:
+            results[tier] = rejection(reply["error"])
+            continue
+        result = reply["result"]
+        selected = result["selected"]
+        row = verify_fit(
+            model, tier, work, dest / (tier + ".rbxmx"), reply["exit"], result
+        )
+        require(
+            row["source_triangles"] == model["triangles"],
+            "source triangle count mismatch",
+        )
+        if selected:
+            path = work / selected["module"]
+            require(path not in published, "shared output")
+            published.add(path)
+            row["module_bytes"] = path.stat().st_size
+            row["packet_sha256"] = json.loads(
+                path.with_name("manifest.json").read_bytes()
+            )["studio_key"].removeprefix("model/1-")
+        else:
+            refusal(row, result)
+        results[tier] = row
+    require(set(work.rglob("Scene.rbxmx")) == published, "unexpected module")
+    return results
+
+
+def native(exe, model, dest, trials, index):
+    spec = [
+        dict(policy, input=str(ROOT / model["path"])) for policy in POLICIES.values()
+    ]
+    samples = {"cold": [], "ready": []}
+    rows = None
+    for i in range(trials):
+        order = [("cold", invoke), ("ready", invoke_ready)]
+        if (index + i) % 2:
+            order.reverse()
+        for mode, measure in order:
+            with tempfile.TemporaryDirectory(dir=dest) as tmp:
+                work = Path(tmp)
+                code, result, sample = measure(exe, work, spec, allow_fit_errors=True)
+                observed = verify_pack(
+                    model, POLICIES, work, dest, code, result["fits"]
+                )
+                require(
+                    rows is None or observed == rows,
+                    "different output across trials or transports",
+                )
+                rows = observed
+                samples[mode].append(sample)
+    return rows, samples
+
+
+def verify_geometry(blender, workspace, jobs, rows):
+    if not jobs:
+        return
+    results = verify_views(blender, workspace, jobs, script="production_views.py")
+    for job, result in zip(jobs, results, strict=True):
+        require("error" not in result, str(result))
+        row = rows[job["id"]]
+        for field in ("source_sha256", "module_sha256", "packet_sha256"):
+            require(result[field] == job[field], f"{field} mismatch")
+        require(
+            result["source_triangles"] == row["source_triangles"]
+            and result["module_triangles"] == row["actual"]["triangles"],
+            "view triangle count mismatch",
+        )
+        require(
+            len(result["directions"])
+            == 5
+            == len({tuple(d) for d in result["directions"]}),
+            "expected five different views",
+        )
+    apply_views(rows, results)
+
+
+def summarize(rows, samples):
+    by_tier = {}
+    for tier in POLICIES:
+        selected = [r for k, r in rows.items() if k.endswith("/" + tier)]
+        if selected:
+            by_tier[tier] = dict(collections.Counter(r["status"] for r in selected))
+    times = {}
+    for name, group in samples.items():
+        by_model = [
+            statistics.median(s["wall_ms"] for s in pack) for pack in group.values()
+        ]
+        times[name] = {
+            "requests": sum(len(pack) for pack in group.values()),
+            "models": len(group),
+            "total_ms": round(sum(by_model), 3),
+            "median_ms": round(statistics.median(by_model), 3),
+            "p95_ms": round(sorted(by_model)[math.ceil(0.95 * len(by_model)) - 1], 3),
+            "peak_bytes": max(s["peak_bytes"] for pack in group.values() for s in pack),
+        }
+    return {"status": by_tier, "timing": times}
+
+
+def run(args, models, workspace):
+    samples = collections.defaultdict(dict)
+    rows = {}
+    jobs = []
+    for i, m in enumerate(models):
+        dest = workspace / str(i)
+        dest.mkdir()
+        name = m["id"]
+        print(f"{i + 1}/{len(models)} {name}", file=sys.stderr, flush=True)
+        if args.saved_blend:
+            from production_blend import saved
+
+            results, measured = saved(args, m, dest, verify_pack)
+        else:
+            results, measured = native(args.exe, m, dest, args.trials, i)
+        for mode, pack in measured.items():
+            samples[mode][name] = pack
+        print(
+            "  " + " ".join(r["status"] for r in results.values()),
+            file=sys.stderr,
+            flush=True,
+        )
+        for tier, row in results.items():
+            key = name + "/" + tier
+            rows[key] = row
+            if row["status"] == "compiled":
+                jobs.append(
+                    {
+                        "id": key,
+                        "source": str(ROOT / m["path"]),
+                        "source_sha256": m["sha256"],
+                        "module": str(dest / (tier + ".rbxmx")),
+                        "module_sha256": row["module_sha256"],
+                        "packet_sha256": row["packet_sha256"],
+                    }
+                )
+    verify_geometry(args.blender, workspace, jobs, rows)
+    return rows, samples
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--trials", type=int, choices=range(1, 11), default=2)
+    parser.add_argument("--collection", choices=SOURCES)
+    parser.add_argument("--only", action="append", help="exact model id, repeatable")
+    parser.add_argument(
+        "--saved-blend",
+        action="store_true",
+        help="standard policy on a saved Blender import",
+    )
+    args = parser.parse_args()
+    args.exe = args.exe.resolve(strict=True)
+    require(not args.output.exists(), "choose a new report path")
+    args.blender = shutil.which(os.environ.get("BLENDER") or "blender")
+    require(args.blender, "set BLENDER to your Blender executable")
+    names = [args.collection] if args.collection else SOURCES
+    manifests, models = load(names)
+    if args.only:
+        models = [m for m in models if m["id"] in args.only]
+        require(len(models) == len(args.only), "unknown or duplicate --only id")
+    binary = sha(args.exe)
+    blender = sha(Path(args.blender))
+    with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+        rows, samples = run(args, models, Path(tmp))
+    require(
+        manifests == load(names)[0]
+        and binary == sha(args.exe)
+        and blender == sha(Path(args.blender)),
+        "inputs changed during run",
+    )
+    policies = {"standard": POLICIES["standard"]} if args.saved_blend else POLICIES
+    require(
+        set(rows) == {m["id"] + "/" + t for m in models for t in policies},
+        "incomplete run",
+    )
+    scripts = [
+        "production_suite",
+        "mobile_suite",
+        "bench_mobile",
+        "production_views",
+        "mobile_views",
+    ]
+    if args.saved_blend:
+        scripts.append("production_blend")
+    report = {
+        "system": platform.platform(),
+        "binary_sha256": binary,
+        "blender_sha256": blender,
+        "scripts_sha256": {s: sha(ROOT / "scripts" / (s + ".py")) for s in scripts},
+        "manifests": manifests,
+        "models": [m["id"] for m in models],
+        "trials": args.trials,
+        "policies": policies,
+        "route": "saved-blend" if args.saved_blend else "native",
+        "summary": summarize(rows, samples),
+        "samples": samples,
+        "rows": rows,
+    }
+    with args.output.open("x", encoding="utf-8") as file:
+        json.dump(report, file, allow_nan=False, separators=(",", ":"))
+        file.write("\n")
+    print(json.dumps(report["summary"], indent=2))
+    return int(any(r["status"] != "passed" for r in rows.values()))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        OSError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ) as exc:
+        print(f"Invalid benchmark: {exc}", file=sys.stderr)
+        sys.exit(2)
