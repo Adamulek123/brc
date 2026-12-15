@@ -1,29 +1,26 @@
-# Fit a large GLB to a mobile budget
+# Fit a GLB or Blender scene to a mobile budget
 
-**Goal** — deliver a Roblox `Scene.rbxmx` from a trusted static GLB. The result is a Roblox module. For an optimized GLB, choose a glTF optimizer. For rigs, animation, baked lighting, unusual shaders or unsupported inputs use the [Blender route](scenes.md) from the full checkout.
+Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The deliverable is an insertable Roblox module. Use a glTF optimizer if you need a smaller GLB. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.
 
-## Run from the extracted kit or project root
-
-Use Python 3.10+ with the standard library. The Windows kit includes `brc.exe`. In a checkout, build once with `cargo build --release --locked` and a C++ compiler. Pass `--brc path/to/brc` to select another executable. Use a writable directory. No Blender, Studio, network or account is required for this static path.
-
-The numbers below are an example project policy. Obtain the actual limits from the target game. Keep the GLB and adjacent images unchanged while running.
-
-```powershell
-python scripts/fit_glb.py "C:/assets/prop.glb" --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan
-python scripts/fit_glb.py "C:/assets/prop.glb" --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12
+```sh
+brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json
+brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --brief --json
 ```
 
-Add `--reference "C:/assets/prop-lit.png"` to require a matching first lit view. Use an opaque 256×256 PNG on black with the same camera. An approved full-detail CPU preview can test loss from reduction. It cannot certify Blender or Roblox fidelity. For that check use independent images and then test in Studio and on the target device.
+These example limits apply to the emitted module. Get the policy from the game. Keep source files and adjacent images stable during a request. Use a writable work directory. There is no publishing step.
 
-1. The helper starts one local worker and checks capabilities and paths. `--plan` stops before geometry evaluation or writes. The four jobs should report the same `decode_job`.
-2. With no `--plan`, it tries the requested budget at 256 and 128 pixels, half at 128 and a quarter at 64. Targets range from 16 to 6,000. Duplicate variants are removed. A hard limit checks actual output because simplification can stall. Each job writes a manifest under a fresh `runs/fit-*` directory. Only resource passes produce a module.
-3. Use **only** `selected.module` relative to the working directory. Selection returns the first passing profile in this order. Other modules can exist even after a visual miss. `visual_passed: null` means unscored. Review `issues` and the manifest in `evidence` before using the result. No publishing is performed.
+1. Preflight checks options, paths and any provided reference. It makes no writes and cannot guarantee source compatibility, Blender availability or quality.
+2. The native GLB importer decodes once per fit. Blender runs headless once and shares evaluation across the requested atlas sizes. It leaves extraction stages under `runs`. A fit can stop early during compilation even though Blender already painted the atlases.
+3. The default control is a 512px atlas, one level and a high triangle target of two million. This checks loss from reduction within the compiler. It can share importer errors with every candidate. Supply `--reference expected.png` to replace it with an approved opaque 256×256 PNG on black matching the first lit camera. Use `--budget-only` only when a visual verdict is explicitly unnecessary.
+4. Candidates use 256, 128, 64 and 32 pixel atlases in that order. The target starts at the caller's triangle ceiling, then halves and quarters with a floor of 16. The maximum is 6,000. Duplicate targets are removed. Atlas sizes without room for all materials are skipped. The search favors geometry and stops at the first passing variant. This finite search does not establish that no other configuration could fit.
+5. The compiler checks actual triangles and runtime mesh chunks, decoded RGBA map bytes, then serialized packet bytes. Null cost means an earlier check ruled the candidate out. The packet excludes the XML and runtime code. The optional part limit counts runtime chunks including splits at 16,000 triangles per mesh. Resource-eligible candidates must also clear first-view silhouette IoU ≥ 0.95 and foreground color error ≤ 0.06 when scored. A miss emits no module.
+6. Read `result.selected.module` relative to the working directory. Report actual costs, visual status and issue codes. Look in the evidence directory for the complete manifest. Brief responses keep the winner under `selected` and only earlier misses under `candidates`. Full responses include the winner in both. `resource_passed` means at least one candidate met every resource limit. A null visual gate means unscored.
 
 | Exit | Agent action |
 |---|---|
-| 0 | Read the plan or selected profile. Report actual costs, visual status and the module path. |
-| 1 | No candidate passed. Inspect violations and visual metrics. Leave limits unchanged unless the project policy changes. |
-| 2 | Correct the path, options or unsupported source. After partial execution use new run names. |
+| 0 | Report the read-only plan or the selected profile, costs and module path. |
+| 1 | No candidate passed. Inspect violations, metrics and the suggested next step. Preserve caller limits. |
+| 2 | Correct paths, malformed options or unsupported input. If static import fails, open the asset in Blender and save a .blend copy for evaluation. |
 
 ## If nothing fits
 
@@ -35,17 +32,8 @@ Add `--reference "C:/assets/prop-lit.png"` to require a matching first lit view.
 | Visual miss | Compare the first failed view with full detail. Preserve thin features or texture detail and rerun. The static thresholds are silhouette IoU ≥ 0.95 and foreground color error ≤ 0.06. |
 | Compiler peak too high | Try a single profile and downsize source images before import. Output budgets do not cap import memory. |
 
-## Two examples with the same quality gate
+## Check a pass and a refusal
 
-These use the pinned Khronos models. To check degradation against the original, generate a full-detail preview once with a fresh name. For a known source and camera, an approved reference can replace this step.
-
-```powershell
-.\brc.exe --input "C:/assets/WaterBottle.glb" --direct-glb --relightable --lods 1 --budget 2000000 --name bottle-base
-python scripts/fit_glb.py "C:/assets/WaterBottle.glb" --triangles 3000 --texture-bytes 1310720 --packet-bytes 2400000 --parts 12 --reference runs/bottle-base/model/1.png
-```
-
-WaterBottle went from 4,510 to 3,000 triangles. Decoded maps dropped from 5 MiB to 1.25 MiB. The selected 256px profile scored 0.972 IoU and 0.0054 color error. Its manifest also reported approximate material lobes. Keep these warnings visible when reporting success.
-
-Reducing BoomBox from 6,036 to 3,000 triangles and from 5 MiB to 320 KiB of decoded maps fits the tighter limits in the first example. Its lit view scored only 0.825 IoU against the full-detail preview. The reference check correctly returned no selection. A byte budget by itself cannot guarantee a good result.
+The [mobile benchmark](mobile-benchmark.md) records both kinds of result on verified library inputs. Run it before changing the search order or visual thresholds. In a checkout, the older Python helper remains for scripts depending on its original four-profile, optional-scoring contract. New work should use native fit.
 
 For custom scheduling use [the worker API](agents.md#plan-glb-exports) and [resource definitions](generation.md#enforce-module-limits). Decoded texture bytes exclude mesh memory, temporary allocations and runtime overhead. Check [runtime setup](runtime.md) for client integration.

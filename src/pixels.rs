@@ -308,6 +308,18 @@ pub fn compare<const PANEL: bool>(
     b: &Image,
     prev: Option<&(Image, Image)>,
 ) -> Result<(Metrics, Image)> {
+    let (metrics, panel, _) = compare_motion::<PANEL>(a, b, prev)?;
+    Ok((metrics, panel))
+}
+
+// Keep the pinned score unchanged. Relative error reveals missed small movements
+// even when most visible pixels remain still between the two frames.
+pub fn compare_motion<const PANEL: bool>(
+    a: &Image,
+    b: &Image,
+    prev: Option<&(Image, Image)>,
+) -> Result<(Metrics, Image, Option<f64>)> {
+    let mut reference_motion = 0u64;
     ensure!((a.w, a.h) == (b.w, b.h), "resolution mismatch");
     if let Some((p, q)) = prev {
         ensure!(
@@ -344,6 +356,7 @@ pub fn compare<const PANEL: bool>(
             if on(x) || on(y) || on(px) || on(py) {
                 active += 1;
                 for j in 0..3 {
+                    reference_motion += u64::from(x[j].abs_diff(px[j]));
                     motion += ((x[j] as i32 - px[j] as i32) - (y[j] as i32 - py[j] as i32))
                         .unsigned_abs() as u64;
                 }
@@ -358,5 +371,6 @@ pub fn compare<const PANEL: bool>(
             motion: motion as f64 / (765. * active.max(1) as f64),
         },
         panel,
+        (reference_motion > 0).then(|| motion as f64 / reference_motion as f64),
     ))
 }

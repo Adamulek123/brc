@@ -13,6 +13,18 @@ fn no_background_dilution() {
     assert!(pixels::compare::<true>(&Image::new(4, 4), &dot_at(0), None).is_err());
 }
 #[test]
+fn relative_motion_distinguishes_frozen_and_reversed() {
+    let score = |p, q, a, b| {
+        pixels::compare_motion::<false>(&dot_at(a), &dot_at(b), Some(&(dot_at(p), dot_at(q))))
+            .unwrap()
+            .2
+    };
+    assert_eq!(score(0, 0, 1, 1), Some(0.));
+    assert_eq!(score(0, 0, 1, 0), Some(1.));
+    assert_eq!(score(0, 1, 1, 0), Some(2.));
+    assert_eq!(score(0, 0, 0, 1), None);
+}
+#[test]
 fn catches_frozen_motion() {
     let prev = (dot_at(0), dot_at(0));
     let (m, _) = pixels::compare::<true>(&dot_at(1), &dot_at(0), Some(&prev)).unwrap();

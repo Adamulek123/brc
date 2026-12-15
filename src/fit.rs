@@ -1,0 +1,167 @@
+//! A deterministic, bounded search for a relightable mobile module.
+use super::*;
+use serde_json::{Value, json};
+
+#[derive(clap::Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Fit {
+    /// Static GLB or a Blender scene evaluated at its saved frame.
+    pub input: PathBuf,
+    /// Maximum triangles in the resulting module (16 to 6000).
+    #[arg(long)]
+    triangles: usize,
+    /// Maximum bytes in decoded RGBA maps.
+    #[arg(long)]
+    texture_bytes: u64,
+    /// Maximum bytes in the serialized scene packet.
+    #[arg(long)]
+    packet_bytes: u64,
+    /// Maximum number of runtime mesh chunks.
+    #[arg(long)]
+    #[serde(default, deserialize_with = "optional")]
+    parts: Option<u64>,
+    /// Independent first lit view (opaque 256 x 256 PNG), replacing the 512px atlas control.
+    #[arg(long, conflicts_with = "budget_only")]
+    #[serde(default, deserialize_with = "optional")]
+    pub reference: Option<PathBuf>,
+    /// Explicitly skip visual scoring.
+    #[arg(long)]
+    #[serde(default)]
+    budget_only: bool,
+    /// Check inputs and describe the search without loading Blender or writing files.
+    #[arg(long)]
+    #[serde(default)]
+    pub plan: bool,
+    /// Omit per-candidate issue detail.
+    #[arg(long)]
+    #[serde(skip)]
+    pub brief: bool,
+}
+
+fn optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+pub(super) fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Fit>, D::Error> {
+    let raw = <&serde_json::value::RawValue>::deserialize(d)?;
+    if !raw.get().starts_with('{') {
+        return Err(serde::de::Error::custom("fit requires an object"));
+    }
+    serde_json::from_str(raw.get())
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+pub(super) fn schema(mcp: bool) -> Value {
+    let source = if mcp {
+        "Relative path to a static GLB under the server root"
+    } else {
+        "Path to a static GLB or .blend scene"
+    };
+    json!({"type":"object","additionalProperties":false,
+    "required":["input","triangles","texture_bytes","packet_bytes"],
+    "properties":{
+        "input":{"type":"string","description":source},
+        "triangles":{"type":"integer","minimum":16,"maximum":6000},
+        "texture_bytes":{"type":"integer","minimum":0,"description":"Total decoded RGBA map bytes"},
+        "packet_bytes":{"type":"integer","minimum":0,"description":"Scene JSON packet bytes"},
+        "parts":{"type":"integer","minimum":0,"description":"Runtime mesh chunk count"},
+        "reference":{"type":"string","description":"Optional opaque 256px first lit PNG, replaces internal comparison"},
+        "budget_only":{"type":"boolean","default":false,"description":"Disable visual scoring. Incompatible with reference."},
+        "plan":{"type":"boolean","default":false,"description":"Validate only, no writes or measured verdict"}
+    }})
+}
+
+impl Fit {
+    pub fn run(&self, brief: bool) -> Result<Value> {
+        let start = Instant::now();
+        ensure!(self.input.to_str().is_some(), "input path must be UTF-8");
+        let ext = self.input.extension().unwrap_or_default();
+        let direct = ext.eq_ignore_ascii_case("glb");
+        ensure!(
+            direct || ext.eq_ignore_ascii_case("blend"),
+            "fit expects .glb or .blend"
+        );
+        ensure!(
+            (16..=6000).contains(&self.triangles),
+            "triangles must be in 16..6000"
+        );
+        ensure!(
+            !self.budget_only || self.reference.is_none(),
+            "budget_only conflicts with reference"
+        );
+        if let Some(path) = &self.reference {
+            agent::reference(path)?;
+        }
+        let limits = scene::resources::Limits::mobile(
+            self.triangles,
+            self.texture_bytes,
+            self.packet_bytes,
+            self.parts,
+        );
+        let prefix = format!(
+            "fit-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        );
+        let control = !self.budget_only && self.reference.is_none();
+        let mut jobs = vec![];
+        if control {
+            jobs.push(Args {
+                input: Some(self.input.clone()),
+                name: Some(format!("{prefix}-control")),
+                direct_glb: direct,
+                atlas_size: Some(512),
+                budget: Some(2_000_000),
+                lods: Some(1),
+                fit_baseline: true,
+                fit_search: true,
+                module_only: true,
+                relightable: true,
+                ..Default::default()
+            });
+        }
+        let mut budgets = [
+            self.triangles,
+            (self.triangles / 2).max(16),
+            (self.triangles / 4).max(16),
+        ]
+        .to_vec();
+        budgets.dedup();
+        for budget in budgets {
+            for size in [256, 128, 64, 32] {
+                jobs.push(Args {
+                    input: Some(self.input.clone()),
+                    name: Some(format!("{prefix}-{budget}-{size}")),
+                    direct_glb: direct,
+                    atlas_size: Some(size),
+                    budget: Some(budget),
+                    mobile: true,
+                    module_only: true,
+                    resource_limits: Some(limits.clone()),
+                    fit_search: true,
+                    ..Default::default()
+                });
+            }
+        }
+        let plan = agent::preflight(&jobs, !direct)?;
+        let mut report = json!({"fit":true,"limits":limits,"input":self.input,
+            "visual":if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
+            "reference":self.reference,"gate_passed":null,"resource_passed":null,
+            "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
+        if self.plan {
+            report["plan"] = plan;
+            report["plan"]["source_evaluations"] = json!(1);
+            report["plan"]["control"] = json!(control);
+            if control {
+                report["plan"]["jobs"][0]["role"] = json!("control");
+            }
+            return Ok(report);
+        }
+        scene::fit_profiles(jobs, &self.input, &mut report, brief)?;
+        report["ms"] = json!(start.elapsed().as_millis());
+        Ok(report)
+    }
+}

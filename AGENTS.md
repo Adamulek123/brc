@@ -1,5 +1,13 @@
 # Blender to Roblox compiler
 
+## Convert an asset
+
+For a user asset, start with [the short agent guide](docs/quickstart.md). Ask for missing game budgets only if the project does not define them. Use `brc --capabilities --json`, then `brc fit INPUT --triangles T --texture-bytes B --packet-bytes P --plan --json`. Remove `--plan` to build. Use `--brief` in loops. Report actual costs, visual status, material warnings and only the selected module. An empty selection calls for [diagnosis](docs/fit-glb.md), never silent relaxation. The default comparison checks one CPU view against the compiler's own higher-detail output.
+
+Use [the request and effect guide](docs/agents.md) for JSON, MCP, animated inputs and evidence limits. Use the [mobile benchmark](docs/mobile-benchmark.md) for budget work and the pinned fixture suite below for visual regressions. Run one of these before a large benchmark. Keep output under a fresh writable work directory and prefer `--scores-only` for repeated checks.
+
+## Develop the compiler
+
 This is a standalone Rust tool and benchmark. Work in this Git repository. The adjacent games, assets, running game sessions and template are unrelated. Keep checkouts, evidence and temporary files under C:/rouglike. No publishing or asset uploads.
 
 ## One iteration

@@ -1,4 +1,4 @@
-"""Find a mobile Roblox module within caller-supplied limits. Python 3.10+."""
+"""Legacy four-profile helper. New agents should use brc fit with default visual scoring."""
 import argparse
 import json
 from pathlib import Path

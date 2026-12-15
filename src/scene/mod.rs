@@ -4,6 +4,10 @@ pub(crate) use blend::check_blend_size;
 mod direct;
 mod lighting;
 mod raster;
+mod search;
+pub(crate) use search::fit_profiles;
+pub(crate) const FIT_IOU: f64 = raster::IOU;
+pub(crate) const FIT_COLOR: f64 = raster::COLOR;
 mod views;
 pub(crate) use views::Views;
 pub(crate) mod resources;
@@ -299,6 +303,89 @@ fn frames(text: Option<&str>) -> Result<Vec<i32>> {
     Ok((f[0]..=f[1]).step_by(step as usize).collect())
 }
 
+fn blender_command() -> Result<Command> {
+    let exe = std::env::current_exe()?;
+    let base = exe.parent().context("missing executable directory")?;
+    // Never execute a same-named script from the input working directory.
+    // A DLL host can point to its trusted kit explicitly.
+    let root = std::env::var_os("BRC_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            if base.join("blender/scene_export.py").is_file() {
+                return base.to_owned();
+            }
+            if let Some(target) = base.parent().filter(|p| p.ends_with("target"))
+                && let Some(repo) = target.parent().filter(|p| p.join("Cargo.toml").is_file())
+            {
+                return repo.to_owned();
+            }
+            base.to_owned()
+        });
+    let script = std::path::absolute(root.join("blender/scene_export.py"))?;
+    ensure!(
+        script.is_file(),
+        "missing Blender bridge, install the blender directory next to brc or set BRC_ROOT to a trusted kit"
+    );
+    let bin = std::env::var_os("BLENDER")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            #[cfg(windows)]
+            for root in ["LOCALAPPDATA", "ProgramFiles"] {
+                if let Some(dir) = std::env::var_os(root) {
+                    let mut dir = std::path::PathBuf::from(dir);
+                    if root == "LOCALAPPDATA" {
+                        dir.push("Programs");
+                    }
+                    dir.push("Blender Foundation");
+                    let installed = dir.join("Blender 4.5/blender.exe");
+                    if installed.is_file() {
+                        return installed;
+                    }
+                    // Portable ZIP installs use a versioned directory. Restrict
+                    // discovery to official 4.5 patch names in the install root.
+                    if let Ok(entries) = fs::read_dir(dir)
+                        && let Some((_, exe)) = entries
+                            .flatten()
+                            .filter_map(|entry| {
+                                let name = entry.file_name();
+                                let patch = name
+                                    .to_str()?
+                                    .strip_prefix("blender-4.5.")?
+                                    .strip_suffix("-windows-x64")?
+                                    .parse::<u32>()
+                                    .ok()?;
+                                let exe = entry.path().join("blender.exe");
+                                exe.is_file().then_some((patch, exe))
+                            })
+                            .max_by_key(|(patch, _)| *patch)
+                    {
+                        return exe;
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if Path::new("/Applications/Blender.app/Contents/MacOS/Blender").is_file() {
+                return "/Applications/Blender.app/Contents/MacOS/Blender".into();
+            }
+            "blender".into()
+        });
+    let mut command = Command::new(bin);
+    command
+        .args([
+            "-b",
+            "--factory-startup",
+            "--disable-autoexec",
+            "-t",
+            "4",
+            "--python-exit-code",
+            "1",
+            "--python",
+        ])
+        .arg(script)
+        .arg("--");
+    Ok(command)
+}
+
 fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<Option<String>> {
     let frames = frames(args.frames.as_deref())?;
     fs::create_dir(dir)?;
@@ -310,19 +397,7 @@ fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<Option<
             );
     }
     let log = fs::File::create(dir.join("blender.log"))?;
-    let status = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()))
-        .args([
-            "-b",
-            "--factory-startup",
-            "--disable-autoexec",
-            "-t",
-            "4",
-            "--python-exit-code",
-            "1",
-            "--python",
-            "blender/scene_export.py",
-            "--",
-        ])
+    let status = blender_command()?
         .arg(std::path::absolute(input)?)
         .arg(std::path::absolute(dir)?)
         .arg(serde_json::to_string(&frames)?)
@@ -947,7 +1022,9 @@ pub fn extract_batch(
     }
     let root = prepared[0].2.join("stage");
     let request = root.join("batch.json");
-    let payload = if shared {
+    let payload = if prepared[0].0.fit_search {
+        json!({"profiles":requests,"fit_search":true})
+    } else if shared {
         json!({"profiles":requests})
     } else {
         Value::Array(requests)
@@ -982,19 +1059,7 @@ pub fn extract_batch(
         });
     }
     let log = fs::File::create(root.join("blender.log"))?;
-    let mut command = Command::new(std::env::var_os("BLENDER").unwrap_or_else(|| "blender".into()));
-    command.args([
-        "-b",
-        "--factory-startup",
-        "--disable-autoexec",
-        "-t",
-        "4",
-        "--python-exit-code",
-        "1",
-        "--python",
-        "blender/scene_export.py",
-        "--",
-    ]);
+    let mut command = blender_command()?;
     if let Some(worker) = blender {
         worker
             .export(command, &request, log)
@@ -1005,7 +1070,8 @@ pub fn extract_batch(
             .arg(std::path::absolute(request)?)
             .stdout(log.try_clone()?)
             .stderr(log)
-            .status()?;
+            .status()
+            .context("set BLENDER to the Blender 4.5 executable")?;
         ensure!(
             status.success(),
             "Blender batch failed, see {}/blender.log",
@@ -1441,7 +1507,10 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     let path = if ext == "brcstage" {
         input.to_owned()
     } else {
-        let d = output.as_ref().map(|dir| dir.join("stage"));
+        let d = args
+            .fit_stage
+            .clone()
+            .or_else(|| output.as_ref().map(|dir| dir.join("stage")));
         if args.direct_glb {
             let source = match decoded {
                 Some(source) => *source,
@@ -1617,6 +1686,20 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     }
     let dir = output.context("missing scene output")?;
     let model = dir.join("model");
+    if args.fit_baseline {
+        let image = raster::lit(&stage, &parts, &atlas)?;
+        let path = dir.join("first-lit.png");
+        fs::write(&path, image.encode()?)?;
+        let texture: usize = CHANNELS
+            .iter()
+            .map(|(_, c)| map_size(&atlas, size, false, *c).pow(2) * 4)
+            .sum();
+        return Ok(
+            json!({"reference":path,"source_triangles":source,"triangles":counts[0],
+            "atlas_size":size,"texture_rgba_bytes":texture,"rgb_sha256":hash(image.data.as_flattened())}),
+        );
+    }
+    let mut fit_score = Value::Null;
     let mut resources = args
         .resource_limits
         .as_ref()
@@ -1696,6 +1779,14 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             return Ok(None);
         }
         ensure!(omitted == 0, "cannot publish a size-only measurement");
+        if let Some(path) = &args.fit_reference {
+            let views = Views([(views::View::Pose(0), path.clone())].into());
+            let (mut results, pass) = raster::verdict(&views, &stage, &parts, &atlas)?;
+            fit_score = results["1"].take();
+            if !pass {
+                return Ok(None);
+            }
+        }
         if !args.module_only {
             fs::write(model.join("1.json"), &data)?;
         }
@@ -1749,7 +1840,11 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             (write(), inspect())
         };
     let outputs = outputs?;
-    let comparison = preview?;
+    let comparison = if fit_score.is_null() {
+        preview?
+    } else {
+        fit_score
+    };
     let moving_meshes = parts
         .iter()
         .filter(|p| p.mesh_collider && p.poses.len() > 1)

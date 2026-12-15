@@ -66,6 +66,19 @@ impl FromStr for Limits {
 }
 
 impl Limits {
+    pub(crate) fn mobile(
+        triangles: usize,
+        texture: u64,
+        packet: u64,
+        mesh_parts: Option<u64>,
+    ) -> Self {
+        Self {
+            triangles: Some(triangles as u64),
+            texture_rgba_bytes: Some(texture),
+            packet_bytes: Some(packet),
+            mesh_parts,
+        }
+    }
     pub(super) fn empty(&self) -> bool {
         self.triangles.is_none()
             && self.mesh_parts.is_none()

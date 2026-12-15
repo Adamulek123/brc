@@ -359,6 +359,11 @@ fn regions(
 pub(super) const IOU: f64 = 0.95;
 pub(super) const COLOR: f64 = 0.06;
 
+pub(super) fn lit(stage: &Stage, parts: &[Part], atlas: &[u8]) -> Result<Image> {
+    let buf = render(stage, parts, atlas, &camera(), 0, 0, Preview)?;
+    Ok(buf.resolve(&buf.lit))
+}
+
 pub(super) fn verdict(
     views: &Views,
     stage: &Stage,

@@ -366,6 +366,9 @@ def exercise(request, embedded):
         ask({"scores_only": True, "all": True}, 2)
     assert caps["keep_blender"] != embedded and "object" in caps["batch"]
     triangle(Path("shape.glb"))
+    fit = dict(input="shape.glb", triangles=3000, texture_bytes=524288, packet_bytes=1600000)
+    assert ask({"fit": fit, "check": True})["plan"]["control"]
+    ask({"fit": dict(fit, triangles=1)}, 2)
     a = dict(name="first", input="shape.glb", direct_glb=True, atlas_size=64)
     b = dict(a, name="second", mobile=True, module_only=True)
     for payload in [
@@ -416,6 +419,8 @@ def exercise(request, embedded):
     assert [j.get("decode_job") for j in mixed["jobs"]] == [None, None, 2, 2]
     assert not Path("runs").exists()
     full = ask({"batch": batch})
+    fitted = ask({"fit": fit, "brief": True})
+    assert fitted["selected"]["visual_passed"] and Path(fitted["selected"]["module"]).is_file()
     assert len(full["jobs"]) == 2
     before = set(Path("runs").iterdir())
     ask({"batch": [dict(a, name="unused"), b], "check": True}, 2)

@@ -175,7 +175,13 @@ impl Interrupted {
 pub(super) fn capabilities(worker: bool) -> Value {
     json!({
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
-        "requests":["input","batch","list","capabilities"],
+        "requests":["input","batch","fit","list","capabilities"],
+        "fit":{"inputs":["glb","blend"],"schema":crate::fit::schema(false),
+            "visual_default":"first_lit_vs_512px_compiler_preview","min_iou":crate::scene::FIT_IOU,"max_color":crate::scene::FIT_COLOR},
+        "cli_json":true,"json_stdin":{"args":["--json","-"],"max_bytes":8388608},
+        "mcp":{"transport":"stdio","tool":"brc_fit","inputs":["glb"]},
+        "catalog":{"bundled":true,"fixtures_required_for_execution":true},
+        "relative_motion_diagnostic":true,
         "batch":["path","array","object"],"batch_inputs":["evaluated_json","brcmesh","direct_glb","blend"],
         "options":["brief","check"],"snapshot_sequence":true,"snapshot_recovery":true,
         "snapshot_verdict_only":true, "snapshot_fail_fast":true, "sequence_references":true,
@@ -191,7 +197,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "conservative_lods":true, "direct_glb_decode_plan":true,
         "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
         "focus":worker,
-        "exits":{"0":"success","1":"quality","2":"error"}
+        "exits":{"0":"success","1":"quality or resource miss","2":"error"}
     })
 }
 

@@ -1,0 +1,949 @@
+{
+  "system": "Windows-11-10.0.26300-SP0",
+  "cpu": "AMD64",
+  "binary_sha256": "8b68a0c2d11c73bbe15ea6bd5ae053ec8ad751a76efdbc20c53d5897dab95672",
+  "revision": "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
+  "policy": {
+    "triangles": 3000,
+    "texture_bytes": 524288,
+    "packet_bytes": 1600000,
+    "parts": 12
+  },
+  "results": {
+    "WaterBottle": {
+      "evidence": {
+        "exit": 0,
+        "control": {
+          "atlas_size": 512,
+          "rgb_sha256": "4687ef946456d7d8a22c5985d009d7b6ebb95c2adcac760357f71866792dc434",
+          "source_triangles": 4510,
+          "texture_rgba_bytes": 5242880,
+          "triangles": 4510
+        },
+        "selected": {
+          "atlas_size": 128,
+          "budget": 3000,
+          "actual": {
+            "mesh_parts": 1,
+            "packet_bytes": 544030,
+            "texture_rgba_bytes": 327680,
+            "triangles": 3000
+          },
+          "violations": [],
+          "metrics": {
+            "color": 0.006281008569641065,
+            "iou": 0.9679693297056641,
+            "motion": 0.0
+          },
+          "visual_passed": true,
+          "issue_counts": {
+            "approximate_lobe": 2
+          }
+        },
+        "module_sha256": "9bcda3ecb99de0ece355e34c4314d1aa0451fadf37814399f2df944bea295560",
+        "misses": [
+          {
+            "atlas_size": 256,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1310720,
+              "triangles": 3000
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          }
+        ]
+      },
+      "samples": [
+        {
+          "wall_ms": 177.215,
+          "peak_bytes": 67555328,
+          "reply_bytes": 1443
+        },
+        {
+          "wall_ms": 176.734,
+          "peak_bytes": 67555328,
+          "reply_bytes": 1443
+        },
+        {
+          "wall_ms": 173.012,
+          "peak_bytes": 67526656,
+          "reply_bytes": 1439
+        },
+        {
+          "wall_ms": 167.924,
+          "peak_bytes": 67436544,
+          "reply_bytes": 1443
+        },
+        {
+          "wall_ms": 175.856,
+          "peak_bytes": 67600384,
+          "reply_bytes": 1443
+        }
+      ],
+      "median_ms": 175.856,
+      "max_peak_bytes": 67600384
+    },
+    "BoomBox": {
+      "evidence": {
+        "exit": 1,
+        "control": {
+          "atlas_size": 512,
+          "rgb_sha256": "8e839dfeb4ec76592742e28c1888d599b9984ceec6113086fdbb5382084a8325",
+          "source_triangles": 6036,
+          "texture_rgba_bytes": 5242880,
+          "triangles": 6036
+        },
+        "selected": null,
+        "module_sha256": null,
+        "misses": [
+          {
+            "atlas_size": 256,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1310720,
+              "triangles": 3000
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 545870,
+              "texture_rgba_bytes": 327680,
+              "triangles": 3000
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.05236831944600132,
+              "iou": 0.8249075215782984,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 218238,
+              "texture_rgba_bytes": 81920,
+              "triangles": 3000
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.09421285407758666,
+              "iou": 0.7204452128809163,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 136010,
+              "texture_rgba_bytes": 20480,
+              "triangles": 3000
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.15571705697285365,
+              "iou": 0.6010389081279283,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 256,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1310720,
+              "triangles": 1497
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 492026,
+              "texture_rgba_bytes": 327680,
+              "triangles": 1497
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.06296643432956665,
+              "iou": 0.8130610412926391,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 164380,
+              "texture_rgba_bytes": 81920,
+              "triangles": 1497
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.10396193146814522,
+              "iou": 0.7108342361863489,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 82331,
+              "texture_rgba_bytes": 20480,
+              "triangles": 1497
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.1650235918617897,
+              "iou": 0.5907099928695121,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 256,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1310720,
+              "triangles": 750
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 467182,
+              "texture_rgba_bytes": 327680,
+              "triangles": 750
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.07133111976906269,
+              "iou": 0.7963689342149501,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 139520,
+              "texture_rgba_bytes": 81920,
+              "triangles": 750
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.11079887713966104,
+              "iou": 0.6952637244348762,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 57543,
+              "texture_rgba_bytes": 20480,
+              "triangles": 750
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.16955168362703732,
+              "iou": 0.5761012658227848,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 2
+            }
+          }
+        ]
+      },
+      "samples": [
+        {
+          "wall_ms": 285.375,
+          "peak_bytes": 69021696,
+          "reply_bytes": 5376
+        },
+        {
+          "wall_ms": 276.356,
+          "peak_bytes": 69124096,
+          "reply_bytes": 5402
+        },
+        {
+          "wall_ms": 292.532,
+          "peak_bytes": 69025792,
+          "reply_bytes": 5402
+        },
+        {
+          "wall_ms": 290.38,
+          "peak_bytes": 69214208,
+          "reply_bytes": 5402
+        },
+        {
+          "wall_ms": 321.64,
+          "peak_bytes": 69169152,
+          "reply_bytes": 5402
+        }
+      ],
+      "median_ms": 290.38,
+      "max_peak_bytes": 69214208
+    },
+    "Lantern": {
+      "evidence": {
+        "exit": 1,
+        "control": {
+          "atlas_size": 512,
+          "rgb_sha256": "d9eb799f2d64d391318a70c88cd5c89c4bcafacb2594b6f8b6e6d8988417ac0d",
+          "source_triangles": 5394,
+          "texture_rgba_bytes": 5242880,
+          "triangles": 5392
+        },
+        "selected": null,
+        "module_sha256": null,
+        "misses": [
+          {
+            "atlas_size": 256,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1310720,
+              "triangles": 2997
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 574866,
+              "texture_rgba_bytes": 327680,
+              "triangles": 2997
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.032282174097587574,
+              "iou": 0.9454587474000462,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 247278,
+              "texture_rgba_bytes": 81920,
+              "triangles": 2997
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.04786957813428402,
+              "iou": 0.9195454545454546,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 165264,
+              "texture_rgba_bytes": 20480,
+              "triangles": 2997
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.07912107119627042,
+              "iou": 0.894563787812363,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 256,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1310720,
+              "triangles": 1497
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 516695,
+              "texture_rgba_bytes": 327680,
+              "triangles": 1497
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.06040531588411048,
+              "iou": 0.9250746954723053,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 189098,
+              "texture_rgba_bytes": 81920,
+              "triangles": 1497
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.07456445478379675,
+              "iou": 0.9003389830508475,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 107119,
+              "texture_rgba_bytes": 20480,
+              "triangles": 1497
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.09457564881202227,
+              "iou": 0.8794233289646134,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 256,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1310720,
+              "triangles": 901
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "budget_limited": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 491329,
+              "texture_rgba_bytes": 327680,
+              "triangles": 901
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.07902667763205355,
+              "iou": 0.865121412803532,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "budget_limited": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 163701,
+              "texture_rgba_bytes": 81920,
+              "triangles": 901
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.0911653975230405,
+              "iou": 0.841876629018245,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "budget_limited": 1,
+              "degenerate": 2
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 3,
+              "packet_bytes": 81707,
+              "texture_rgba_bytes": 20480,
+              "triangles": 901
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.10650172231054585,
+              "iou": 0.8283361486486487,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1,
+              "budget_limited": 1,
+              "degenerate": 2
+            }
+          }
+        ]
+      },
+      "samples": [
+        {
+          "wall_ms": 261.838,
+          "peak_bytes": 68448256,
+          "reply_bytes": 5657
+        },
+        {
+          "wall_ms": 253.286,
+          "peak_bytes": 68182016,
+          "reply_bytes": 5644
+        },
+        {
+          "wall_ms": 266.597,
+          "peak_bytes": 68349952,
+          "reply_bytes": 5657
+        },
+        {
+          "wall_ms": 252.558,
+          "peak_bytes": 68329472,
+          "reply_bytes": 5644
+        },
+        {
+          "wall_ms": 258.647,
+          "peak_bytes": 68419584,
+          "reply_bytes": 5644
+        }
+      ],
+      "median_ms": 258.647,
+      "max_peak_bytes": 68448256
+    },
+    "BarramundiFish": {
+      "evidence": {
+        "exit": 1,
+        "control": {
+          "atlas_size": 512,
+          "rgb_sha256": "8566a11d3ffaf2ca363ae0d046faf91f1a3c5f66484b6ae776f492521a1045aa",
+          "source_triangles": 3864,
+          "texture_rgba_bytes": 4194304,
+          "triangles": 3864
+        },
+        "selected": null,
+        "module_sha256": null,
+        "misses": [
+          {
+            "atlas_size": 256,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1048576,
+              "triangles": 3000
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 453242,
+              "texture_rgba_bytes": 262144,
+              "triangles": 3000
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.027504203769501835,
+              "iou": 0.5476510067114094,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 169186,
+              "texture_rgba_bytes": 49156,
+              "triangles": 3000
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.041962028225991814,
+              "iou": 0.43773272652047995,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 3000,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 120066,
+              "texture_rgba_bytes": 12292,
+              "triangles": 3000
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.07037933468758555,
+              "iou": 0.38537839823659076,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 256,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1048576,
+              "triangles": 1500
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 400974,
+              "texture_rgba_bytes": 262144,
+              "triangles": 1500
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.028059419811621134,
+              "iou": 0.5372010628875111,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 116923,
+              "texture_rgba_bytes": 49156,
+              "triangles": 1500
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.04175053023416872,
+              "iou": 0.43253311258278143,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 1500,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 67797,
+              "texture_rgba_bytes": 12292,
+              "triangles": 1500
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.06975586312956555,
+              "iou": 0.38125,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 256,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": null,
+              "texture_rgba_bytes": 1048576,
+              "triangles": 750
+            },
+            "violations": [
+              "texture_rgba_bytes"
+            ],
+            "metrics": null,
+            "visual_passed": null,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 128,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 376316,
+              "texture_rgba_bytes": 262144,
+              "triangles": 750
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.029124159952046664,
+              "iou": 0.5352733686067019,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 64,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 92303,
+              "texture_rgba_bytes": 49156,
+              "triangles": 750
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.04059751055297309,
+              "iou": 0.4323541580471659,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          },
+          {
+            "atlas_size": 32,
+            "budget": 750,
+            "actual": {
+              "mesh_parts": 1,
+              "packet_bytes": 43158,
+              "texture_rgba_bytes": 12292,
+              "triangles": 750
+            },
+            "violations": [],
+            "metrics": {
+              "color": 0.0697547697028284,
+              "iou": 0.3815305371596762,
+              "motion": 0.0
+            },
+            "visual_passed": false,
+            "issue_counts": {
+              "approximate_lobe": 1
+            }
+          }
+        ]
+      },
+      "samples": [
+        {
+          "wall_ms": 264.074,
+          "peak_bytes": 57249792,
+          "reply_bytes": 5391
+        },
+        {
+          "wall_ms": 281.229,
+          "peak_bytes": 57253888,
+          "reply_bytes": 5404
+        },
+        {
+          "wall_ms": 250.31,
+          "peak_bytes": 57278464,
+          "reply_bytes": 5391
+        },
+        {
+          "wall_ms": 242.665,
+          "peak_bytes": 57241600,
+          "reply_bytes": 5404
+        },
+        {
+          "wall_ms": 245.361,
+          "peak_bytes": 57241600,
+          "reply_bytes": 5404
+        }
+      ],
+      "median_ms": 250.31,
+      "max_peak_bytes": 57278464
+    }
+  }
+}

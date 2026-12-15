@@ -3,7 +3,9 @@ mod agent;
 mod brief;
 mod cache;
 mod compiler;
+mod fit;
 mod focus;
+mod mcp;
 mod pixels;
 mod preview;
 mod scene;
@@ -25,10 +27,46 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// Evaluate the Rust compiler against pinned Blender fixtures from the repository root.
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Fit a GLB or Blender scene to a mobile budget, checking the first lit view.
+    #[command(after_help = "Use --json for a machine-readable exit and result envelope.")]
+    Fit(fit::Fit),
+    /// Expose local GLB fitting as an MCP tool on stdin and stdout.
+    Mcp {
+        /// Trusted directory containing the inputs and the runs directory.
+        #[arg(long)]
+        root: PathBuf,
+    },
+}
+
+/// Fit mobile Roblox modules, convert assets and measure visual regressions.
 #[derive(Parser, Default, Deserialize)]
+#[command(
+    version,
+    args_conflicts_with_subcommands = true,
+    after_help = "Add --json for one compact worker envelope including errors. Use --worker for JSON Lines."
+)]
 #[serde(default, deny_unknown_fields)]
 struct Args {
+    #[command(subcommand)]
+    #[serde(skip)]
+    command: Option<Command>,
+    #[arg(skip)]
+    #[serde(default, deserialize_with = "fit::present")]
+    fit: Option<fit::Fit>,
+    #[arg(skip)]
+    #[serde(skip)]
+    fit_reference: Option<PathBuf>,
+    #[arg(skip)]
+    #[serde(skip)]
+    fit_baseline: bool,
+    #[arg(skip)]
+    #[serde(skip)]
+    fit_search: bool,
+    #[arg(skip)]
+    #[serde(skip)]
+    fit_stage: Option<PathBuf>,
     /// Read one JSON request per line on stdin. All requests bypass artifact reuse.
     #[arg(long, exclusive = true)]
     #[serde(skip)]
@@ -36,9 +74,11 @@ struct Args {
     /// Run independent jobs (JSON array) or Blender profiles ({"profiles":[...]}).
     #[arg(long, conflicts_with = "no_cache")]
     batch: Option<agent::Batch>,
-    #[arg(skip)]
+    /// Validate options and paths without writing files.
+    #[arg(long)]
     check: bool,
-    #[arg(skip)]
+    /// Return a smaller response while keeping on-disk reports complete.
+    #[arg(long)]
     brief: bool,
     #[arg(skip)]
     recover: bool,
@@ -189,6 +229,7 @@ struct Outcome {
     case: String,
     status: String,
     worst: Metrics,
+    relative_motion: BTreeMap<u32, Option<f64>>,
     first_failure: Option<u32>,
     regressions: Vec<u32>,
     ms: u128,
@@ -347,6 +388,7 @@ fn evaluate(
         ..Default::default()
     };
     let mut first_failure = None;
+    let mut relative_motion = BTreeMap::new();
     let mut regressions = vec![];
     for (frame, context) in focus::steps(case) {
         // A gap starts a new pair. Release the previous pair before decoding.
@@ -453,11 +495,12 @@ fn evaluate(
             previous = Some((expected, actual));
             continue;
         }
-        let (m, panel) = if pending {
-            pixels::compare::<true>(&expected, &actual, previous.as_ref())?
+        let (m, panel, relative) = if pending {
+            pixels::compare_motion::<true>(&expected, &actual, previous.as_ref())?
         } else {
-            pixels::compare::<false>(&expected, &actual, previous.as_ref())?
+            pixels::compare_motion::<false>(&expected, &actual, previous.as_ref())?
         };
+        relative_motion.insert(frame, relative);
         drop(previous);
         if pending {
             let (comparison, image) = if parallel {
@@ -505,6 +548,7 @@ fn evaluate(
         case: case.id.clone(),
         status: status.into(),
         worst,
+        relative_motion,
         first_failure,
         regressions,
         ms: start.elapsed().as_millis(),
@@ -907,6 +951,25 @@ fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Valu
 
 fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
     let started = Instant::now();
+    if let Some(mut fit) = args.fit.take() {
+        standalone(&args)?;
+        scene::check_legacy(&args)?;
+        ensure!(
+            args.batch.is_none()
+                && args.input.is_none()
+                && args.albedo.is_none()
+                && args.name.is_none()
+                && !args.recover
+                && !args.keep_blender
+                && !args.capabilities
+                && !args.preview_only
+                && !args.verdict_only
+                && args.snapshot_samples.is_none(),
+            "fit is exclusive"
+        );
+        fit.plan |= args.check;
+        return fit.run(args.brief);
+    }
     ensure!(
         !args.recover || (args.batch.is_some() && !args.check),
         "recover requires a snapshot or scene verdict batch build"
@@ -1060,6 +1123,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                     && job.snapshot_samples.is_none_or(|n| evaluated && n >= 4)
                     && !job.recover
                     && !job.capabilities
+                    && job.fit.is_none()
                     && job.input.as_deref().is_some_and(|path| if scenes {
                         job.scene_views.is_some() && !standalone_pose(path)
                     } else if evaluated {
@@ -1197,8 +1261,16 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     }
     ensure!(args.albedo.is_none(), "albedo requires input");
     scene::check_legacy(&args)?;
-    let manifest: Vec<Case> =
-        serde_json::from_slice(&fs::read("cases.json").context("run from project root")?)?;
+    let manifest: Vec<Case> = match fs::read("cases.json") {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(e) if args.list && e.kind() == io::ErrorKind::NotFound => {
+            serde_json::from_str(include_str!("../cases.json"))?
+        }
+        Err(e) => {
+            return Err(e)
+                .context("benchmark requires cases.json and fixtures in working directory");
+        }
+    };
     if args.list {
         return Ok(serde_json::json!({"cases":manifest}));
     }
@@ -1459,27 +1531,33 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     Ok(report)
 }
 
+fn dispatch(line: &str, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
+    let mut args: Args = serde_json::from_str(line)?;
+    ensure!(
+        blender.is_some()
+            || args.batch.is_some()
+            || args.input.is_some()
+            || args.list
+            || args.capabilities
+            || args.fit.is_some(),
+        "use the CLI worker for benchmark suites"
+    );
+    args.worker = true;
+    args.no_cache = true;
+    let compact = args.brief;
+    let mut report = run(args, blender)?;
+    if compact {
+        brief::project(&mut report);
+    }
+    Ok(report)
+}
+
 fn request(line: &str, blender: Option<&mut scene::Blender>) -> serde_json::Value {
-    let dispatch = || -> Result<_> {
-        let mut args: Args = serde_json::from_str(line)?;
-        ensure!(
-            blender.is_some()
-                || args.batch.is_some()
-                || args.input.is_some()
-                || args.list
-                || args.capabilities,
-            "use the CLI worker for benchmark suites"
-        );
-        args.worker = true;
-        args.no_cache = true;
-        let compact = args.brief;
-        let mut report = run(args, blender)?;
-        if compact {
-            brief::project(&mut report);
-        }
-        Ok(report)
-    };
-    match dispatch() {
+    envelope(dispatch(line, blender))
+}
+
+fn envelope(result: Result<serde_json::Value>) -> serde_json::Value {
+    match result {
         Ok(report) => {
             let mut reply = serde_json::json!({"exit":quality_exit(&report)});
             reply["result"] = report;
@@ -1536,21 +1614,34 @@ fn worker() -> Result<()> {
     Ok(())
 }
 
-fn execute() -> Result<ExitCode> {
-    let args = Args::parse();
+fn execute(mut args: Args, json: bool) -> Result<serde_json::Value> {
+    if args.capabilities {
+        return Ok(agent::capabilities(true));
+    }
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads())
         .build_global()?;
     if args.worker {
+        ensure!(!json, "--worker already uses JSON Lines");
         worker()?;
-        return Ok(ExitCode::SUCCESS);
+        return Ok(serde_json::Value::Null);
     }
-    let list = args.capabilities || args.list || args.input.is_some() || args.batch.is_some();
-    let report = run(args, None)?;
-    if list {
-        println!("{report}");
+    match args.command.take() {
+        Some(Command::Fit(fit)) => return fit.run(fit.brief),
+        Some(Command::Mcp { root }) => {
+            ensure!(!json, "mcp already uses JSON-RPC");
+            mcp::serve(&root)?;
+            return Ok(serde_json::Value::Null);
+        }
+        None => (),
     }
-    Ok(ExitCode::from(quality_exit(&report)))
+    args.worker = json || args.brief;
+    let brief = args.brief;
+    let mut report = run(args, None)?;
+    if brief {
+        brief::project(&mut report);
+    }
+    Ok(report)
 }
 
 fn quality_exit(report: &serde_json::Value) -> u8 {
@@ -1563,8 +1654,66 @@ fn quality_exit(report: &serde_json::Value) -> u8 {
 
 /// Command line entry point.
 pub fn cli() -> ExitCode {
-    execute().unwrap_or_else(|e| {
-        eprintln!("ERROR: {e:#}");
-        ExitCode::from(2)
-    })
+    let mut argv: Vec<_> = std::env::args_os().collect();
+    let json = argv
+        .iter()
+        .take_while(|a| *a != "--")
+        .position(|a| a == "--json")
+        .is_some_and(|i| {
+            argv.remove(i);
+            true
+        });
+    let mut print = json;
+    let result = if json && argv.len() == 2 && argv[1] == "-" {
+        // Skip the command-line parser entirely for a single wire request.
+        use std::io::Read;
+        (|| -> Result<_> {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads())
+                .build_global()?;
+            let mut line = String::new();
+            io::stdin()
+                .lock()
+                .take(8 * 1024 * 1024 + 1)
+                .read_to_string(&mut line)?;
+            ensure!(line.len() <= 8 * 1024 * 1024, "request exceeds 8 MiB");
+            let args = line.strip_prefix('\u{feff}').unwrap_or(&line);
+            dispatch(args, Some(&mut scene::Blender::default()))
+        })()
+    } else {
+        match Args::try_parse_from(argv) {
+            Err(e) if !json || !e.use_stderr() => e.exit(),
+            Err(e) => Err(anyhow::anyhow!("{e}")),
+            Ok(args) => {
+                print |= args.capabilities
+                    || args.list
+                    || args.input.is_some()
+                    || args.batch.is_some()
+                    || args.brief
+                    || matches!(args.command, Some(Command::Fit(_)));
+                execute(args, json)
+            }
+        }
+    };
+    let (code, value) = if json {
+        let reply = envelope(result);
+        (reply["exit"].as_u64().unwrap() as u8, reply)
+    } else {
+        match result {
+            Ok(report) => (quality_exit(&report), report),
+            Err(error) => {
+                eprintln!("ERROR: {error:#}");
+                return ExitCode::from(2);
+            }
+        }
+    };
+    if print {
+        let mut out = BufWriter::new(io::stdout().lock());
+        if serde_json::to_writer(&mut out, &value).is_err()
+            || writeln!(out).and_then(|_| out.flush()).is_err()
+        {
+            return ExitCode::from(2);
+        }
+    }
+    ExitCode::from(code)
 }

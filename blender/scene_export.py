@@ -221,6 +221,7 @@ def export(
     fit=False,
     *,
     profiles=(),
+    fit_search=False,
 ):
     targets = [(out, side), *profiles]
     scene = load(path, clip)
@@ -447,6 +448,9 @@ def export(
         active = bpy.context.view_layer.objects.active
         selected = tuple(bpy.context.selected_objects)
     for index, (directory, size) in enumerate(targets):
+        if fit_search and size // math.ceil(math.sqrt(len(materials))) < 8:
+            (directory / "atlas-too-small").touch()
+            continue
         diagnostics = issues.copy()
         if not fit:
             tiles = atlas(materials, size, directory, diagnostics, tiled, combined)
@@ -503,7 +507,8 @@ def export_batch(path):
             if (source, frames, clip) != (other, times, action):
                 raise ValueError("Profiles must use one Blender evaluation")
             profiles.append((Path(dest), size))
-        export(Path(source), Path(directory), frames, side, clip, profiles=profiles)
+        export(Path(source), Path(directory), frames, side, clip, profiles=profiles,
+               fit_search=requests.get("fit_search", False))
         return
     for source, directory, frames, side, clip in requests:
         export(Path(source), Path(directory), frames, side, clip)

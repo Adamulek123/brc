@@ -6,6 +6,9 @@ pub(super) fn project(report: &mut Value) {
     let Some(fields) = report.as_object_mut() else {
         return;
     };
+    if fields.contains_key("fit") {
+        return;
+    }
     if let Some(Value::Array(jobs)) = fields.get_mut("jobs") {
         jobs.iter_mut().for_each(project);
         fields.retain(|key, _| {

@@ -1,45 +1,40 @@
 # Blender to Roblox compiler
 
-A Rust compiler prototype for turning evaluated Blender geometry into Roblox EditableMesh frames and measuring the loss. Rust owns conversion, the CPU preview, place generation and scoring. Blender runs offline to create fixtures. Studio handles target rendering.
+BRC is a Rust command-line compiler and visual benchmark for agents. Give it a trusted static GLB or Blender scene, a triangle ceiling and byte limits. It tries smaller texture atlases and mesh targets, measures the result and returns a local Roblox module or a reason it could not fit.
 
-## Convert a scene or drive the compiler from an agent
+[Quick start](docs/quickstart.md) · [Budget fitting](docs/fit-glb.md) · [JSON and MCP](docs/agents.md) · [Mobile benchmark](docs/mobile-benchmark.md) · [Build and install](docs/distribution.md)
 
-**Reducing a large static GLB for mobile?** Start with [the budget recipe](docs/fit-glb.md). One command tries up to four variants, checks hard limits and returns JSON with the selected Roblox module. A lit reference image adds a visual check.
+## Reduce a model for mobile
 
-For evaluated poses, the [binary snapshot exporter](docs/brcmesh.md) reads Blender geometry into arrays and writes a batch for the Rust CLI, worker or embedded host. Use it for per-frame benchmark places and previews.
+Use a native kit or build with stable Rust, Cargo and a C++ compiler. Run from a writable directory. The native GLB route needs no Blender, Python, PowerShell, account or network. A .blend input uses headless Blender 4.5 at the saved frame. Set `BLENDER` to the executable if needed.
 
-For static GLBs, [native Rust import and batch generation](docs/generation.md) can skip Blender. Use `--direct-glb` for full exports or add `--module-only` for a game module and manifest. Multiple Blender jobs can share one process while reopening each source.
-
-Direct imports also emit an insertable `Scene.rbxmx` with native bone playback for verified rigs and optional live cloth. See [runtime setup and validation](docs/runtime.md) for client integration, the static Cycles lighting option and the additional 420-model evaluation.
-
-Use [calibrated studio fitting](docs/advanced.md#calibrated-studio-fitting) for opaque turntable previews with moving reflections. The angle benchmark selects it by default. Direct imports enable it with `--fit-studio-lighting`.
-
-Use [dynamic relighting](docs/relighting.md) for changing sunlight, moving lights or a free camera. Select `--relightable` or the smaller `--mobile` profile. Both keep native material maps and can replay Blender lights. The guide includes the Studio lighting sweep and client performance checks.
-
-Live cloth supports edge and face self-contact, sampled skeletal pins, and moving primitive and triangle obstacles. Use `--native-materials-only` to simplify compatible mixes and reject known non-native shader translations. See [contact and material tests](docs/contacts.md) for 17 additional Khronos models and [advanced validation](docs/advanced.md) for camera-matched scoring and the local client profiler.
-
-Build once with `cargo build --release --locked` and a C++ compiler for meshoptimizer. Use [direct scene import](docs/scenes.md) for .blend, .glb and .gltf files with Blender 4.5 on PATH or the BLENDER environment variable pointing to its executable. Evaluated JSON and an optional albedo still work without Blender. See the [agent interface](docs/agents.md) for request examples.
-
-```powershell
-target/release/brc --input path/to/scene.blend --frames 1:24:2 --budget 18000 --lods 3 --name my-scene
-target/release/brc --input fixtures/sneaker/1.json --albedo fixtures/sneaker/albedo.png --name my-shoe
-target/release/brc --list
-'{"only":"complex","against":"baselines/preview.json"}' | target/release/brc --worker
+```sh
+cargo build --release --locked
+./target/release/brc --capabilities --json
+./target/release/brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json
+./target/release/brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --brief --json
 ```
 
-## Run locally
+Replace the example limits with the game's policy. The plan checks paths and options without creating files. A successful build returns `result.selected.module`. Only that [Scene.rbxmx](docs/runtime.md) belongs in a game. Check warnings. By default the first lit CPU view must match a higher-detail compiler control. Use an independent PNG to check against another renderer. Validate on-device performance separately.
 
-Use stable Rust with Cargo (tested on Rust 1.97, Windows). From this directory in PowerShell, the wrapper also finds a standard rustup install when Cargo is missing from PATH.
+## Choose a workflow
 
-```powershell
-pwsh -File scripts/check.ps1                         # smoke regression check
-pwsh -File scripts/check.ps1 -Only burst -Quality    # inspect one sequence
-pwsh -File scripts/check.ps1 -Only cloth             # one family
-pwsh -File scripts/check.ps1 -All -Shard 1/3         # independent batch
-pwsh -File scripts/check.ps1 -All                    # all pinned cases
-pwsh -File scripts/check.ps1 -All -NoCache           # rebuild every packet and preview
-pwsh -File scripts/check.ps1 -All -NoCache -Jobs 2   # limit the working set
+- For [animation and cloth](docs/scenes.md) use the Blender bridge with a frame range. Inspect sampled fallbacks and test [contacts](docs/contacts.md) at runtime.
+- For [feathers and fabric](docs/fabrics.md), [lightning and particle effects](docs/effects.md) or varying topology, use [evaluated snapshots](docs/brcmesh.md) to compare sampled appearance and motion.
+- Use [dynamic lighting](docs/relighting.md) for a moving camera or changing lights. [Fixed lighting and shader fitting](docs/advanced.md) are specialist options.
+- For [batched conversion](docs/generation.md) and quick checks, keep a JSON Lines worker open. `brc mcp --root PATH` exposes local GLB fitting to an MCP client.
+
+## Run visual benchmarks from the checkout
+
+The source checkout carries reference frames and inputs. The small kit includes the case catalog. Start with one target, run the smoke set, then run all cases. Scores-only runs bypass the cache and save two JSON files each. Omit `--scores-only` for images, playback and an inspection place.
+
+```sh
+./target/release/brc --focus burst/6 --scores-only --against baselines/preview.json --json
+./target/release/brc --scores-only --against baselines/preview.json --json
+./target/release/brc --all --scores-only --against baselines/preview.json --brief --json
 ```
+
+The optional PowerShell helper `pwsh -File scripts/check.ps1 -All` handles local development on Windows.
 
 The first build downloads locked crates. Subsequent runs need no Blender, network, Python or Studio. To bypass Cargo startup, run `target/release/brc --help`. The binary checks absolute quality by default. The wrapper checks regressions by default. Use `-FailFast` to stop after the first failed case in the selected gate. Each case finishes its sequence so motion errors remain visible.
 
@@ -75,6 +70,7 @@ Each invocation writes a fresh `runs/<name>`. Use `--name` for a reproducible la
 - Shape overlap is intersection over union of foreground masks. A pixel with any channel at least 48 counts. This black-background metric needs separate masks for dark production scenes.
 - Color error is mean absolute RGB difference in encoded color space over the union of foreground pixels, normalized by 255.
 - Motion error compares signed RGB changes between consecutive samples over the union of both frames' masks, normalized by 255. The first frame scores zero. Frozen animation or changed timing can fail independently of a still frame.
+- In report.json, each case also has `relative_motion` keyed by sample ID. It divides the same absolute error sum by the reference's total absolute RGB change over those pixels. Exact agreement gives 0, a frozen output gives 1 and exactly reversed changes give 2. First samples and zero reference motion yield null. Tiny reference changes can make the ratio large. This diagnostic leaves the pinned gates and scores.json unchanged.
 - Current provisional limits require overlap ≥ 0.91, color ≤ 0.06 and motion ≤ 0.08 on every sample. These are engineering gates, not perceptual percentages. Regression mode separately rejects any metric worsening by more than 0.00001 on a paired frame, mismatched input hashes, missing baselines and backend changes. Use this strict tolerance on deterministic previews. For Studio, repeat captures to estimate noise before interpreting tiny deltas.
 
 ## Rebuild references

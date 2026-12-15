@@ -1,6 +1,43 @@
 # Driving the compiler from an agent
 
-For a request such as “shrink this large model for mobile”, start with [fit a GLB to a budget](fit-glb.md). It covers route selection, preflight, measurements, optional visual checks and what to do when no profile fits.
+For “shrink this model for mobile”, start with [the budget recipe](fit-glb.md). Fit is a static or saved-frame workflow. Only deliver the selected module. No selection is a valid, actionable result.
+
+## Choose the shortest route
+
+| Request | Command or request | What to verify |
+|---|---|---|
+| Static GLB or saved Blender frame under hard limits | `brc fit INPUT --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --json` | Substitute project limits. Check `result.selected`, warnings and visual status. |
+| Known settings, skip the search | `brc --input prop.glb --direct-glb --mobile --module-only --atlas-size 128 --budget 3000 --json` | A budget alone is a target. Add `resource_limits` for hard caps. |
+| Rig or cloth over time | `brc --input cape.blend --frames 1:24:2 --mobile --json` | Inspect skinned and cloth part counts, sampled fallback issues, pins, contacts and time stepping in Studio. |
+| Animated feathers and lightning | Evaluate explicit poses, then use [binary snapshots](brcmesh.md) or JSON and compare each frame | Plume and wingbeat are procedural mesh motion. Thunder and chain change arc geometry. Changing topology requires snapshots. No automatic feather system or Beam conversion is implied. |
+| Particles | Use the Blender bridge with a frame range for supported particles. Use snapshots for evaluated trails and shards. | Check per-frame counts and playback. The comet fixture includes a Blender emitter. The vortex is procedural. Neither validates a native ParticleEmitter. |
+| Relightable materials | `--relightable` or `--mobile` | Review approximations and test other angles. Reserve static baking for a fixed lighting requirement. |
+| Fast diagnosis | `--focus burst/6 --scores-only --against baselines/preview.json --json` from the checkout | Inspect first mismatch, motion and predecessor context. Drop scores-only to see images. |
+
+These are example limits. A mobile profile on a desktop is a resource policy. Only measurements on the device establish memory headroom or frame time.
+
+## Machine interface
+
+`brc --capabilities --json` exposes the fit input schema, host flags and exit meanings. Add `--json` to a one-shot command to get one stdout line with `exit` and either `result` or `error`. Help and version are human-readable. Use `brc --json -` with a single UTF-8 request on stdin (8 MiB maximum, read to EOF) to avoid shell quoting and option parsing. Send the same JSON as individual lines to `brc --worker` for repeated work. Both JSON input routes bypass benchmark artifact reuse. A worker is local and serial. Do not mix concurrent writes on its stdin.
+
+```jsonl
+{"fit":{"input":"prop.glb","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12,"plan":true}}
+{"fit":{"input":"prop.glb","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12},"brief":true}
+```
+
+In fit replies, exit 0 covers both plans and successful builds. A plan has no selection. A measured rejection is exit 1. Exit 2 requires correction. Stop on errors and inspect any partial evidence. In other requests use `check:true` for preflight where supported. The CLI exposes `--check` and `--brief`. Worker requests keep these controls on the outer object.
+
+## MCP and Studio
+
+Register BRC alongside the [Roblox Studio MCP server](https://create.roblox.com/docs/studio/mcp) in a client supporting multiple servers. The client calls each independently. This example uses a common client configuration format. Use absolute paths and replace both placeholders.
+
+```json
+{"mcpServers":{"brc":{"command":"/path/to/brc","args":["mcp","--root","/path/to/asset-workspace"]}}}
+```
+
+The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
+
+BRC creates local files under the root's `runs` directory. It cannot upload, publish, launch Blender from MCP or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
 
 Use one release binary per checkout. A worker runs locally with the caller's filesystem permissions. Only send it trusted local input. Start a new worker after updating the binary.
 
