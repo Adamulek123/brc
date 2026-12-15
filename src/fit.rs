@@ -116,11 +116,16 @@ impl Fit {
             self.packet_bytes,
             self.parts,
         );
-        let prefix = format!(
-            "fit-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        );
+        // A coarse system clock can give concurrent fits the same timestamp.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos())?;
+        let old = LAST
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |x| {
+                Some(now.max(x + 1))
+            })
+            .unwrap();
+        let prefix = format!("fit-{}-{}", std::process::id(), now.max(old + 1));
         let control = !self.budget_only && self.reference.is_none();
         let mut jobs = vec![];
         if control {
@@ -176,7 +181,7 @@ impl Fit {
             return Ok(report);
         }
         scene::fit_profiles(jobs, &self.input, &mut report, brief, blender, group)?;
-        report["ms"] = json!(start.elapsed().as_millis());
+        report["ms"] = json!((start.elapsed() + group.take_preparation()).as_millis());
         Ok(report)
     }
 }
@@ -201,17 +206,50 @@ pub(super) fn many(line: &str) -> Result<Value> {
             Ok(fit)
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut group = scene::FitGroup::default();
+    // Pair whole runs of the same path. Explicit references, budget-only
+    // fits and larger sources keep their sequential execution path.
+    let mut groups = jobs.chunk_by(|x, y| x.input.as_os_str() == y.input.as_os_str());
     let mut rows = Vec::with_capacity(jobs.len());
-    for (i, job) in jobs.iter().enumerate() {
-        if i > 0 && jobs[i - 1].input.as_os_str() != job.input.as_os_str() {
-            group = scene::FitGroup::default();
+    let run = |jobs: &[Fit], mut group: scene::FitGroup| {
+        jobs.iter()
+            .map(|job| {
+                let reply = envelope(job.execute(true, None, &mut group));
+                if reply["exit"] == 2 {
+                    group.reset();
+                }
+                reply
+            })
+            .collect::<Vec<_>>()
+    };
+    while let Some(left) = groups.next() {
+        let mut a = scene::FitGroup::default();
+        let Some(right) = groups.next() else {
+            rows.extend(run(left, a));
+            break;
+        };
+        let mut b = scene::FitGroup::default();
+        if rayon::current_num_threads() > 1
+            && left
+                .iter()
+                .chain(right)
+                .all(|job| job.reference.is_none() && !job.budget_only)
+            && a.prepare_small(&left[0].input)
+            && b.prepare_small(&right[0].input)
+        {
+            a.pair(&mut b);
+            let (x, y) = rayon::join(|| run(left, a), || run(right, b));
+            rows.extend(x);
+            rows.extend(y);
+        } else if b.prepared() {
+            // The second small file expanded into a large model. Release it
+            // before starting the first (bounded) fit, preserving reply order.
+            let y = run(right, b);
+            rows.extend(run(left, a));
+            rows.extend(y);
+        } else {
+            rows.extend(run(left, a));
+            rows.extend(run(right, b));
         }
-        let reply = envelope(job.execute(true, None, &mut group));
-        if reply["exit"] == 2 {
-            group = scene::FitGroup::default();
-        }
-        rows.push(reply);
     }
     let mut result = json!({"ms":started.elapsed().as_millis()});
     result["fits"] = Value::Array(rows);

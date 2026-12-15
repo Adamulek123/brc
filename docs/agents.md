@@ -40,7 +40,9 @@ This example tests two policies on one prop. Add other models to the same array 
 ]
 ```
 
-Keep the source and all external images stable until the reply. Consecutive identical path spellings share one source snapshot, the high-detail control when requested, and bounded intermediate data. A different path, a build error or the end of the array releases the group. Each row still applies its own limits and reference, scores its candidates and writes separate evidence. No decoded model persists between requests.
+Keep the source and all external images stable until the reply. Consecutive identical path spellings share one source snapshot, the high-detail control when requested, and bounded intermediate data. Sharing stops at a different path, a build error or the end of the request. Each row applies its own limits and writes separate evidence. For an automatic control, an identical packet SHA-256 and atlas size can reuse a successful comparison from the same model group. A supplied reference always gets an independent comparison. No decoded model persists between requests.
+
+Two adjacent groups of small opaque models can run together on the existing worker pool. All replies stay in request order. Read the returned paths after completion because the order in which files appear on disk can differ. Use the outer request time for throughput. Adding up overlapping row times will overstate the wait.
 
 1. Validate policies before submitting. Malformed specifications reject the whole array before any output. Plans and Blender scenes require the individual request form.
 2. Read `result.fits` in input order even on nonzero process exit. Each row has its own compact `exit` and `result` or `error`. The outer exit is the largest row exit. Missing files and conversion failures produce a row with exit 2 and later jobs still run.

@@ -12,6 +12,7 @@ python scripts/mobile_assets.py --fetch
 python scripts/mobile_suite.py target/release/brc .local/mobile/pilot-results.json --split development --limit 4 --trials 2
 python scripts/mobile_suite.py target/release/brc .local/mobile/all-results.json
 python scripts/mobile_suite.py target/release/brc .local/mobile/packed-results.json --pack-size 60
+python scripts/mobile_suite.py target/release/brc .local/mobile/worker-results.json --pack-size 60 --ready-worker
 python scripts/test_mobile_suite.py
 ```
 
@@ -27,9 +28,32 @@ For a faster check, `--compile-only` skips Blender. It reports `compiled`, never
 | Tight | 3,000 | 12 | 512 KiB | 1,600,000 |
 | Standard | 6,000 | 24 | 1,280 KiB | 3,200,000 |
 
+## Repeated budgets on one model
+
+The [Windows measurements](measurements/fit-profiles-windows.json) compare the same ten 60-fit requests before and after the profile optimizations. Both versions use packs. All 600 module digests, cost reports, scores, issue counts and 3,000 silhouettes matched. These are compiler measurements on a PC. The independent geometry checks run outside the timer.
+
+| Workload | Previous (`6095125`) | Updated | Speedup | Maximum working set |
+|---|---:|---:|---:|---:|
+| 600 fits, ten fresh processes | 13.28 s | 6.33 s | 2.10× | 18.79 → 20.96 MiB |
+| 600 fits, ten ready workers | 10.45 s | 5.34 s | 1.95× | 19.35 → 21.07 MiB |
+| Six GLBs, compact only, ready worker | 143.0 ms | 86.1 ms | 1.66× | 16.70 → 18.74 MiB |
+| Three detailed GLBs, ready worker | 328.6 ms | 316.5 ms | 1.04× | 66.56 → 66.90 MiB |
+
+The fresh-process total uses the prior recorded run. The ready-worker total alternates which build runs first for each pack. Each pair used the same inputs and fresh outputs. All ten pairs improved. The last two rows are medians of seven alternating pairs. A single WaterBottle fit on a ready worker was effectively unchanged at 73.5 versus 74.1 ms. The detailed set includes two expected refusals. The 200-model set has no refusals.
+
+The fastest path pairs adjacent groups of small, opaque, single-material GLBs. It checks file size before decoding and checks retained geometry, texture storage and scene complexity after decoding. It renders 64 sample rows at a time. On a quality miss it reconstructs the first covered subpixel for each diagnostic location. The full renderer still handles translucent and larger models. Within a group, a generated control stays in memory. An identical passing packet can reuse its comparison at the same atlas size. Each fit still publishes its own evidence. See [agent packs](agents.md#fit-an-asset-pack) for eligibility and ordering.
+
+Use `--ready-worker` with or without packs to measure one JSON Lines request per new worker after a capabilities handshake. Timing includes JSON encoding and reply decoding and excludes worker startup, shutdown and verification. The peak covers the whole worker lifetime. No input or result carries across requests.
+
+### Textured Blender fits
+
+Four saved scenes imported from WaterBottle, Lantern, BoomBox and BarramundiFish exercised the Blender exporter with the [detailed model policy](mobile-benchmark.md). With a worker and Blender already running, the median fell from 806 to 525 ms over 12 pairs. All 12 improved, plus four pairs in reverse order. The maximum sampled combined worker and Blender working set grew from 339 to 344 MiB. Starting Blender for each request gave 1,626 to 1,441 ms over eight pairs. These timings include refused fits. The exporter produced matching stage data and the same publication decisions. The [texture sampling guide](fit-glb.md#fitting-several-texture-sizes) describes when this applies.
+
 ## How much batching saves
 
-The [Windows timing summary](measurements/fit-speed-windows.json) compares release builds from `ac61e49` and the optimized compiler. Each row covers the same 200 models and 600 policy decisions. Group all three budgets for a model together using the [agent pack format](agents.md#fit-an-asset-pack).
+Combining batching and the later optimizations reduced the measured time for 600 fits from 92.58 s to 6.33 s (14.62×). This historical comparison changes the submission strategy and compiler version. The table above isolates the latest changes with batching enabled on both sides.
+
+The [Windows timing summary](measurements/fit-speed-windows.json) compares release builds from `ac61e49` and `6095125`. Each row covers the same 200 models and 600 policy decisions. Group all three budgets for a model together using the [agent pack format](agents.md#fit-an-asset-pack).
 
 | How the agent submits the work | Individual fits | Packs of 60 | Speedup | Peak compiler memory |
 |---|---:|---:|---:|---:|

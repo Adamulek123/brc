@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from material_audit import audit
 from scene_dynamics import cloth, collider_sample, collider_tracks, skin, verify_skin
 from scene_lamps import finish_lamps, sample_lamp
-from scene_materials import atlas, simplify_material
+from scene_materials import ProfileImages, atlas, simplify_material
 
 BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
     math.radians(-28), 4, "Z"
@@ -447,13 +447,14 @@ def export(
         device, count = scene.cycles.device, scene.cycles.samples
         active = bpy.context.view_layer.objects.active
         selected = tuple(bpy.context.selected_objects)
+    tiles_by_size = ProfileImages(targets, len(materials)) if fit_search and profiles else None
     for index, (directory, size) in enumerate(targets):
         if fit_search and size // math.ceil(math.sqrt(len(materials))) < 8:
             (directory / "atlas-too-small").touch()
             continue
         diagnostics = issues.copy()
         if not fit:
-            tiles = atlas(materials, size, directory, diagnostics, tiled, combined)
+            tiles = atlas(materials, size, directory, diagnostics, tiled, combined, tiles_by_size)
         diagnostics.extend(lamp_issues)
         result = {
             "lamps": light_tracks,

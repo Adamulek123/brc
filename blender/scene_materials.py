@@ -84,12 +84,68 @@ def simplify_material(mat, issues):
     issues.append({"code": "simplified_pbr", "material": mat.name, "rule": reason})
 
 
-def pixels(image, side):
+class ProfileImages:
+    """Gather smaller fit tiles while Blender's full float buffer is available."""
+
+    def __init__(self, targets, count):
+        grid = math.ceil(math.sqrt(count))
+        self.widths = sorted({size // grid - 4 for _, size in targets if size // grid >= 8})
+        self.pending = {}
+        self.remaining = 8 * 1024 * 1024
+
+    def read(self, image, side):
+        # Only unmodified file textures remain stable across atlas builds.
+        if image.source != "FILE" or image.is_dirty:
+            return pixels(image, side)
+        w, h = dimensions(image)
+        key = (image, w, h, image.colorspace_settings.name, image.is_float)
+        ready = self.pending.pop((key, side), None)
+        if ready is not None:
+            self.remaining += ready.nbytes
+            return ready
+        data = read_rgba(image, w, h)
+        for width in self.widths:
+            if width >= side or (key, width) in self.pending:
+                continue
+            if width * width * 16 <= self.remaining:
+                tile = sample_pixels(image, data, w, h, width)
+                self.remaining -= tile.nbytes
+                self.pending[key, width] = tile
+        return sample_pixels(image, data, w, h, side)
+
+
+class TileImages(dict):
+    """Reuse an image across the sockets of one material."""
+
+    def __init__(self, side, profiles):
+        super().__init__()
+        self.side = side
+        self.read = profiles.read if profiles is not None else pixels
+
+    def __missing__(self, image):
+        self[image] = tile = self.read(image, self.side)
+        return tile
+
+
+def dimensions(image):
     w, h = image.size
     if not w or not h:
         raise ValueError(f"Missing image data in {image.name}")
+    return w, h
+
+
+def read_rgba(image, w, h):
     data = np.empty(w * h * 4, np.float32)
     image.pixels.foreach_get(data)
+    return data
+
+
+def pixels(image, side):
+    w, h = dimensions(image)
+    return sample_pixels(image, read_rgba(image, w, h), w, h, side)
+
+
+def sample_pixels(image, data, w, h, side):
     # Blender pixels have their origin in the lower left.
     x = ((np.arange(side) + 0.5) * w / side).astype(int)
     y = ((np.arange(side)[::-1] + 0.5) * h / side).astype(int)
@@ -123,13 +179,8 @@ def direct(socket, side, images):
     link = socket.links[0]
     node = link.from_node
     if node.type == "TEX_IMAGE" and plain_uv(node.inputs["Vector"]):
-        if node.image not in images:
-            images[node.image] = pixels(node.image, side)
-        return (
-            images[node.image][..., 3:]
-            if link.from_socket.name == "Alpha"
-            else images[node.image]
-        )
+        tile = images[node.image]
+        return tile[..., 3:] if link.from_socket.name == "Alpha" else tile
     if node.type == "SEPARATE_COLOR" and node.mode == "RGB":
         channel = list(node.outputs).index(link.from_socket)
         return direct(node.inputs[0], side, images)[..., channel : channel + 1]
@@ -349,7 +400,7 @@ def encode(tile):
     return (tile.clip(0, 1) * 255 + 0.5).astype(np.uint8)
 
 
-def atlas(materials, side, out, issues, tiled, combined=False):
+def atlas(materials, side, out, issues, tiled, combined=False, profiles=None):
     if combined:
         users = list(
             dict.fromkeys(o for objects in materials.values() for o in objects)
@@ -378,7 +429,7 @@ def atlas(materials, side, out, issues, tiled, combined=False):
     for i, (mat, users) in enumerate(materials.items()):
         x, y = i % grid * stride, i // grid * stride
         tile = encode(
-            evaluate(mat, surface(mat)[1], users, w, issues, tiled.get(mat, ""), {})
+            evaluate(mat, surface(mat)[1], users, w, issues, tiled.get(mat, ""), TileImages(w, profiles))
         )
         if not i:
             maps[:] = tile[0, 0]

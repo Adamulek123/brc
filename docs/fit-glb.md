@@ -40,6 +40,12 @@ If the part cap is exceeded and the atlas is fully opaque, fit can combine stati
 | Visual miss | Compare the first failed view with full detail. Preserve thin features or texture detail and rerun. The static thresholds are silhouette IoU ≥ 0.95 and foreground color error ≤ 0.06. |
 | Compiler peak too high | Try a single profile and downsize source images before import. Output budgets do not cap import memory. |
 
+## Fitting several texture sizes
+
+For a saved Blender scene the fit exporter reads eligible, unmodified file textures into a float buffer. While that buffer is live it gathers the pixel centers needed by smaller atlas sizes directly from the original texture. It retains at most 8 MiB of pending tile pixels for the current export. This is separate from the full source image, Blender's own buffers and the current atlas. Dirty and generated images use the ordinary read path. A tile that cannot fit is sampled on demand. No tile survives into another request, including a request using `keep_blender`.
+
+For several mobile budgets on the same static GLB, put them next to each other in [one agent request](agents.md#fit-an-asset-pack). Use the same input path throughout. This shares source decoding and the generated reference and still returns each job's limits, scores and module independently.
+
 ## Check a pass and a refusal
 
 The [mobile benchmark](mobile-benchmark.md) records both kinds of result on verified library inputs. Run it before changing the search order or visual thresholds. In a checkout, the older Python helper remains for scripts depending on its original four-profile, optional-scoring contract. New work should use native fit.

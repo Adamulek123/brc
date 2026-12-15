@@ -208,9 +208,10 @@ pub(super) fn preflight<'a>(
     shared: bool,
 ) -> Result<Value> {
     let mut plans = Vec::new();
+    let mut fit_input = None;
     for (i, job) in jobs.into_iter().enumerate() {
         plans.push(
-            plan(job)
+            plan(job, &mut fit_input)
                 .with_context(|| format!("job {i} ({})", job.name.as_deref().unwrap_or("auto")))?,
         );
     }
@@ -218,7 +219,7 @@ pub(super) fn preflight<'a>(
         json!({"checked":true,"scope":"options_paths_images","shared_evaluation":shared,"jobs":plans}),
     )
 }
-fn plan(job: &Args) -> Result<Value> {
+fn plan<'a>(job: &'a Args, fit_input: &mut Option<(&'a Path, u64)>) -> Result<Value> {
     let input = job.input.as_deref().context("missing input")?;
     let binary = crate::binary_pose(input);
     let mut row = if crate::standalone_pose(input) {
@@ -228,25 +229,38 @@ fn plan(job: &Args) -> Result<Value> {
     } else {
         scene::plan(job, input)?
     };
-    let metadata = fs::metadata(input).with_context(|| input.display().to_string())?;
     if let Some(limits) = &job.resource_limits {
         row["resource_limits"] = json!(limits);
     }
-    if binary {
+    // Generated fit profiles differ in budget and atlas size, never source.
+    // Still validate every profile's settings and output path independently.
+    let bytes = if job.fit_search
+        && let Some((path, bytes)) = *fit_input
+        && input.as_os_str() == path.as_os_str()
+    {
+        bytes
+    } else {
+        let metadata = fs::metadata(input).with_context(|| input.display().to_string())?;
+        if binary {
+            ensure!(
+                metadata.len() <= crate::MAX_BINARY,
+                "binary snapshot exceeds 64 MiB"
+            );
+        }
+        if job.direct_blend {
+            scene::check_blend_size(metadata.len())?;
+        }
         ensure!(
-            metadata.len() <= crate::MAX_BINARY,
-            "binary snapshot exceeds 64 MiB"
+            metadata.is_file(),
+            "expected source file {}",
+            input.display()
         );
-    }
-    if job.direct_blend {
-        scene::check_blend_size(metadata.len())?;
-    }
-    ensure!(
-        metadata.is_file(),
-        "expected source file {}",
-        input.display()
-    );
-    fs::File::open(input).with_context(|| input.display().to_string())?;
+        fs::File::open(input).with_context(|| input.display().to_string())?;
+        if job.fit_search {
+            *fit_input = Some((input, metadata.len()));
+        }
+        metadata.len()
+    };
     if let Some(texture) = &job.albedo {
         Image::read(texture).context("invalid albedo")?;
         row["albedo"] = json!(texture);
@@ -274,7 +288,7 @@ fn plan(job: &Args) -> Result<Value> {
         row["evidence"] = json!(dir);
     }
     row["input"] = json!(input);
-    row["source_bytes"] = json!(metadata.len());
+    row["source_bytes"] = json!(bytes);
     Ok(row)
 }
 

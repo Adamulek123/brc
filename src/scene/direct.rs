@@ -874,6 +874,45 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
 }
 
 impl Scene {
+    // Two small models can share the worker pool. Check actual retained
+    // allocations, including the alpha capacity of compacted RGBA images.
+    pub(super) fn compact_fit(&self) -> bool {
+        if self.objects.len() > 32
+            || self.materials.len() != 1
+            || self.materials[0].alpha != 255
+            || self.materials[0].name.capacity() > 1024
+            || self.objects.iter().any(|o| o.name.capacity() > 1024)
+            || self.images.len() > 4
+            || self.audit.len() > 16
+        {
+            return false;
+        }
+        let texture: usize = self
+            .images
+            .iter()
+            .flatten()
+            .map(|p| p.data.capacity())
+            .sum();
+        let geometry: usize = self
+            .objects
+            .iter()
+            .map(|o| o.name.capacity() + o.uv.capacity() * 8 + o.groups[0].indices.capacity() * 4)
+            .sum::<usize>()
+            + self
+                .samples
+                .iter()
+                .map(|v| v.capacity() * 24)
+                .sum::<usize>();
+        texture <= 1024 * 1024
+            && geometry <= 384 * 1024
+            && self
+                .objects
+                .iter()
+                .map(|o| o.groups[0].indices.len())
+                .sum::<usize>()
+                <= 4096 * 3
+    }
+
     pub(super) fn check_size(&self, size: usize) -> Result<()> {
         ensure!(size / self.grid >= 8, "increase atlas size");
         Ok(())

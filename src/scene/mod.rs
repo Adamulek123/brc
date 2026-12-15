@@ -1864,6 +1864,7 @@ fn compile_profile(
             &parts,
             &atlas,
             scratch.camera.get_or_init(raster::camera),
+            scratch.strip,
         )?;
         let path = dir.join("first-lit.png");
         let png = image.encode()?;
@@ -1959,24 +1960,54 @@ fn compile_profile(
             return Ok(None);
         }
         ensure!(omitted == 0, "cannot publish a size-only measurement");
+        // A fit pack can produce identical packets at different budgets. Only
+        // compare against prior passes from this exact GLB and generated control.
+        // Supplied references always run their own render and comparison.
+        let mut packet_digest = None;
         if let Some(path) = &args.fit_reference {
-            let views = Views([(views::View::Pose(0), path.clone())].into());
-            let (mut results, pass) = raster::score(
-                &views,
-                &stage,
-                &parts,
-                &atlas,
-                scratch.camera.get_or_init(raster::camera),
-            )?;
-            fit_score = results["1"].take();
-            if !pass {
-                return Ok(None);
+            let reuse = static_fit && scratch.automatic;
+            let prior = if reuse && let Some((previous, score)) = scratch.passes.get(&size) {
+                let key = hash(data.as_bytes());
+                let matched = previous == &key;
+                packet_digest = Some(key);
+                matched.then_some(score)
+            } else {
+                None
+            };
+            if let Some(saved) = prior {
+                fit_score = saved.clone();
+                fit_score["reference"] = json!(path);
+            } else {
+                let views = Views([(views::View::Pose(0), path.clone())].into());
+                let (mut results, pass) = raster::score(
+                    &views,
+                    &stage,
+                    &parts,
+                    &atlas,
+                    scratch.camera.get_or_init(raster::camera),
+                    if scratch.automatic {
+                        scratch.control_image.as_ref()
+                    } else {
+                        None
+                    },
+                    scratch.strip,
+                )?;
+                fit_score = results["1"].take();
+                if !pass {
+                    return Ok(None);
+                }
+                if reuse {
+                    let key = packet_digest.get_or_insert_with(|| hash(data.as_bytes()));
+                    scratch
+                        .passes
+                        .insert(size, (key.clone(), fit_score.clone()));
+                }
             }
         }
         if !args.module_only {
             fs::write(model.join("1.json"), &data)?;
         }
-        let digest = hash(data.as_bytes());
+        let digest = packet_digest.unwrap_or_else(|| hash(data.as_bytes()));
         let packet_bytes = data.len();
         let fixture = source_digest
             .clone()

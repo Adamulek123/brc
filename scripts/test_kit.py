@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 
-def fixture(path):
+def fixture(path, alpha=False):
     vertices = [0, 0, 0, 1, 0, 0, 0, 1, 0]
     binary = struct.pack("<18f", *vertices, *([0, 0, 1] * 3))
     scene = {
@@ -33,6 +33,14 @@ def fixture(path):
             {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
         ],
     }
+    if alpha:
+        scene["materials"] = [
+            {
+                "alphaMode": "BLEND",
+                "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.7]},
+            }
+        ]
+        scene["meshes"][0]["primitives"][0]["material"] = 0
     raw = json.dumps(scene).encode()
     raw += b" " * (-len(raw) % 4)
     path.write_bytes(
@@ -114,6 +122,12 @@ def check(exe, work):
         assert "error" in run("-", request=invalid, code=2)
     plan = run(*opts, "--plan")
     assert plan["plan"]["control"] and plan["gate_passed"] is None
+    jobs = plan["plan"]["jobs"]
+    assert len(jobs) == 13
+    assert {row["source_bytes"] for row in jobs} == {
+        (work / spec["input"]).stat().st_size
+    }
+    assert len({row["evidence"] for row in jobs}) == len(jobs)
     assert not (work / "runs").exists()
     full = run(*opts)
     chosen = full["selected"]
@@ -126,7 +140,33 @@ def check(exe, work):
     paths = [work / r["result"]["control"]["reference"] for r in rows]
     assert len(set(paths)) == 3 and len({p.read_bytes() for p in paths}) == 1
     for r in (rows[0], rows[2]):
-        assert (work / r["result"]["selected"]["module"]).read_bytes() == module
+        result = r["result"]
+        selected = result["selected"]
+        assert (work / selected["module"]).read_bytes() == module
+        evidence = work / selected["evidence"] / "manifest.json"
+        comparison = json.loads(evidence.read_bytes())["comparison"]
+        assert comparison["reference"] == result["control"]["reference"]
+        assert comparison["metrics"] == chosen["metrics"]
+    # Different paths allow overlap. Independent publication is required
+    # even with identical content, repeated pairs and an unpaired tail.
+    twin = dict(spec, input="second.glb")
+    fixture(work / twin["input"])
+    batch = [spec, twin] * 4 + [spec]
+    paired = run("-", request=batch)["fits"]
+    assert [r["result"]["input"] for r in paired] == [j["input"] for j in batch]
+    modules = [work / r["result"]["selected"]["module"] for r in paired]
+    assert len(set(modules)) == len(batch)
+    assert all(p.read_bytes() == module for p in modules)
+    assert all(r["result"]["selected"]["metrics"] == chosen["metrics"] for r in paired)
+    refusal = run("-", request=[spec, dict(twin, parts=0), spec], code=1)["fits"]
+    assert [r["exit"] for r in refusal] == [0, 1, 0]
+    assert refusal[1]["result"]["selected"] is None
+    # A small file with a translucent material must use the ordinary renderer.
+    fixture(work / twin["input"], alpha=True)
+    solo = run("-", request=[twin])["fits"][0]["result"]["selected"]
+    same = run("-", request=[spec, twin])["fits"][1]["result"]["selected"]
+    assert solo["metrics"] == same["metrics"]
+    assert (work / solo["module"]).read_bytes() == (work / same["module"]).read_bytes()
     mixed = run("-", request=[spec, dict(spec, input="absent.glb"), spec], code=2)
     assert [r["exit"] for r in mixed["fits"]] == [0, 2, 0]
     assert "absent.glb" in mixed["fits"][1]["error"]

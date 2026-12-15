@@ -74,6 +74,58 @@ def make_transforms(dest, seed):
         )
 
 
+def check_profile_images():
+    """Compare every gathered tile to an independent full-buffer read."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
+    from scene_materials import ProfileImages, TileImages, pixels
+
+    class Source:
+        size = (75, 38)
+        source = "FILE"
+        is_dirty = False
+        is_float = False
+        reads = 0
+
+        def __init__(self):
+            self.pixels = self
+            self.colorspace_settings = SimpleNamespace(name="sRGB")
+
+        def foreach_get(self, data):
+            self.reads += 1
+            data[:] = np.arange(data.size) % 251 / 250
+
+    targets = [(None, size) for size in (512, 256, 128, 64, 32)]
+    for count in (1, 4, 25):
+        profiles = ProfileImages(targets, count)
+        image = Source()
+        expected = Source()
+        for side in reversed(profiles.widths):
+            tiles = TileImages(side, profiles)
+            assert tiles[image] is tiles[image]
+            assert tiles[image].tobytes() == pixels(expected, side).tobytes()
+        assert image.reads == 1
+        assert not profiles.pending and profiles.remaining == 8 * 1024 * 1024
+
+    for source, dirty in (("FILE", True), ("GENERATED", False), ("MOVIE", False)):
+        profiles = ProfileImages(targets, 1)
+        image = Source()
+        image.source, image.is_dirty = source, dirty
+        profiles.read(image, 508)
+        profiles.read(image, 252)
+        assert image.reads == 2 and not profiles.pending
+
+    profiles = ProfileImages(targets, 1)
+    profiles.remaining = 0
+    image = Source()
+    profiles.read(image, 508)
+    profiles.read(image, 252)
+    assert image.reads == 2 and not profiles.pending
+
+
 def make(root):
     import bpy
 
@@ -367,6 +419,7 @@ def test(binary, rig, stress_seed):
 if __name__ == "__main__":
     if "--" in sys.argv and "bpy" in sys.modules:
         root, *seed = sys.argv[sys.argv.index("--") + 1 :]
+        check_profile_images()
         make(Path(root))
         if seed:
             make_transforms(Path(root), int(seed[0]))

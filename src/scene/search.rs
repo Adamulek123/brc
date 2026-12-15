@@ -53,11 +53,17 @@ pub(super) fn small(parts: &[Part], issues: &[Value]) -> bool {
         })
 }
 
+type Camera = std::sync::Arc<std::sync::OnceLock<Vec<(glam::Vec4, glam::Vec4)>>>;
 #[derive(Default)]
 pub(super) struct Scratch {
     pub control: Option<(Value, Vec<u8>)>,
+    pub control_image: Option<Image>,
+    pub automatic: bool,
+    // At most one successful comparison for each of the four fit sizes.
+    pub passes: std::collections::BTreeMap<usize, (String, Value)>,
     pub geometry: Option<Geometry>,
-    pub camera: std::sync::OnceLock<Vec<(glam::Vec4, glam::Vec4)>>,
+    pub strip: bool,
+    pub camera: Camera,
     pub atlases: std::collections::BTreeMap<usize, Vec<u8>>,
 }
 
@@ -66,7 +72,48 @@ pub(super) struct Scratch {
 #[derive(Default)]
 pub(crate) struct FitGroup {
     source: Option<direct::Source>,
+    preparation: std::time::Duration,
     scratch: Scratch,
+}
+
+impl FitGroup {
+    // A speculative failure is retried in order by the regular path, where
+    // preflight diagnostics still take precedence over a decode error.
+    pub(crate) fn prepare_small(&mut self, input: &Path) -> bool {
+        if !input
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 384 * 1024)
+        {
+            return false;
+        }
+        let start = Instant::now();
+        let decoded = direct::decode(input, 512);
+        self.preparation = start.elapsed();
+        let Ok(source) = decoded else {
+            return false;
+        };
+        let small = source.scene.compact_fit();
+        self.source = Some(source);
+        small
+    }
+    pub(crate) fn take_preparation(&mut self) -> std::time::Duration {
+        std::mem::take(&mut self.preparation)
+    }
+    pub(crate) fn prepared(&self) -> bool {
+        self.source.is_some()
+    }
+    pub(crate) fn reset(&mut self) {
+        let camera = self.scratch.camera.clone();
+        let strip = self.scratch.strip;
+        *self = Self::default();
+        self.scratch.camera = camera;
+        self.scratch.strip = strip;
+    }
+    pub(crate) fn pair(&mut self, peer: &mut Self) {
+        self.scratch.strip = true;
+        peer.scratch.strip = true;
+        peer.scratch.camera = self.scratch.camera.clone();
+    }
 }
 
 pub(crate) fn fit_profiles(
@@ -121,6 +168,7 @@ pub(crate) fn fit_profiles(
     let mut selected = Value::Null;
     let mut eligible = false;
     let scratch = &mut group.scratch;
+    scratch.automatic = jobs[0].fit_baseline;
     for mut job in jobs {
         let size = job.atlas_size.unwrap();
         let budget = job.budget.unwrap();
@@ -159,9 +207,11 @@ pub(crate) fn fit_profiles(
         };
         if baseline {
             let path = PathBuf::from(result["reference"].as_str().context("missing control")?);
-            crate::agent::reference(&path).context(
-                "control view is blank, supply a reference or explicitly choose budget_only",
-            )?;
+            if scratch.control_image.is_none() {
+                scratch.control_image = Some(crate::agent::reference(&path).context(
+                    "control view is blank, supply a reference or explicitly choose budget_only",
+                )?);
+            }
             reference = Some(path);
             report["control"] = result;
             continue;

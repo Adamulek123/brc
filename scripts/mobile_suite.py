@@ -16,7 +16,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from bench_mobile import ROOT, invoke
+from bench_mobile import ROOT, invoke, invoke_ready
 
 MANIFEST = ROOT / "assets/mobile/sources.json"
 SCRATCH = ROOT / ".local/mobile"
@@ -79,10 +79,10 @@ def packet_cost(module):
     }, hashlib.sha256(raw).hexdigest()
 
 
-def trial(exe, model, tier, work, module):
+def trial(exe, model, tier, work, module, measure=invoke):
     policy = POLICIES[tier]
     spec = {"input": str(ROOT / model["path"]), **policy}
-    code, result, sample = invoke(exe, work, {"fit": spec, "brief": True})
+    code, result, sample = measure(exe, work, {"fit": spec, "brief": True})
     row = verify_fit(model, tier, work, module, code, result)
     require(len(list(work.rglob("Scene.rbxmx"))) == int(code == 0), "extra module")
     return row, sample
@@ -227,7 +227,7 @@ def run_packs(args, tasks, workspace):
         for n in range(args.trials):
             with tempfile.TemporaryDirectory(dir=workspace) as tmp:
                 work = Path(tmp)
-                code, result, sample = invoke(args.exe, work, specs)
+                code, result, sample = args.measure(args.exe, work, specs)
                 replies = result["fits"]
                 require(max(r["exit"] for r in replies) == code, "bad pack exit")
                 published = set()
@@ -276,7 +276,9 @@ def run(args, models, workspace):
             try:
                 for _ in range(args.trials):
                     with tempfile.TemporaryDirectory(dir=workspace) as work:
-                        row, sample = trial(args.exe, model, tier, Path(work), module)
+                        row, sample = trial(
+                            args.exe, model, tier, Path(work), module, args.measure
+                        )
                     require(
                         not samples or rows[key] == row, "unstable output across trials"
                     )
@@ -348,12 +350,18 @@ def main():
         metavar="N",
         help="Measure one process per N fits (1..64), default separate invocations",
     )
+    parser.add_argument(
+        "--ready-worker",
+        action="store_true",
+        help="Time one request per worker after a capabilities handshake",
+    )
     parser.add_argument("--compile-only", action="store_true")
     parser.add_argument("--blender", default=os.getenv("BLENDER") or "blender")
     args = parser.parse_args()
     if not 0 <= args.pack_size <= 64:
         parser.error("pack size must be 0..64")
     args.packs = []
+    args.measure = invoke_ready if args.ready_worker else invoke
     args.exe = args.exe.resolve(strict=True)
     if args.output.exists():
         parser.error("choose a fresh report path")
@@ -386,6 +394,7 @@ def main():
     summary = summarize(rows)
     report = {
         "system": platform.platform(),
+        "transport": "ready-worker" if args.ready_worker else "fresh-process",
         "binary_sha256": exe_digest,
         "blender_sha256": None if args.compile_only else sha(Path(args.blender)),
         "coverage": "compiler-only"

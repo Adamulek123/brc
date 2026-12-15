@@ -3,14 +3,47 @@
 import base64
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import mobile_suite as suite
 
 
 class MobileTests(unittest.TestCase):
+    def test_ready_worker_transport(self):
+        # A measured refusal has process exit 0 and request exit 1.
+        child = """
+import json
+assert json.loads(input()) == {"capabilities": True}
+print('{"exit":0}', flush=True)
+request = json.loads(input())
+print(json.dumps({"exit": 1, "result": request}), flush=True)
+"""
+        launch = subprocess.Popen
+
+        def measure(extra=""):
+            def worker(cmd, **kwargs):
+                self.assertEqual(cmd, ["brc", "--worker"])
+                return launch([sys.executable, "-c", child + extra], **kwargs)
+
+            with patch("subprocess.Popen", worker):
+                return suite.invoke_ready("brc", suite.ROOT, {"fit": {"input": "a.glb"}})
+
+        code, result, sample = measure()
+        self.assertEqual(code, 1)
+        self.assertEqual(result["fit"]["input"], "a.glb")
+        self.assertGreater(sample["reply_bytes"], 0)
+        self.assertGreater(sample["peak_bytes"], 0)
+        self.assertGreaterEqual(sample["wall_ms"], 0)
+        with self.assertRaisesRegex(ValueError, "unexpected worker output"):
+            measure("print('duplicate')")
+        with self.assertRaises(ValueError):
+            measure("raise SystemExit(2)")
+
     def test_packet_accounting(self):
         with tempfile.TemporaryDirectory(dir=suite.ROOT) as folder:
             module = Path(folder) / "Scene.rbxmx"

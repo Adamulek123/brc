@@ -42,6 +42,78 @@ def source(row, revision, fetch):
     return path
 
 
+def _finish(proc):
+    if sys.platform == "win32":
+        return proc.wait(timeout=120), None
+    import os
+
+    _, status, usage = os.wait4(proc.pid, 0)
+    proc.returncode = os.waitstatus_to_exitcode(status)
+    return proc.returncode, usage
+
+
+def _sample(proc, usage, raw, wall):
+    if sys.platform == "win32":
+        import ctypes as c
+
+        class Counters(c.Structure):
+            _fields_ = [
+                ("size", c.c_uint32),
+                ("faults", c.c_uint32),
+                ("peak", c.c_size_t),
+                ("other", c.c_size_t * 7),
+            ]
+
+        memory = Counters()
+        memory.size = c.sizeof(memory)
+        if not c.windll.psapi.GetProcessMemoryInfo(
+            c.c_void_p(int(proc._handle)), c.byref(memory), memory.size
+        ):
+            raise c.WinError()
+        peak = memory.peak
+    else:
+        peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    return {"wall_ms": round(wall, 3), "peak_bytes": peak, "reply_bytes": len(raw)}
+
+
+def invoke_ready(exe, work, request):
+    """Time one JSON Lines request after a capabilities handshake."""
+    from threading import Timer
+
+    with subprocess.Popen(
+        [exe, "--worker"], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as proc:
+
+        def ask(value):
+            proc.stdin.write(json.dumps(value).encode() + b"\n")
+            proc.stdin.flush()
+            return proc.stdout.readline()
+
+        timer = Timer(120, proc.kill)
+        timer.start()
+        try:
+            handshake = json.loads(ask({"capabilities": True}))
+            if handshake["exit"] != 0:
+                raise ValueError(handshake)
+            start = time.perf_counter_ns()
+            raw = ask(request)
+            reply = json.loads(raw)
+            wall = (time.perf_counter_ns() - start) / 1e6
+            proc.stdin.close()
+            if proc.stdout.read(1):
+                raise ValueError("unexpected worker output")
+        except BaseException:
+            proc.kill()
+            raise
+        finally:
+            timer.cancel()
+            timer.join()
+        code, usage = _finish(proc)
+        if code or reply["exit"] not in (0, 1):
+            raise ValueError(reply)
+        return reply["exit"], reply["result"], _sample(proc, usage, raw, wall)
+
+
 def invoke(exe, work, request):
     # The OS high-water mark includes process startup. This route has no child process.
     with (
@@ -54,51 +126,22 @@ def invoke(exe, work, request):
         with subprocess.Popen(
             [exe, "--json", "-"], cwd=work, stdin=inp, stdout=out
         ) as proc:
-            if sys.platform == "win32":
-                code = proc.wait(timeout=120)
-            else:
-                import os
-
-                _, status, usage = os.wait4(proc.pid, 0)
-                proc.returncode = code = os.waitstatus_to_exitcode(status)
+            code, usage = _finish(proc)
             out.seek(0)
             raw = out.read()
             reply = json.loads(raw)
             wall = (time.perf_counter_ns() - start) / 1e6
-            if sys.platform == "win32":
-                import ctypes as c
-
-                class Counters(c.Structure):
-                    _fields_ = [
-                        ("size", c.c_uint32),
-                        ("faults", c.c_uint32),
-                        ("peak", c.c_size_t),
-                        ("other", c.c_size_t * 7),
-                    ]
-
-                memory = Counters()
-                memory.size = c.sizeof(memory)
-                if not c.windll.psapi.GetProcessMemoryInfo(
-                    c.c_void_p(int(proc._handle)), c.byref(memory), memory.size
-                ):
-                    raise c.WinError()
-                peak = memory.peak
-            else:
-                peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+            sample = _sample(proc, usage, raw, wall)
     if code not in (0, 1) or code != reply["exit"]:
         raise ValueError(reply)
-    return (
-        code,
-        reply["result"],
-        {"wall_ms": round(wall, 3), "peak_bytes": peak, "reply_bytes": len(raw)},
-    )
+    return code, reply["result"], sample
 
 
-def trial(exe, path):
+def trial(exe, path, measure=invoke):
     with tempfile.TemporaryDirectory(dir=ROOT / ".local") as tmp:
         work = Path(tmp)
         spec = dict(POLICY, input=str(path))
-        code, r, sample = invoke(exe, work, {"fit": spec, "brief": True})
+        code, r, sample = measure(exe, work, {"fit": spec, "brief": True})
         selected = r["selected"]
         assert bool(selected) == (code == 0)
         modules = list(work.rglob("Scene.rbxmx"))
@@ -158,9 +201,11 @@ def trial(exe, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
+    parser.add_argument("--ready-worker", action="store_true")
     parser.add_argument("--fetch", action="store_true")
     parser.add_argument("--trials", type=int, default=3, choices=range(1, 21))
     args = parser.parse_args()
+    measure = invoke_ready if args.ready_worker else invoke
     exe = args.exe.resolve(strict=True)
     pins = json.loads((ROOT / "assets/library/sources.json").read_bytes())
     files = [
@@ -169,7 +214,7 @@ def main():
     results = {}
     for i in range(args.trials):
         for path in files if i % 2 == 0 else reversed(files):
-            evidence, sample = trial(exe, path)
+            evidence, sample = trial(exe, path, measure)
             item = results.setdefault(path.stem, {"evidence": evidence, "samples": []})
             assert item["evidence"] == evidence, f"unstable output {path.stem}"
             item["samples"].append(sample)
@@ -187,6 +232,7 @@ def main():
         json.dumps(
             {
                 "system": platform.platform(),
+                "transport": "ready-worker" if args.ready_worker else "fresh-process",
                 "cpu": platform.machine(),
                 "binary_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
                 "revision": pins["revision"],
