@@ -42,9 +42,9 @@ def source(row, revision, fetch):
     return path
 
 
-def _finish(proc):
+def _finish(proc, timeout=120):
     if sys.platform == "win32":
-        return proc.wait(timeout=120), None
+        return proc.wait(timeout=timeout), None
     import os
 
     _, status, usage = os.wait4(proc.pid, 0)
@@ -76,7 +76,7 @@ def _sample(proc, usage, raw, wall):
     return {"wall_ms": round(wall, 3), "peak_bytes": peak, "reply_bytes": len(raw)}
 
 
-def invoke_ready(exe, work, request, *, allow_fit_errors=False):
+def invoke_ready(exe, work, request, *, allow_fit_errors=False, timeout=120):
     """Time one JSON Lines request after a capabilities handshake."""
     from threading import Timer
 
@@ -89,7 +89,7 @@ def invoke_ready(exe, work, request, *, allow_fit_errors=False):
             proc.stdin.flush()
             return proc.stdout.readline()
 
-        timer = Timer(120, proc.kill)
+        timer = Timer(timeout, proc.kill)
         timer.start()
         try:
             handshake = json.loads(ask({"capabilities": True}))
@@ -108,7 +108,7 @@ def invoke_ready(exe, work, request, *, allow_fit_errors=False):
         finally:
             timer.cancel()
             timer.join()
-        code, usage = _finish(proc)
+        code, usage = _finish(proc, timeout)
         if code or not accepted(reply, allow_fit_errors):
             raise ValueError(reply)
         return reply["exit"], reply["result"], _sample(proc, usage, raw, wall)
@@ -124,7 +124,7 @@ def accepted(reply, allow_fit_errors):
     )
 
 
-def invoke(exe, work, request, *, allow_fit_errors=False):
+def invoke(exe, work, request, *, allow_fit_errors=False, timeout=120):
     # The OS high-water mark includes startup and excludes Blender child processes.
     with (
         tempfile.TemporaryFile(dir=work) as inp,
@@ -136,7 +136,7 @@ def invoke(exe, work, request, *, allow_fit_errors=False):
         with subprocess.Popen(
             [exe, "--json", "-"], cwd=work, stdin=inp, stdout=out
         ) as proc:
-            code, usage = _finish(proc)
+            code, usage = _finish(proc, timeout)
             out.seek(0)
             raw = out.read()
             reply = json.loads(raw)

@@ -2,7 +2,7 @@
 
 BRC is a Rust command-line compiler and visual benchmark for agents. Give it a trusted static GLB or Blender scene, a triangle ceiling and byte limits. It tries smaller texture atlases and mesh targets, measures the result and returns a local Roblox module or a reason it could not fit.
 
-[Quick start](docs/quickstart.md) · [Budget fitting](docs/fit-glb.md) · [JSON and MCP](docs/agents.md) · [Mobile benchmark](docs/mobile-benchmark.md) · [Build and install](docs/distribution.md)
+[Quick start](docs/quickstart.md) · [Budget fitting](docs/fit-glb.md) · [JSON and MCP](docs/agents.md) · [Mobile benchmark](docs/mobile-benchmark.md) · [Production results](docs/production-results.md) · [Build and install](docs/distribution.md)
 
 ## Reduce a model for mobile
 

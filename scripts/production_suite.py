@@ -134,7 +134,9 @@ def native(exe, model, dest, trials, index):
         for mode, measure in order:
             with tempfile.TemporaryDirectory(dir=dest) as tmp:
                 work = Path(tmp)
-                code, result, sample = measure(exe, work, spec, allow_fit_errors=True)
+                code, result, sample = measure(
+                    exe, work, spec, allow_fit_errors=True, timeout=600
+                )
                 observed = verify_pack(
                     model, POLICIES, work, dest, code, result["fits"]
                 )
@@ -147,17 +149,25 @@ def native(exe, model, dest, trials, index):
     return rows, samples
 
 
-def verify_geometry(blender, workspace, jobs, rows):
+def check_views(jobs, results, rows):
     if not jobs:
         return
-    results = verify_views(blender, workspace, jobs, script="production_views.py")
     for job, result in zip(jobs, results, strict=True):
         require("error" not in result, str(result))
+        require(job["id"] == result["id"], "view id mismatch")
         row = rows[job["id"]]
         for field in ("source_sha256", "module_sha256", "packet_sha256"):
             require(result[field] == job[field], f"{field} mismatch")
+        expected = row["source_triangles"]
+        if result["source_triangles"] != expected:
+            from production_blend import distinct_faces
+
+            distinct = distinct_faces(Path(job["source"]))
+            require(0 < distinct < expected, "unexplained source count change")
+            row["view_duplicate_faces_removed"] = expected - distinct
+            expected = distinct
         require(
-            result["source_triangles"] == row["source_triangles"]
+            result["source_triangles"] == expected
             and result["module_triangles"] == row["actual"]["triangles"],
             "view triangle count mismatch",
         )
@@ -167,7 +177,40 @@ def verify_geometry(blender, workspace, jobs, rows):
             == len({tuple(d) for d in result["directions"]}),
             "expected five different views",
         )
+
+
+def apply_colors(rows, results):
+    for result in results:
+        row = rows[result["id"]]
+        colors, masks = result["colors"], result["ious"]
+        require(
+            result["scope"] == "opaque_base_color"
+            and len(colors) == len(masks) == 5
+            and all(type(v) in (float, int) and 0 <= v <= 1 for v in colors + masks)
+            and result["directions"] == row["directions"],
+            "invalid color evidence",
+        )
+        passed = max(colors) <= 0.06 and min(masks) >= 0.95
+        require(result["passed"] is passed, "color gate mismatch")
+        row["base_color"] = {
+            k: result[k] for k in ("colors", "ious", "scope", "flags", "passed")
+        }
+        if row["status"] == "passed" and not passed:
+            row["status"] = "color" if min(masks) >= 0.95 else "color_coverage"
+
+
+def verify_geometry(blender, workspace, jobs, rows, colors=False):
+    if not jobs:
+        return
+    results = verify_views(blender, workspace, jobs, script="production_views.py")
+    check_views(jobs, results, rows)
     apply_views(rows, results)
+    if colors:
+        folder = workspace / "color"
+        folder.mkdir()
+        evidence = verify_views(blender, folder, jobs, script="production_colors.py")
+        check_views(jobs, evidence, rows)
+        apply_colors(rows, evidence)
 
 
 def summarize(rows, samples):
@@ -228,7 +271,7 @@ def run(args, models, workspace):
                         "packet_sha256": row["packet_sha256"],
                     }
                 )
-    verify_geometry(args.blender, workspace, jobs, rows)
+    verify_geometry(args.blender, workspace, jobs, rows, args.colors)
     return rows, samples
 
 
@@ -238,6 +281,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--trials", type=int, choices=range(1, 11), default=2)
     parser.add_argument("--collection", choices=SOURCES)
+    parser.add_argument(
+        "--colors",
+        action="store_true",
+        help="also check independent five-view base color and coverage",
+    )
     parser.add_argument("--only", action="append", help="exact model id, repeatable")
     parser.add_argument(
         "--saved-blend",
@@ -276,8 +324,9 @@ def main():
         "production_views",
         "mobile_views",
     ]
-    if args.saved_blend:
-        scripts.append("production_blend")
+    scripts.append("production_blend")
+    if args.colors:
+        scripts.append("production_colors")
     report = {
         "system": platform.platform(),
         "binary_sha256": binary,
@@ -288,6 +337,9 @@ def main():
         "trials": args.trials,
         "policies": policies,
         "route": "saved-blend" if args.saved_blend else "native",
+        "color_gate": {"scope": "opaque_base_color", "mae": 0.06, "iou": 0.95}
+        if args.colors
+        else None,
         "summary": summarize(rows, samples),
         "samples": samples,
         "rows": rows,

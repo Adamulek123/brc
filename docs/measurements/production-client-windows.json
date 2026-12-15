@@ -1,0 +1,2038 @@
+{
+  "original": {
+    "report_lf_sha256": "05d8100b4869ed04f38deb4b488e7d39aaa85b1ceeac927062464fcbdacbc73f",
+    "report": "production-windows.json",
+    "report_sha256": "1c3f8a75064190e8b21d8433ed1f84e421c0f85ef55bd7d1253a19d538e93976",
+    "place_sha256": "b00225091350c8934be4acb8ddcff121369dafbf333d7b0e6a3dd88f1d35ae15",
+    "sources": {
+      "ph-bananas": {
+        "actual": {
+          "triangles": 5996,
+          "mesh_parts": 5,
+          "packet_bytes": 1260139,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "5bc52cb604e4a42b7cdfb47028544d9327beef18155ae33c162d503bbe24e00f",
+        "packet_sha256": "5a0158d2cf9baa9797355815328b51c1ef8a520515c3d56dd1e88e94faa5ecdb"
+      },
+      "ph-tree-stump-02": {
+        "actual": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1275775,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "b5b2e9d555c5f96f5a3b943a3c1feed29b41311f096366bae1ebb866bd200241",
+        "packet_sha256": "c662b4d51625729f4227c660be51e801f5bc77b3e80da75d0a0dbf6ef2ce553c"
+      },
+      "ph-concrete-road-barrier": {
+        "actual": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1261378,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "4475dc601db1d6131fd54cd29f5f555fd70843c85c0ebb5a963830ee672c192f",
+        "packet_sha256": "87e082d676e96abc50ba6e1b285232cc65ca16011ad69a00b7f3b367868f9a86"
+      },
+      "ph-tea-set-01": {
+        "actual": {
+          "triangles": 5986,
+          "mesh_parts": 10,
+          "packet_bytes": 1612391,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "7010928c552acff2fb2547cd1993c0ada32dfbb24ae3d4837a5a428d3f1c360e",
+        "packet_sha256": "b67214bca8cbdecd8d130e59c01e2901150e7ae88d3b26dbd56cc10c204fad56"
+      },
+      "ph-strawberry-chocolate-cake": {
+        "actual": {
+          "triangles": 5994,
+          "mesh_parts": 1,
+          "packet_bytes": 1644315,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "69b555ae6796531d5a179cac07f9adcb20499a9e90e79285d6f41e1a749e17bc",
+        "packet_sha256": "38375db712a3fdce09d2014baeecdda5d52ba7dd90b13223b707969dbc5a0a78"
+      }
+    },
+    "presets": {
+      "samsung_galaxy_a06": [
+        {
+          "ok": true,
+          "scene": "ph-strawberry-chocolate-cake",
+          "result": {
+            "totalMountedMB": 2710.84765625,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2699.69921875,
+            "repeatLoadMs": 0.1579000090714544,
+            "totalAfterMB": 2707.5625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.496799886226654,
+              "p95": 17.724599689245224,
+              "max": 18.139200285077095
+            },
+            "stepMs": {
+              "p50": 0.032899988582357764,
+              "p95": 0.04460001946426928,
+              "max": 0.06459999713115394
+            },
+            "touch": true,
+            "totalTwoMB": 2708.46875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 34.925299987662584
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-concrete-road-barrier",
+          "result": {
+            "totalMountedMB": 2702.30859375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2689.78125,
+            "repeatLoadMs": 0.12370001059025526,
+            "totalAfterMB": 2699.69921875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.555100679397583,
+              "p95": 17.70620048046112,
+              "max": 18.633199855685234
+            },
+            "stepMs": {
+              "p50": 0.029600021662190557,
+              "p95": 0.0399000127799809,
+              "max": 0.06009999196976423
+            },
+            "touch": true,
+            "totalTwoMB": 2697.9453125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 29.81849998468533
+          }
+        },
+        {
+          "ok": false,
+          "scene": "ph-tea-set-01",
+          "result": "ReplicatedStorage.Profile:80: ReplicatedStorage.prod27-ph-bananas:1199: ReplicatedStorage.prod27-ph-bananas:826: EditableMesh tea_set_01_saucer_circular_04 allocation failed"
+        },
+        {
+          "ok": true,
+          "scene": "ph-tree-stump-02",
+          "result": {
+            "totalMountedMB": 2720.12109375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2708.1484375,
+            "repeatLoadMs": 0.11970000923611224,
+            "totalAfterMB": 2716.9609375,
+            "running": true,
+            "frameMs": {
+              "p50": 16.67119935154915,
+              "p95": 17.65739917755127,
+              "max": 18.47519911825657
+            },
+            "stepMs": {
+              "p50": 0.0315000070258975,
+              "p95": 0.04029998672194779,
+              "max": 0.1173000200651586
+            },
+            "touch": true,
+            "totalTwoMB": 2712.15234375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 31.328999990364537
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-bananas",
+          "result": {
+            "totalMountedMB": 2692.18359375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2170.05859375,
+            "repeatLoadMs": 0.2545999886933714,
+            "totalAfterMB": 2689.78125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.675500199198723,
+              "p95": 18.020499497652054,
+              "max": 21.2676003575325
+            },
+            "stepMs": {
+              "p50": 0.018099992303177714,
+              "p95": 0.029799994081258774,
+              "max": 0.0418000272475183
+            },
+            "touch": true,
+            "totalTwoMB": 2181.2734375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 5,
+            "loadMs": 36.7147000215482
+          }
+        }
+      ],
+      "iphone_17_pro": [
+        {
+          "ok": true,
+          "scene": "ph-concrete-road-barrier",
+          "result": {
+            "totalMountedMB": 2869.83984375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2861.859375,
+            "repeatLoadMs": 0.10990002192556858,
+            "totalAfterMB": 2867.23046875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.477499157190323,
+              "p95": 17.595199868083,
+              "max": 19.178999587893486
+            },
+            "stepMs": {
+              "p50": 0.033899996196851134,
+              "p95": 0.05540001438930631,
+              "max": 0.14009998994879425
+            },
+            "touch": true,
+            "totalTwoMB": 2869.58203125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 35.75539999292232
+          }
+        },
+        {
+          "ok": false,
+          "scene": "ph-tea-set-01",
+          "result": "ReplicatedStorage.Profile:80: ReplicatedStorage.prod27-ph-bananas:1199: ReplicatedStorage.prod27-ph-bananas:826: EditableMesh tea_set_01_saucer_circular_04 allocation failed"
+        },
+        {
+          "ok": true,
+          "scene": "ph-tree-stump-02",
+          "result": {
+            "totalMountedMB": 2882.98828125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2873.95703125,
+            "repeatLoadMs": 0.152299995534122,
+            "totalAfterMB": 2880.3046875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.562800854444504,
+              "p95": 17.74659939110279,
+              "max": 18.54269951581955
+            },
+            "stepMs": {
+              "p50": 0.033400021493434906,
+              "p95": 0.04680000711232424,
+              "max": 0.13259999104775488
+            },
+            "touch": true,
+            "totalTwoMB": 2878.09765625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 48.86330000590533
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-bananas",
+          "result": {
+            "totalMountedMB": 2864.2421875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2443.67578125,
+            "repeatLoadMs": 0.22980000358074903,
+            "totalAfterMB": 2861.859375,
+            "running": true,
+            "frameMs": {
+              "p50": 16.61360077559948,
+              "p95": 17.795199528336525,
+              "max": 22.839099168777466
+            },
+            "stepMs": {
+              "p50": 0.01789999078027904,
+              "p95": 0.026399997295811772,
+              "max": 0.05440000677481294
+            },
+            "touch": true,
+            "totalTwoMB": 2454.6328125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 5,
+            "loadMs": 29.438900004606694
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-strawberry-chocolate-cake",
+          "result": {
+            "totalMountedMB": 2876.8046875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2867.23046875,
+            "repeatLoadMs": 0.22950000129640102,
+            "totalAfterMB": 2873.578125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.47529937326908,
+              "p95": 17.580099403858185,
+              "max": 17.798099666833878
+            },
+            "stepMs": {
+              "p50": 0.034199998481199145,
+              "p95": 0.04959999932907522,
+              "max": 0.142700009746477
+            },
+            "touch": true,
+            "totalTwoMB": 2875.5,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 37.64439999940805
+          }
+        }
+      ]
+    }
+  },
+  "background": {
+    "report_lf_sha256": "cf781171b9a38ca64ad9b153c0fe8932abf606db088614cf183add9c51240960",
+    "report": "production-v2-windows.json",
+    "report_sha256": "a6bfc9787a89a05a9592ef3e506c656051f7c1be702d808c6ff615c923813419",
+    "place_sha256": "2cddb2b73d96eab441252ba8025b4f87255b63ac94b850fa0bf7bf2a2e3b3794",
+    "sources": {
+      "ph-bananas": {
+        "actual": {
+          "triangles": 5996,
+          "mesh_parts": 1,
+          "packet_bytes": 1269982,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "44f9e542fb32a0b2a36b18596224841c57c20ac989432c13f3afbbdf6ba2e695",
+        "packet_sha256": "e3010ee106f6fcc29c702772646c6077d127153aeb7974a4d9790429bba017ce"
+      },
+      "ph-tree-stump-02": {
+        "actual": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1275775,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "efb159cb0c74ec5ca23a671c062ef2dcf845cf032621f4965982fc87d8558349",
+        "packet_sha256": "8adda4aa93bb584bc389480d7b619269219e65d075c2a75da18bed54738ef7ba"
+      },
+      "ph-fire-hydrant": {
+        "actual": {
+          "triangles": 5678,
+          "mesh_parts": 2,
+          "packet_bytes": 1679664,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "3ebf43dd5586b7ecddfb08d1e0e7928380745b931a42f0cfaf0a686246f3985c",
+        "packet_sha256": "027150462d358ca719ec03d8eac63b8cca153cb7716dad1034a0811c7c11ca69"
+      },
+      "ph-concrete-road-barrier": {
+        "actual": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1261378,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "5f8202c2a54511409e33e816caafcc6bb0fc82abbaef7b50f743ebdd57a81cde",
+        "packet_sha256": "7970aa9c5f742f55ad598ded24c8c5f3bbd2a7f531b7c65a87011bf1682ca838"
+      },
+      "ph-tea-set-01": {
+        "actual": {
+          "triangles": 5986,
+          "mesh_parts": 1,
+          "packet_bytes": 1629664,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "c0a091751fa27c55f4bd1cb603b8fea0f3d6220a1313773031a633eea1791a7b",
+        "packet_sha256": "6c97019c4aa329783363e0385359939c74f35c93f1e055593bd390b089cb5814"
+      },
+      "ph-strawberry-chocolate-cake": {
+        "actual": {
+          "triangles": 5994,
+          "mesh_parts": 1,
+          "packet_bytes": 1644315,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "451a79edc3b878ea9ebf26c5320d4e5f2bca31004ab09e7714346fb308413416",
+        "packet_sha256": "5395a84e7d0aaae563bdd8009a3335d8d4e22f28c9afe954e8e99b79e42b138e"
+      },
+      "khronos-diffusetransmissionteacup": {
+        "actual": {
+          "triangles": 5998,
+          "mesh_parts": 2,
+          "packet_bytes": 1853908,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "28406675555b980c27f98229b8e55bfefc115c977e7ce8023765ec86dd2b4fc9",
+        "packet_sha256": "fb56336ed3c0e6f009a7307034ba7788aaf03f2806fce08d6b53bc33ee3652cc"
+      },
+      "khronos-glassbrokenwindow": {
+        "actual": {
+          "triangles": 987,
+          "mesh_parts": 3,
+          "packet_bytes": 1447547,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "5b44811157fd78b3b5241501d7b59f980ce95192d2180b6a0d73eb06fd9ea978",
+        "packet_sha256": "c50d21bec9579ec68a0196e1fe563864f49550e094eb5dad1598bbe25a93d352"
+      },
+      "khronos-glassvaseflowers": {
+        "actual": {
+          "triangles": 5997,
+          "mesh_parts": 4,
+          "packet_bytes": 1274602,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "b05bf53529a84ed81376bb7afe0a7b0337a736b09b2862cf75a9173cf99c8159",
+        "packet_sha256": "bd9013c5893bab56252f52e23fbd1c0037ae8215582c3f8624cdc1c132ef09c3"
+      },
+      "khronos-potofcoals": {
+        "actual": {
+          "triangles": 5997,
+          "mesh_parts": 2,
+          "packet_bytes": 2246648,
+          "texture_rgba_bytes": 1310720
+        },
+        "module_sha256": "2e2025b679ac45176a71cfc6a5384e03ff8ecd55a2938d8d70f2130beed56da5",
+        "packet_sha256": "3d07f9850a9dcb57ec9abd51976f20ce8f871a264875044b531e0c11c38a8678"
+      }
+    },
+    "presets": {
+      "samsung_galaxy_a06": [
+        {
+          "ok": true,
+          "scene": "khronos-diffusetransmissionteacup",
+          "result": {
+            "totalMountedMB": 2932.52734375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2519.33203125,
+            "repeatLoadMs": 0.1181000261567533,
+            "totalAfterMB": 2927.83203125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.609499230980873,
+              "p95": 17.635799944400787,
+              "max": 82.07280188798904
+            },
+            "stepMs": {
+              "p50": 0.011999974958598614,
+              "p95": 0.01689998316578567,
+              "max": 0.0363999861292541
+            },
+            "touch": true,
+            "totalTwoMB": 2536.16015625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 40.709400025662035
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-bananas",
+          "result": {
+            "totalMountedMB": 2947.13671875,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2945.1171875,
+            "repeatLoadMs": 0.12130002141930163,
+            "totalAfterMB": 2944.2890625,
+            "running": true,
+            "frameMs": {
+              "p50": 66.67579710483551,
+              "p95": 67.51959770917892,
+              "max": 72.9667991399765
+            },
+            "stepMs": {
+              "p50": 0.028900016332045197,
+              "p95": 0.0363999861292541,
+              "max": 0.05750000127591193
+            },
+            "touch": true,
+            "totalTwoMB": 2948.05078125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 31.991600000765175
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-concrete-road-barrier",
+          "result": {
+            "totalMountedMB": 2951.72265625,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2944.2890625,
+            "repeatLoadMs": 0.11490000179037452,
+            "totalAfterMB": 2948.98828125,
+            "running": true,
+            "frameMs": {
+              "p50": 66.63169711828232,
+              "p95": 67.51590222120285,
+              "max": 72.48040288686752
+            },
+            "stepMs": {
+              "p50": 0.029799994081258774,
+              "p95": 0.03880000440403819,
+              "max": 0.04539999645203352
+            },
+            "touch": true,
+            "totalTwoMB": 2946.90234375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 25.0508000026457
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-glassvaseflowers",
+          "result": {
+            "totalMountedMB": 2938.75390625,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2933.421875,
+            "repeatLoadMs": 0.2581999870017171,
+            "totalAfterMB": 2936.56640625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.617100685834885,
+              "p95": 17.493899911642075,
+              "max": 17.830900847911835
+            },
+            "stepMs": {
+              "p50": 0.029000017093494534,
+              "p95": 0.035999983083456755,
+              "max": 0.04159999662078917
+            },
+            "touch": true,
+            "totalTwoMB": 2937.7265625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 4,
+            "loadMs": 24.953700019977987
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-strawberry-chocolate-cake",
+          "result": {
+            "totalMountedMB": 2959.78125,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2951.671875,
+            "repeatLoadMs": 0.11490000179037452,
+            "totalAfterMB": 2956.3671875,
+            "running": true,
+            "frameMs": {
+              "p50": 66.67319685220718,
+              "p95": 67.31849908828735,
+              "max": 71.66779786348343
+            },
+            "stepMs": {
+              "p50": 0.0281000102404505,
+              "p95": 0.03399999695830047,
+              "max": 0.08339999476447701
+            },
+            "touch": true,
+            "totalTwoMB": 2955.0859375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 27.154299983521923
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-fire-hydrant",
+          "result": {
+            "totalMountedMB": 2954.83203125,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2949,
+            "repeatLoadMs": 0.18740000086836517,
+            "totalAfterMB": 2951.66796875,
+            "running": true,
+            "frameMs": {
+              "p50": 66.71790033578873,
+              "p95": 67.4922987818718,
+              "max": 73.96820187568665
+            },
+            "stepMs": {
+              "p50": 0.02920001861639321,
+              "p95": 0.04120002267882228,
+              "max": 0.05669999518431723
+            },
+            "touch": true,
+            "totalTwoMB": 2954.7109375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 35.78340000240132
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-potofcoals",
+          "result": {
+            "totalMountedMB": 2950.32421875,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2936.56640625,
+            "repeatLoadMs": 0.15690000145696104,
+            "totalAfterMB": 2945.1171875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.914600506424904,
+              "p95": 67.33780354261398,
+              "max": 68.06159764528275
+            },
+            "stepMs": {
+              "p50": 0.026900001103058457,
+              "p95": 0.0357000099029392,
+              "max": 0.049299997044727206
+            },
+            "touch": true,
+            "totalTwoMB": 2946.55078125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 40.32649999135174
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-glassbrokenwindow",
+          "result": {
+            "totalMountedMB": 2934.859375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2927.83203125,
+            "repeatLoadMs": 0.1907000259961933,
+            "totalAfterMB": 2933.421875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.613800078630447,
+              "p95": 17.226699739694595,
+              "max": 17.70690083503723
+            },
+            "stepMs": {
+              "p50": 0.02579999272711575,
+              "p95": 0.037200021324679255,
+              "max": 0.10850001126527786
+            },
+            "touch": true,
+            "totalTwoMB": 2934.078125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 3,
+            "loadMs": 13.587199995527044
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-tree-stump-02",
+          "result": {
+            "totalMountedMB": 2970.80859375,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2961.05078125,
+            "repeatLoadMs": 0.2179000002797693,
+            "totalAfterMB": 2967.9921875,
+            "running": true,
+            "frameMs": {
+              "p50": 66.6062980890274,
+              "p95": 67.67989695072174,
+              "max": 75.1401036977768
+            },
+            "stepMs": {
+              "p50": 0.027700007194653153,
+              "p95": 0.03480000304989517,
+              "max": 0.05150001379661262
+            },
+            "touch": true,
+            "totalTwoMB": 2964.64453125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 36.802400019951165
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-tea-set-01",
+          "result": {
+            "totalMountedMB": 2964.1796875,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2956.3671875,
+            "repeatLoadMs": 0.12169999536126852,
+            "totalAfterMB": 2961.05078125,
+            "running": true,
+            "frameMs": {
+              "p50": 66.66959822177887,
+              "p95": 67.61279702186584,
+              "max": 88.99729698896408
+            },
+            "stepMs": {
+              "p50": 0.028600014047697186,
+              "p95": 0.03789999755099416,
+              "max": 0.062099978094920516
+            },
+            "touch": true,
+            "totalTwoMB": 2959.44921875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 25.95599999767728
+          }
+        }
+      ],
+      "iphone_17_pro": [
+        {
+          "ok": true,
+          "scene": "ph-fire-hydrant",
+          "result": {
+            "totalMountedMB": 3025.6328125,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3022.70703125,
+            "repeatLoadMs": 0.1720000000204891,
+            "totalAfterMB": 3022.46875,
+            "running": true,
+            "frameMs": {
+              "p50": 66.87480211257935,
+              "p95": 67.7729994058609,
+              "max": 71.98560237884521
+            },
+            "stepMs": {
+              "p50": 0.03129997639916837,
+              "p95": 0.03980001201853156,
+              "max": 0.10429997928440571
+            },
+            "touch": true,
+            "totalTwoMB": 3027.4765625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 35.04430002067238
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-tea-set-01",
+          "result": {
+            "totalMountedMB": 3035.65234375,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3024.89453125,
+            "repeatLoadMs": 0.1092999882530421,
+            "totalAfterMB": 3032.6171875,
+            "running": true,
+            "frameMs": {
+              "p50": 66.63770228624344,
+              "p95": 68.08289885520935,
+              "max": 73.01189750432968
+            },
+            "stepMs": {
+              "p50": 0.029699993319809437,
+              "p95": 0.040000013541430235,
+              "max": 0.07450001430697739
+            },
+            "touch": true,
+            "totalTwoMB": 3027.9296875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 37.12729999097064
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-bananas",
+          "result": {
+            "totalMountedMB": 3019.08203125,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3022.97265625,
+            "repeatLoadMs": 0.11890000314451754,
+            "totalAfterMB": 3016.359375,
+            "running": true,
+            "frameMs": {
+              "p50": 66.84509664773941,
+              "p95": 67.49770045280457,
+              "max": 71.39340043067932
+            },
+            "stepMs": {
+              "p50": 0.027999980375170708,
+              "p95": 0.03679998917505145,
+              "max": 0.043800013372674584
+            },
+            "touch": true,
+            "totalTwoMB": 3025.8203125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 24.340500007383525
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-concrete-road-barrier",
+          "result": {
+            "totalMountedMB": 3025.3125,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3016.359375,
+            "repeatLoadMs": 0.12650000280700624,
+            "totalAfterMB": 3022.703125,
+            "running": true,
+            "frameMs": {
+              "p50": 65.99660217761993,
+              "p95": 67.6468014717102,
+              "max": 73.67490231990814
+            },
+            "stepMs": {
+              "p50": 0.030199997127056122,
+              "p95": 0.04020001506432891,
+              "max": 0.2868000010494143
+            },
+            "touch": true,
+            "totalTwoMB": 3019,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 25.027900002896786
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-tree-stump-02",
+          "result": {
+            "totalMountedMB": 3035.99609375,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3032.6171875,
+            "repeatLoadMs": 0.11890000314451754,
+            "totalAfterMB": 3033.2734375,
+            "running": true,
+            "frameMs": {
+              "p50": 66.50660187005997,
+              "p95": 68.21169704198837,
+              "max": 72.72770255804062
+            },
+            "stepMs": {
+              "p50": 0.030800001695752144,
+              "p95": 0.04120002267882228,
+              "max": 0.0610999995842576
+            },
+            "touch": true,
+            "totalTwoMB": 3035.59375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 24.40349999233149
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-glassbrokenwindow",
+          "result": {
+            "totalMountedMB": 3012.5859375,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3007.859375,
+            "repeatLoadMs": 0.18169998656958342,
+            "totalAfterMB": 3011.1484375,
+            "running": true,
+            "frameMs": {
+              "p50": 66.66579842567444,
+              "p95": 68.17509979009628,
+              "max": 77.8144970536232
+            },
+            "stepMs": {
+              "p50": 0.030800001695752144,
+              "p95": 0.04049998824484646,
+              "max": 0.06029999349266291
+            },
+            "touch": true,
+            "totalTwoMB": 3014.71875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 3,
+            "loadMs": 14.4309000170324
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-glassvaseflowers",
+          "result": {
+            "totalMountedMB": 3016.171875,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3011.15234375,
+            "repeatLoadMs": 0.26339999749325216,
+            "totalAfterMB": 3013.984375,
+            "running": true,
+            "frameMs": {
+              "p50": 66.71500205993652,
+              "p95": 67.95399636030197,
+              "max": 72.08490371704102
+            },
+            "stepMs": {
+              "p50": 0.030499999411404133,
+              "p95": 0.038300000596791506,
+              "max": 0.06219997885636985
+            },
+            "touch": true,
+            "totalTwoMB": 3016.33984375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 4,
+            "loadMs": 26.062299992190674
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-potofcoals",
+          "result": {
+            "totalMountedMB": 3027.9921875,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3013.984375,
+            "repeatLoadMs": 0.15700000221841037,
+            "totalAfterMB": 3022.97265625,
+            "running": true,
+            "frameMs": {
+              "p50": 66.69049710035324,
+              "p95": 67.94530153274536,
+              "max": 74.18470084667206
+            },
+            "stepMs": {
+              "p50": 0.028999987989664078,
+              "p95": 0.03890000516548753,
+              "max": 0.05339999916031957
+            },
+            "touch": true,
+            "totalTwoMB": 3024.7890625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 38.78959998837672
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-strawberry-chocolate-cake",
+          "result": {
+            "totalMountedMB": 3028.1796875,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 3022.46875,
+            "repeatLoadMs": 0.1142999972216785,
+            "totalAfterMB": 3024.89453125,
+            "running": true,
+            "frameMs": {
+              "p50": 66.77249819040298,
+              "p95": 68.08839738368988,
+              "max": 69.02030110359192
+            },
+            "stepMs": {
+              "p50": 0.030199997127056122,
+              "p95": 0.03890000516548753,
+              "max": 0.05220001912675798
+            },
+            "touch": true,
+            "totalTwoMB": 3025.75390625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 25.927300011971965
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-diffusetransmissionteacup",
+          "result": {
+            "totalMountedMB": 3012.50390625,
+            "frameBudget30": false,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2619.1796875,
+            "repeatLoadMs": 0.1379000023007393,
+            "totalAfterMB": 3007.85546875,
+            "running": true,
+            "frameMs": {
+              "p50": 66.64039939641953,
+              "p95": 67.91959702968597,
+              "max": 74.08670336008072
+            },
+            "stepMs": {
+              "p50": 0.01279998105019331,
+              "p95": 0.018399994587525725,
+              "max": 0.03440000000409782
+            },
+            "touch": true,
+            "totalTwoMB": 2635.5859375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 35.85090002161451
+          }
+        }
+      ]
+    }
+  },
+  "current": {
+    "report_lf_sha256": "cf781171b9a38ca64ad9b153c0fe8932abf606db088614cf183add9c51240960",
+    "report": "production-v2-windows.json",
+    "report_sha256": "a6bfc9787a89a05a9592ef3e506c656051f7c1be702d808c6ff615c923813419",
+    "place_sha256": "2cddb2b73d96eab441252ba8025b4f87255b63ac94b850fa0bf7bf2a2e3b3794",
+    "sources": {
+      "ph-bananas": {
+        "actual": {
+          "triangles": 5996,
+          "mesh_parts": 1,
+          "packet_bytes": 1269982,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "44f9e542fb32a0b2a36b18596224841c57c20ac989432c13f3afbbdf6ba2e695",
+        "packet_sha256": "e3010ee106f6fcc29c702772646c6077d127153aeb7974a4d9790429bba017ce"
+      },
+      "ph-tree-stump-02": {
+        "actual": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1275775,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "efb159cb0c74ec5ca23a671c062ef2dcf845cf032621f4965982fc87d8558349",
+        "packet_sha256": "8adda4aa93bb584bc389480d7b619269219e65d075c2a75da18bed54738ef7ba"
+      },
+      "ph-fire-hydrant": {
+        "actual": {
+          "triangles": 5678,
+          "mesh_parts": 2,
+          "packet_bytes": 1679664,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "3ebf43dd5586b7ecddfb08d1e0e7928380745b931a42f0cfaf0a686246f3985c",
+        "packet_sha256": "027150462d358ca719ec03d8eac63b8cca153cb7716dad1034a0811c7c11ca69"
+      },
+      "ph-concrete-road-barrier": {
+        "actual": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1261378,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "5f8202c2a54511409e33e816caafcc6bb0fc82abbaef7b50f743ebdd57a81cde",
+        "packet_sha256": "7970aa9c5f742f55ad598ded24c8c5f3bbd2a7f531b7c65a87011bf1682ca838"
+      },
+      "ph-tea-set-01": {
+        "actual": {
+          "triangles": 5986,
+          "mesh_parts": 1,
+          "packet_bytes": 1629664,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "c0a091751fa27c55f4bd1cb603b8fea0f3d6220a1313773031a633eea1791a7b",
+        "packet_sha256": "6c97019c4aa329783363e0385359939c74f35c93f1e055593bd390b089cb5814"
+      },
+      "ph-strawberry-chocolate-cake": {
+        "actual": {
+          "triangles": 5994,
+          "mesh_parts": 1,
+          "packet_bytes": 1644315,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "451a79edc3b878ea9ebf26c5320d4e5f2bca31004ab09e7714346fb308413416",
+        "packet_sha256": "5395a84e7d0aaae563bdd8009a3335d8d4e22f28c9afe954e8e99b79e42b138e"
+      },
+      "khronos-diffusetransmissionteacup": {
+        "actual": {
+          "triangles": 5998,
+          "mesh_parts": 2,
+          "packet_bytes": 1853908,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "28406675555b980c27f98229b8e55bfefc115c977e7ce8023765ec86dd2b4fc9",
+        "packet_sha256": "fb56336ed3c0e6f009a7307034ba7788aaf03f2806fce08d6b53bc33ee3652cc"
+      },
+      "khronos-glassbrokenwindow": {
+        "actual": {
+          "triangles": 987,
+          "mesh_parts": 3,
+          "packet_bytes": 1447547,
+          "texture_rgba_bytes": 1048576
+        },
+        "module_sha256": "5b44811157fd78b3b5241501d7b59f980ce95192d2180b6a0d73eb06fd9ea978",
+        "packet_sha256": "c50d21bec9579ec68a0196e1fe563864f49550e094eb5dad1598bbe25a93d352"
+      },
+      "khronos-glassvaseflowers": {
+        "actual": {
+          "triangles": 5997,
+          "mesh_parts": 4,
+          "packet_bytes": 1274602,
+          "texture_rgba_bytes": 786436
+        },
+        "module_sha256": "b05bf53529a84ed81376bb7afe0a7b0337a736b09b2862cf75a9173cf99c8159",
+        "packet_sha256": "bd9013c5893bab56252f52e23fbd1c0037ae8215582c3f8624cdc1c132ef09c3"
+      },
+      "khronos-potofcoals": {
+        "actual": {
+          "triangles": 5997,
+          "mesh_parts": 2,
+          "packet_bytes": 2246648,
+          "texture_rgba_bytes": 1310720
+        },
+        "module_sha256": "2e2025b679ac45176a71cfc6a5384e03ff8ecd55a2938d8d70f2130beed56da5",
+        "packet_sha256": "3d07f9850a9dcb57ec9abd51976f20ce8f871a264875044b531e0c11c38a8678"
+      }
+    },
+    "presets": {
+      "samsung_galaxy_a06": [
+        {
+          "ok": true,
+          "scene": "khronos-diffusetransmissionteacup",
+          "result": {
+            "totalMountedMB": 2797.24609375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2339.94140625,
+            "repeatLoadMs": 0.13819997548125684,
+            "totalAfterMB": 2792.59765625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.753200441598892,
+              "p95": 17.96939969062805,
+              "max": 101.75330191850662
+            },
+            "stepMs": {
+              "p50": 0.011800002539530396,
+              "p95": 0.019700004486367106,
+              "max": 0.023599975975230336
+            },
+            "touch": true,
+            "totalTwoMB": 2357.59375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 37.74730002623983
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-tea-set-01",
+          "result": {
+            "totalMountedMB": 2829.99609375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2826.59765625,
+            "repeatLoadMs": 0.11210000957362354,
+            "totalAfterMB": 2826.9609375,
+            "running": true,
+            "frameMs": {
+              "p50": 16.74629934132099,
+              "p95": 17.98900030553341,
+              "max": 18.41229945421219
+            },
+            "stepMs": {
+              "p50": 0.026599998818710446,
+              "p95": 0.036699988413602114,
+              "max": 0.04270000499673188
+            },
+            "touch": true,
+            "totalTwoMB": 2829.703125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 26.940799987642094
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-concrete-road-barrier",
+          "result": {
+            "totalMountedMB": 2826.7734375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2822.171875,
+            "repeatLoadMs": 0.18649999401532114,
+            "totalAfterMB": 2824.1640625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.788000240921974,
+              "p95": 17.60130003094673,
+              "max": 18.323000520467758
+            },
+            "stepMs": {
+              "p50": 0.027900008717551827,
+              "p95": 0.039000005926936865,
+              "max": 0.051000009989365935
+            },
+            "touch": true,
+            "totalTwoMB": 2824.84375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 31.250700005330145
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-glassvaseflowers",
+          "result": {
+            "totalMountedMB": 2810.89453125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2802.375,
+            "repeatLoadMs": 0.2716000017244369,
+            "totalAfterMB": 2808.4765625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.65540039539337,
+              "p95": 17.729999497532845,
+              "max": 18.32979917526245
+            },
+            "stepMs": {
+              "p50": 0.028799986466765404,
+              "p95": 0.036999990697950125,
+              "max": 0.05910001345910132
+            },
+            "touch": true,
+            "totalTwoMB": 2808.8671875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 4,
+            "loadMs": 25.937700003851205
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-bananas",
+          "result": {
+            "totalMountedMB": 2824.921875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2821.30859375,
+            "repeatLoadMs": 0.10250002378597856,
+            "totalAfterMB": 2822.1640625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.75969921052456,
+              "p95": 17.763599753379822,
+              "max": 18.38579960167408
+            },
+            "stepMs": {
+              "p50": 0.031200004741549492,
+              "p95": 0.03840000135824084,
+              "max": 0.0452000240329653
+            },
+            "touch": true,
+            "totalTwoMB": 2824.37890625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 23.95329999853857
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-glassbrokenwindow",
+          "result": {
+            "totalMountedMB": 2803.80859375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2792.59765625,
+            "repeatLoadMs": 0.2094999945256859,
+            "totalAfterMB": 2802.375,
+            "running": true,
+            "frameMs": {
+              "p50": 16.741899773478508,
+              "p95": 17.628800123929977,
+              "max": 17.978699877858162
+            },
+            "stepMs": {
+              "p50": 0.026899971999228,
+              "p95": 0.036200013710185885,
+              "max": 0.0847000046633184
+            },
+            "touch": true,
+            "totalTwoMB": 2798.48046875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 3,
+            "loadMs": 13.51370001793839
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-potofcoals",
+          "result": {
+            "totalMountedMB": 2826.28515625,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2808.4765625,
+            "repeatLoadMs": 0.18130001262761652,
+            "totalAfterMB": 2821.30859375,
+            "running": true,
+            "frameMs": {
+              "p50": 16.805799677968025,
+              "p95": 17.454499378800392,
+              "max": 18.020199611783028
+            },
+            "stepMs": {
+              "p50": 0.026699999580159783,
+              "p95": 0.03290001768618822,
+              "max": 0.044899992644786835
+            },
+            "touch": true,
+            "totalTwoMB": 2818.97265625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 40.74989998480305
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-tree-stump-02",
+          "result": {
+            "totalMountedMB": 2834.4765625,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2826.9609375,
+            "repeatLoadMs": 0.10450000991113484,
+            "totalAfterMB": 2831.75390625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.7395006865263,
+              "p95": 18.018199130892754,
+              "max": 23.474300280213356
+            },
+            "stepMs": {
+              "p50": 0.02579999272711575,
+              "p95": 0.03339999238960445,
+              "max": 0.054500007536262274
+            },
+            "touch": true,
+            "totalTwoMB": 2829.6953125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 23.3382000005804
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-strawberry-chocolate-cake",
+          "result": {
+            "totalMountedMB": 2829.82421875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2828.76171875,
+            "repeatLoadMs": 0.11950000771321356,
+            "totalAfterMB": 2826.59765625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.773199662566185,
+              "p95": 17.800699919462204,
+              "max": 19.012799486517906
+            },
+            "stepMs": {
+              "p50": 0.025999994250014424,
+              "p95": 0.03460000152699649,
+              "max": 0.1626000157557428
+            },
+            "touch": true,
+            "totalTwoMB": 2831.984375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 26.81280000251718
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-fire-hydrant",
+          "result": {
+            "totalMountedMB": 2831.921875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2824.16796875,
+            "repeatLoadMs": 0.27639998006634414,
+            "totalAfterMB": 2828.7578125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.797399148344994,
+              "p95": 17.989100888371468,
+              "max": 35.75810045003891
+            },
+            "stepMs": {
+              "p50": 0.025999994250014424,
+              "p95": 0.0363999861292541,
+              "max": 0.0678999931551516
+            },
+            "touch": true,
+            "totalTwoMB": 2827.45703125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 31.57740001915954
+          }
+        }
+      ],
+      "iphone_17_pro": [
+        {
+          "ok": true,
+          "scene": "khronos-glassbrokenwindow",
+          "result": {
+            "totalMountedMB": 2924.890625,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2917.9453125,
+            "repeatLoadMs": 0.18840000848285854,
+            "totalAfterMB": 2923.453125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.627099364995956,
+              "p95": 18.183499574661255,
+              "max": 18.42769980430603
+            },
+            "stepMs": {
+              "p50": 0.026100024115294218,
+              "p95": 0.03589998232200742,
+              "max": 0.041099992813542485
+            },
+            "touch": true,
+            "totalTwoMB": 2924.3203125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 3,
+            "loadMs": 13.405799982137978
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-potofcoals",
+          "result": {
+            "totalMountedMB": 2938.01171875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2922.8671875,
+            "repeatLoadMs": 0.17359998309984803,
+            "totalAfterMB": 2932.9921875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.6896004229784,
+              "p95": 17.567100003361702,
+              "max": 18.38270016014576
+            },
+            "stepMs": {
+              "p50": 0.025899993488565087,
+              "p95": 0.03390002530068159,
+              "max": 0.051799986977130175
+            },
+            "touch": true,
+            "totalTwoMB": 2933.23828125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 43.580600002314895
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-fire-hydrant",
+          "result": {
+            "totalMountedMB": 2944.59765625,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2935.69140625,
+            "repeatLoadMs": 0.1908999984152615,
+            "totalAfterMB": 2941.5,
+            "running": true,
+            "frameMs": {
+              "p50": 16.703400760889053,
+              "p95": 17.58969947695732,
+              "max": 23.829199373722076
+            },
+            "stepMs": {
+              "p50": 0.026900001103058457,
+              "p95": 0.034900003811344504,
+              "max": 0.059699988923966885
+            },
+            "touch": true,
+            "totalTwoMB": 2940.4140625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 30.462899972917512
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-strawberry-chocolate-cake",
+          "result": {
+            "totalMountedMB": 2942.55859375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2941.5,
+            "repeatLoadMs": 0.1438999897800386,
+            "totalAfterMB": 2939.28515625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.68900065124035,
+              "p95": 17.491700127720833,
+              "max": 21.118199452757835
+            },
+            "stepMs": {
+              "p50": 0.02820001100189984,
+              "p95": 0.037500023609027267,
+              "max": 0.04569999873638153
+            },
+            "touch": true,
+            "totalTwoMB": 2944.79296875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 29.54150000005029
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-concrete-road-barrier",
+          "result": {
+            "totalMountedMB": 2938.296875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2931.0234375,
+            "repeatLoadMs": 0.16840000171214342,
+            "totalAfterMB": 2935.6875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.713999211788177,
+              "p95": 17.492299899458885,
+              "max": 18.58999952673912
+            },
+            "stepMs": {
+              "p50": 0.029999995604157448,
+              "p95": 0.04149999585933983,
+              "max": 0.07229999755509198
+            },
+            "touch": true,
+            "totalTwoMB": 2933.6328125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 36.760699993465096
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-tree-stump-02",
+          "result": {
+            "totalMountedMB": 2946.84765625,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2939.625,
+            "repeatLoadMs": 0.11650001397356391,
+            "totalAfterMB": 2944.125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.704199835658073,
+              "p95": 17.842000350356102,
+              "max": 25.729099288582802
+            },
+            "stepMs": {
+              "p50": 0.027000001864507794,
+              "p95": 0.042800005758181214,
+              "max": 0.055599986808374524
+            },
+            "touch": true,
+            "totalTwoMB": 2942.6640625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 26.18869999423623
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-glassvaseflowers",
+          "result": {
+            "totalMountedMB": 2925.1796875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2923.453125,
+            "repeatLoadMs": 0.25630000163801014,
+            "totalAfterMB": 2922.8671875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.704600304365158,
+              "p95": 17.784299328923225,
+              "max": 18.334100022912025
+            },
+            "stepMs": {
+              "p50": 0.02889998722821474,
+              "p95": 0.03759999526664615,
+              "max": 0.07390000973828137
+            },
+            "touch": true,
+            "totalTwoMB": 2927.75390625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 4,
+            "loadMs": 25.01099999062717
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-tea-set-01",
+          "result": {
+            "totalMountedMB": 2942.65234375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2939.2890625,
+            "repeatLoadMs": 0.10649999603629112,
+            "totalAfterMB": 2939.6171875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.685400158166885,
+              "p95": 17.770400270819664,
+              "max": 18.290899693965912
+            },
+            "stepMs": {
+              "p50": 0.028400012524798512,
+              "p95": 0.03660001675598323,
+              "max": 0.0653000024612993
+            },
+            "touch": true,
+            "totalTwoMB": 2942.390625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 27.804399986052886
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-diffusetransmissionteacup",
+          "result": {
+            "totalMountedMB": 2922.63671875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2478.91015625,
+            "repeatLoadMs": 0.12199999764561653,
+            "totalAfterMB": 2917.94140625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.78379997611046,
+              "p95": 18.02390068769455,
+              "max": 19.191699102520943
+            },
+            "stepMs": {
+              "p50": 0.012400007108226418,
+              "p95": 0.018699996871873736,
+              "max": 0.02929999027401209
+            },
+            "touch": true,
+            "totalTwoMB": 2494.59375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 35.32250001444481
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-bananas",
+          "result": {
+            "totalMountedMB": 2933.74609375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2932.9921875,
+            "repeatLoadMs": 0.1018000184558332,
+            "totalAfterMB": 2931.0234375,
+            "running": true,
+            "frameMs": {
+              "p50": 16.79600030183792,
+              "p95": 17.727399244904518,
+              "max": 18.58139969408512
+            },
+            "stepMs": {
+              "p50": 0.03609998384490609,
+              "p95": 0.046299974201247096,
+              "max": 0.08760002674534917
+            },
+            "touch": true,
+            "totalTwoMB": 2935.73046875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 23.607199982507154
+          }
+        }
+      ]
+    },
+    "window_samples": {
+      "count": 121,
+      "minimized": 0,
+      "interval_ms": 500,
+      "observed_ms": 61228
+    }
+  }
+}

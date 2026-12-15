@@ -1,14 +1,14 @@
-"""Validate native GLB occlusion and emission independently of the Blender importer."""
+"""Validate native GLB material maps independently of the Blender importer."""
 
 import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 from PIL import Image
 from test_scene import verify
@@ -16,7 +16,7 @@ from test_source import png, triangle
 from test_worker import ask
 
 
-def write_scene(path, material, *, no_uv=False, nearest=False):
+def write_scene(path, material, *, no_uv=False, nearest=False, transform=False, uv1=False):
     data = triangle()
     end = 20 + struct.unpack_from("<I", data, 12)[0]
     doc = json.loads(data[20:end])
@@ -29,6 +29,10 @@ def write_scene(path, material, *, no_uv=False, nearest=False):
         doc["textures"][1]["sampler"] = 0
     if no_uv:
         del doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
+    if uv1:
+        doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = 2
+    if transform:
+        doc["extensionsUsed"] = doc["extensionsRequired"] = ["KHR_texture_transform"]
     body = json.dumps(doc).encode()
     body += b" " * (-len(body) % 4)
     path.write_bytes(
@@ -45,16 +49,16 @@ def pixel(packet, name, x=0, y=0):
 
 def check(w):
     path = Path("test.glb")
-    req = dict(input=str(path), direct_glb=True, relightable=True, atlas_size=32)
+    req = {"input": str(path), "direct_glb": True, "relightable": True, "atlas_size": 32}
     orm = Path("orm.png")
     glow = Path("glow.png")
     orm.write_bytes(png(0, 70, 190))
     glow.write_bytes(png(255, 0, 0))
-    mat = dict(
-        occlusionTexture=dict(index=0, strength=0.5),
-        pbrMetallicRoughness=dict(metallicRoughnessTexture=dict(index=0)),
-        emissiveTexture=dict(index=1), emissiveFactor=[0.5, 1, 1],
-    )
+    mat = {
+        "occlusionTexture": {"index": 0, "strength": 0.5},
+        "pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}},
+        "emissiveTexture": {"index": 1}, "emissiveFactor": [0.5, 1, 1],
+    }
     write_scene(path, mat)
     row = ask(w, dict(req, name="full"))
     root, packet = verify(row)
@@ -71,12 +75,12 @@ def check(w):
     assert row["texture_rgba_bytes"] == 20
     assert all(v["size"] == 1 for v in packet["maps"].values())
     ask(w, dict(req, name="strict", native_materials_only=True), 2)
-    replay = dict(input=str(root / "stage" / "scene.brcstage"), relightable=True)
+    replay = {"input": str(root / "stage" / "scene.brcstage"), "relightable": True}
     ask(w, dict(replay, name="strict-replay", native_materials_only=True), 2)
     assert ask(w, dict(replay, name="replay"))["studio_key"] == row["studio_key"]
     jobs = [dict(req, name="pair-" + x, module_only=True) for x in ("a", "b")]
     jobs[1]["resource_limits"] = {"texture_rgba_bytes": 19}
-    batch = ask(w, dict(batch=dict(direct_glbs=jobs), brief=True), 1)
+    batch = ask(w, {"batch": {"direct_glbs": jobs}, "brief": True}, 1)
     left, right = batch["jobs"]
     assert left["material_blocker_count"] == 2 and left["studio_key"] == row["studio_key"]
     assert right["resources"]["violations"] == ["texture_rgba_bytes"]
@@ -86,7 +90,7 @@ def check(w):
     # disconnected. The native profile still uses the original occlusion.
     jobs = [dict(req, name="atlas-a", blender_atlas=True, conservative_lods=True),
             dict(req, name="atlas-b")]
-    pair = dict(batch=dict(direct_glbs=jobs))
+    pair = {"batch": {"direct_glbs": jobs}}
     plan = ask(w, dict(pair, check=True))
     assert plan["jobs"][0]["blender_atlas"] and "blender_atlas" not in plan["jobs"][1]
     assert plan["jobs"][0]["conservative_lods"] and "conservative_lods" not in plan["jobs"][1]
@@ -99,7 +103,7 @@ def check(w):
     ask(w, dict(req, blender_atlas=True, native_materials_only=True, name="strict-atlas"), 2)
     ask(w, dict(req, direct_glb=False, blender_atlas=True, check=True), 2)
     unused = [dict(job, name="unused-" + str(i)) for i, job in enumerate(jobs)]
-    print(json.dumps(dict(batch=dict(direct_glbs=unused), blender_atlas=True)), file=w.stdin, flush=True)
+    print(json.dumps({"batch": {"direct_glbs": unused}, "blender_atlas": True}), file=w.stdin, flush=True)
     invalid = json.loads(w.stdout.readline())
     assert invalid["exit"] == 2 and "scene options require" in invalid["error"], invalid
     assert not any((Path("runs") / job["name"]).exists() for job in unused)
@@ -119,23 +123,23 @@ def check(w):
 
     # Decode sRGB 128 to linear 0.216 before tinting or building the mask.
     glow.write_bytes(png(128, 128, 128))
-    write_scene(path, dict(emissiveFactor=[1, 0, 0], emissiveTexture=dict(index=1),
-                           pbrMetallicRoughness=dict(baseColorFactor=[0, 0, 0, 1])))
+    write_scene(path, {"emissiveFactor": [1, 0, 0], "emissiveTexture": {"index": 1},
+                           "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}})
     _, packet = verify(ask(w, dict(req, name="mid-glow")))
     assert pixel(packet, "EmissiveMask")[0] == 55
     assert pixel(packet, "ColorMap") == (128, 0, 0, 255)
-    mat = dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=1)),
-               occlusionTexture=dict(index=0, strength=0.5))
+    mat = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 1}},
+               "occlusionTexture": {"index": 0, "strength": 0.5}}
     write_scene(path, mat)
     _, packet = verify(ask(w, dict(req, name="mid-base")))
     assert pixel(packet, "ColorMap") == (92, 92, 92, 255)
     mat["occlusionTexture"]["strength"] = 0
-    mat["emissiveTexture"] = dict(index=1)
+    mat["emissiveTexture"] = {"index": 1}
     write_scene(path, mat)
     inactive = ask(w, dict(req, name="inactive"))
     assert not inactive["issues"] and len(inactive["material_blockers"]) == 2
     ask(w, dict(req, name="inactive-strict", native_materials_only=True), 2)
-    write_scene(path, dict(pbrMetallicRoughness=mat["pbrMetallicRoughness"]))
+    write_scene(path, {"pbrMetallicRoughness": mat["pbrMetallicRoughness"]})
     legacy = ask(w, dict(req, name="legacy", native_materials_only=True))
     assert legacy["studio_key"] == inactive["studio_key"]
 
@@ -144,15 +148,15 @@ def check(w):
     im.putdata([(0, 0, 0), (255, 255, 255)])
     im.save(orm)
     im.save(glow)
-    write_scene(path, dict(
-        occlusionTexture=dict(index=2),
-        pbrMetallicRoughness=dict(metallicRoughnessTexture=dict(index=0)),
-    ))
+    write_scene(path, {
+        "occlusionTexture": {"index": 2},
+        "pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}},
+    })
     _, packet = verify(ask(w, dict(req, name="filters")))
     assert pixel(packet, "ColorMap", 15)[0] == 0
     assert 110 < pixel(packet, "RoughnessMap", 15)[0] < 130
     assert "EmissiveMask" not in packet["maps"]
-    emission = dict(emissiveTexture=dict(index=1), emissiveFactor=[1, 1, 1])
+    emission = {"emissiveTexture": {"index": 1}, "emissiveFactor": [1, 1, 1]}
     write_scene(path, emission)
     _, packet = verify(ask(w, dict(req, name="gradient")))
     assert packet["maps"]["EmissiveMask"]["size"] == 32
@@ -166,10 +170,10 @@ def check(w):
     assert pixel(packet, "EmissiveMask", 16)[0] == 255
     # Fully visible AO must leave filtered base-color bytes unchanged.
     orm.write_bytes(png(255, 0, 0))
-    base = dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=1)))
+    base = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}}
     write_scene(path, base)
     _, plain = verify(ask(w, dict(req, name="plain-gradient")))
-    write_scene(path, dict(base, occlusionTexture=dict(index=0)))
+    write_scene(path, dict(base, occlusionTexture={"index": 0}))
     _, neutral = verify(ask(w, dict(req, name="neutral-gradient")))
     assert plain["maps"] == neutral["maps"]
     # At exact texel boundaries Blender's bottom-origin y index selects
@@ -204,28 +208,116 @@ def check(w):
     for i, key in enumerate(("occlusionTexture", "emissiveTexture")):
         write_scene(path, {key: {"index": 0}}, no_uv=True)
         ask(w, dict(req, name=f"missing-{i}"), 2)
-        write_scene(path, {key: dict(index=0, texCoord=1)})
+        write_scene(path, {key: {"index": 0, "texCoord": 1}})
         ask(w, dict(req, name=f"uv-{i}"), 2)
-        transform = {"KHR_texture_transform": {"offset": [0.2, 0]}}
-        write_scene(path, {key: dict(index=0, extensions=transform)})
+        transform = {"KHR_texture_transform": {"offset": [0.2]}}
+        write_scene(path, {key: {"index": 0, "extensions": transform}})
         ask(w, dict(req, name=f"transform-{i}"), 2)
     for i, bad in enumerate([
-        dict(occlusionTexture=dict(index=0, strength=1.1)),
-        dict(emissiveFactor=[-1, 0, 0]),
-        dict(emissiveFactor=[2, 0, 0]),
-        dict(extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 2}}),
+        {"occlusionTexture": {"index": 0, "strength": 1.1}},
+        {"emissiveFactor": [-1, 0, 0]},
+        {"emissiveFactor": [2, 0, 0]},
+        {"extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": -1}}},
+        {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 2}}},
+        {"extensions": {"KHR_materials_volume": {"attenuationDistance": 0}}},
+        {"extensions": {"KHR_materials_sheen": {"sheenColorTexture": {"index": 14}}}},
+        {"extensions": {"KHR_materials_iridescence": {}}},
     ]):
         write_scene(path, bad)
         ask(w, dict(req, name=f"bad-{i}"), 2)
-    write_scene(path, dict(emissiveFactor=[1, 0, 0]), no_uv=True)
+    write_scene(path, {"emissiveFactor": [1, 0, 0]}, no_uv=True)
     _, packet = verify(ask(w, dict(req, name="constant")))
     assert pixel(packet, "ColorMap") == (255, 0, 0, 255)
     assert pixel(packet, "EmissiveMask")[0] == 255
+
+    # A required transform with rotation and offset changes the alpha mask
+    # and RGB together. The explicit UV set takes precedence over the binding.
+    im = Image.new("RGBA", (2, 1))
+    im.putdata([(200, 30, 0, 63), (0, 80, 170, 192)])
+    im.save(glow)
+    transform = {"KHR_texture_transform": {"texCoord": 0, "rotation": 1.57079633, "offset": [1, 0]}}
+    binding = {"index": 1, "texCoord": 1, "extensions": transform}
+    material = {"pbrMetallicRoughness": {"baseColorTexture": binding}, "alphaMode": "MASK"}
+    write_scene(path, material, transform=True, nearest=True)
+    _, packet = verify(ask(w, dict(req, name="mask", native_materials_only=True)))
+    assert pixel(packet, "ColorMap", 2, 2) == (0, 80, 170, 255)
+    assert pixel(packet, "ColorMap", 2, 29) == (200, 30, 0, 0)
+    write_scene(path, dict(material, alphaMode="BLEND"), transform=True, nearest=True)
+    _, packet = verify(ask(w, dict(req, name="blend-alpha")))
+    assert pixel(packet, "ColorMap", 2, 2)[3] == 192
+    assert pixel(packet, "ColorMap", 2, 29)[3] == 63
+    write_scene(path, dict(base, occlusionTexture={"index": 0, "texCoord": 1}), uv1=True)
+    ignored = ask(w, dict(req, name="two-uvs"))
+    assert "ignored_occlusion" in {i["code"] for i in ignored["issues"]}
+    ask(w, dict(req, name="two-uvs-strict", native_materials_only=True), 2)
+    shared = {"index": 0, "texCoord": 1}
+    write_scene(path, dict(base, normalTexture=shared, occlusionTexture=shared), uv1=True)
+    ask(w, dict(req, name="mixed-normal-ao"), 2)
+
+    def extension(name, values, **fields):
+        key = "KHR_materials_" + name
+        fields["extensions"] = {key: values}
+        write_scene(path, fields)
+        name = name.replace("_", "-")
+        row = ask(w, dict(req, name=name))
+        assert key in row["material_blockers"]
+        ask(w, dict(req, name=name + "-strict", native_materials_only=True), 2)
+        return verify(row)[1]
+
+    texture = {"index": 1}
+    Image.new("RGBA", (1, 1), (255, 64, 0, 128)).save(glow)
+    packet = extension("emissive_strength", {"emissiveStrength": 4}, emissiveFactor=[0.5, 0.25, 0])
+    assert pixel(packet, "ColorMap") == (255, 188, 0, 255)
+    assert pixel(packet, "EmissiveMask")[0] == 255
+    packet = extension("transmission", {"transmissionFactor": 1, "transmissionTexture": texture})
+    assert pixel(packet, "ColorMap")[3] == 31
+    packet = extension("diffuse_transmission", {
+        "diffuseTransmissionFactor": 1, "diffuseTransmissionTexture": texture,
+        "diffuseTransmissionColorFactor": [0, 1, 1],
+    })
+    assert pixel(packet, "ColorMap") == (187, 255, 255, 255)
+    for channel, field in (("transmission", "transmissionFactor"),
+                           ("diffuse_transmission", "diffuseTransmissionFactor")):
+        key = "KHR_materials_" + channel
+        # A black indirect-occlusion map should not black out transmitted light.
+        Image.new("RGBA", (1, 1), (0, 0, 0, 255)).save(glow)
+        write_scene(path, {"extensions": {key: {field: 0.5}}, "occlusionTexture": texture})
+        name = "thin-" + channel.replace("_", "-")
+        row = ask(w, dict(req, name=name))
+        assert "ignored_occlusion" in {i["code"] for i in row["issues"]}
+        assert pixel(verify(row)[1], "ColorMap")[:3] == (255, 255, 255)
+        ask(w, dict(req, name=name + "-strict", native_materials_only=True), 2)
+    Image.new("RGBA", (1, 1), (255, 64, 0, 128)).save(glow)
+    packet = extension("volume", {
+        "thicknessFactor": 1, "attenuationDistance": 1, "attenuationColor": [0.5, 1, 1],
+    })
+    assert pixel(packet, "ColorMap") == (188, 255, 255, 255)
+    packet = extension("clearcoat", {
+        "clearcoatFactor": 1, "clearcoatRoughnessFactor": 1, "clearcoatTexture": texture,
+        "clearcoatRoughnessTexture": texture,
+    })
+    assert pixel(packet, "RoughnessMap")[0] == 64
+    packet = extension("sheen", {
+        "sheenColorFactor": [1, 1, 1], "sheenColorTexture": texture,
+        "sheenRoughnessFactor": 1, "sheenRoughnessTexture": texture,
+    })
+    assert pixel(packet, "RoughnessMap")[0] == 236
+    assert pixel(packet, "ColorMap")[0] > pixel(packet, "ColorMap")[1]
+    Image.new("RGBA", (1, 1), (0, 0, 0, 128)).save(glow)
+    sheen = {"sheenColorFactor": [1, 1, 1], "sheenRoughnessFactor": 0.5}
+    write_scene(path, {"extensions": {"KHR_materials_sheen": sheen}})
+    _, packet = verify(ask(w, dict(req, name="constant-sheen")))
+    assert pixel(packet, "RoughnessMap")[0] == 236
+    sheen.update(sheenColorTexture=texture, sheenRoughnessTexture=texture)
+    write_scene(path, {"extensions": {"KHR_materials_sheen": sheen}})
+    _, packet = verify(ask(w, dict(req, name="black-sheen")))
+    assert pixel(packet, "RoughnessMap")[0] == 255
 
 
 def public_models(exe, repo):
     """Compare the original five textured models against the Blender bridge."""
     import shutil
+
     import numpy as np
 
     shutil.copytree(repo / "blender", "blender", ignore=shutil.ignore_patterns("__pycache__"))
@@ -255,7 +347,7 @@ def public_models(exe, repo):
             assert ("EmissiveMask" in packet["maps"]) == (name in {"BoomBox", "Lantern", "WaterBottle"})
             metrics = {"unlit": after["comparison"]["metrics"]}
             for level in ("1", "lod1", "lod2"):
-                def read(folder):
+                def read(folder, level=level):
                     with Image.open(folder / "model" / f"{level}.png") as image:
                         return np.asarray(image.convert("RGB"), dtype=np.int16)
                 a, b = read(ref), read(root)
@@ -279,8 +371,8 @@ def public_models(exe, repo):
                     assert hashlib.sha256(image.convert("RGB").tobytes()).hexdigest() == view["rgb_sha256"]
                 for stat in ("iou", "color"):
                     assert abs(view["metrics"][stat] - expected[stat]) < 1e-14
-            rows.append(dict(name=name, blender=before["triangles"],
-                             direct=after["triangles"], metrics=metrics))
+            rows.append({"name": name, "blender": before["triangles"],
+                             "direct": after["triangles"], "metrics": metrics})
             print(json.dumps(rows[-1]), flush=True)
     assert len(rows) == 5
     misses = [(row["name"], k, v) for row in rows for k, v in row["metrics"].items()

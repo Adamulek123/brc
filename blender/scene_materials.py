@@ -93,12 +93,12 @@ class ProfileImages:
         self.pending = {}
         self.remaining = 8 * 1024 * 1024
 
-    def read(self, image, side):
+    def read(self, image, side, mapping=None):
         # Only unmodified file textures remain stable across atlas builds.
         if image.source != "FILE" or image.is_dirty:
-            return pixels(image, side)
+            return pixels(image, side, mapping)
         w, h = dimensions(image)
-        key = (image, w, h, image.colorspace_settings.name, image.is_float)
+        key = (image, w, h, image.colorspace_settings.name, image.is_float, mapping)
         ready = self.pending.pop((key, side), None)
         if ready is not None:
             self.remaining += ready.nbytes
@@ -108,23 +108,91 @@ class ProfileImages:
             if width >= side or (key, width) in self.pending:
                 continue
             if width * width * 16 <= self.remaining:
-                tile = sample_pixels(image, data, w, h, width)
+                tile = sample_pixels(image, data, w, h, width, mapping)
                 self.remaining -= tile.nbytes
                 self.pending[key, width] = tile
-        return sample_pixels(image, data, w, h, side)
+        return sample_pixels(image, data, w, h, side, mapping)
 
 
 class TileImages(dict):
     """Reuse an image across the sockets of one material."""
 
-    def __init__(self, side, profiles):
+    def __init__(self, side, profiles, users=(), bounds=None):
         super().__init__()
         self.side = side
-        self.read = profiles.read if profiles is not None else pixels
+        self.profiles = profiles
+        self.users = users
+        self.bounds = bounds
+        self.sampled = False
 
-    def __missing__(self, image):
-        self[image] = tile = self.read(image, self.side)
+    def __missing__(self, key):
+        image, mapping = key if isinstance(key, tuple) else (key, None)
+        if self.profiles is not None:
+            tile = self.profiles.read(image, self.side, mapping)
+        else:
+            tile = pixels(image, self.side, mapping)
+        self[key] = tile
         return tile
+
+    def check_uv(self, name, *, plain=False):
+        # Affine reconstruction is only valid for the UV set actually exported.
+        if not self.users:
+            raise NotImplementedError
+        for obj in self.users:
+            if obj.type != "MESH" or (obj.modifiers and not plain):
+                raise NotImplementedError
+            active = obj.data.uv_layers.active
+            if not active or not (active.name == name if name else active.active_render):
+                raise NotImplementedError
+
+    def texture(self, node, filtered=False):
+        vector = node.inputs["Vector"]
+        if self.bounds is None and not filtered and plain_uv(vector, self):
+            return self[node.image]
+        image = node.image
+        if (
+            node.mute
+            or node.extension != "REPEAT"
+            or node.interpolation not in ("Closest", "Linear")
+            or node.projection != "FLAT"
+            or not image
+            or image.source != "FILE"
+            or image.is_dirty
+            or image.is_float
+            or image.alpha_mode != "CHANNEL_PACKED"
+            or image.colorspace_settings.name not in ("sRGB", "Non-Color")
+            or max(image.size) > 4096
+        ):
+            raise NotImplementedError
+        # Invert the exporter's UV normalization, then apply Blender's Point
+        # Mapping in scene order (scale, rotate around Z, translate).
+        lo, span = self.bounds if self.bounds is not None else ((0, 0), (1, 1))
+        tx, ty, angle, sx, sy = 0, 0, 0, 1, 1
+        if vector.is_linked:
+            src = vector.links[0].from_node
+            if src.type == "MAPPING":
+                if (
+                    src.mute
+                    or src.vector_type != "POINT"
+                    or any(s.is_linked for s in list(src.inputs)[1:])
+                    or not src.inputs[0].is_linked
+                    or any(src.inputs[2].default_value[:2])
+                ):
+                    raise NotImplementedError
+                tx, ty = src.inputs[1].default_value[:2]
+                angle = src.inputs[2].default_value[2]
+                sx, sy = src.inputs[3].default_value[:2]
+                src = src.inputs[0].links[0].from_node
+            if src.type != "UVMAP" or src.mute or src.from_instancer:
+                raise NotImplementedError
+            self.check_uv(src.uv_map)
+        else:
+            self.check_uv("")
+        transform = (*lo, *span, tx, ty, angle, sx, sy)
+        if not all(math.isfinite(x) for x in transform):
+            raise NotImplementedError
+        self.sampled = True
+        return self[image, (transform, node.interpolation)]
 
 
 def dimensions(image):
@@ -140,16 +208,12 @@ def read_rgba(image, w, h):
     return data
 
 
-def pixels(image, side):
+def pixels(image, side, mapping=None):
     w, h = dimensions(image)
-    return sample_pixels(image, read_rgba(image, w, h), w, h, side)
+    return sample_pixels(image, read_rgba(image, w, h), w, h, side, mapping)
 
 
-def sample_pixels(image, data, w, h, side):
-    # Blender pixels have their origin in the lower left.
-    x = ((np.arange(side) + 0.5) * w / side).astype(int)
-    y = ((np.arange(side)[::-1] + 0.5) * h / side).astype(int)
-    samples = data.reshape(h, w, 4)[y[:, None], x]
+def linearize(image, samples):
     # Byte images expose encoded values, float bake buffers expose scene linear.
     if not image.is_float and image.colorspace_settings.name == "sRGB":
         c = samples[..., :3]
@@ -157,50 +221,137 @@ def sample_pixels(image, data, w, h, side):
     return samples
 
 
-def plain_uv(socket):
+def sample_pixels(image, data, w, h, side, mapping=None):
+    # Blender pixels have their origin in the lower left.
+    source = data.reshape(h, w, 4)
+    if mapping is None:
+        x = ((np.arange(side) + 0.5) * w / side).astype(int)
+        y = ((np.arange(side)[::-1] + 0.5) * h / side).astype(int)
+        return linearize(image, source[y[:, None], x])
+    transform, filter_mode = mapping
+    u, v, du, dv, tx, ty, angle, sx, sy = transform
+    c, s = math.cos(angle), math.sin(angle)
+    # A single bilinear lookup aliases badly on repeating cloth and fine decals.
+    # Average four subpixel samples in linear space for minified linear images.
+    # Keep authored nearest-neighbor filtering and avoid a full mip pyramid.
+    footprint = max(
+        abs(du * sx) * math.hypot(w * c, h * s),
+        abs(dv * sy) * math.hypot(w * s, h * c),
+    )
+    scale = 2 if filter_mode == "Linear" and footprint > 2 * side else 1
+    axis = (np.arange(side * scale) + 0.5) / (side * scale)
+    a = (u + du * axis) * sx
+    b = (v + dv * axis[::-1, None]) * sy
+    samples = np.empty((side, side, 4), np.float32)
+    # Only gather at most 32 rows at a time. Never linearize an entire
+    # source texture to sample a small tile. Wrap each neighbor at seams.
+    for start in range(0, side * scale, 32):
+        rows = slice(start, start + 32)
+        x = (tx + c * a - s * b[rows]) % 1 * w
+        y = (ty + s * a + c * b[rows]) % 1 * h
+        if filter_mode == "Closest":
+            samples[rows] = linearize(image, source[y.astype(int) % h, x.astype(int) % w])
+            continue
+        x -= 0.5
+        y -= 0.5
+        i, j = np.floor(x).astype(int), np.floor(y).astype(int)
+        dx = (x - i).astype(np.float32)[..., None]
+        dy = (y - j).astype(np.float32)[..., None]
+
+        def line(row, i=i, dx=dx):
+            left = linearize(image, source[row, i % w])
+            right = linearize(image, source[row, (i + 1) % w])
+            return left + dx * (right - left)
+
+        bottom = line(j % h)
+        values = bottom + dy * (line((j + 1) % h) - bottom)
+        if scale == 1:
+            samples[rows] = values
+        else:
+            samples[start // 2 : start // 2 + 16] = (
+                values[::2, ::2] + values[::2, 1::2]
+                + values[1::2, ::2] + values[1::2, 1::2]
+            ) * 0.25
+    return samples
+
+
+def plain_uv(socket, images):
     if not socket.is_linked:
+        images.check_uv("", plain=True)
         return True
     node = socket.links[0].from_node
+    if node.mute:
+        return False
     if node.type == "UVMAP":
-        return True
-    if node.type != "MAPPING" or any(s.is_linked for s in list(node.inputs)[1:]):
+        images.check_uv(node.uv_map, plain=True)
+        return not node.from_instancer
+    if (
+        node.type != "MAPPING"
+        or node.vector_type != "POINT"
+        or not node.inputs[0].is_linked
+        or any(s.is_linked for s in list(node.inputs)[1:])
+    ):
         return False
     return (
         not any(node.inputs[1].default_value)
         and not any(node.inputs[2].default_value)
         and tuple(node.inputs[3].default_value) == (1, 1, 1)
-        and plain_uv(node.inputs[0])
+        and plain_uv(node.inputs[0], images)
     )
 
 
-def direct(socket, side, images):
+def direct(socket, side, images, filtered=False):
     if not socket.is_linked:
         return np.atleast_1d(np.asarray(socket.default_value, np.float32))
     link = socket.links[0]
     node = link.from_node
-    if node.type == "TEX_IMAGE" and plain_uv(node.inputs["Vector"]):
-        tile = images[node.image]
+    if node.mute:
+        raise NotImplementedError
+    if socket.type == "VALUE" and link.from_socket.type != "VALUE":
+        raise NotImplementedError  # Cycles handles implicit RGB-to-value conversion.
+    if node.type == "TEX_IMAGE":
+        tile = images.texture(node, filtered)
         return tile[..., 3:] if link.from_socket.name == "Alpha" else tile
     if node.type == "SEPARATE_COLOR" and node.mode == "RGB":
         channel = list(node.outputs).index(link.from_socket)
-        return direct(node.inputs[0], side, images)[..., channel : channel + 1]
-    if node.type == "MATH" and node.operation == "MULTIPLY":
-        return direct(node.inputs[0], side, images) * direct(
-            node.inputs[1], side, images
-        )
+        value = direct(node.inputs[0], side, images, filtered)
+        if value.shape[-1] < 3:
+            raise NotImplementedError
+        return value[..., channel : channel + 1]
+    if node.type == "MATH" and node.operation in ("MULTIPLY", "LESS_THAN", "SUBTRACT"):
+        # A glTF alpha cutoff compares the filtered alpha channel to a threshold.
+        filtered |= node.operation != "MULTIPLY"
+        a = direct(node.inputs[0], side, images, filtered)
+        b = direct(node.inputs[1], side, images, filtered)
+        if a.shape[-1] != 1 or b.shape[-1] != 1:
+            raise NotImplementedError
+        if node.operation == "MULTIPLY":
+            value = a * b
+        else:
+            value = a - b if node.operation == "SUBTRACT" else (a < b).astype(np.float32)
+        return value.clip(0, 1) if node.use_clamp else value
     if (
         node.type == "MIX"
         and node.blend_type == "MULTIPLY"
         and node.data_type == "RGBA"
     ):
         a, b = [s for s in node.inputs if s.enabled and s.name in ("A", "B")]
-        t = direct(node.inputs[0], side, images)
-        return direct(a, side, images) * (1 - t + t * direct(b, side, images))
+        t = direct(node.inputs[0], side, images, filtered)
+        return direct(a, side, images, filtered) * (1 - t + t * direct(b, side, images, filtered))
     raise NotImplementedError(node.type)
 
 
 def bake(mat, users, socket, side, normal, layer, combined=False):
     """Use Cycles for arbitrary upstream nodes. Always restore the original graph."""
+    if not layer:
+        # A shader's implicit UV comes from its render layer. The bake must
+        # still write into the active layer exported with the mesh.
+        active = [o.data.uv_layers.active for o in users if o.type == "MESH"]
+        if any(uv and not uv.active_render for uv in active):
+            names = {uv.name for uv in active if uv}
+            if len(names) != 1 or len(active) != len(users) or not all(active):
+                raise ValueError("Material bake needs matching active UV layers")
+            layer = names.pop()
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     runpy.run_path(str(Path(__file__).with_name("cycles_device.py")))["configure"](
@@ -237,7 +388,17 @@ def bake(mat, users, socket, side, normal, layer, combined=False):
             old = nodes.active
             emission = nodes.new("ShaderNodeEmission")
             temporary.append((nodes, emission, old))
-            links.new(socket.links[0].from_socket, emission.inputs[0])
+            source = socket.links[0].from_socket
+            if socket.type == "VALUE" and source.type != "VALUE":
+                # Route through a float socket so Cycles applies the original
+                # color-to-value conversion before broadcasting to RGB.
+                scalar = nodes.new("ShaderNodeMath")
+                temporary.append((nodes, scalar, old))
+                scalar.operation = "MULTIPLY"
+                scalar.inputs[1].default_value = 1.0
+                links.new(source, scalar.inputs[0])
+                source = scalar.outputs[0]
+            links.new(source, emission.inputs[0])
             links.new(emission.outputs[0], output.inputs["Surface"])
             nodes.active = old
         bpy.ops.object.select_all(action="DESELECT")
@@ -270,7 +431,7 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
 
     def channel(s, count=1):
         try:
-            if layer and s.is_linked:
+            if layer and images.bounds is None and s.is_linked:
                 raise NotImplementedError
             return direct(s, side, images)[..., :count]
         except NotImplementedError:
@@ -324,16 +485,19 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
             if s is None or (label == "Normal" and not s.is_linked):
                 continue
             try:
-                if layer and s.is_linked:
+                if layer and images.bounds is None and s.is_linked:
                     raise NotImplementedError
                 if label == "Normal":
                     nm = s.links[0].from_node
                     if (
                         nm.type != "NORMAL_MAP"
+                        or nm.mute
                         or nm.space != "TANGENT"
                         or nm.inputs["Strength"].is_linked
                     ):
                         raise NotImplementedError
+                    if layer or nm.uv_map:
+                        images.check_uv(nm.uv_map)
                     value = direct(nm.inputs["Color"], side, images)[..., :3] * 2 - 1
                     value[..., :2] *= nm.inputs["Strength"].default_value
                     value = 0.5 + 0.5 * value / np.maximum(
@@ -400,7 +564,7 @@ def encode(tile):
     return (tile.clip(0, 1) * 255 + 0.5).astype(np.uint8)
 
 
-def atlas(materials, side, out, issues, tiled, combined=False, profiles=None):
+def atlas(materials, side, out, issues, tiled, combined=False, profiles=None, bounds=None):
     if combined:
         users = list(
             dict.fromkeys(o for objects in materials.values() for o in objects)
@@ -428,9 +592,12 @@ def atlas(materials, side, out, issues, tiled, combined=False, profiles=None):
     tiles = []
     for i, (mat, users) in enumerate(materials.items()):
         x, y = i % grid * stride, i // grid * stride
+        images = TileImages(w, profiles, users, bounds.get(mat) if bounds else None)
         tile = encode(
-            evaluate(mat, surface(mat)[1], users, w, issues, tiled.get(mat, ""), TileImages(w, profiles))
+            evaluate(mat, surface(mat)[1], users, w, issues, tiled.get(mat, ""), images)
         )
+        if images.sampled:
+            issues.append({"code": "sampled_uv_texture", "material": mat.name})
         if not i:
             maps[:] = tile[0, 0]
         maps[y : y + stride, x : x + stride] = np.pad(

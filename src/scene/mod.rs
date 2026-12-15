@@ -135,6 +135,9 @@ struct Part {
     name: String,
     double_sided: bool,
     material: usize,
+    // Exclusive end triangle, source material and source part. Static LOD 0 only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ranges: Vec<(usize, usize, String)>,
     uv: Vec<[f32; 2]>,
     levels: Vec<Vec<u32>>,
     poses: Vec<String>,
@@ -577,6 +580,13 @@ fn collapsed_protrusion() {
     assert!(!loses_extent(&pos, &full, &[0, 1, 3]));
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Reduction {
+    Ordinary,
+    Fit,
+    Redistribute,
+}
+
 fn optimize(
     idx: &[u32],
     verts: &[[f32; 6]],
@@ -584,8 +594,9 @@ fn optimize(
     budget: usize,
     lods: usize,
     conservative: bool,
-    fit: bool,
+    mode: Reduction,
 ) -> Vec<Vec<u32>> {
+    let fit = mode != Reduction::Ordinary;
     if lods == 1 && budget * 3 >= idx.len() {
         return vec![meshopt::optimize_vertex_cache(idx, verts.len())];
     }
@@ -596,6 +607,50 @@ fn optimize(
         .zip(uv)
         .flat_map(|(v, t)| [v[3], v[4], v[5], t[0], t[1]])
         .collect();
+    // At very high reduction ratios a sequence of full-size regular,
+    // permissive and retry passes spends most of its time on vertices that
+    // cannot survive. Start with one attribute-aware pass. Anchor extrema so
+    // that broad planar sections and long narrow projections retain scale.
+    if fit && lods == 1 && idx.len() / 3 >= 32 * budget && idx.len() >= 12_000 {
+        let mut flags = seam_flags(&pos, uv);
+        for flag in &mut flags {
+            if *flag == meshopt::SimplifyVertex::Protect {
+                *flag = meshopt::SimplifyVertex::Priority;
+            }
+        }
+        let mut bounds = [idx[0] as usize; 6];
+        for &v in idx {
+            let i = v as usize;
+            for axis in 0..3 {
+                if pos[i][axis] < pos[bounds[2 * axis]][axis] {
+                    bounds[2 * axis] = i;
+                }
+                if pos[i][axis] > pos[bounds[2 * axis + 1]][axis] {
+                    bounds[2 * axis + 1] = i;
+                }
+            }
+        }
+        for index in bounds {
+            flags[index] = meshopt::SimplifyVertex::Lock;
+        }
+        let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
+            idx,
+            &pos,
+            &attr,
+            &[0.01, 0.01, 0.01, 0.15, 0.15],
+            20,
+            &flags,
+            budget * 3,
+            0.075,
+            meshopt::SimplifyOptions::Permissive
+                | meshopt::SimplifyOptions::ErrorClamped
+                | meshopt::SimplifyOptions::PreserveFolds,
+            None,
+        );
+        if !reduced.is_empty() && !loses_extent(&pos, idx, &reduced) {
+            return vec![meshopt::optimize_vertex_cache(&reduced, verts.len())];
+        }
+    }
     let locks = vec![false; verts.len()];
     let mut seams = None;
     let mut last = idx.to_vec();
@@ -663,6 +718,35 @@ fn optimize(
                     0.06,
                     meshopt::SimplifyOptions::Permissive
                         | meshopt::SimplifyOptions::RegularizeLight,
+                    None,
+                );
+                if !retry.is_empty() && retry.len() < last.len() && !loses_extent(&pos, idx, &retry)
+                {
+                    last = retry;
+                }
+            }
+            if mode == Reduction::Redistribute && last.len() > target {
+                // A hard lock at every chart junction can strand a large
+                // number of triangles on otherwise planar surfaces. Prefer
+                // those junctions, while allowing a bounded collapse.
+                let mut priority = seam_flags(&pos, uv);
+                for flag in &mut priority {
+                    if *flag == meshopt::SimplifyVertex::Protect {
+                        *flag = meshopt::SimplifyVertex::Priority;
+                    }
+                }
+                let retry = meshopt::simplify_with_attributes_and_locks_decoder(
+                    idx,
+                    &pos,
+                    &attr,
+                    &[0.015, 0.015, 0.015, 0.15, 0.15],
+                    20,
+                    &priority,
+                    target,
+                    0.075,
+                    meshopt::SimplifyOptions::Permissive
+                        | meshopt::SimplifyOptions::ErrorClamped
+                        | meshopt::SimplifyOptions::PreserveFolds,
                     None,
                 );
                 if !retry.is_empty() && retry.len() < last.len() && !loses_extent(&pos, idx, &retry)
@@ -738,8 +822,9 @@ fn geometry(
     budget: usize,
     lods: usize,
     conservative: bool,
-    fit: bool,
+    mode: Reduction,
 ) -> Result<(usize, Vec<Part>)> {
+    let fit = mode != Reduction::Ordinary;
     let total: usize = stage
         .objects
         .iter()
@@ -904,7 +989,7 @@ fn geometry(
                     as usize)
                     .max(16)
                     .min(good.len() / 3);
-                let mut levels = optimize(&good, &bind, &obj.uv, goal, lods, conservative, fit);
+                let mut levels = optimize(&good, &bind, &obj.uv, goal, lods, conservative, mode);
                 let mut remap = vec![u32::MAX; bind.len()];
                 let mut ids = vec![];
                 for id in levels.iter_mut().flatten() {
@@ -927,6 +1012,7 @@ fn geometry(
                     })
                     .collect();
                 let part = Part {
+                    ranges: vec![],
                     mesh_collider: obj.mesh_collider,
                     self_distance: obj.self_distance,
                     skin: obj.skin.as_ref().map(|s| pack_skin(s, &ids)),
@@ -1596,10 +1682,12 @@ fn compile_profile(
             };
             source_digest = Some(source.sha256);
             external_images = source.external_images;
-            let import =
-                source
-                    .scene
-                    .paint(size, args.blender_atlas, scratch.atlases.remove(&size))?;
+            let import = source.scene.paint(
+                size,
+                args.blender_atlas,
+                scratch.atlases.remove(&size),
+                args.fit_search && !args.fit_baseline,
+            )?;
             if !args.module_only
                 && let Some(d) = &d
             {
@@ -1708,15 +1796,22 @@ fn compile_profile(
         fs::create_dir(dir.join("model"))?;
     }
     let reusable = &mut scratch.geometry;
-    let static_fit = args.fit_search && !args.fit_baseline && args.direct_glb;
-    let (source, mut parts) = if let Some(saved) = reusable
-        .as_ref()
-        .filter(|g| static_fit && g.budget == budget)
-    {
+    let static_fit = args.fit_search
+        && !args.fit_baseline
+        && (args.direct_glb
+            || (args.fit_stage.is_some()
+                && stage.times.len() == 1
+                && stage
+                    .objects
+                    .iter()
+                    .all(|obj| obj.skin.is_none() && obj.cloth.is_none() && !obj.mesh_collider)));
+    // Both direct and grouped Blender fit jobs share one geometry evaluation.
+    // Blender export() computes tracks before painting any atlas. The map is
+    // scoped to that single export. Standalone stage replays never enter it.
+    let (source, mut parts) = if static_fit && let Some(saved) = reusable.get(&budget) {
         stage.issues.extend_from_slice(&saved.issues);
         (saved.source, saved.parts.clone())
     } else {
-        *reusable = None;
         let existing_issues = stage.issues.len();
         let (source, mut parts) = geometry(
             &mut stage,
@@ -1725,7 +1820,11 @@ fn compile_profile(
             budget,
             lods,
             args.conservative_lods,
-            static_fit,
+            if static_fit {
+                Reduction::Fit
+            } else {
+                Reduction::Ordinary
+            },
         )?;
         // Per-group floors and indivisible edge collapses can leave a small
         // overshoot. Redistribute it before the planner halves the target.
@@ -1736,14 +1835,19 @@ fn compile_profile(
             let initial = count(&parts);
             let mut target = budget;
             let mut actual = initial;
-            for _ in 0..3 {
-                if actual <= budget || actual > budget + budget / 4 {
+            for attempt in 0..4 {
+                if actual <= budget {
                     break;
                 }
-                let adjusted = (target * budget / actual)
-                    .saturating_sub(parts.len() * 2)
-                    .max(16);
-                if adjusted >= target {
+                let release = attempt == 0 && actual > budget + budget / 50 && source < 32 * budget;
+                let adjusted = if release {
+                    target
+                } else {
+                    (target * budget / actual)
+                        .saturating_sub(parts.len() * 2)
+                        .max(16)
+                };
+                if !release && adjusted >= target {
                     break;
                 }
                 target = adjusted;
@@ -1756,36 +1860,50 @@ fn compile_profile(
                     target,
                     lods,
                     false,
-                    true,
+                    Reduction::Redistribute,
                 )?
                 .1;
                 let next = count(&parts);
-                if next >= actual {
+                if next >= actual && !release {
                     break;
                 }
                 actual = next;
             }
-            if target != budget {
+            if initial > budget {
                 stage
                     .issues
                     .push(json!({"code":"redistributed_budget","initial":initial,"target":target}));
             }
         }
-        // Geometry is independent of the atlas only on direct static GLBs.
+        // Adjacent policies often repeat the same geometric targets.
         // Avoid retaining unbounded data or duplicating user-provided issue text.
         if static_fit && search::small(&parts, &stage.issues[existing_issues..]) {
-            *reusable = Some(search::Geometry {
+            if reusable.len() >= 3 {
+                reusable.pop_first();
+            }
+            reusable.insert(
                 budget,
-                source,
-                parts: parts.clone(),
-                issues: stage.issues[existing_issues..].to_vec(),
-            });
+                search::Geometry {
+                    source,
+                    parts: parts.clone(),
+                    issues: stage.issues[existing_issues..].to_vec(),
+                },
+            );
         }
         (source, parts)
     };
     if static_fit {
         for part in &mut parts {
-            let rect = stage.tiles[part.material].rect;
+            let rect = stage
+                .tiles
+                .get(part.material)
+                .context("invalid fit tile")?
+                .rect;
+            let [x, y, w] = rect;
+            ensure!(
+                w > 0 && w <= size && x <= size - w && y <= size - w,
+                "invalid fit rectangle"
+            );
             for uv in &mut part.uv {
                 *uv = atlas_uv(*uv, rect, size);
             }
@@ -1800,15 +1918,30 @@ fn compile_profile(
         lighting::fit(&stage, root)?
     };
     ensure!(atlas.len() == size * size * 10, "invalid atlas");
-    if static_fit
-        && args
+    // Even ten independent EditableMeshes can exhaust a client's allocation
+    // budget. Combine compatible opaque pieces before measuring the fit.
+    if static_fit && parts.len() > 1 {
+        let before = parts.len();
+        let opaque = stage
+            .tiles
+            .iter()
+            .map(|t| {
+                let [x, y, w] = t.rect;
+                (y..y + w).all(|v| {
+                    atlas[(v * size + x) * 10..(v * size + x + w) * 10]
+                        .chunks_exact(10)
+                        .all(|texel| texel[3] == 255)
+                })
+            })
+            .collect::<Vec<_>>();
+        let pool = args
             .resource_limits
             .as_ref()
-            .is_some_and(|r| r.exceeds_parts(parts.len()))
-        && atlas.chunks_exact(10).all(|p| p[3] == 255)
-    {
-        let before = parts.len();
-        parts = search::merge_static(parts);
+            .is_some_and(|limits| limits.exceeds_parts(before));
+        if pool {
+            search::cluster(&mut parts, &opaque)?;
+        }
+        parts = search::merge_static(parts, &opaque, pool);
         if parts.len() < before {
             stage
                 .issues
@@ -1965,7 +2098,7 @@ fn compile_profile(
         // Supplied references always run their own render and comparison.
         let mut packet_digest = None;
         if let Some(path) = &args.fit_reference {
-            let reuse = static_fit && scratch.automatic;
+            let reuse = static_fit && args.direct_glb && scratch.automatic;
             let prior = if reuse && let Some((previous, score)) = scratch.passes.get(&size) {
                 let key = hash(data.as_bytes());
                 let matched = previous == &key;

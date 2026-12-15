@@ -423,7 +423,11 @@ fn regions(
     list.iter().take(12).map(|(i,(err,_,peak))|{
         let j=peak/W*2*S+peak%W*2;
         let target = |(part,face):(u32,u32)| {
-            parts.get(part as usize).map(|p|json!({"object":p.name,"material":stage.tiles[p.material].name,"triangle":face,"part":part}))
+            parts.get(part as usize).map(|p|{
+                let (material,object)=p.ranges.iter().find(|r| (face as usize)<r.0)
+                    .map_or((p.material,&p.name), |r| (r.1,&r.2));
+                json!({"object":object,"material":stage.tiles[material].name,"triangle":face,"part":part})
+            })
         };
         let target=if owners.len()==W*W {
             target(owners[*peak])
@@ -647,6 +651,7 @@ fn pose_writes_are_ordered_with_and_without_fragment_fallback() {
         })
         .collect();
     let parts = [Part {
+        ranges: vec![],
         mesh_collider: false,
         self_distance: None,
         cloth: None,
@@ -720,6 +725,7 @@ fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
         })
         .collect();
     let parts = [Part {
+        ranges: vec![],
         mesh_collider: false,
         self_distance: None,
         cloth: None,

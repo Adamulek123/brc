@@ -1,5 +1,6 @@
 """Audit production evidence without compiler binaries, downloads or Blender."""
 
+import hashlib
 import json
 import math
 import struct
@@ -8,10 +9,47 @@ from unittest.mock import Mock
 
 from bench_mobile import accepted
 from production_blend import distinct_faces
-from production_suite import POLICIES, ROOT, SOURCES, refusal, rejection, sha, summarize
+from production_suite import (
+    POLICIES,
+    ROOT,
+    SOURCES,
+    apply_colors,
+    refusal,
+    rejection,
+    sha,
+    summarize,
+)
 
 
 class Production(unittest.TestCase):
+    def test_color_gate(self):
+        row = {"status": "passed", "directions": [[a, 0, 1] for a in range(5)]}
+        proof = {
+            "id": "model",
+            "directions": row["directions"],
+            "colors": [0.06] * 5,
+            "ious": [0.95] * 5,
+            "scope": "opaque_base_color",
+            "flags": [],
+            "passed": True,
+        }
+        apply_colors({"model": row}, [proof])
+        self.assertEqual(row["status"], "passed")
+        for change in (
+            {"colors": [0.2] * 5},
+            {"ious": [0.94] * 5},
+            {"ious": [1] * 4},
+            {"directions": row["directions"][::-1]},
+            {"colors": [float("nan")] * 5},
+        ):
+            with self.assertRaises(ValueError):
+                apply_colors({"model": row}, [proof | change])
+        apply_colors({"model": row}, [proof | {"colors": [0.1] * 5, "passed": False}])
+        self.assertEqual(row["status"], "color")
+        row["status"] = "silhouette"
+        apply_colors({"model": row}, [proof])
+        self.assertEqual(row["status"], "silhouette")
+
     def test_blender_duplicate_faces(self):
         # Two instances of a mesh with reversed duplicate indices. An
         # additional, unused mesh must not contribute to the active scene.
@@ -133,9 +171,113 @@ class Production(unittest.TestCase):
         self.assertEqual(len(row["views"]), 5)
         self.assertEqual(len({tuple(d) for d in row["directions"]}), 5)
         self.assertTrue(all(0 <= v <= 1 for v in row["views"]))
+        status = "passed" if min(row["views"]) >= 0.95 else "silhouette"
+        if "base_color" in row:
+            check = {"status": status, "directions": row["directions"]}
+            proof = dict(row["base_color"], id="case", directions=row["directions"])
+            apply_colors({"case": check}, [proof])
+            status = check["status"]
+        self.assertEqual(row["status"], status)
+
+    def test_diagnostic(self):
+        root = ROOT / "docs/measurements"
+        r = json.loads((root / "production-diagnostic-windows.json").read_bytes())
+        native = json.loads((root / "production-v2-windows.json").read_bytes())
+        self.assertIs(r["diagnostic_only"], True)
+        self.assertIs(r["lit_gate_evaluated"], False)
+        for key in ("binary_sha256", "manifests"):
+            self.assertEqual(native[key], r[key])
+        self.assertEqual(list(r["rows"]), native["models"])
+        policy = POLICIES["standard"]
         self.assertEqual(
-            row["status"], "passed" if min(row["views"]) >= 0.95 else "silhouette"
+            r["limits"],
+            {
+                "triangles": policy["triangles"],
+                "mesh_parts": policy["parts"],
+                "texture_rgba_bytes": policy["texture_bytes"],
+                "packet_bytes": policy["packet_bytes"],
+            },
         )
+        for name, row in r["rows"].items():
+            with self.subTest(name=name):
+                self.assertNotIn("gate_passed", row)
+                self.assertNotIn("status", row)
+                release = native["rows"][name + "/standard"]
+                self.assertEqual(row["source_triangles"], release["source_triangles"])
+                if row["independent_only"] == "budget":
+                    self.assertTrue(row["violations"] and all(row["violations"]))
+                    self.assertEqual(release["status"], "budget")
+                    continue
+                self.assertEqual(set(row["actual"]), set(r["limits"]))
+                for k, limit in r["limits"].items():
+                    self.assertTrue(0 < row["actual"][k] <= limit)
+                for k in ("module_sha256", "packet_sha256"):
+                    self.digest(row[k])
+                self.assertEqual(len(row["views"]), 5)
+                self.assertTrue(all(0 <= v <= 1 for v in row["views"]))
+                status = "passed" if min(row["views"]) >= 0.95 else "silhouette"
+                check = {"status": status, "directions": row["directions"]}
+                proof = dict(row["base_color"], id="case", directions=row["directions"])
+                apply_colors({"case": check}, [proof])
+                self.assertEqual(row["independent_only"], check["status"])
+
+    def test_studio_client(self):
+        root = ROOT / "docs/measurements"
+        runs = json.loads((root / "production-client-windows.json").read_bytes())
+        self.assertEqual(set(runs), {"original", "background", "current"})
+        self.assertEqual(
+            runs["background"]["place_sha256"], runs["current"]["place_sha256"]
+        )
+        windows = runs["current"]["window_samples"]
+        self.assertGreater(windows["count"], 0)
+        self.assertTrue(0 <= windows["minimized"] <= windows["count"])
+        for build, data in runs.items():
+            path = root / (
+                "production-windows.json"
+                if build == "original"
+                else "production-v2-windows.json"
+            )
+            self.digest(data["report_sha256"])
+            self.assertEqual(
+                data["report_lf_sha256"],
+                hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
+            )
+            self.digest(data["place_sha256"])
+            rows = json.loads(path.read_bytes())["rows"]
+            expected = {
+                key.removesuffix("/standard"): {
+                    k: row[k] for k in ("actual", "module_sha256", "packet_sha256")
+                }
+                for key, row in rows.items()
+                if key.endswith("/standard") and row["status"] == "passed"
+            }
+            self.assertEqual(data["sources"], expected)
+            self.assertEqual(
+                set(data["presets"]), {"samsung_galaxy_a06", "iphone_17_pro"}
+            )
+            for samples in data["presets"].values():
+                self.assertCountEqual([s["scene"] for s in samples], list(expected))
+                for sample in samples:
+                    result = sample["result"]
+                    if not sample["ok"]:
+                        self.assertTrue(isinstance(result, str) and result)
+                        continue
+                    for field in ("touch", "running", "studio"):
+                        self.assertIs(result[field], True)
+                    self.assertEqual(
+                        result["meshes"],
+                        expected[sample["scene"]]["actual"]["mesh_parts"],
+                    )
+                    self.assertEqual(result["samples"], 120)
+                    self.assertTrue(
+                        0
+                        < result["frameMs"]["p50"]
+                        <= result["frameMs"]["p95"]
+                        <= result["frameMs"]["max"]
+                    )
+                    self.assertIs(
+                        result["frameBudget30"], result["frameMs"]["p95"] <= 1000 / 30
+                    )
 
     def test_reports(self):
         manifests = {n: ROOT / "assets/production" / (n + ".json") for n in SOURCES}
@@ -149,9 +291,19 @@ class Production(unittest.TestCase):
         for route, file in (
             ("native", "production-windows"),
             ("saved-blend", "production-blend-windows"),
+            ("native", "production-v2-windows"),
+            ("saved-blend", "production-v2-blend-windows"),
         ):
             r = json.loads((ROOT / "docs/measurements" / (file + ".json")).read_bytes())
             self.assertEqual(route, r["route"])
+            if "v2" in file:
+                self.assertEqual(
+                    r["color_gate"],
+                    {"scope": "opaque_base_color", "iou": 0.95, "mae": 0.06},
+                )
+                for row in r["rows"].values():
+                    self.assertNotEqual(row["status"], "unsupported")
+                    self.assertEqual("base_color" in row, "actual" in row)
             self.assertEqual(r["manifests"], {n: sha(f) for n, f in manifests.items()})
             self.digest(r["binary_sha256"])
             self.digest(r["blender_sha256"])

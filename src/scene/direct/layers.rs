@@ -1,0 +1,345 @@
+//! Native material layers. Keep texture coordinates and filtering on each
+//! binding: one image can be reused by several maps with different transforms.
+use super::{Context, Pixels, Result, Value, Vec2, Vec3, ensure};
+use glam::Affine2;
+use gltf::material::AlphaMode;
+use serde::Deserialize;
+
+type Bridge = Option<(Option<usize>, Option<usize>, usize)>;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Map {
+    pub index: usize,
+    pub set: u32,
+    pub srgb: bool,
+    pub nearest: bool,
+    pub point_minification: bool,
+    pub transform: Option<Affine2>,
+}
+
+impl Map {
+    pub fn color(mut self) -> Self {
+        self.srgb = true;
+        self
+    }
+
+    pub fn transform(&mut self, offset: [f32; 2], rotation: f32, scale: [f32; 2]) -> Result<()> {
+        let t = Affine2::from_scale_angle_translation(scale.into(), rotation, offset.into());
+        ensure!(t.is_finite(), "invalid texture transform");
+        self.transform = (t != Affine2::IDENTITY).then_some(t);
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Transform {
+    #[serde(default)]
+    offset: [f32; 2],
+    #[serde(default)]
+    rotation: f32,
+    #[serde(default = "unit")]
+    scale: [f32; 2],
+    tex_coord: Option<u32>,
+}
+fn unit() -> [f32; 2] {
+    [1., 1.]
+}
+
+pub(super) fn texture(t: gltf::Texture<'_>, set: u32, transform: Option<&Value>) -> Result<Map> {
+    use gltf::texture::MinFilter::{Nearest, NearestMipmapLinear, NearestMipmapNearest};
+    use gltf::texture::WrappingMode::Repeat;
+    let sampler = t.sampler();
+    ensure!(
+        sampler.wrap_s() == Repeat && sampler.wrap_t() == Repeat,
+        "expected repeating texture"
+    );
+    let mut map = Map {
+        index: t.source().index(),
+        srgb: false,
+        set,
+        nearest: sampler.mag_filter() == Some(gltf::texture::MagFilter::Nearest),
+        point_minification: matches!(
+            sampler.min_filter(),
+            Some(Nearest | NearestMipmapNearest | NearestMipmapLinear)
+        ),
+        transform: None,
+    };
+    if let Some(raw) = transform {
+        ensure!(raw.is_object(), "invalid texture transform");
+        let p = Transform::deserialize(raw)?;
+        map.set = p.tex_coord.unwrap_or(set);
+        map.transform(p.offset, p.rotation, p.scale)?;
+    }
+    Ok(map)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Sample<'a> {
+    pub img: &'a Pixels,
+    pub map: Map,
+    pub nearest: bool,
+}
+impl<'a> Sample<'a> {
+    pub fn new(map: Map, images: &'a [Option<Pixels>], mips: &'a [(Map, Pixels)]) -> Self {
+        Self {
+            img: mips.iter().find(|(m, _)| *m == map).map_or_else(
+                || images[map.index].as_ref().expect("referenced image"),
+                |(_, pixels)| pixels,
+            ),
+            map,
+            nearest: map.nearest,
+        }
+    }
+    fn get<const ALPHA: bool>(
+        self,
+        mut uv: Vec2,
+        decode: Option<&[f32; 256]>,
+        mut bridge: Bridge,
+    ) -> Vec3 {
+        if let Some(t) = self.map.transform {
+            uv = t.transform_point2(uv);
+            bridge = bridge.map(|(_, _, s)| (None, None, s));
+        }
+        self.img.sample::<ALPHA>(uv, self.nearest, decode, bridge)
+    }
+    pub fn rgb(self, uv: Vec2, decode: Option<&[f32; 256]>, bridge: Bridge) -> Vec3 {
+        self.get::<false>(uv, decode, bridge)
+    }
+    fn alpha(self, uv: Vec2, bridge: Bridge) -> f32 {
+        if self.img.alpha.is_empty() {
+            1.
+        } else {
+            self.get::<true>(uv, None, bridge).x
+        }
+    }
+}
+
+pub(super) struct Layers {
+    mode: AlphaMode,
+    cutoff: f32,
+    opacity: f32,
+    pub coat: f32,
+    coat_rough: f32,
+    coat_map: Option<Map>,
+    coat_rough_map: Option<Map>,
+    pub sheen: Vec3,
+    sheen_rough: f32,
+    sheen_map: Option<Map>,
+    sheen_rough_map: Option<Map>,
+    pub transmission: f32,
+    transmission_map: Option<Map>,
+    pub diffuse: f32,
+    diffuse_map: Option<Map>,
+    diffuse_tint: Vec3,
+    diffuse_color: Option<Map>,
+    thickness: f32,
+    thickness_map: Option<Map>,
+    attenuation: Vec3,
+    distance: f32,
+    pub emissive_strength: f32,
+}
+
+pub(super) fn known(ext: &str) -> bool {
+    matches!(
+        ext,
+        "KHR_materials_clearcoat"
+            | "KHR_materials_sheen"
+            | "KHR_materials_ior"
+            | "KHR_materials_emissive_strength"
+            | "KHR_materials_transmission"
+            | "KHR_materials_volume"
+            | "KHR_materials_diffuse_transmission"
+    )
+}
+
+impl Layers {
+    pub fn new(m: &gltf::Material<'_>, file: &gltf::Document, opacity: f32) -> Result<Self> {
+        let ext = |key| m.extension_value(key).unwrap_or(&Value::Null);
+        let coat = ext("KHR_materials_clearcoat");
+        let sheen = ext("KHR_materials_sheen");
+        let transmission = ext("KHR_materials_transmission");
+        let diffuse = ext("KHR_materials_diffuse_transmission");
+        let volume = ext("KHR_materials_volume");
+        let number = |obj: &Value, key: &str, default: f32, max: f32| -> Result<f32> {
+            let Some(v) = obj.get(key) else {
+                return Ok(default);
+            };
+            let x = f32::deserialize(v)?;
+            ensure!((0.0..=max).contains(&x), "invalid {key}");
+            Ok(x)
+        };
+        let factor = |obj, key| number(obj, key, 0., 1.);
+        let color = |obj: &Value, key: &str, default: Vec3| -> Result<Vec3> {
+            let Some(v) = obj.get(key) else {
+                return Ok(default);
+            };
+            let x = Vec3::from_array(<[f32; 3]>::deserialize(v)?);
+            ensure!(
+                x.is_finite() && x.min_element() >= 0. && x.max_element() <= 1.,
+                "invalid {key}"
+            );
+            Ok(x)
+        };
+        let map = |obj: &Value, key: &str| -> Result<Option<Map>> {
+            let Some(info) = obj.get(key) else {
+                return Ok(None);
+            };
+            let index = usize::deserialize(&info["index"])?;
+            let tex = file
+                .textures()
+                .nth(index)
+                .with_context(|| format!("invalid {key} index"))?;
+            let set = info
+                .get("texCoord")
+                .map(u32::deserialize)
+                .transpose()?
+                .unwrap_or(0);
+            let transform = info
+                .get("extensions")
+                .and_then(|e| e.get("KHR_texture_transform"));
+            Ok(Some(texture(tex, set, transform)?))
+        };
+        ensure!(
+            coat.get("clearcoatNormalTexture").is_none(),
+            "independent clearcoat normals require Blender"
+        );
+        let distance = number(volume, "attenuationDistance", f32::INFINITY, f32::MAX)?;
+        ensure!(distance > 0., "invalid attenuationDistance");
+        let cutoff = m.alpha_cutoff().unwrap_or(0.5);
+        ensure!(
+            cutoff >= 0. && (0.0..=1.0).contains(&opacity),
+            "invalid alpha"
+        );
+        Ok(Self {
+            mode: m.alpha_mode(),
+            opacity,
+            cutoff,
+            coat: factor(coat, "clearcoatFactor")?,
+            coat_rough: factor(coat, "clearcoatRoughnessFactor")?,
+            coat_map: map(coat, "clearcoatTexture")?,
+            coat_rough_map: map(coat, "clearcoatRoughnessTexture")?,
+            sheen: color(sheen, "sheenColorFactor", Vec3::ZERO)?,
+            sheen_rough: factor(sheen, "sheenRoughnessFactor")?,
+            sheen_map: map(sheen, "sheenColorTexture")?.map(Map::color),
+            sheen_rough_map: map(sheen, "sheenRoughnessTexture")?,
+            transmission: factor(transmission, "transmissionFactor")?,
+            transmission_map: map(transmission, "transmissionTexture")?,
+            diffuse: factor(diffuse, "diffuseTransmissionFactor")?,
+            diffuse_map: map(diffuse, "diffuseTransmissionTexture")?,
+            diffuse_color: map(diffuse, "diffuseTransmissionColorTexture")?.map(Map::color),
+            diffuse_tint: color(diffuse, "diffuseTransmissionColorFactor", Vec3::ONE)?,
+            thickness: number(volume, "thicknessFactor", 0., f32::MAX)?,
+            thickness_map: map(volume, "thicknessTexture")?,
+            attenuation: color(volume, "attenuationColor", Vec3::ONE)?,
+            distance,
+            emissive_strength: number(
+                ext("KHR_materials_emissive_strength"),
+                "emissiveStrength",
+                1.,
+                f32::MAX,
+            )?,
+        })
+    }
+
+    pub fn textures(&self) -> impl Iterator<Item = Map> {
+        [
+            self.coat_map,
+            self.coat_rough_map,
+            self.sheen_map,
+            self.sheen_rough_map,
+            self.transmission_map,
+            self.diffuse_map,
+            self.diffuse_color,
+            self.thickness_map,
+        ]
+        .into_iter()
+        .flatten()
+    }
+    pub fn alpha_maps(&self, base: Option<Map>) -> impl Iterator<Item = Map> {
+        [
+            base.filter(|_| self.mode != AlphaMode::Opaque),
+            self.diffuse_map,
+            self.sheen_rough_map,
+        ]
+        .into_iter()
+        .flatten()
+    }
+    pub fn simple(&self) -> bool {
+        self.mode == AlphaMode::Opaque && self.textures().next().is_none()
+    }
+    pub fn composite(&self) -> bool {
+        self.sheen_map.is_some() || self.diffuse > 0. || self.distance.is_finite()
+    }
+    pub fn opacity(&self, alpha: f32) -> u8 {
+        let a = match self.mode {
+            AlphaMode::Opaque => 1.,
+            AlphaMode::Blend => self.opacity * alpha,
+            AlphaMode::Mask => u8::from(self.opacity * alpha >= self.cutoff) as f32,
+        };
+        (a * 255.).round() as u8
+    }
+    pub fn alpha<'a>(
+        &self,
+        base: Option<Sample>,
+        uv: Vec2,
+        bridge: Bridge,
+        image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
+    ) -> u8 {
+        // Match the Blender bridge's residual coverage for clear glass.
+        let coverage = self.opacity(base.map_or(1., |i| i.alpha(uv, bridge)));
+        let transmitted = self.transmission
+            * image(self.transmission_map).map_or(1., |i| i.rgb(uv, None, bridge).x);
+        (coverage as f32 * (1. - 0.88 * transmitted)).round() as u8
+    }
+    pub fn sheen_color<'a>(
+        &self,
+        uv: Vec2,
+        bridge: Bridge,
+        decode: &[f32; 256],
+        image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
+    ) -> Vec3 {
+        self.sheen * image(self.sheen_map).map_or(Vec3::ONE, |i| i.rgb(uv, Some(decode), bridge))
+    }
+    pub fn shade<'a>(
+        &self,
+        base: Vec3,
+        sheen: Vec3,
+        uv: Vec2,
+        bridge: Bridge,
+        decode: &[f32; 256],
+        image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
+    ) -> Vec3 {
+        let color = |map| image(map).map_or(Vec3::ONE, |i| i.rgb(uv, Some(decode), bridge));
+        let mut c = base + (sheen - base * sheen.max_element()) * 0.15;
+        // A single color map can encode the diffuse transmission tint but
+        // cannot move the illumination to the back face.
+        let diffuse = self.diffuse * image(self.diffuse_map).map_or(1., |i| i.alpha(uv, bridge));
+        c *= Vec3::ONE.lerp(self.diffuse_tint * color(self.diffuse_color), diffuse);
+        if self.distance.is_finite() && self.thickness > 0. {
+            let thickness = self.thickness
+                * image(self.thickness_map).map_or(1., |i| i.rgb(uv, None, bridge).y);
+            c *= self.attenuation.powf(thickness / self.distance);
+        }
+        c
+    }
+    pub fn roughness<'a>(
+        &self,
+        rough: f32,
+        sheen: Vec3,
+        uv: Vec2,
+        bridge: Bridge,
+        image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
+    ) -> f32 {
+        let coat = self.coat * image(self.coat_map).map_or(1., |i| i.rgb(uv, None, bridge).x);
+        let target =
+            self.coat_rough * image(self.coat_rough_map).map_or(1., |i| i.rgb(uv, None, bridge).y);
+        let mut r = rough + coat * (target - rough);
+        if sheen != Vec3::ZERO {
+            let target =
+                self.sheen_rough * image(self.sheen_rough_map).map_or(1., |i| i.alpha(uv, bridge));
+            r += 0.15 * sheen.max_element() * (target - r);
+        }
+        r
+    }
+}

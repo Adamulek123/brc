@@ -1,0 +1,62 @@
+# Mobile production results
+
+**10 of 24 native standard fits passed all offline gates**, up from five in the [original benchmark](production.md). The saved Blender route passed nine, including CarConcept, which the native route rejected. Across both routes 11 distinct models passed at standard quality. Start with native GLB for static assets. If its fit fails, check whether a saved Blender export handles the material better before increasing the budget.
+
+| Route | Original passes | Current passes | Over budget | Lit view failed | Independent color failed |
+|---|---:|---:|---:|---:|---:|
+| Native compact | 2 | 3 | 5 | 16 | 0 |
+| Native tight | 3 | 7 | 4 | 13 | 0 |
+| Native standard | 5 | 10 | 0 | 14 | 0 |
+| Saved Blender standard | 9 | 9 | 1 | 13 | 1 |
+
+Every row covers the same 24 public sources. The original native importer rejected ten assets as unsupported. The updated importer could evaluate all 24. Transmission, clearcoat, sheen and emission are approximations. The checks cannot establish refraction or exact lighting in Roblox. See [material behavior](generation.md) and [Blender sampling](atlas-sampling.md).
+
+The original resource limits and lit-view criteria still apply. The lit view compares each fit with a high-detail 512px control generated through its own route, so importer changes can change both. The new suite also requires [five independent color and coverage checks](production-colors.md) alongside the original five geometry checks. A failed gate counts once at the first rejection. Saved Blender gained CarConcept and lost MosquitoInAmber. SheenCloth cleared the lit check and failed the new color check with a worst-view error of 0.163 against a 0.06 limit.
+
+The ten passing standard native inputs went from 385,237 to 54,633 triangles in aggregate, a 7.05× reduction. Their atlas payloads went from 38,797,328 decoded RGBA bytes in the controls to 9,699,344 bytes, a 4× reduction. Those figures exclude rejected assets. They describe the module contents, not total client RAM.
+
+## Diagnose a rejection
+
+The [independent diagnostic](measurements/production-diagnostic-windows.json) tests the first candidate that fits the standard resource limits. It uses `budget_only` in a temporary directory, removes the modules afterward and never marks them ready to ship. This candidate may differ from one selected by the normal search.
+
+- All 24 candidates fit 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes.
+- 22 passed all five silhouettes. ABeautifulGame and StainedGlassLamp had minimum IoU of 0.917 and 0.926. Inspect disconnected pieces and silhouettes before reducing these further.
+- 18 passed both silhouette and base color. Chess Set, Book Encyclopedia Set, AntiqueCamera and SheenCloth lost too much base-color detail despite passing silhouettes.
+- A lit-view failure can still occur on a good silhouette. The compiler segments lit foreground at a brightness threshold. Dark areas can cross that threshold as textures and normals change. Inspect the render and lighting before blaming geometry.
+
+## Studio client checks
+
+**20 of 20 visible runs met the frame budget.** None of the 121 window checks found Studio minimized. The slower intervals in the background run show why keeping the window visible matters for this measurement.
+
+| Studio preset | Original successful mounts | Current successful mounts | Current worst model p95 | Background runs within budget |
+|---|---:|---:|---:|---:|
+| Samsung Galaxy A06 | 4/5 | 10/10 | 18.02 ms | 3/10 |
+| iPhone 17 Pro | 4/5 | 10/10 | 18.18 ms | 0/10 |
+
+The [client measurements](measurements/production-client-windows.json) cover every passing native standard module in each build. Both runs use an unpublished local Studio Play client on Windows with the Samsung Galaxy A06 and iPhone 17 Pro device presets. Each successful mount contributes 120 frame samples. A p95 frame interval at or below 33.33 ms meets the 30 FPS budget. The memory counters cover the whole process. Device simulation changes viewport and input behavior. It cannot establish physical mobile GPU speed, memory capacity, thermal performance or visual parity.
+
+The original tea set used ten runtime meshes and failed editable mesh allocation on both presets. The new one uses a single mesh. Bananas went from five meshes to one. The new probe also includes five more complex assets. Compare specific models rather than adding up these two different workloads.
+
+The first ten-model probe timed out before it could record a complete profile. A longer run recorded all mounts. Windows reported a minimized Studio window during that run, with frame intervals near 67 ms across otherwise different assets. Its readings are retained as `background`. A separate session replayed the byte-identical place while sampling the window state every 500 ms. Each module was inspected against its recorded packet and module hashes before assembly. The raw report hashes identify the original files on Windows and the LF-normalized hashes support verification after Git checkout.
+
+## Reproduce
+
+Follow the [source preparation steps](production.md). Use a release build, set `BLENDER` to Blender 4.5, and give each command a fresh output path. Use `target/release/brc.exe` on Windows.
+
+```sh
+python scripts/production_suite.py target/release/brc .local/production/native.json --trials 1 --colors
+python scripts/production_suite.py target/release/brc .local/production/saved.json --trials 1 --colors --saved-blend
+python scripts/production_diagnostic.py target/release/brc .local/production/diagnostic.json
+python scripts/test_production.py
+```
+
+For Studio, build a local probe from a trusted native report made with the same executable. The example uses two of the recorded models. Pass all passing standard model IDs to reproduce the full set.
+
+```powershell
+python scripts/production_client.py target/release/brc.exe .local/production/native.json production-check ph-bananas ph-tea-set-01
+$probe = & scripts/client-session.ps1 Start -Run production-check
+```
+
+Use the registered `ClientProbe-<RunId>.rbxlx` with [the client runner](../scripts/relight_client.js), the exact session ID, run name and presets `samsung_galaxy_a06` and `iphone_17_pro`. Keep the window visible. Always stop that specific lease with `& scripts/client-session.ps1 Stop -RunId $probe.RunId` when done. Avoid benchmarking with other workloads active.
+
+The first two commands return 1 for the recorded misses. The diagnostic returns zero on complete measurements regardless of visual results. The last command audits the checked-in reports offline. The [native](measurements/production-v2-windows.json) and [saved Blender](measurements/production-v2-blend-windows.json) reports contain raw samples, per-asset outcomes, build hashes and budgets. Native cold and ready workers independently generated matching results. This validation used one trial per transport with concurrent workloads on Windows. Do not infer a speedup from its timing samples. Native peak working set and sampled Blender process-tree memory have different scopes.

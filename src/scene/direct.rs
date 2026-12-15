@@ -1,8 +1,11 @@
 //! Static GLB path with embedded geometry and embedded or local textures.
+mod layers;
+mod mip;
 mod texture_png;
 use super::{Group, Object, Stage, Tile};
 use anyhow::{Context, Result, bail, ensure};
 use glam::{Mat3, Mat4, Vec2, Vec3};
+use layers::{Layers, Map, Sample, texture};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -34,6 +37,7 @@ struct Pixels {
     width: usize,
     height: usize,
     data: Vec<u8>,
+    alpha: Vec<u8>,
 }
 impl Pixels {
     fn read(
@@ -42,6 +46,8 @@ impl Pixels {
         root: &Path,
         budget: &std::sync::atomic::AtomicUsize,
         dependency: &mut Option<Value>,
+        keep_alpha: bool,
+        div: usize,
     ) -> Result<Self> {
         let contents;
         let (raw, mime_type) = match image.source() {
@@ -90,7 +96,7 @@ impl Pixels {
                 (1..=4096).contains(&width) && (1..=4096).contains(&height),
                 "invalid texture size"
             );
-            let n = width * height * 3;
+            let n = width.div_ceil(div) * height.div_ceil(div) * (3 + usize::from(keep_alpha));
             ensure!(
                 budget.fetch_add(n, Ordering::Relaxed) + n <= 96 * 1024 * 1024,
                 "texture budget exceeded"
@@ -104,12 +110,17 @@ impl Pixels {
                 jpeg.decode_headers()?;
                 let (width, height) = jpeg.dimensions().context("missing JPEG size")?;
                 reserve(width, height)?;
-                let data = jpeg.decode()?;
+                let mut data = jpeg.decode()?;
+                if data.len() == width * height {
+                    data = data.into_iter().flat_map(|x| [x; 3]).collect();
+                }
                 ensure!(data.len() == width * height * 3, "expected RGB image");
+                let alpha = Vec::new();
                 Ok(Self {
                     width,
                     height,
                     data,
+                    alpha,
                 })
             }
             "image/png" => {
@@ -120,32 +131,55 @@ impl Pixels {
                 let (width, height) = (width as usize, height as usize);
                 reserve(width, height)?;
                 let (color, depth) = reader.output_color_type();
-                ensure!(
-                    depth == png::BitDepth::Eight
-                        && matches!(color, png::ColorType::Rgb | png::ColorType::Rgba),
-                    "expected RGB(A)8 image"
-                );
-                let channels = if color == png::ColorType::Rgba { 4 } else { 3 };
-                if let Some(data) = texture_png::decode(raw, width, height, channels) {
+                ensure!(depth == png::BitDepth::Eight, "expected 8-bit texture");
+                use png::ColorType::*;
+                if matches!(color, Rgb | Rgba)
+                    && !(color == Rgba && keep_alpha)
+                    && let Some(data) = texture_png::decode(raw, width, height, color.samples())
+                {
                     return Ok(Self {
                         width,
                         height,
                         data,
+                        alpha: vec![],
                     });
                 }
                 let mut data = vec![0; reader.output_buffer_size().context("PNG too large")?];
-                reader.next_frame(&mut data)?;
-                if color == png::ColorType::Rgba {
-                    // OPAQUE glTF materials ignore the source alpha channel.
-                    for i in 0..width * height {
-                        data.copy_within(4 * i..4 * i + 3, 3 * i);
+                let info = reader.next_frame(&mut data)?;
+                ensure!(
+                    info.width as usize == width && info.height as usize == height,
+                    "unexpected PNG frame size"
+                );
+                let channels = color.samples();
+                let alpha = if keep_alpha && matches!(color, Rgba | GrayscaleAlpha) {
+                    data.chunks_exact(channels)
+                        .map(|p| p[channels - 1])
+                        .collect()
+                } else {
+                    vec![]
+                };
+                match color {
+                    Rgb => {}
+                    Rgba => {
+                        for i in 0..width * height {
+                            data.copy_within(4 * i..4 * i + 3, 3 * i);
+                        }
+                        data.truncate(3 * width * height);
+                        data.shrink_to_fit();
                     }
-                    data.truncate(3 * width * height);
+                    Grayscale | GrayscaleAlpha => {
+                        data = data
+                            .chunks_exact(channels)
+                            .flat_map(|p| [p[0]; 3])
+                            .collect();
+                    }
+                    Indexed => bail!("unexpanded palette"),
                 }
                 Ok(Self {
                     width,
                     height,
                     data,
+                    alpha,
                 })
             }
             _ => bail!("unsupported texture type"),
@@ -165,7 +199,7 @@ impl Pixels {
     }
 
     #[inline]
-    fn sample(
+    fn sample<const ALPHA: bool>(
         &self,
         uv: Vec2,
         nearest: bool,
@@ -176,6 +210,9 @@ impl Pixels {
         let (j, v, fy) = Self::axis(uv.y, self.height);
         let get = |a, b| {
             let k: usize = 3 * (a + b * self.width);
+            if ALPHA {
+                return Vec3::splat(self.alpha[k / 3] as f32);
+            }
             let channel = |x: u8| match linearize {
                 Some(table) => table[x as usize],
                 None => x as f32,
@@ -212,33 +249,6 @@ impl Pixels {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Map {
-    index: usize,
-    nearest: bool,
-}
-fn texture(t: gltf::Texture<'_>, set: u32, transform: Option<&Value>) -> Result<Map> {
-    use gltf::texture::WrappingMode::Repeat;
-    let sampler = t.sampler();
-    ensure!(
-        set == 0 && sampler.wrap_s() == Repeat && sampler.wrap_t() == Repeat,
-        "expected repeating TEXCOORD_0"
-    );
-    if let Some(value) = transform {
-        ensure!(
-            value
-                .as_object()
-                .is_some_and(|o| o.keys().all(|k| k == "texCoord"))
-                && value.get("texCoord").is_none_or(|s| s.as_u64() == Some(0)),
-            "unsupported UV transform"
-        );
-    }
-    Ok(Map {
-        index: t.source().index(),
-        nearest: sampler.mag_filter() == Some(gltf::texture::MagFilter::Nearest),
-    })
-}
-
 struct Material {
     base: Vec3,
     alpha: u8,
@@ -247,43 +257,25 @@ struct Material {
     normal: Option<Map>,
     ao: Option<Map>,
     occlusion_strength: f32,
+    ignored_ao: bool,
     emissive: Option<Map>,
     emission: Vec3,
     strength: f32,
     metal: f32,
     rough: f32,
-    coat: f32,
-    coat_rough: f32,
-    sheen: Vec3,
+    layers: Layers,
     min: Vec2,
     max: Vec2,
     name: String,
     sides: bool,
 }
 
-fn factor(v: &Value, key: &str) -> f32 {
-    v[key].as_f64().unwrap_or_default() as f32
-}
-
 impl Material {
-    fn new(m: gltf::Material<'_>) -> Result<Self> {
+    fn new(m: gltf::Material<'_>, file: &gltf::Document) -> Result<Self> {
         let p = m.pbr_metallic_roughness();
         let base = p.base_color_factor();
-        use gltf::material::AlphaMode;
-        let alpha = match m.alpha_mode() {
-            AlphaMode::Opaque => 255,
-            _ if p.base_color_texture().is_some() => {
-                bail!("textured transparency requires Blender")
-            }
-            AlphaMode::Blend => (base[3].clamp(0., 1.) * 255.).round() as u8,
-            AlphaMode::Mask => {
-                if base[3] >= m.alpha_cutoff().unwrap_or(0.5) {
-                    255
-                } else {
-                    0
-                }
-            }
-        };
+        let layers = Layers::new(&m, file, base[3])?;
+        let alpha = layers.opacity(1.);
         let emission = Vec3::from_array(m.emissive_factor());
         let ao = m.occlusion_texture();
         let occlusion_strength = ao.as_ref().map_or(0., |t| t.strength());
@@ -293,37 +285,23 @@ impl Material {
                 && (0.0..=1.0).contains(&occlusion_strength),
             "invalid AO or emission factor"
         );
-        ensure!(
-            m.extension_value("KHR_materials_emissive_strength")
-                .is_none(),
-            "unsupported emissive strength"
-        );
-        let coat = m
-            .extension_value("KHR_materials_clearcoat")
-            .unwrap_or(&Value::Null);
-        let sheen = m
-            .extension_value("KHR_materials_sheen")
-            .unwrap_or(&Value::Null);
-        for ext in [coat, sheen] {
-            ensure!(
-                ext.as_object()
-                    .is_none_or(|o| o.keys().all(|k| !k.ends_with("Texture"))),
-                "textured extension"
-            );
-        }
-        let tint = &sheen["sheenColorFactor"];
         let normal = m.normal_texture();
         let tex = |info: gltf::texture::Info<'_>| {
-            texture(
-                info.texture(),
-                info.tex_coord(),
-                info.extension_value("KHR_texture_transform"),
-            )
+            let transform = info.texture_transform();
+            let set = transform
+                .as_ref()
+                .and_then(|v| v.tex_coord())
+                .unwrap_or_else(|| info.tex_coord());
+            let mut map = texture(info.texture(), set, None)?;
+            if let Some(t) = transform {
+                map.transform(t.offset(), t.rotation(), t.scale())?;
+            }
+            Ok::<_, anyhow::Error>(map)
         };
         Ok(Self {
             base: Vec3::from_slice(&base),
             alpha,
-            color: p.base_color_texture().map(tex).transpose()?,
+            color: p.base_color_texture().map(tex).transpose()?.map(Map::color),
             mr: p.metallic_roughness_texture().map(tex).transpose()?,
             strength: normal.as_ref().map_or(1., |n| n.scale()),
             normal: normal
@@ -336,8 +314,9 @@ impl Material {
                 })
                 .transpose()?,
             emission,
-            emissive: m.emissive_texture().map(tex).transpose()?,
+            emissive: m.emissive_texture().map(tex).transpose()?.map(Map::color),
             occlusion_strength,
+            ignored_ao: false,
             ao: ao
                 .map(|t| {
                     texture(
@@ -349,11 +328,7 @@ impl Material {
                 .transpose()?,
             metal: p.metallic_factor(),
             rough: p.roughness_factor(),
-            coat: factor(coat, "clearcoatFactor"),
-            coat_rough: factor(coat, "clearcoatRoughnessFactor"),
-            sheen: Vec3::from_array(std::array::from_fn(|i| {
-                tint[i].as_f64().unwrap_or_default() as f32
-            })),
+            layers,
             min: Vec2::splat(f32::INFINITY),
             max: Vec2::splat(f32::NEG_INFINITY),
             name: m.name().unwrap_or("<default>").to_owned(),
@@ -365,20 +340,25 @@ impl Material {
         [self.color, self.mr, self.normal, self.ao, self.emissive]
             .into_iter()
             .flatten()
+            .chain(self.layers.textures())
     }
 
-    fn paint(&self, images: &[Option<Pixels>], width: usize, blender_atlas: bool) -> Vec<[u8; 10]> {
+    fn paint(
+        &self,
+        images: &[Option<Pixels>],
+        width: usize,
+        blender_atlas: bool,
+        filter: bool,
+    ) -> Vec<[u8; 10]> {
         let span = (self.max - self.min).max(Vec2::splat(1e-4));
         let repeat = self.min.min_element() < -0.0001 || self.max.max_element() > 1.0001;
         let mut pixels = vec![[0u8; 10]; width * width];
-        let image = |id: Option<Map>| {
-            id.map(|i| {
-                (
-                    images[i.index].as_ref().unwrap(),
-                    blender_atlas || i.nearest,
-                )
-            })
+        let mips = if filter && !blender_atlas {
+            mip::filtered(self, images, width)
+        } else {
+            Vec::new()
         };
+        let image = |id: Option<Map>| id.map(|m| Sample::new(m, images, &mips));
         let (color, mr, normal) = (image(self.color), image(self.mr), image(self.normal));
         let (ao, emissive) = (image(self.ao), image(self.emissive));
         // The bridge samples image pixels at point centers and leaves glTF
@@ -388,7 +368,7 @@ impl Material {
         } else {
             self.occlusion_strength
         };
-        let composite = strength > 0. || self.emission != Vec3::ZERO;
+        let composite = strength > 0. || self.emission != Vec3::ZERO || self.layers.composite();
         let linear = |x: f32| {
             if x <= 0.04045 {
                 x / 12.92
@@ -404,7 +384,8 @@ impl Material {
             }
         };
         let byte = |x: f32| (x * 255. + 0.5) as u8;
-        let tint = self.sheen.max_element();
+        let sheen = self.layers.sheen;
+        let tint = sheen.max_element();
         let decode: [f32; 256] = std::array::from_fn(|i| linear(i as f32 / 255.));
         let transfer: [[u8; 256]; 3] = if composite {
             [[0; 256]; 3]
@@ -412,21 +393,22 @@ impl Material {
             std::array::from_fn(|c| {
                 std::array::from_fn(|i| {
                     let x = decode[i] * self.base[c];
-                    byte(srgb(x + (self.sheen[c] - x * tint) * 0.15))
+                    byte(srgb(x + (sheen[c] - x * tint) * 0.15))
                 })
             })
         };
         let paint = |uv: Vec2, bridge| {
-            let m = mr.map_or(Vec3::ONE, |(i, f)| i.sample(uv, f, None, bridge));
-            let n = normal.map_or(Vec3::new(0.5, 0.5, 1.), |(i, f)| {
-                let v = (i.sample(uv, f, None, bridge) * 2. - Vec3::ONE)
+            let m = mr.map_or(Vec3::ONE, |i| i.rgb(uv, None, bridge));
+            let n = normal.map_or(Vec3::new(0.5, 0.5, 1.), |i| {
+                let v = (i.rgb(uv, None, bridge) * 2. - Vec3::ONE)
                     * Vec3::new(self.strength, self.strength, 1.);
                 v.normalize_or_zero() * 0.5 + Vec3::splat(0.5)
             });
             // Keep the existing base filter and byte quantization independent
             // of AO and emission. Apply the composite in linear light.
-            let c = color.map_or(Vec3::ONE, |(i, f)| i.sample(uv, f, None, bridge));
+            let c = color.map_or(Vec3::ONE, |i| i.rgb(uv, None, bridge));
             let indices = c.to_array().map(|x| byte(x) as usize);
+            let sheen = self.layers.sheen_color(uv, bridge, &decode, &image);
             let (rgb, mask) = if composite {
                 let base = self.base * Vec3::from_array(indices.map(|i| decode[i]));
                 let occlusion = if strength == 0. {
@@ -434,14 +416,17 @@ impl Material {
                 } else if self.ao == self.mr {
                     m.x
                 } else {
-                    ao.map_or(1., |(i, f)| i.sample(uv, f, None, bridge).x)
+                    ao.map_or(1., |i| i.rgb(uv, None, bridge).x)
                 };
                 let visibility = 1. + strength * (occlusion - 1.);
-                let shaded = (base + (self.sheen - base * tint) * 0.15) * visibility;
+                let shaded =
+                    self.layers.shade(base, sheen, uv, bridge, &decode, &image) * visibility;
                 let glow = self.emission
-                    * emissive.map_or(Vec3::ONE, |(i, f)| i.sample(uv, f, Some(&decode), bridge));
+                    * emissive.map_or(Vec3::ONE, |i| i.rgb(uv, Some(&decode), bridge));
                 // As in the Blender bridge the runtime has one shared tint
                 // and a scalar mask. Occlusion never attenuates emission.
+                let glow = glow * self.layers.emissive_strength;
+                let glow = glow / glow.max_element().max(1.);
                 let peak = glow.max_element();
                 let c = shaded * (1. - peak) + glow;
                 (c.to_array().map(|x| byte(srgb(x))), byte(peak))
@@ -456,12 +441,12 @@ impl Material {
                 rgb[0],
                 rgb[1],
                 rgb[2],
-                self.alpha,
+                self.layers.alpha(color, uv, bridge, &image),
                 byte(n.x),
                 byte(n.y),
                 byte(n.z),
                 byte(m.z * self.metal),
-                byte(rough + self.coat * (self.coat_rough - rough)),
+                byte(self.layers.roughness(rough, sheen, uv, bridge, &image)),
                 mask,
             ]
         };
@@ -477,7 +462,9 @@ impl Material {
             && !composite
             && mr.is_none()
             && normal.is_none()
-            && let Some((img, nearest)) = color
+            && self.layers.simple()
+            && let Some(Sample { img, nearest, map }) = color
+            && map.transform.is_none()
         {
             let axis = |a: usize, len: usize| {
                 let uv = (a.clamp(2, w + 1) as f32 - 1.5) / w as f32;
@@ -644,11 +631,11 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         if ext == "KHR_texture_transform" {
             continue;
         }
+        // A variant set does not affect the default material bindings.
+        // Validate the extensions on each selected material below as well.
         ensure!(
-            matches!(
-                ext,
-                "KHR_materials_clearcoat" | "KHR_materials_sheen" | "KHR_materials_ior"
-            ),
+            layers::known(ext)
+                || matches!(ext, "KHR_materials_variants" | "KHR_materials_iridescence"),
             "unsupported extension {ext}"
         );
         audit.push(ext.to_owned());
@@ -740,7 +727,16 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                 None => {
                     let i = materials.len();
                     ids.insert(mat.index(), i);
-                    materials.push(Material::new(mat)?);
+                    for (key, value) in mat.extensions().into_iter().flatten() {
+                        ensure!(
+                            layers::known(key) && value.is_object(),
+                            "unsupported material extension {key}"
+                        );
+                        if !audit.contains(key) {
+                            audit.push(key.clone());
+                        }
+                    }
+                    materials.push(Material::new(mat, &file)?);
                     i
                 }
             };
@@ -758,7 +754,40 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                     tri.swap(0, 2)
                 }
             }
-            let mut uv = match reader.read_tex_coords(0) {
+            let mut primary = [m.color, m.mr, m.normal, m.emissive]
+                .into_iter()
+                .flatten()
+                .chain(m.layers.textures());
+            let set = primary.next().or(m.ao).map_or(0, |t| t.set);
+            ensure!(
+                primary.all(|t| t.set == set),
+                "mixed UV sets require Blender"
+            );
+            for t in m.textures() {
+                let a = p
+                    .get(&gltf::Semantic::TexCoords(t.set))
+                    .context("missing texture coordinates")?;
+                ensure!(
+                    a.dimensions() == D::Vec2
+                        && a.count() == v.len()
+                        && matches!(
+                            (a.data_type(), a.normalized()),
+                            (T::F32, false) | (T::U8 | T::U16, true)
+                        ),
+                    "invalid UV accessor"
+                );
+            }
+            // A second unwrap can't share the base atlas coordinates. For
+            // transmissive surfaces, multiplying indirect occlusion into the
+            // shared tint would also attenuate transmitted and direct light.
+            if m.ao.is_some_and(|t| t.set != set)
+                || m.layers.transmission > 0.
+                || m.layers.diffuse > 0.
+            {
+                m.ignored_ao = true;
+                m.occlusion_strength = 0.;
+            }
+            let mut uv = match reader.read_tex_coords(set) {
                 Some(r) => r.into_f32().collect::<Vec<_>>(),
                 None => {
                     ensure!(m.textures().next().is_none(), "missing texture coordinates");
@@ -830,9 +859,17 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         }
     }
     let mut used = vec![false; file.images().len()];
+    let mut alpha = vec![false; used.len()];
+    let mut color = vec![false; used.len()];
+    let mut data = vec![false; used.len()];
     for m in &materials {
+        for map in m.layers.alpha_maps(m.color) {
+            alpha[map.index] = true;
+        }
         for id in m.textures() {
-            used[id.index] = true
+            used[id.index] = true;
+            color[id.index] |= id.srgb;
+            data[id.index] |= !id.srgb;
         }
     }
     if materials.iter().any(|m| m.ao.is_some()) {
@@ -847,16 +884,46 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
     let budget = std::sync::atomic::AtomicUsize::new(0);
     let images: Vec<_> = file.images().collect();
     let mut dependencies = vec![None; images.len()];
-    let images = images
-        .into_par_iter()
-        .zip(used)
-        .zip(&mut dependencies)
-        .map(|((image, needed), dependency)| {
-            needed
-                .then(|| Pixels::read(image, bin, root, &budget, dependency))
-                .transpose()
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let div = mip::divisor(&images, &used, &alpha, bin)?;
+    let read = |(i, dependency): (usize, &mut Option<Value>)| {
+        // Never discount an external file or force one interpretation on
+        // shared RGB channels. Fit can filter each binding independently.
+        let div = if matches!(images[i].source(), gltf::image::Source::View { .. })
+            && !(color[i] && data[i])
+        {
+            div
+        } else {
+            1
+        };
+        used[i]
+            .then(|| {
+                Pixels::read(
+                    images[i].clone(),
+                    bin,
+                    root,
+                    &budget,
+                    dependency,
+                    alpha[i],
+                    div,
+                )
+                .map(|p| p.reduced(div, color[i]))
+            })
+            .transpose()
+    };
+    let images = if div == 1 {
+        dependencies
+            .par_iter_mut()
+            .enumerate()
+            .map(read)
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        audit.push(format!("source_texture_reduction x{div}"));
+        dependencies
+            .iter_mut()
+            .enumerate()
+            .map(read)
+            .collect::<Result<Vec<_>>>()?
+    };
     Ok((
         Scene {
             objects: objects.into(),
@@ -891,7 +958,7 @@ impl Scene {
             .images
             .iter()
             .flatten()
-            .map(|p| p.data.capacity())
+            .map(|p| p.data.capacity() + p.alpha.capacity())
             .sum();
         let geometry: usize = self
             .objects
@@ -923,14 +990,21 @@ impl Scene {
         size: usize,
         blender_atlas: bool,
         reuse: Option<Vec<u8>>,
+        filter: bool,
     ) -> Result<Import> {
         // A second verdict may request a smaller atlas than the first.
         self.check_size(size)?;
-        std::panic::catch_unwind(|| self.build(size, blender_atlas, reuse))
+        std::panic::catch_unwind(|| self.build(size, blender_atlas, reuse, filter))
             .map_err(|_| anyhow::anyhow!("invalid GLB structure"))
     }
 
-    fn build(self, size: usize, blender_atlas: bool, reuse: Option<Vec<u8>>) -> Import {
+    fn build(
+        self,
+        size: usize,
+        blender_atlas: bool,
+        reuse: Option<Vec<u8>>,
+        filter: bool,
+    ) -> Import {
         let Scene {
             objects,
             samples,
@@ -952,11 +1026,24 @@ impl Scene {
         if audit.iter().any(|ext| ext == "KHR_materials_ior") {
             issues.push(json!({"code":"approximate_lobe","channel":"IOR"}));
         }
+        for ext in &audit {
+            match ext.as_str() {
+                "KHR_materials_volume" => {
+                    issues.push(json!({"code":"approximate_lobe","channel":"Volume"}))
+                }
+                "KHR_materials_variants" => issues.push(json!({"code":"default_variant_only"})),
+                _ => {
+                    if let Some(div) = ext.strip_prefix("source_texture_reduction x") {
+                        issues.push(json!({"code":"source_texture_reduction","divisor":div.parse::<usize>().ok()}))
+                    }
+                }
+            }
+        }
         for (i, m) in materials.iter().enumerate() {
             let x = i % grid * stride;
             let y = i / grid * stride;
             if reuse.is_none() {
-                let pixels = m.paint(&images, stride, blender_atlas);
+                let pixels = m.paint(&images, stride, blender_atlas, filter);
                 if grid == 1 {
                     atlas = pixels;
                 } else {
@@ -969,12 +1056,14 @@ impl Scene {
                     }
                 }
             }
-            if blender_atlas && m.ao.is_some() {
+            if (blender_atlas || m.ignored_ao) && m.ao.is_some() {
                 issues.push(json!({"code":"ignored_occlusion","material":m.name}));
             }
             for (channel, active) in [
-                ("Sheen Weight", m.sheen.max_element() > 0.),
-                ("Coat Weight", m.coat > 0.),
+                ("Sheen Weight", m.layers.sheen.max_element() > 0.),
+                ("Coat Weight", m.layers.coat > 0.),
+                ("Transmission Weight", m.layers.transmission > 0.),
+                ("Diffuse Transmission", m.layers.diffuse > 0.),
                 (
                     "Ambient Occlusion",
                     m.occlusion_strength > 0. && !blender_atlas,

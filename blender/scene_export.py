@@ -95,6 +95,7 @@ def unwrap_repeats(materials, issues):
             obj.data = obj.data.copy()
         data = obj.data
         original = data.uv_layers.active.name
+        render = next((uv.name for uv in data.uv_layers if uv.active_render), original)
         uv = array(data.uv_layers.active.data, "uv", 2)
         ids = np.repeat(
             array(data.polygons, "material_index", 1, np.int32).ravel(),
@@ -108,8 +109,8 @@ def unwrap_repeats(materials, issues):
         dest = data.uv_layers.new(name=layer)
         dest.data.foreach_set("uv", uv.ravel())
         data.uv_layers.active = data.uv_layers[original]
-        data.uv_layers[original].active_render = True
-    return {m: layer for m in bounds}, {o: layer for o in affected}
+        data.uv_layers[render].active_render = True
+    return {m: layer for m in bounds}, {o: layer for o in affected}, bounds
 
 
 def extract(obj, mesh, transform, mat_ids, issues, layer):
@@ -263,13 +264,14 @@ def export(
                 {"code": "unsupported_object", "object": o.name, "kind": o.type}
             )
     mat_ids = {m: i for i, m in enumerate(materials)}
+    bounds = {}
     if combined or fit:
         if len(times) != 1 or any(not m or not m.use_nodes for m in materials):
             raise ValueError("Combined lighting requires one sample and node materials")
         layer = unwrap_static(meshes, side, fit)
         tiled, layers = {m: layer for m in materials}, {o: layer for o in meshes}
     else:
-        tiled, layers = unwrap_repeats(materials, issues)
+        tiled, layers, bounds = unwrap_repeats(materials, issues)
     basis = camera_basis(meshes, materials)
     if basis != BASIS:
         issues.append({"code": "reverse_view"})
@@ -454,7 +456,7 @@ def export(
             continue
         diagnostics = issues.copy()
         if not fit:
-            tiles = atlas(materials, size, directory, diagnostics, tiled, combined, tiles_by_size)
+            tiles = atlas(materials, size, directory, diagnostics, tiled, combined, tiles_by_size, bounds)
         diagnostics.extend(lamp_issues)
         result = {
             "lamps": light_tracks,

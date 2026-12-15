@@ -2,33 +2,152 @@
 use super::*;
 use std::path::PathBuf;
 
-// Direct GLB positions are already in one normalized coordinate system.
+// Cluster compatible draws without crossing potentially coincident surfaces.
+// Bounds come from the actual quantized positions. A one-unit guard absorbs
+// float conversion noise. Keep the order of every pair of transparent draws.
+pub(super) fn cluster(parts: &mut [Part], opaque: &[bool]) -> Result<()> {
+    // At most 8,000 triangle boxes and 512² dependency bits. A large
+    // component can enclose many others without touching any of them.
+    if !(3..=512).contains(&parts.len())
+        || parts.iter().map(|p| p.uv.len()).sum::<usize>() > 48_000
+        || parts.iter().map(|p| p.levels[0].len()).sum::<usize>() > 24_000
+    {
+        return Ok(());
+    }
+    type Bounds = ([i32; 3], [i32; 3]);
+    let overlap =
+        |a: &Bounds, b: &Bounds| (0..3).all(|k| a.0[k] <= b.1[k] + 1 && b.0[k] <= a.1[k] + 1);
+    let mut bounds = Vec::with_capacity(parts.len());
+    let mut faces = Vec::with_capacity(parts.len());
+    for p in parts.iter() {
+        let mut lo = [i32::MAX; 3];
+        let mut hi = [i32::MIN; 3];
+        let data = BASE64_STANDARD.decode(&p.poses[0])?;
+        let mut boxes = Vec::with_capacity(p.levels[0].len() / 3);
+        for tri in p.levels[0].chunks_exact(3) {
+            let mut min = [i32::MAX; 3];
+            let mut max = [i32::MIN; 3];
+            for &id in tri {
+                for axis in 0..3 {
+                    let i = id as usize * 12 + axis * 2;
+                    let v = i16::from_le_bytes([data[i], data[i + 1]]) as i32;
+                    min[axis] = min[axis].min(v);
+                    max[axis] = max[axis].max(v);
+                }
+            }
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(min[axis]);
+                hi[axis] = hi[axis].max(max[axis]);
+            }
+            boxes.push((min, max));
+        }
+        bounds.push((lo, hi));
+        faces.push(boxes);
+    }
+    let mut dependencies = vec![[0u64; 8]; parts.len()];
+    for b in 0..parts.len() {
+        for a in 0..b {
+            if (!opaque[parts[a].material] && !opaque[parts[b].material])
+                || (overlap(&bounds[a], &bounds[b])
+                    && faces[a]
+                        .iter()
+                        .any(|u| overlap(u, &bounds[b]) && faces[b].iter().any(|v| overlap(u, v))))
+            {
+                dependencies[b][a / 64] |= 1 << (a % 64);
+            }
+        }
+    }
+    let blocks = |a: usize, b: usize| dependencies[b][a / 64] & (1 << (a % 64)) != 0;
+    let mut before: Vec<_> = (0..parts.len())
+        .map(|b| (0..b).filter(|&a| blocks(a, b)).count())
+        .collect();
+    let kind = |i: usize| opaque[parts[i].material].then_some(parts[i].double_sided);
+    let mut order = Vec::with_capacity(parts.len());
+    let mut current = None;
+    for _ in 0..parts.len() {
+        // Prefer continuing an opaque run. Otherwise take the earliest ready draw.
+        let a = (0..parts.len())
+            .filter(|&i| before[i] == 0)
+            .min_by_key(|&i| current.is_some() && kind(i) != current)
+            .context("invalid static draw ordering")?;
+        current = kind(a);
+        before[a] = usize::MAX;
+        order.push(a);
+        for (b, n) in before.iter_mut().enumerate().skip(a + 1) {
+            if blocks(a, b) {
+                *n -= 1;
+            }
+        }
+    }
+    let groups = |indices: &[usize]| {
+        indices
+            .windows(2)
+            .filter(|pair| kind(pair[0]).is_some() && kind(pair[0]) == kind(pair[1]))
+            .count()
+    };
+    if groups(&order) > groups(&(0..parts.len()).collect::<Vec<_>>()) {
+        let mut dest = vec![0; parts.len()];
+        for (to, from) in order.into_iter().enumerate() {
+            dest[from] = to;
+        }
+        for i in 0..parts.len() {
+            while dest[i] != i {
+                let j = dest[i];
+                parts.swap(i, j);
+                dest.swap(i, j);
+            }
+        }
+    }
+    Ok(())
+}
+
+// Static fit positions are already in one normalized coordinate system.
 // The pose stride is 12 bytes, so each Base64 string ends on a full triple.
-pub(super) fn merge_static(parts: Vec<Part>) -> Vec<Part> {
-    let mut groups = std::collections::BTreeMap::new();
+pub(super) fn merge_static(mut parts: Vec<Part>, opaque: &[bool], pool: bool) -> Vec<Part> {
+    // A single opaque material can alternate paired faces and two-sided
+    // shells on every object. Preserve the existing fit's stable grouping
+    // by sidedness under part pressure. Never reorder different materials.
+    if pool
+        && let Some(first) = parts.first()
+        && opaque[first.material]
+        && parts.iter().all(|p| p.material == first.material)
+    {
+        let side = first.double_sided;
+        parts.sort_by_key(|p| p.double_sided != side);
+    }
     let mut out: Vec<Part> = Vec::new();
     for mut part in parts {
-        let key = (part.material, part.double_sided);
-        let slot = groups.entry(key).or_insert(out.len());
-        if let Some(dst) = out.get_mut(*slot)
+        if !opaque[part.material] {
+            out.push(part);
+            continue;
+        }
+        // Keep potentially overlapping materials in draw order.
+        // Their UVs already address a common atlas.
+        if let Some(dst) = out.last_mut()
+            && opaque[dst.material]
+            && dst.double_sided == part.double_sided
+            && (pool || dst.material == part.material)
             && dst.levels[0].len() + part.levels[0].len() <= 48_000
         {
             let offset = dst.uv.len() as u32;
+            if dst.ranges.is_empty() {
+                dst.ranges
+                    .push((dst.levels[0].len() / 3, dst.material, dst.name.clone()));
+            }
             dst.levels[0].extend(part.levels[0].iter().map(|&v| v + offset));
+            dst.ranges
+                .push((dst.levels[0].len() / 3, part.material, part.name));
             dst.uv.append(&mut part.uv);
             dst.poses[0].push_str(&part.poses[0]);
         } else {
-            *slot = out.len();
             out.push(part);
         }
     }
     out
 }
 
-// Only the current triangle target survives across atlas trials. Source
-// objects and material order are fixed for the lifetime of this GLB fit.
+// One fit group shares source objects and material order across atlas trials.
 pub(super) struct Geometry {
-    pub budget: usize,
     pub source: usize,
     pub parts: Vec<Part>,
     pub issues: Vec<Value>,
@@ -61,7 +180,7 @@ pub(super) struct Scratch {
     pub automatic: bool,
     // At most one successful comparison for each of the four fit sizes.
     pub passes: std::collections::BTreeMap<usize, (String, Value)>,
-    pub geometry: Option<Geometry>,
+    pub geometry: std::collections::BTreeMap<usize, Geometry>,
     pub strip: bool,
     pub camera: Camera,
     pub atlases: std::collections::BTreeMap<usize, Vec<u8>>,
@@ -136,6 +255,7 @@ pub(crate) fn fit_profiles(
         group.source.as_ref()
     } else {
         // Evaluate once and paint each atlas once, independent of geometry targets.
+        group.scratch.geometry.clear();
         let mut seen = std::collections::BTreeSet::new();
         let requests = jobs
             .iter()
@@ -268,6 +388,7 @@ mod tests {
 
     fn triangle(material: usize, double_sided: bool, tag: u8) -> Part {
         Part {
+            ranges: vec![],
             mesh_collider: false,
             self_distance: None,
             skin: None,
@@ -284,13 +405,19 @@ mod tests {
 
     #[test]
     fn merges_only_compatible_geometry_and_rebases_indices() {
-        let parts = merge_static(vec![
-            triangle(0, false, 1),
-            triangle(0, true, 2),
-            triangle(1, false, 3),
-            triangle(0, false, 4),
-        ]);
-        assert_eq!(parts.len(), 3);
+        let parts = merge_static(
+            vec![
+                triangle(0, false, 1),
+                triangle(0, false, 4),
+                triangle(0, true, 2),
+                triangle(1, false, 3),
+                triangle(0, false, 5),
+            ],
+            &[true, true],
+            false,
+        );
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[3].name, "part-5");
         assert_eq!(parts[0].levels[0], [0, 1, 2, 3, 4, 5]);
         assert_eq!(parts[0].uv[3], [4. / 255., 0.]);
         assert_eq!(
@@ -302,10 +429,92 @@ mod tests {
     }
 
     #[test]
+    fn clustering_can_cross_empty_space_between_islands() {
+        let opaque = [true, true, true];
+        // The second draw has disconnected islands straddling a third draw.
+        // Its aggregate bounds overlap even though no triangle boxes do.
+        let mut gap = vec![
+            triangle(0, false, 1),
+            triangle(1, true, 2),
+            triangle(2, false, 3),
+        ];
+        gap[1].poses[0].push_str(&triangle(1, true, 4).poses[0]);
+        gap[1].levels[0].extend([3, 4, 5]);
+        gap[1].uv.extend([[0., 0.]; 3]);
+        cluster(&mut gap, &opaque).unwrap();
+        assert_eq!(gap[1].material, 2);
+    }
+
+    #[test]
+    fn pooling_keeps_glass_draws_separate_and_tracks_material_ranges() {
+        let parts = merge_static(
+            vec![
+                triangle(1, false, 1),
+                triangle(0, false, 2),
+                triangle(2, false, 4),
+                triangle(1, false, 3),
+                triangle(0, true, 5),
+            ],
+            &[true, false, true],
+            true,
+        );
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[0].name, "part-1");
+        assert_eq!(parts[2].name, "part-3");
+        assert_eq!(
+            parts[1].ranges,
+            [(1, 0, "part-2".into()), (2, 2, "part-4".into())]
+        );
+        assert_eq!(parts[1].levels[0], [0, 1, 2, 3, 4, 5]);
+        assert!(parts[3].double_sided);
+    }
+
+    #[test]
+    fn clustering_can_cross_disjoint_draws_but_never_depth_ties() {
+        let mut parts = vec![
+            triangle(0, false, 1),
+            triangle(1, true, 2),
+            triangle(2, false, 3),
+        ];
+        let opaque = [true, true, true];
+        let mut ties = parts.clone();
+        ties[1].poses = ties[2].poses.clone();
+        cluster(&mut ties, &opaque).unwrap();
+        assert_eq!(ties[1].material, 1);
+        cluster(&mut parts, &opaque).unwrap();
+        assert_eq!(parts[1].material, 2);
+        assert_eq!(parts[2].material, 1);
+    }
+
+    #[test]
+    fn alternating_shells_group_only_for_single_opaque_material_under_pressure() {
+        let parts = || {
+            vec![
+                triangle(0, true, 1),
+                triangle(0, false, 2),
+                triangle(0, true, 3),
+            ]
+        };
+        assert_eq!(merge_static(parts(), &[false], true).len(), 3);
+        assert_eq!(merge_static(parts(), &[true], false).len(), 3);
+        let grouped = merge_static(parts(), &[true], true);
+        assert_eq!(grouped.len(), 2);
+        assert!(grouped[0].double_sided);
+        assert_eq!(grouped[0].ranges[1].2, "part-3");
+        let mut mixed = parts();
+        mixed[1].material = 1;
+        assert_eq!(merge_static(mixed, &[true, true], true).len(), 3);
+    }
+
+    #[test]
     fn merged_draw_stays_in_one_runtime_chunk() {
         let mut part = triangle(0, false, 1);
         part.levels[0] = [0, 1, 2].repeat(15_999);
-        let parts = merge_static(vec![part, triangle(0, false, 2), triangle(0, false, 3)]);
+        let parts = merge_static(
+            vec![part, triangle(0, false, 2), triangle(0, false, 3)],
+            &[true],
+            true,
+        );
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].levels[0].len(), 48_000);
         assert_eq!(parts[1].levels[0], [0, 1, 2]);

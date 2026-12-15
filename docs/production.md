@@ -1,5 +1,7 @@
 # Production mobile benchmark
 
+See the [current benchmark and Studio checks](production-results.md) for updated results with [independent color checks](production-colors.md). The measurements below are the original baseline. Add `--colors` to the suite commands to run the new checks.
+
 The [earlier mobile set](mobile-matrix.md) has 200 palette-textured props with a median of 210 triangles. These 24 static scenes have a median of 49,618.5 triangles, about **236× more geometry per median model**. They exercise high-resolution scans, thin structures, glass, emissive materials, cloth surfaces, repeated meshes and large material sets. These are deliberately difficult public assets. Pass rates describe this selection only.
 
 The [12 Poly Haven models](production-polyhaven.md) and [12 Khronos models](production-khronos.md) total 330,650,736 bytes, 172 embedded images and 2,804,274 triangle instances. ABeautifulGame contributes 1,499,072 triangles by itself. Each source has the same weight in the results. Follow the links for licenses, provenance and packing details.
