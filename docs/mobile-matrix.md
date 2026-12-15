@@ -4,6 +4,8 @@ This benchmark answers a practical question for a build agent. Can a fresh JSON 
 
 For denser geometry, scanned textures and complex materials, run the [production benchmark](production.md) with the same limits.
 
+The [rerun after the atlas and assembly changes](measurements/mobile-v3-windows.json) passed all 600 fits, including 3,000 independent silhouette comparisons. See [pack measurements](pack.md) for a separate experiment that combines assets and shares resources.
+
 ## Run it
 
 Use Python 3.11+, a release build, and Blender 4.5 on PATH or set `BLENDER` to its absolute executable path. On Windows append `.exe` to the compiler path.

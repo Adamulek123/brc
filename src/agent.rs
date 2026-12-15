@@ -175,13 +175,16 @@ impl Interrupted {
 pub(super) fn capabilities(worker: bool) -> Value {
     json!({
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
-        "requests":["input","batch","fit","list","capabilities"],
+        "requests":["input","batch","fit","list","capabilities","op"],
+        "operations":["doctor","inspect","repair","verify","compare","explain","pack","init","optimize","estimate"],
+        "project":{"file":"brc.json","version":1,"default_profile":"standard"},
+        "pack":crate::pack::schema(),
         "fit":{"inputs":["glb","blend"],"schema":crate::fit::schema(false),
             "keep_blender_jsonl":worker,
             "array":{"max_jobs":MAX_JOBS,"inputs":["glb"],"brief":true,"plan":false,"share":"adjacent_exact_paths"},
             "visual_default":"first_lit_vs_512px_compiler_preview","min_iou":crate::scene::FIT_IOU,"max_color":crate::scene::FIT_COLOR},
         "cli_json":true,"json_stdin":{"args":["--json","-"],"max_bytes":8388608},
-        "mcp":{"transport":"stdio","tool":"brc_fit","inputs":["glb"]},
+        "mcp":{"transport":"stdio","tool":"brc_fit","inputs":["glb"],"tools":crate::mcp::tools().as_array().unwrap().iter().map(|v|v["name"].clone()).collect::<Vec<_>>()},
         "catalog":{"bundled":true,"fixtures_required_for_execution":true},
         "relative_motion_diagnostic":true,
         "batch":["path","array","object"],"batch_inputs":["evaluated_json","brcmesh","direct_glb","blend"],

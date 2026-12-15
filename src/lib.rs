@@ -1,11 +1,14 @@
 //! Scene compiler, command-line frontend and in-process agent API.
 mod agent;
+mod automation;
 mod brief;
 mod cache;
 mod compiler;
 mod fit;
 mod focus;
 mod mcp;
+mod ops;
+mod pack;
 mod pixels;
 mod preview;
 mod scene;
@@ -29,6 +32,8 @@ use std::{
 
 #[derive(clap::Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Tool(ops::Tool),
     /// Fit a GLB or Blender scene to a mobile budget, checking the first lit view.
     #[command(after_help = "Use --json for a machine-readable exit and result envelope.")]
     Fit(fit::Fit),
@@ -1583,7 +1588,29 @@ fn dispatch(line: &str, host: JsonHost<'_>) -> Result<serde_json::Value> {
     if line.trim_start().starts_with('[') {
         return fit::many(line);
     }
-    let mut args: Args = serde_json::from_str(line)?;
+    let mut args: Args = match serde_json::from_str(line) {
+        Ok(args) => args,
+        Err(e) => {
+            if line.len() <= 1024 * 1024
+                && let Ok(value) = ops::parse(line.as_bytes())
+                && value.get("op").is_some()
+            {
+                if value["op"] == "optimize"
+                    && value["plan"] != true
+                    && value["input"].as_str().is_some_and(|s| {
+                        Path::new(s)
+                            .extension()
+                            .is_some_and(|x| x.eq_ignore_ascii_case("blend"))
+                    })
+                    && let JsonHost::Worker(session) = host
+                {
+                    *session = scene::Blender::default();
+                }
+                return ops::run(&value);
+            }
+            return Err(e.into());
+        }
+    };
     // Single-request stdin already supports the CLI's batch and benchmark
     // options, but cannot preserve a session across fit requests.
     let mut temporary = scene::Blender::default();
@@ -1689,6 +1716,7 @@ fn execute(mut args: Args, json: bool) -> Result<serde_json::Value> {
         return Ok(serde_json::Value::Null);
     }
     match args.command.take() {
+        Some(Command::Tool(tool)) => return tool.execute(),
         Some(Command::Fit(fit)) => return fit.run(fit.brief),
         Some(Command::Mcp { root }) => {
             ensure!(!json, "mcp already uses JSON-RPC");
@@ -1759,7 +1787,7 @@ pub fn cli() -> ExitCode {
                     || args.input.is_some()
                     || args.batch.is_some()
                     || args.brief
-                    || matches!(args.command, Some(Command::Fit(_)));
+                    || matches!(args.command, Some(Command::Fit(_) | Command::Tool(_)));
                 execute(args, json)
             }
         }

@@ -4,6 +4,10 @@ For “shrink this model for mobile”, start with [the budget recipe](fit-glb.m
 
 ## Choose the shortest route
 
+Start with `brc doctor --json` and `brc --capabilities --json`. Use [inspect, repair, explain, verify and compare](automation.md) for individual assets. Use [a reviewed project budget](project.md) across builds. Choose [pack](pack.md) for several props sharing one scene budget.
+
+From a source checkout, compare a selected static native module against the original GLB with [the independent verifier](verify-asset.md). Add `--lit` for six controlled Cycles comparisons. This catches changes to shadows, roughness and normal response that a single internal fit view can miss. An exit 1 warrants a review of the saved images before delivery.
+
 | Request | Command or request | What to verify |
 |---|---|---|
 | Static GLB or saved Blender frame under hard limits | `brc fit INPUT --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --json` | Substitute project limits. Check `result.selected`, warnings and visual status. |
@@ -29,7 +33,7 @@ In fit replies, exit 0 covers both plans and successful builds. A plan has no se
 
 ## Fit an asset pack
 
-Read `fit.array` in capabilities. For up to 64 trusted GLB builds, send a JSON array to `brc --json -` on stdin or as one line to `brc --worker`. The embedded host also accepts the array. Each entry is the inner fit specification. Use individual fit objects for plans and full diagnostics. The MCP tool still takes one model at a time.
+Read `fit.array` in capabilities. For up to 64 trusted GLB builds, send a JSON array to `brc --json -` on stdin or as one line to `brc --worker`. The embedded host also accepts the array. Each entry is the inner fit specification. Use individual fit objects for plans and full diagnostics. The MCP equivalent is `brc_fit_batch` with this array under `jobs`.
 
 This example tests two policies on one prop. Add other models to the same array to amortize process startup. In a shell with input redirection, save it as `pack.json` and run `brc --json - < pack.json`. On PowerShell use `Get-Content -Raw pack.json | brc --json -` with UTF-8 output.
 
@@ -69,7 +73,9 @@ Register BRC alongside the [Roblox Studio MCP server](https://create.roblox.com/
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 
-BRC creates local files under the root's `runs` directory. It cannot upload, publish, launch Blender from MCP or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
+Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_compare`, `brc_pack`, `brc_fit_batch` and `brc_fit_blend`. The last tool can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
+
+BRC writes builds under `runs` and repairs beside the source. It cannot upload, publish or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
 
 Use one release binary per checkout. A worker runs locally with the caller's filesystem permissions. Only send it trusted local input. Start a new worker after updating the binary.
 

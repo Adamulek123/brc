@@ -20,6 +20,8 @@ From the kit or checkout root, read docs/fit-glb.md for the decision rules and d
 
 ## Agents
 
+For repeat jobs, read [project budgets](project.md). Start with `brc doctor --json` and `brc inspect prop.glb --json`. See [automation](automation.md) for repairs and verification, or [scene packs](pack.md) for shared resources. Use MCP `tools/list` for the complete schema. The optional `brc_fit_blend` tool can launch Blender and resolve linked data outside the root. Only open trusted scenes.
+
 Keep brc --worker running and send one line at a time. Use trusted local files. The worker preserves no source cache across requests.
 
 ```json

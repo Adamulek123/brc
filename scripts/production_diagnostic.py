@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from production_suite import (
 )
 
 
-def inspect(exe, blender, work):
+def inspect(exe, blender, work, lit=False):
     pins, models = load(SOURCES)
     policy = POLICIES["standard"]
     limits = {
@@ -96,6 +97,34 @@ def inspect(exe, blender, work):
                 "packet_sha256": packet,
             }
         )
+    if lit:
+        (work / "lights.json").write_text(json.dumps(jobs), encoding="utf-8")
+        subprocess.run(
+            [
+                blender,
+                "-b",
+                "--factory-startup",
+                "--disable-autoexec",
+                "--python-exit-code",
+                "1",
+                "--python",
+                str(ROOT / "scripts/verify_lighting.py"),
+                "--",
+                str(work),
+            ],
+            check=True,
+            timeout=3600,
+        )
+        for job in jobs:
+            name = job["id"]
+            require(
+                sha(Path(job["module"])) == job["module_sha256"]
+                and sha(Path(job["source"])) == job["source_sha256"],
+                "lit inputs changed",
+            )
+            rows[name]["cycles"] = json.loads(
+                (work / name / "lighting.json").read_bytes()
+            )
     verify_geometry(blender, work, jobs, rows, colors=True)
     require(sha(exe) == digest, "executable changed")
     for row in rows.values():
@@ -111,6 +140,11 @@ def inspect(exe, blender, work):
         "limits": limits,
         "lit_gate_evaluated": False,
         "diagnostic_only": True,
+        **(
+            {"cycles_blender_sha256": sha(Path(shutil.which(blender) or blender))}
+            if lit
+            else {}
+        ),
         "rows": rows,
     }
 
@@ -120,6 +154,9 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument(
+        "--lit", action="store_true", help="include six extra Cycles views per source"
+    )
+    parser.add_argument(
         "--blender", default=os.getenv("BLENDER") or shutil.which("blender")
     )
     args = parser.parse_args()
@@ -128,7 +165,7 @@ if __name__ == "__main__":
     )
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         report = inspect(
-            args.exe.resolve(strict=True), args.blender, Path(tmp).resolve()
+            args.exe.resolve(strict=True), args.blender, Path(tmp).resolve(), args.lit
         )
     with args.output.open("x", encoding="utf-8") as handle:
         json.dump(report, handle, allow_nan=False, separators=(",", ":"))

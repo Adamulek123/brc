@@ -65,6 +65,7 @@ pub(super) fn camera() -> Vec<(Vec4, Vec4)> {
 
 #[derive(Default)]
 struct Buffer {
+    coverage: Vec<u8>,
     ready: Option<Image>,
     base: Vec<Vec3>,
     lit: Vec<Vec3>,
@@ -74,6 +75,7 @@ struct Buffer {
 impl Buffer {
     fn new(unlit: bool, attribution: bool) -> Self {
         Self {
+            coverage: vec![],
             ready: None,
             base: vec![Vec3::ZERO; if unlit { S * S } else { 0 }],
             lit: vec![Vec3::ZERO; S * S],
@@ -93,9 +95,41 @@ impl Buffer {
             });
         out
     }
-    fn finish_lit(mut self) -> Image {
-        self.ready.take().unwrap_or_else(|| self.resolve(&self.lit))
+    fn coverage(&self) -> Vec<u8> {
+        if self.z.is_empty() {
+            return self.coverage.clone();
+        }
+        let mut mask = vec![0; W * W];
+        coverage_rows(&self.z, &mut mask);
+        mask
     }
+}
+// Count covered subpixels independently of foreground brightness. Transparent
+// samples with nonzero alpha also set depth in the sorted blending pass.
+fn coverage_rows(depth: &[f32], dst: &mut [u8]) {
+    for (i, p) in dst.iter_mut().enumerate() {
+        let j = i / W * 2 * S + i % W * 2;
+        *p = [j, j + 1, j + S, j + S + 1]
+            .into_iter()
+            .filter(|&k| depth[k] > 0.)
+            .count() as u8;
+    }
+}
+
+fn coverage_metrics(a: &[u8], b: &[u8], original: &Image, output: &Image) -> Value {
+    let mut intersection = 0u32;
+    let mut union = 0u32;
+    let mut color = 0u64;
+    for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
+        intersection += u32::from(x.min(y));
+        union += u32::from(x.max(y));
+        for j in 0..3 {
+            color +=
+                u64::from(original.data[i][j].abs_diff(output.data[i][j])) * u64::from(x.max(y));
+        }
+    }
+    json!({"iou":intersection as f64/union.max(1) as f64,
+        "color":color as f64/(765.*f64::from(union.max(1))),"union_samples":union})
 }
 fn resolve_rows(depth: &[f32], data: &[Vec3], pixels: &mut [[u8; 3]]) {
     pixels.iter_mut().enumerate().for_each(|(i, p)| {
@@ -322,20 +356,24 @@ fn render(
             });
         }
         let mut image = Image::new(W, W);
+        let mut coverage = vec![0; W * W];
         image
             .data
             .par_chunks_mut(W * height / 2)
+            .zip(coverage.par_chunks_mut(W * height / 2))
             .enumerate()
-            .try_for_each(|(index, dst)| -> Result<()> {
+            .try_for_each(|(index, (dst, mask))| -> Result<()> {
                 let mut depth = vec![0.; band];
                 let mut lights = vec![Vec3::ZERO; band];
                 let fragments = draw((index, (&mut depth, &mut lights, None, None)))?;
                 debug_assert!(fragments.is_empty());
                 resolve_rows(&depth, &lights, dst);
+                coverage_rows(&depth, mask);
                 Ok(())
             })?;
         return Ok(Buffer {
             ready: Some(image),
+            coverage,
             ..Default::default()
         });
     }
@@ -447,9 +485,11 @@ pub(super) fn lit(
     atlas: &[u8],
     samples: &[(Vec4, Vec4)],
     strip: bool,
-) -> Result<Image> {
+) -> Result<(Image, Vec<u8>)> {
     let pass = if strip { Strip } else { Lit };
-    Ok(render(stage, parts, atlas, samples, 0, 0, pass)?.finish_lit())
+    let mut buf = render(stage, parts, atlas, samples, 0, 0, pass)?;
+    let image = buf.ready.take().unwrap_or_else(|| buf.resolve(&buf.lit));
+    Ok((image, buf.coverage()))
 }
 
 pub(super) fn verdict(
@@ -466,7 +506,7 @@ pub(super) fn score(
     parts: &[Part],
     atlas: &[u8],
     samples: &[(Vec4, Vec4)],
-    control: Option<&Image>,
+    control: Option<(&Image, &[u8])>,
     strip: bool,
 ) -> Result<(Value, bool)> {
     use views::View;
@@ -499,7 +539,7 @@ pub(super) fn score(
                 })
             });
             let loaded;
-            let original = if let Some(original) = control {
+            let original = if let Some((original, _)) = control {
                 original
             } else {
                 loaded = crate::agent::reference(path)
@@ -509,6 +549,9 @@ pub(super) fn score(
             let (metrics, _) = crate::pixels::compare::<false>(original, &image, None)?;
             let ok = metrics.iou >= IOU && metrics.color <= COLOR;
             let mut row = json!({"passed":ok,"metrics":metrics,"reference":path,"rgb_sha256":hash(image.data.as_flattened())});
+            if let Some((_, mask)) = control {
+                row["coverage"] = coverage_metrics(mask, &buf.coverage(), original, &image);
+            }
             if !ok {
                 if strip {
                     buf = render(stage, parts, atlas, samples, frame, level, StripOwners)?;
@@ -708,6 +751,23 @@ fn pose_writes_are_ordered_with_and_without_fragment_fallback() {
 }
 
 #[test]
+fn coverage_is_independent_of_light_and_counts_partial_pixels() {
+    let black = Image::new(2, 1);
+    let white = Image {
+        w: 2,
+        h: 1,
+        data: vec![[255, 255, 255]; 2],
+    };
+    let all = coverage_metrics(&[4, 2], &[4, 2], &black, &white);
+    assert_eq!(all["iou"], 1.);
+    assert_eq!(all["color"], 1.);
+    let partial = coverage_metrics(&[4, 0], &[3, 2], &black, &black);
+    assert_eq!(partial["iou"], 0.5);
+    assert_eq!(partial["union_samples"], 6);
+    assert_eq!(partial["color"], 0.);
+}
+
+#[test]
 fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
     let stage: Stage = serde_json::from_value(json!({
         "size": 1, "tiles": [{"name":"test","rect":[0,0,1],"double_sided":true}], "objects": [], "issues": [],
@@ -744,10 +804,9 @@ fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
         let first = render(&stage, &parts, &map, &camera, 0, 0, Score).unwrap();
         let strip = render(&stage, &parts, &map, &camera, 0, 0, Strip);
         if alpha == 255 {
-            assert_eq!(
-                strip.unwrap().finish_lit().data,
-                first.resolve(&first.lit).data
-            );
+            let strip = strip.unwrap();
+            assert_eq!(strip.coverage(), first.coverage());
+            assert_eq!(strip.ready.unwrap().data, first.resolve(&first.lit).data);
             // Force a miss and compare the attributed face for every region.
             let mut reference = Image::new(W, W);
             reference.data.fill([255; 3]);
@@ -759,7 +818,7 @@ fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
                     &parts,
                     &map,
                     &camera,
-                    Some(&reference),
+                    Some((&reference, &first.coverage())),
                     strip,
                 )
                 .unwrap()

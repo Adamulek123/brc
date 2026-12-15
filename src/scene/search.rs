@@ -175,8 +175,10 @@ pub(super) fn small(parts: &[Part], issues: &[Value]) -> bool {
 type Camera = std::sync::Arc<std::sync::OnceLock<Vec<(glam::Vec4, glam::Vec4)>>>;
 #[derive(Default)]
 pub(super) struct Scratch {
+    pub packed: Option<String>,
     pub control: Option<(Value, Vec<u8>)>,
     pub control_image: Option<Image>,
+    pub control_mask: Vec<u8>,
     pub automatic: bool,
     // At most one successful comparison for each of the four fit sizes.
     pub passes: std::collections::BTreeMap<usize, (String, Value)>,
@@ -196,6 +198,9 @@ pub(crate) struct FitGroup {
 }
 
 impl FitGroup {
+    pub(crate) fn packet(&mut self) -> &mut Option<String> {
+        &mut self.scratch.packed
+    }
     // A speculative failure is retried in order by the regular path, where
     // preflight diagnostics still take precedence over a decode error.
     pub(crate) fn prepare_small(&mut self, input: &Path) -> bool {
@@ -341,6 +346,9 @@ pub(crate) fn fit_profiles(
         row["violations"] = result["resources"]["violations"].take();
         row["visual_passed"] = result["gate_passed"].take();
         row["metrics"] = result["comparison"]["metrics"].clone();
+        if let Some(value) = result["comparison"].get("coverage") {
+            row["coverage"] = value.clone();
+        }
         row["module"] = result["game_module"].clone();
         row["evidence"] = result["evidence"].take();
         row["source_triangles"] = result["source_triangles"].take();
@@ -357,7 +365,7 @@ pub(crate) fn fit_profiles(
                 row[key] = v.clone();
             }
         }
-        if row["module"].is_string() {
+        if row["module"].is_string() || scratch.packed.as_ref().is_some_and(|p| !p.is_empty()) {
             selected = row;
             if !brief {
                 candidates.push(selected.clone());

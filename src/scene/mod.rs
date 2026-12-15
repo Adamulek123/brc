@@ -23,6 +23,8 @@ use std::{fs, io::BufWriter, path::Path, process::Command, time::Instant};
 struct Tile {
     name: String,
     rect: [usize; 3],
+    #[serde(skip)]
+    fit_height: Option<usize>,
     double_sided: bool,
 }
 #[derive(Deserialize, Serialize)]
@@ -306,7 +308,19 @@ fn frames(text: Option<&str>) -> Result<Vec<i32>> {
     Ok((f[0]..=f[1]).step_by(step as usize).collect())
 }
 
-fn blender_command() -> Result<Command> {
+pub(crate) const PLAYER: &str = concat!(
+    include_str!("../../studio/SurfaceContacts.luau"),
+    "\n",
+    include_str!("../../studio/Contacts.luau"),
+    "\n",
+    include_str!("../../studio/Dynamics.luau"),
+    "\n",
+    include_str!("../../studio/Lamps.luau"),
+    "\n",
+    include_str!("../../studio/Scene.luau")
+);
+
+pub(crate) fn blender_command() -> Result<Command> {
     let exe = std::env::current_exe()?;
     let base = exe.parent().context("missing executable directory")?;
     // Never execute a same-named script from the input working directory.
@@ -587,6 +601,12 @@ enum Reduction {
     Redistribute,
 }
 
+pub(crate) fn pack_lod(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Vec<u32> {
+    optimize(idx, verts, uv, idx.len() / 3, 2, true, Reduction::Ordinary)
+        .pop()
+        .unwrap()
+}
+
 fn optimize(
     idx: &[u32],
     verts: &[[f32; 6]],
@@ -611,7 +631,7 @@ fn optimize(
     // permissive and retry passes spends most of its time on vertices that
     // cannot survive. Start with one attribute-aware pass. Anchor extrema so
     // that broad planar sections and long narrow projections retain scale.
-    if fit && lods == 1 && idx.len() / 3 >= 32 * budget && idx.len() >= 12_000 {
+    if fit && lods == 1 && idx.len() / 3 >= 32 * budget {
         let mut flags = seam_flags(&pos, uv);
         for flag in &mut flags {
             if *flag == meshopt::SimplifyVertex::Protect {
@@ -835,7 +855,10 @@ fn geometry(
     // Dense small details can consume most of a proportional budget. For
     // static requests reserve a quarter by world-space surface area so large
     // low-density panels can retain their hard edges and material boundaries.
-    let areas = samples
+    // At extreme reductions neither a dense tiny prop nor a broad flat
+    // surface should consume the budget for the whole assembly.
+    let assembly = total / budget.max(1) >= 64 && stage.objects.len() >= 8;
+    let mut areas = samples
         .filter(|_| fit && budget < total && stage.objects.len() > 1)
         .map(|samples| {
             stage
@@ -855,13 +878,23 @@ fn geometry(
                 })
                 .collect::<Vec<_>>()
         });
+    if assembly && let Some(sizes) = &mut areas {
+        let mut sorted: Vec<_> = sizes.iter().copied().filter(|v| *v > 0.).collect();
+        sorted.sort_unstable_by(f64::total_cmp);
+        if let Some(&median) = sorted.get(sorted.len() / 2) {
+            for area in sizes {
+                *area = area.min(4.5 * median);
+            }
+        }
+    }
     let surface = areas.as_ref().map_or(0., |a| a.iter().sum::<f64>());
     let mut parts = vec![];
     for (object_index, obj) in stage.objects.iter().enumerate() {
         let object_count: usize = obj.groups.iter().map(|g| g.indices.len() / 3).sum();
         let density = match &areas {
             Some(values) if surface > 0. && object_count > 0 => {
-                0.75 + 0.25 * values[object_index] / surface * total as f64 / object_count as f64
+                let area = values[object_index] / surface * total as f64 / object_count as f64;
+                if assembly { area } else { 0.75 + 0.25 * area }
             }
             _ => 1.,
         };
@@ -1894,18 +1927,20 @@ fn compile_profile(
     };
     if static_fit {
         for part in &mut parts {
-            let rect = stage
-                .tiles
-                .get(part.material)
-                .context("invalid fit tile")?
-                .rect;
+            let tile = stage.tiles.get(part.material).context("invalid fit tile")?;
+            let rect = tile.rect;
             let [x, y, w] = rect;
+            let h = tile.fit_height.unwrap_or(w);
             ensure!(
-                w > 0 && w <= size && x <= size - w && y <= size - w,
+                w > 0 && w <= size && h > 0 && h <= size && x <= size - w && y <= size - h,
                 "invalid fit rectangle"
             );
             for uv in &mut part.uv {
+                let v = uv[1];
                 *uv = atlas_uv(*uv, rect, size);
+                if h != w {
+                    uv[1] = ((y as f32 + v * h as f32) / size as f32 * 1e7).round() * 1e-7;
+                }
             }
         }
     }
@@ -1927,7 +1962,7 @@ fn compile_profile(
             .iter()
             .map(|t| {
                 let [x, y, w] = t.rect;
-                (y..y + w).all(|v| {
+                (y..y + t.fit_height.unwrap_or(w)).all(|v| {
                     atlas[(v * size + x) * 10..(v * size + x + w) * 10]
                         .chunks_exact(10)
                         .all(|texel| texel[3] == 255)
@@ -1992,7 +2027,7 @@ fn compile_profile(
     let dir = output.context("missing scene output")?;
     let model = dir.join("model");
     if args.fit_baseline {
-        let image = raster::lit(
+        let (image, mask) = raster::lit(
             &stage,
             &parts,
             &atlas,
@@ -2000,6 +2035,7 @@ fn compile_profile(
             scratch.strip,
         )?;
         let path = dir.join("first-lit.png");
+        scratch.control_mask = mask;
         let png = image.encode()?;
         fs::write(&path, &png)?;
         let texture: usize = CHANNELS
@@ -2119,7 +2155,10 @@ fn compile_profile(
                     &atlas,
                     scratch.camera.get_or_init(raster::camera),
                     if scratch.automatic {
-                        scratch.control_image.as_ref()
+                        scratch
+                            .control_image
+                            .as_ref()
+                            .map(|img| (img, scratch.control_mask.as_slice()))
                     } else {
                         None
                     },
@@ -2146,17 +2185,7 @@ fn compile_profile(
             .clone()
             .map_or_else(|| digest_file(input), Ok)?;
         let key = format!("model/1-{digest}");
-        let player = concat!(
-            include_str!("../../studio/SurfaceContacts.luau"),
-            "\n",
-            include_str!("../../studio/Contacts.luau"),
-            "\n",
-            include_str!("../../studio/Dynamics.luau"),
-            "\n",
-            include_str!("../../studio/Lamps.luau"),
-            "\n",
-            include_str!("../../studio/Scene.luau")
-        );
+        let player = PLAYER;
         if !args.module_only {
             studio::scene_preview(
                 &dir,
@@ -2167,13 +2196,16 @@ fn compile_profile(
             let scores = json!({"backend":"preview","frames":{"model/1":{"packet":digest,"fixture":fixture}}});
             fs::write(dir.join("scores.json"), serde_json::to_vec(&scores)?)?;
         }
-        studio::game_module(
-            &dir,
-            &format!("local runtimeOnly=true\n{player}"),
-            &digest,
-            data.as_bytes(),
-        )?;
-        drop(data);
+        if scratch.packed.is_some() {
+            scratch.packed = Some(data);
+        } else {
+            studio::game_module(
+                &dir,
+                &format!("local runtimeOnly=true\n{player}"),
+                &digest,
+                data.as_bytes(),
+            )?;
+        }
         Ok(Some((texture_bytes, packet_bytes, key, fixture)))
     };
     let inspect = || -> Result<_> {
@@ -2226,7 +2258,9 @@ fn compile_profile(
         report["conservative_lods"] = true.into();
     }
     if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
-        report["game_module"] = json!(dir.join("Scene.rbxmx"));
+        if scratch.packed.is_none() {
+            report["game_module"] = json!(dir.join("Scene.rbxmx"));
+        }
         report["studio_key"] = key.into();
         report["source_sha256"] = fixture.into();
         report["packet_bytes"] = packet_bytes.into();

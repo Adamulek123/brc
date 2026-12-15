@@ -277,7 +277,20 @@ def check(exe, work):
             == version
         )
         rpc("notifications/initialized", notify=True)
-        assert rpc("tools/list")["result"]["tools"][0]["name"] == "brc_fit"
+        tools = rpc("tools/list")["result"]["tools"]
+        assert tools[0]["name"] == "brc_fit" and len(tools) == 10
+        assert not rpc("tools/call", {"name": "brc_doctor"})["result"]["isError"]
+        for ref in ["../other.png", str(white)]:
+            assert rpc(
+                "tools/call",
+                {
+                    "name": "brc_fit_batch",
+                    "arguments": {"jobs": [spec, dict(spec, reference=ref)]},
+                },
+            )["result"]["isError"]
+        assert rpc("tools/call", {"name": "brc_fit_blend", "arguments": spec})[
+            "result"
+        ]["isError"]
         for text, code in [("{", -32700), ("a" * 66000, -32600)]:
             print(text, file=server.stdin, flush=True)
             assert json.loads(server.stdout.readline())["error"]["code"] == code
@@ -294,6 +307,13 @@ def check(exe, work):
             "tools/call", {"name": "brc_fit", "arguments": dict(spec, plan=True)}
         )["result"]["isError"]
         assert set((work / "runs").iterdir()) == before
+        batch = rpc(
+            "tools/call", {"name": "brc_fit_batch", "arguments": {"jobs": [spec, spec]}}
+        )["result"]
+        assert (
+            not batch["isError"]
+            and len(batch["structuredContent"]["result"]["fits"]) == 2
+        )
         result = rpc("tools/call", {"name": "brc_fit", "arguments": spec})["result"]
         assert (
             not result["isError"]

@@ -1,0 +1,343 @@
+"""Exercise static scene packing without Blender, Studio, downloads or Pillow."""
+
+import base64
+import hashlib
+import json
+import struct
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zlib
+from pathlib import Path
+
+from test_source import png, triangle
+from test_worker import ask
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def grid(n):
+    """Planar indexed mesh with enough internal edges for an alternate LOD."""
+    xyz = [(x / n, y / n, 0.0) for y in range(n + 1) for x in range(n + 1)]
+    indices = []
+    for y in range(n):
+        for x in range(n):
+            i = y * (n + 1) + x
+            indices.extend((i, i + 1, i + n + 1, i + n + 1, i + 1, i + n + 2))
+    positions = b"".join(struct.pack("<3f", *pt) for pt in xyz)
+    normals = struct.pack("<3f", 0, 0, 1) * len(xyz)
+    faces = struct.pack(f"<{len(indices)}H", *indices)
+    binary = positions + normals + faces
+    info = {
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [
+            {"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}]}
+        ],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [
+            {"buffer": 0, "byteLength": len(positions)},
+            {"buffer": 0, "byteOffset": len(positions), "byteLength": len(normals)},
+            {
+                "buffer": 0,
+                "byteOffset": len(positions) + len(normals),
+                "byteLength": len(faces),
+            },
+        ],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": len(xyz),
+                "type": "VEC3",
+                "min": [0, 0, 0],
+                "max": [1, 1, 0],
+            },
+            {"bufferView": 1, "componentType": 5126, "count": len(xyz), "type": "VEC3"},
+            {
+                "bufferView": 2,
+                "componentType": 5123,
+                "count": len(indices),
+                "type": "SCALAR",
+            },
+        ],
+    }
+    doc = json.dumps(info).encode()
+    doc += b" " * (-len(doc) % 4)
+    return (
+        struct.pack(
+            "<4sIII4s", b"glTF", 2, 28 + len(doc) + len(binary), len(doc), b"JSON"
+        )
+        + doc
+        + struct.pack("<I4s", len(binary), b"BIN\0")
+        + binary
+    )
+
+
+def gradient():
+    def chunk(tag, b):
+        return (
+            struct.pack(">I", len(b)) + tag + b + struct.pack(">I", zlib.crc32(tag + b))
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+        + chunk(
+            b"IDAT",
+            zlib.compress(
+                b"".join(
+                    bytes([0]) + bytes([100 + 25 * y, 125, 225 - 50 * y]) * 4
+                    for y in range(4)
+                )
+            ),
+        )
+        + chunk(b"IEND", b"")
+    )
+
+
+def payload(module):
+    item = ET.fromstring(module.read_bytes()).find("Item/Item")
+    data = "".join(
+        chunk.findtext("Properties/string[@name='Value']")
+        for chunk in [item, *item.findall("Item")]
+    ).encode()
+    assert (
+        item.findtext("Properties/string[@name='Name']")
+        == "model/1-" + hashlib.sha256(data).hexdigest()
+    )
+    return json.loads(data), len(data)
+
+
+def check_worker(root, w):
+    for directory, color in [("A", (215, 65, 90)), ("B", (40, 192, 50))]:
+        folder = root / directory
+        folder.mkdir()
+        (folder / "tile.glb").write_bytes(triangle())
+        (folder / "foo.png").write_bytes(png(*color))
+    first = {"input": "A/tile.glb"}
+    second = {"input": "B/tile.glb"}
+    req = {
+        "op": "pack",
+        "assets": [dict(first, placements=[[0, 0, 0], [4, 0, 0, 90]]), second, first],
+        "triangles": 100,
+        "texture_bytes": 1000,
+        "packet_bytes": 100000,
+        "parts": 10,
+        "collision_boxes": True,
+        "lod_distance": 20,
+    }
+    invalid = [
+        {"assets": []},
+        {"assets": [[]]},
+        {"assets": [first] * 65},
+        {"assets": [first, {"input": "missing.glb"}]},
+        {"triangles": -1},
+        {"texture_bytes": None},
+        {"packet_bytes": []},
+        {"parts": 1.5},
+        {"name": "../invalid"},
+        {"name": None},
+        {"budget_only": None},
+        {"lod_distance": 0},
+        {"lod_distance": None},
+        {"no_such_key": True},
+    ]
+    invalid.extend(
+        {"assets": [dict(first, **kwargs)]}
+        for kwargs in (
+            {"bad": 1},
+            {"placements": []},
+            {"placements": [[0, 0]]},
+            {"placements": [[0, 0, 0, 0, 0]]},
+            {"placements": [[0, 0, 2e6]]},
+            {"placements": [[0, 0, 0]] * 1025},
+            {"weight": 0},
+            {"weight": 101},
+        )
+    )
+    for options in invalid:
+        ask(w, dict(req, **options), 2)
+    planned = ask(w, dict(req, plan=True))
+    assert planned["resource_passed"] is None and planned["gate_passed"] is None
+    assert planned["placements"] == 4 and planned["distinct_inputs"] == 2
+    assert not (root / "runs").exists()
+    result = ask(w, dict(req, name="station"))
+    assert result["gate_passed"] and result["resource_passed"]
+    assert sum(1 for _ in (root / "runs").glob("*/Scene.rbxmx")) == 1
+    selected = result["selected"]
+    module = root / selected["module"]
+    packet, n = payload(module)
+    assert packet["kind"] == "pack" and packet["version"] == 1
+    assert [g["asset"] for g in packet["groups"]] == [1, 2, 1]
+    assert packet["groups"][0]["placements"][1] == [4, 0, 0, 90]
+    assert len(packet["meshes"]) == 1
+    for a, color in zip(packet["assets"], [(215, 65, 90), (40, 192, 50)], strict=True):
+        assert a["parts"][0]["mesh"] == 1
+        data = packet["maps"][a["maps"]["ColorMap"] - 1]
+        assert base64.b64decode(data["rgba"])[:3] == bytes(color)
+        assert len(a["bounds"]) == 2
+    cost = selected["actual"]
+    assert cost == {
+        "triangles": 4,
+        "parts": 8,
+        "texture_bytes": sum(row["size"] ** 2 * 4 for row in packet["maps"]),
+        "packet_bytes": n,
+    }
+    stats = selected["statistics"]
+    assert stats["mesh_parts_by_lod"] == [4, 4] and stats["collision_boxes"] == 4
+    assert stats["texture_rgba_bytes"] < stats["unshared_texture_rgba_bytes"]
+    assert stats["unshared_texture_rgba_bytes"] == 64
+    check = ask(w, {"op": "verify", "input": selected["module"]})
+    assert all(check[key] == value for key, value in stats.items())
+    # Corrupt an index and regenerate the XML digest. Structural verification
+    # must catch the bad reference even though SHA-256 now agrees.
+    corrupt = module.read_bytes().replace(b'"mesh":1', b'"mesh":9', 1)
+    original = selected["studio_key"].split("-")[-1].encode()
+    body = corrupt.split(b'<string name="Value"><![CDATA[')[1].split(b"]]>")[0]
+    (root / "broken.rbxmx").write_bytes(
+        corrupt.replace(original, hashlib.sha256(body).hexdigest().encode())
+    )
+    ask(w, {"op": "verify", "input": "broken.rbxmx"}, 2)
+    ask(w, dict(req, name="station"), 2)
+    exact = ask(w, dict(req, **cost, brief=True, name="exact"))
+    assert exact["selected"] == dict(selected, module=exact["selected"]["module"])
+    assert "selected" not in exact["assets"][0]
+    assert (root / exact["selected"]["module"]).read_bytes() == module.read_bytes()
+    for key in cost:
+        rejected = ask(w, dict(req, **{key: cost[key] - 1}, name=f"miss-{key}"), 1)
+        assert not rejected["resource_passed"] and rejected["selected"] is None
+        assert rejected["attempts"][0]["violations"] == [key]
+        assert not (root / rejected["evidence"] / "Scene.rbxmx").exists()
+    unscored = ask(w, dict(req, budget_only=True))
+    assert unscored["gate_passed"] is None and unscored["resource_passed"]
+    # Replacing an external texture invalidates the previous request's maps.
+    (root / "B/foo.png").write_bytes((root / "A/foo.png").read_bytes())
+    changed = ask(w, req)["selected"]
+    assert changed["actual"]["texture_bytes"] == cost["texture_bytes"] - 4
+    assert changed["studio_key"] != selected["studio_key"]
+    (root / "gradient.glb").write_bytes(triangle(gradient()))
+    small = ask(
+        w,
+        dict(
+            req,
+            assets=[{"input": "gradient.glb"}],
+            texture_bytes=70000,
+            packet_bytes=500000,
+            budget_only=True,
+        ),
+    )
+    assert (
+        len(small["attempts"]) == 2
+        and small["selected"]["actual"]["texture_bytes"] <= 70000
+    )
+    assert small["assets"][0]["selected"]["atlas_size"] == 128
+    (root / "flat.glb").write_bytes(grid(20))
+    (root / "flat2.glb").write_bytes(grid(20))
+    planes = ask(
+        w,
+        dict(
+            req,
+            assets=[{"input": "flat.glb"}, {"input": "flat2.glb", "weight": 3}],
+            triangles=400,
+            packet_bytes=1000000,
+        ),
+    )
+    assert [a["limits"]["triangles"] for a in planes["assets"]] == [100, 300]
+    s = planes["selected"]["statistics"]
+    assert 0 < s["triangles"][1] < s["triangles"][0] <= 400
+    assert s["mesh_templates"] > s["unique_meshes"]
+    ask(w, {"op": "verify", "input": planes["selected"]["module"]})
+    return req
+
+
+def check_mcp(exe, root, spec, expected):
+    with subprocess.Popen(
+        [exe, "mcp", "--root", root],
+        cwd=root.parent,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as server:
+
+        def rpc(method, params=None, notify=False):
+            req = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+            if not notify:
+                req["id"] = 1
+            print(json.dumps(req), file=server.stdin, flush=True)
+            if not notify:
+                return json.loads(server.stdout.readline())["result"]
+
+        def call(**kw):
+            return rpc(
+                "tools/call", {"name": "brc_pack", "arguments": dict(spec, **kw)}
+            )["structuredContent"]
+
+        try:
+            rpc("initialize", {"protocolVersion": "2025-11-25"})
+            rpc("notifications/initialized", notify=True)
+            schema = next(
+                t for t in rpc("tools/list")["tools"] if t["name"] == "brc_pack"
+            )["inputSchema"]
+            assert schema["properties"]["assets"]["maxItems"] == 64
+            assert (
+                call(assets=[{"input": str(root / "A/tile.glb")}], plan=True)["exit"]
+                == 2
+            )
+            assert call(assets=[{"input": "../escape.glb"}], plan=True)["exit"] == 2
+            assert call(plan=True, name="mcp")["result"]["placements"] == 4
+            assert not (root / "runs" / "mcp").exists()
+            rejected = call(parts=7, name="mcp-miss")
+            assert rejected["exit"] == 1 and rejected["result"]["selected"] is None
+            emitted = call(name="mcp")
+            assert (
+                emitted["exit"] == 0
+                and emitted["result"]["selected"]["studio_key"] == expected
+            )
+        finally:
+            server.stdin.close()
+    assert server.returncode == 0
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Enable assertions for scene pack tests")
+    exe = Path(sys.argv[1]).resolve()
+    scratch = ROOT / ".local" / "pack28"
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        root = Path(tmp)
+        with subprocess.Popen(
+            [exe, "--worker"],
+            cwd=root,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        ) as w:
+            try:
+                req = check_worker(root, w)
+            finally:
+                w.stdin.close()
+        assert w.returncode == 0
+        req.pop("op")
+        (root / "spec.json").write_text(json.dumps(req), encoding="utf-8")
+        cli = subprocess.run(
+            [exe, "pack", "spec.json", "--json"],
+            cwd=root,
+            capture_output=True,
+            check=True,
+        )
+        selected = json.loads(cli.stdout)["result"]["selected"]
+        assert selected["actual"]["parts"] == 8
+        check_mcp(exe, root, req, selected["studio_key"])
+    print(
+        "Scene pack planning, weighted fit, sharing, LODs, bounds, rejection and recovery passed"
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,51 @@
+# Give an agent a project budget
+
+Run BRC in a writable project directory with trusted inputs. Keep the executable in a separate location on PATH. Create the policy once and review it with the game owner before committing it to the asset project.
+
+```sh
+brc doctor --json
+brc init --json
+brc inspect prop.glb --json
+brc estimate prop.glb --profile tight --json
+brc optimize prop.glb --profile tight --plan --json
+brc optimize prop.glb --profile tight --brief --json > fit.json
+brc explain fit.json --json
+```
+
+Only deliver the path in **result.selected.module** from a successful build. Run `brc verify PATH --json` on that module and validate it in an isolated client. A successful plan has no module. Read the exit code before using redirected output. If a repair is indicated, use [repair on a separate copy](automation.md) and rerun inspection on the new GLB.
+
+## Limits
+
+`brc init` creates `brc.json` in the current directory and refuses to replace it. The version 1 defaults are examples. They match the three mobile benchmark budgets. Set project-specific limits by replacing numbers or adding a named object to `profiles`. All four fields are required for each profile. The default name is `standard`. There is no parent-directory lookup. Only `estimate` and `optimize` use this policy.
+
+```json
+{
+  "version": 1,
+  "profiles": {
+    "compact": {"triangles":1500, "texture_bytes":98304, "packet_bytes":800000, "parts":12},
+    "tight": {"triangles":3000, "texture_bytes":524288, "packet_bytes":1600000, "parts":12},
+    "standard": {"triangles":6000, "texture_bytes":1310720, "packet_bytes":3200000, "parts":24}
+  }
+}
+```
+
+The first limit is the total near triangles, from 16 to 6,000. Texture bytes count decoded RGBA maps. Packet bytes count the serialized payload inside the Roblox module. Parts count runtime mesh chunks. The estimate shows how many full maps would fit by themselves at each atlas size. Uniform channels can use one texel. The actual build measures every limit and reports the SHA-256 of the policy file. Device memory, frame time, peak build memory and the enclosing XML file have separate costs.
+
+`optimize` delegates to [fit](fit-glb.md). Use a static GLB or the saved frame of a trusted Blender scene. Pass `--reference ref.png` for an independent first lit comparison. With automatic control, `coverage` reports a second overlap and color diagnostic using actual covered sample counts. This helps identify dark objects that disappear from the brightness mask. Existing brightness-based checks still govern publication. Exit 1 means measured rejection. Exit 2 means invalid input or an execution error. An absent score or null gate is unmeasured.
+
+## Wire requests
+
+Use `brc --json -` with one object on stdin or `brc --worker` with one object per line. Use the same working directory across calls. Keep the files stable until the answer arrives.
+
+```jsonl
+{"op":"init"}
+{"op":"estimate","input":"prop.glb","profile":"tight"}
+{"op":"optimize","input":"prop.glb","profile":"tight","plan":true}
+{"op":"optimize","input":"prop.glb","profile":"tight","brief":true}
+```
+
+For several assets sharing one budget, pass an explicit [scene pack](pack.md). For individual limits across a batch, see [agent requests](agents.md).
+
+## Clean old rejections
+
+`brc clean --days 7 --json` lists old rejected mobile fits in the local `runs` directory. Only a numbered fit directory containing a single rejected mobile module manifest with a matching evidence path qualifies. Successful modules, controls, captures, benchmark runs, mixed directories and unrelated files stay in place. Review `result.directories` first. Supply the returned digest with `brc clean --days 7 --apply DIGEST --json` to remove that exact set. Any changed candidate list or content requires another dry run. Run cleanup with exclusive access to a trusted local directory. It deletes files individually and can partially complete if an I/O error occurs. This command is CLI only.

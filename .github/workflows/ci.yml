@@ -24,6 +24,7 @@ jobs:
       - run: cargo +stable clippy --release --all-targets --locked -- -D warnings
       - run: cargo +stable test --release --locked
       - run: python scripts/test_mobile_suite.py
+      - run: python scripts/test_production.py
       - run: cargo +stable build --release --locked --bin brc
       - name: Pinned preview gate
         run: ./target/release/brc --json --all --brief --scores-only --against baselines/preview.json --name ci
@@ -34,18 +35,25 @@ jobs:
           kit=$(echo target/dist/*.tar.gz)
           sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")" brc-kit
           python scripts/test_kit.py brc-kit/brc
+          python scripts/test_project.py brc-kit/brc
+          python scripts/test_automation.py brc-kit/brc
+          python scripts/test_pack.py brc-kit/brc
       - name: Verify the installed archive on Windows
         if: runner.os == 'Windows'
         run: |
           $kit = (Get-ChildItem target/dist/*.zip).FullName
           $hash = (Get-Content "$kit.sha256").Split(' ')[0]
           ./scripts/install.ps1 $kit $hash brc-kit
-          python scripts/test_kit.py brc-kit/brc.exe
+          foreach ($script in 'test_kit', 'test_project', 'test_automation', 'test_pack') {
+            python "scripts/$script.py" brc-kit/brc.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Measure pinned mobile GLBs on manual runs
         if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: |
           python scripts/bench_mobile.py brc-kit/brc --fetch > target/dist/mobile.json
           python scripts/mobile_assets.py --fetch
+          python scripts/test_pack_mobile.py brc-kit/brc --out target/dist/packs.json
           python scripts/mobile_suite.py brc-kit/brc target/dist/mobile-compiler.json --compile-only
       - uses: actions/upload-artifact@v7
         if: success() || (failure() && github.event_name == 'workflow_dispatch' && runner.os == 'Linux')

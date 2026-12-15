@@ -1,0 +1,310 @@
+//! Agent operations share the CLI, worker and embedded response envelope.
+use super::*;
+use serde_json::{Value, json};
+use std::io::Read;
+
+// Dynamic tool arguments, unlike a derived named struct, would otherwise
+// silently take the last value of a repeated path, policy or budget.
+pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
+    use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+    struct Named(Value);
+    impl<'de> Deserialize<'de> for Named {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            d.deserialize_any(ArgsVisitor).map(Named)
+        }
+    }
+    struct ArgsVisitor;
+    impl<'de> Visitor<'de> for ArgsVisitor {
+        type Value = Value;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("JSON")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+            let mut out = serde_json::Map::new();
+            while let Some(k) = map.next_key::<String>()? {
+                if out.contains_key(&k) {
+                    return Err(A::Error::custom(format!("duplicate field {k}")));
+                }
+                out.insert(k, map.next_value::<Named>()?.0);
+            }
+            Ok(Value::Object(out))
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(v) = seq.next_element::<Named>()? {
+                out.push(v.0);
+            }
+            Ok(Value::Array(out))
+        }
+        fn visit_bool<E>(self, x: bool) -> Result<Value, E> {
+            Ok(x.into())
+        }
+        fn visit_str<E>(self, x: &str) -> Result<Value, E> {
+            Ok(x.into())
+        }
+        fn visit_unit<E>(self) -> Result<Value, E> {
+            Ok(Value::Null)
+        }
+        fn visit_i64<E>(self, x: i64) -> Result<Value, E> {
+            Ok(x.into())
+        }
+        fn visit_u64<E>(self, x: u64) -> Result<Value, E> {
+            Ok(x.into())
+        }
+        fn visit_f64<E>(self, x: f64) -> Result<Value, E> {
+            Ok(x.into())
+        }
+    }
+    Ok(serde_json::from_slice::<Named>(bytes)?.0)
+}
+
+#[derive(clap::Subcommand, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub(super) enum Tool {
+    /// Check the local compiler, working directory and optional Blender bridge.
+    Doctor,
+    /// Inspect a GLB before conversion without writing files.
+    Inspect { input: PathBuf },
+    /// Write a conservative repair to a new GLB next to the original.
+    Repair {
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Verify a local Roblox module against the embedded runtime and optional hash.
+    Verify {
+        input: PathBuf,
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
+    },
+    /// Compare a reference PNG and a candidate PNG.
+    Compare { input: PathBuf, other: PathBuf },
+    /// Diagnose an existing fit response or manifest.
+    Explain { input: PathBuf },
+    /// Build a mobile scene using a JSON pack specification.
+    Pack { input: PathBuf },
+    /// Create an editable brc.json policy in this directory.
+    Init,
+    /// Apply a named brc.json policy to a trusted GLB or Blender scene.
+    Optimize {
+        input: PathBuf,
+        #[arg(long, default_value = "standard")]
+        profile: String,
+        #[arg(long)]
+        plan: bool,
+        #[arg(long)]
+        brief: bool,
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reference: Option<PathBuf>,
+    },
+    /// Estimate per-map costs and fit search limits without creating files.
+    Estimate {
+        input: PathBuf,
+        #[arg(long, default_value = "standard")]
+        profile: String,
+    },
+    /// List old rejected fit manifests. --apply requires the digest of that exact list.
+    Clean {
+        #[arg(long, default_value_t = 7)]
+        days: u64,
+        #[arg(long)]
+        apply: Option<String>,
+    },
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    ensure!(file.metadata()?.is_file(), "expected regular file");
+    let mut bytes = Vec::new();
+    file.take(65537).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 65536, "maximum 64 KiB");
+    Ok(bytes)
+}
+impl Tool {
+    pub fn execute(self) -> Result<Value> {
+        match self {
+            Self::Pack { input } => {
+                let mut req = parse(&read(&input)?)?;
+                ensure!(
+                    req.is_object() && req.get("op").is_none_or(|v| v == "pack"),
+                    "expected a pack specification"
+                );
+                req["op"] = json!("pack");
+                pack::run(&req)
+            }
+            Self::Clean { days, apply } => clean(days, apply),
+            _ => run(&serde_json::to_value(self)?),
+        }
+    }
+}
+
+fn init() -> Result<Value> {
+    let path = Path::new("brc.json");
+    let config = json!({"version":1,"profiles":{
+        "compact":{"triangles":1500,"texture_bytes":98304,"parts":12,"packet_bytes":800000},
+        "tight":{"triangles":3000,"texture_bytes":524288,"parts":12,"packet_bytes":1600000},
+        "standard":{"triangles":6000,"texture_bytes":1310720,"parts":24,"packet_bytes":3200000}
+    }});
+    let mut file = fs::File::create_new(path)
+        .context("cannot create brc.json, existing policies are never replaced")?;
+    serde_json::to_writer_pretty(&mut file, &config)?;
+    writeln!(file)?;
+    file.flush()?;
+    Ok(json!({"config":path,"policy":config}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Policy {
+    version: u32,
+    profiles: BTreeMap<String, Budget>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Budget {
+    triangles: u32,
+    texture_bytes: u64,
+    packet_bytes: u64,
+    parts: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Job {
+    op: String,
+    input: PathBuf,
+    profile: Option<String>,
+    #[serde(default)]
+    plan: bool,
+    #[serde(default)]
+    brief: bool,
+    reference: Option<PathBuf>,
+}
+
+fn policy(request: &Value) -> Result<Value> {
+    ensure!(
+        !request.as_object().unwrap().values().any(Value::is_null),
+        "omit unused options instead of passing null"
+    );
+    let job: Job = serde_json::from_value(request.clone())?;
+    let bytes = read(Path::new("brc.json"))
+        .context("run brc init in the project directory and review the limits")?;
+    let raw = parse(&bytes)?;
+    ensure!(
+        raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
+            && p.iter()
+                .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
+        "expected named profiles in brc.json"
+    );
+    let cfg: Policy = serde_json::from_value(raw)?;
+    ensure!(cfg.version == 1, "unsupported brc.json version");
+    let profile = job.profile.as_deref().unwrap_or("standard");
+    let limits = cfg
+        .profiles
+        .get(profile)
+        .context("unknown profile in brc.json")?;
+    let mut spec = serde_json::to_value(limits)?;
+    spec["input"] = json!(job.input);
+    let estimate = job.op == "estimate";
+    spec["plan"] = json!(estimate || job.plan);
+    if let Some(path) = job.reference {
+        spec["reference"] = json!(path)
+    }
+    let mut result = serde_json::from_value::<fit::Fit>(spec)?.run(job.brief)?;
+    if estimate {
+        result["estimates"]=json!([256u64,128,64,32].map(|size|{
+            let bytes=4*size*size;
+            json!({"atlas_size":size,"rgba_bytes_per_full_map":bytes,"max_full_maps":(limits.texture_bytes/bytes).min(5),
+                "base64_bytes_per_full_map":4*bytes.div_ceil(3)})
+        }));
+    }
+    result["policy"] = json!({"profile":profile,"sha256":hash(&bytes)});
+    Ok(result)
+}
+pub(super) fn run(request: &Value) -> Result<Value> {
+    match request["op"].as_str() {
+        Some("pack") => pack::run(request),
+        Some("init") => {
+            ensure!(
+                request.as_object().unwrap().len() == 1,
+                "init takes no arguments"
+            );
+            init()
+        }
+        Some("optimize" | "estimate") => policy(request),
+        _ => automation::run(request, None),
+    }
+}
+
+// Delete only a rejected mobile fit manifest in an otherwise empty directory.
+// Never follow a redirected run directory or recursively delete a tree.
+fn clean(days: u64, apply: Option<String>) -> Result<Value> {
+    let age = std::time::Duration::from_secs(days.checked_mul(86400).context("invalid age")?);
+    let root = std::env::current_dir()?.canonicalize()?.join("runs");
+    let mut files = BTreeMap::new();
+    if root.try_exists()? {
+        ensure!(
+            root.symlink_metadata()?.is_dir() && root.canonicalize()? == root,
+            "runs must be a local directory"
+        );
+        for entry in fs::read_dir(&root)? {
+            let item = entry?;
+            let dir = item.path();
+            let name = item.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Some(tail) = name.strip_prefix("fit-") else {
+                continue;
+            };
+            if tail.split('-').count() != 4
+                || !tail.split('-').all(|n| n.parse::<u64>().is_ok())
+                || !item.file_type()?.is_dir()
+                || dir.canonicalize()? != dir
+            {
+                continue;
+            }
+            let path = dir.join("manifest.json");
+            if !path.try_exists()?
+                || !path.symlink_metadata()?.is_file()
+                || path.canonicalize()? != path
+                || path.metadata()?.modified()?.elapsed().unwrap_or_default() < age
+                || fs::read_dir(&dir)?.count() != 1
+            {
+                continue;
+            }
+            let Ok(bytes) = read(&path) else { continue };
+            let Ok(report) = parse(&bytes) else {
+                continue;
+            };
+            if report["module_only"] == true
+                && report["profile"] == "mobile"
+                && report.get("game_module").is_none()
+                && report["evidence"] == json!(Path::new("runs").join(name))
+                && (report["gate_passed"] == false || report["resources"]["passed"] == false)
+            {
+                files.insert(name.to_owned(), (hash(&bytes), bytes.len()));
+            }
+        }
+    }
+    let digest = hash(&serde_json::to_vec(&(&root, &files))?);
+    if let Some(approval) = &apply {
+        ensure!(
+            approval == &digest,
+            "cleanup plan changed, review a fresh dry run"
+        );
+        for (dir, (sha, _)) in &files {
+            let d = root.join(dir);
+            let f = d.join("manifest.json");
+            ensure!(
+                d.canonicalize()? == d && f.canonicalize()? == f && hash(&read(&f)?) == *sha,
+                "changed manifest"
+            );
+            fs::remove_file(f)?;
+            fs::remove_dir(d)?;
+        }
+    }
+    Ok(
+        json!({"days":days,"count":files.len(),"bytes":files.values().map(|x|x.1).sum::<usize>(),
+        "directories":files.keys().collect::<Vec<_>>(),"digest":digest,"applied":apply.is_some()}),
+    )
+}

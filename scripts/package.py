@@ -48,10 +48,17 @@ def main():
         "contacts",
         "relighting",
         "advanced",
+        "automation",
+        "pack",
+        "project",
+        "verify-asset",
     ):
         name = f"docs/{doc}.md"
         files[name] = root / name
     files["START.md"] = root / "docs/quickstart.md"
+    files["docs/measurements/pack-windows.json"] = (
+        root / "docs/measurements/pack-windows.json"
+    )
     files["docs/measurements/mobile-windows.json"] = (
         root / "docs/measurements/mobile-windows.json"
     )

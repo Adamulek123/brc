@@ -110,7 +110,14 @@ def verify_fit(model, tier, work, module, code, result):
             misses=[
                 {
                     k: c.get(k)
-                    for k in ("budget", "atlas_size", "violations", "actual", "metrics")
+                    for k in (
+                        "budget",
+                        "atlas_size",
+                        "violations",
+                        "actual",
+                        "metrics",
+                        "coverage",
+                    )
                 }
                 for c in result["candidates"]
             ],
@@ -136,6 +143,19 @@ def verify_fit(model, tier, work, module, code, result):
     ):
         require(0 < actual[field] <= policy[limit], f"over {field}")
     score = selected["metrics"]
+    coverage = selected.get("coverage")
+    require(
+        coverage == manifest["comparison"].get("coverage")
+        and (
+            coverage is None
+            or (
+                0 <= coverage["iou"] <= 1
+                and 0 <= coverage["color"] <= 1
+                and 0 < coverage["union_samples"] <= 4 * 256**2
+            )
+        ),
+        "invalid sample coverage",
+    )
     require(
         manifest["gate_passed"]
         and result["gate_passed"]
@@ -156,6 +176,7 @@ def verify_fit(model, tier, work, module, code, result):
         actual=actual,
         iou=score["iou"],
         color=score["color"],
+        coverage=coverage,
         issues=selected["issue_counts"],
         module_sha256=sha(src),
     )

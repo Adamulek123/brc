@@ -180,13 +180,19 @@ class Production(unittest.TestCase):
         self.assertEqual(row["status"], status)
 
     def test_diagnostic(self):
+        self.check_diagnostic("production-diagnostic", "production-v2")
+        self.check_diagnostic("production-v3-diagnostic", "production-v3")
+
+    def check_diagnostic(self, diagnostic_file, native_file):
         root = ROOT / "docs/measurements"
-        r = json.loads((root / "production-diagnostic-windows.json").read_bytes())
-        native = json.loads((root / "production-v2-windows.json").read_bytes())
+        r = json.loads((root / f"{diagnostic_file}-windows.json").read_bytes())
+        native = json.loads((root / f"{native_file}-windows.json").read_bytes())
         self.assertIs(r["diagnostic_only"], True)
         self.assertIs(r["lit_gate_evaluated"], False)
         for key in ("binary_sha256", "manifests"):
             self.assertEqual(native[key], r[key])
+        if native_file == "production-v3":
+            self.assertEqual(native["blender_sha256"], r["cycles_blender_sha256"])
         self.assertEqual(list(r["rows"]), native["models"])
         policy = POLICIES["standard"]
         self.assertEqual(
@@ -204,6 +210,10 @@ class Production(unittest.TestCase):
                 self.assertNotIn("status", row)
                 release = native["rows"][name + "/standard"]
                 self.assertEqual(row["source_triangles"], release["source_triangles"])
+                if native_file == "production-v3":
+                    self.assertIn("cycles", row)
+                    if release["status"] == "passed":
+                        self.assertEqual(row["module_sha256"], release["module_sha256"])
                 if row["independent_only"] == "budget":
                     self.assertTrue(row["violations"] and all(row["violations"]))
                     self.assertEqual(release["status"], "budget")
@@ -220,6 +230,26 @@ class Production(unittest.TestCase):
                 proof = dict(row["base_color"], id="case", directions=row["directions"])
                 apply_colors({"case": check}, [proof])
                 self.assertEqual(row["independent_only"], check["status"])
+                if "cycles" in row:
+                    lit = row["cycles"]
+                    self.assertEqual(lit["scope"], "cycles_agx_rgba")
+                    self.assertCountEqual(
+                        [
+                            (v["pitch"], v["yaw"], v["light_scale"])
+                            for v in lit["views"]
+                        ],
+                        [
+                            (pitch, yaw, s)
+                            for pitch, yaw in ((-15, 20), (35, 115), (60, 230))
+                            for s in (0.25, 1.0)
+                        ],
+                    )
+                    for v in lit["views"]:
+                        self.assertTrue(0 <= v["iou"] <= 1 and 0 <= v["color"] <= 1)
+                        self.assertIs(
+                            v["passed"], v["iou"] >= 0.95 and v["color"] <= 0.06
+                        )
+                    self.assertIs(lit["passed"], all(v["passed"] for v in lit["views"]))
 
     def test_studio_client(self):
         root = ROOT / "docs/measurements"
@@ -292,11 +322,12 @@ class Production(unittest.TestCase):
             ("native", "production-windows"),
             ("saved-blend", "production-blend-windows"),
             ("native", "production-v2-windows"),
+            ("native", "production-v3-windows"),
             ("saved-blend", "production-v2-blend-windows"),
         ):
             r = json.loads((ROOT / "docs/measurements" / (file + ".json")).read_bytes())
             self.assertEqual(route, r["route"])
-            if "v2" in file:
+            if "v2" in file or "v3" in file:
                 self.assertEqual(
                     r["color_gate"],
                     {"scope": "opaque_base_color", "iou": 0.95, "mae": 0.06},
@@ -319,6 +350,15 @@ class Production(unittest.TestCase):
                 name, tier = key.split("/")
                 with self.subTest(route=route, key=key):
                     self.fit(row, policies[tier], expected[name], route)
+                    if "v3" in file:
+                        for attempt in row.get("misses", [row]):
+                            if attempt.get("metrics") or "iou" in attempt:
+                                coverage = attempt["coverage"]
+                                for metric in ("iou", "color"):
+                                    self.assertTrue(0 <= coverage[metric] <= 1)
+                                self.assertTrue(
+                                    0 < coverage["union_samples"] <= 256 * 256 * 4
+                                )
             self.assertEqual(
                 set(r["samples"]), {"cold", "ready"} if route == "native" else {"cold"}
             )

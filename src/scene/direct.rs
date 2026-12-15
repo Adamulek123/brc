@@ -347,14 +347,15 @@ impl Material {
         &self,
         images: &[Option<Pixels>],
         width: usize,
+        height: usize,
         blender_atlas: bool,
         filter: bool,
     ) -> Vec<[u8; 10]> {
         let span = (self.max - self.min).max(Vec2::splat(1e-4));
         let repeat = self.min.min_element() < -0.0001 || self.max.max_element() > 1.0001;
-        let mut pixels = vec![[0u8; 10]; width * width];
+        let mut pixels = vec![[0u8; 10]; width * height];
         let mips = if filter && !blender_atlas {
-            mip::filtered(self, images, width)
+            mip::filtered(self, images, height)
         } else {
             Vec::new()
         };
@@ -457,7 +458,8 @@ impl Material {
         let w = width - 4;
         // A single color texture over the unit square can share coordinate
         // arithmetic across the tile. Preserve texel rounding and lerp order.
-        if !repeat
+        if width == height
+            && !repeat
             && !blender_atlas
             && !composite
             && mr.is_none()
@@ -503,7 +505,8 @@ impl Material {
             .for_each(|(y, row)| {
                 for (x, pixel) in row.iter_mut().enumerate() {
                     let axis = |a: usize| (a.clamp(2, w + 1) as f32 - 1.5) / w as f32;
-                    let uv = Vec2::new(axis(x), axis(y));
+                    let h = height - 4;
+                    let uv = Vec2::new(axis(x), (y.clamp(2, h + 1) as f32 - 1.5) / h as f32);
                     let bridge = blender_atlas.then(|| {
                         let coord = |a: usize, k: usize| {
                             // Integer translations of a unit tile must resolve
@@ -940,6 +943,36 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
     ))
 }
 
+// A partially filled final row used to waste up to half the pixels.
+// Only fitted GLBs can use these taller tiles. Published extraction stages,
+// the high-resolution control and the Blender sampling mode stay square.
+fn tile_height(size: usize, grid: usize, count: usize, column: usize, stretch: bool) -> usize {
+    let rows = if stretch {
+        (count - column).div_ceil(grid)
+    } else {
+        grid
+    };
+    size / rows
+}
+
+#[test]
+fn variable_tile_rows_keep_two_pixel_gutters() {
+    for size in [32, 64, 128, 256] {
+        for count in 1..=64 {
+            let grid = (count as f64).sqrt().ceil() as usize;
+            if size / grid < 8 {
+                continue;
+            }
+            for col in 0..grid {
+                let rows = (count - col).div_ceil(grid);
+                let h = tile_height(size, grid, count, col, true);
+                assert!(h >= size / grid && h * rows <= size && size - h * rows < rows);
+                assert_eq!(tile_height(size, grid, count, col, false), size / grid);
+            }
+        }
+    }
+}
+
 impl Scene {
     // Two small models can share the worker pool. Check actual retained
     // allocations, including the alpha capacity of compacted RGBA images.
@@ -1041,9 +1074,16 @@ impl Scene {
         }
         for (i, m) in materials.iter().enumerate() {
             let x = i % grid * stride;
-            let y = i / grid * stride;
+            let height = tile_height(
+                size,
+                grid,
+                materials.len(),
+                i % grid,
+                filter && !blender_atlas,
+            );
+            let y = i / grid * height;
             if reuse.is_none() {
-                let pixels = m.paint(&images, stride, blender_atlas, filter);
+                let pixels = m.paint(&images, stride, height, blender_atlas, filter);
                 if grid == 1 {
                     atlas = pixels;
                 } else {
@@ -1079,6 +1119,7 @@ impl Scene {
             tiles.push(Tile {
                 name: m.name.clone(),
                 rect: [x + 2, y + 2, stride - 4],
+                fit_height: Some(height - 4),
                 double_sided: m.sides,
             });
         }

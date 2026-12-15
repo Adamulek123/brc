@@ -1,5 +1,38 @@
 # Mobile production results
 
+## Current native run
+
+**22 of 24 standard-budget candidates passed five independent shape and base-color comparisons, up from 18.** The compiler still accepts 10 of 24 through its normal fit and independent verification. Its lit comparison rejects 14 before publication. All 24 have at least one candidate within the four resource limits. The same 24 assets were used during development, so these results measure regression coverage.
+
+| Standard mobile checks | Previous | Current |
+|---|---:|---:|
+| Within all resource limits | 24 | 24 |
+| Five independent silhouettes | 22 | 23 |
+| Five silhouettes and five base-color views | 18 | 22 |
+| Normal fit including its lit check, followed by independent verification | 10 | 10 |
+
+The [native report](measurements/production-v3-windows.json) includes the regular compact, tight and standard runs. Those passed 3, 7 and 10 assets respectively. Cold and ready workers agreed on output. Timings are a single trial under concurrent load. The [diagnostic report](measurements/production-v3-diagnostic-windows.json) separately examines the first standard candidate that fits the resource limits. It uses temporary modules and never publishes one. Both reports use the same release executable. See [fit](fit-glb.md) for the allocation rules.
+
+- ABeautifulGame went from 1,499,072 to 5,978 triangles. Limiting the share of the budget spent on broad flat surfaces raised the worst silhouette overlap from 0.917 to 0.951. The cutoff is 0.95.
+- Less filtering and filling unused atlas space reduced worst-view color error on Chess Set from 0.0685 to 0.0429, Book Encyclopedia Set from 0.0675 to 0.0542 and AntiqueCamera from 0.0793 to 0.0593. The limit is 0.06.
+- SheenCloth retained the silhouette but lost the fine repeating pattern (0.151 color error). StainedGlassLamp lost detail in the silhouette (0.926 overlap) and color (0.151 error). The opaque comparison cannot measure refraction.
+- Drill Press had 0.739 overlap by brightness and 0.985 by covered samples. The latter counts rasterized subpixels, including dark surfaces. Only StainedGlassLamp missed the coverage threshold on its first eligible standard candidate. Use `brc explain` to distinguish coverage loss from a lighting mismatch. This diagnostic leaves the original gate unchanged.
+
+## Independent relighting
+
+The [optional lighting test](verify-asset.md#check-lighting) ran on every standard diagnostic candidate. It compared 144 pairs of Cycles renders across three orientations and two light strengths. **15 of 24** passed all six comparisons. **14** also passed all five geometry and base-color views. These results measure Blender reconstructions. The opaque approximation is especially limited for glass and transmission.
+
+| Independent shape, color and Cycles checks | Fit accepted | Fit rejected |
+|---|---:|---:|
+| Passed | 6 | 8 |
+| Failed | 4 | 6 |
+
+Eight rejected candidates passed every independent test, including Drill Press, Dead Tree Trunk and the encyclopedia set. Four accepted modules missed at least one additional lighting comparison. These were Strawberry Chocolate Cake, GlassBrokenWindow, GlassVaseFlowers and PotOfCoals. The ten accepted module hashes match the diagnostic candidates. A single internal lit view is insufficient for either diagnosis or release testing. Keep both sets of results and inspect the target in Roblox.
+
+In the diagnostic JSON, `lit_gate_evaluated: false` describes the skipped internal fit check. `independent_only` records geometry and base color, and `cycles.passed` records the separate six-view check. The [gallery](gallery/README.md) shows a different experiment on four licensed assets.
+
+## Previous release candidate and saved Blender comparison
+
 **10 of 24 native standard fits passed all offline gates**, up from five in the [original benchmark](production.md). The saved Blender route passed nine, including CarConcept, which the native route rejected. Across both routes 11 distinct models passed at standard quality. Start with native GLB for static assets. If its fit fails, check whether a saved Blender export handles the material better before increasing the budget.
 
 | Route | Original passes | Current passes | Over budget | Lit view failed | Independent color failed |
@@ -24,7 +57,7 @@ The [independent diagnostic](measurements/production-diagnostic-windows.json) te
 - 18 passed both silhouette and base color. Chess Set, Book Encyclopedia Set, AntiqueCamera and SheenCloth lost too much base-color detail despite passing silhouettes.
 - A lit-view failure can still occur on a good silhouette. The compiler segments lit foreground at a brightness threshold. Dark areas can cross that threshold as textures and normals change. Inspect the render and lighting before blaming geometry.
 
-## Studio client checks
+## Studio client checks on the previous build
 
 **20 of 20 visible runs met the frame budget.** None of the 121 window checks found Studio minimized. The slower intervals in the background run show why keeping the window visible matters for this measurement.
 
@@ -46,7 +79,7 @@ Follow the [source preparation steps](production.md). Use a release build, set `
 ```sh
 python scripts/production_suite.py target/release/brc .local/production/native.json --trials 1 --colors
 python scripts/production_suite.py target/release/brc .local/production/saved.json --trials 1 --colors --saved-blend
-python scripts/production_diagnostic.py target/release/brc .local/production/diagnostic.json
+python scripts/production_diagnostic.py target/release/brc .local/production/diagnostic.json --lit
 python scripts/test_production.py
 ```
 

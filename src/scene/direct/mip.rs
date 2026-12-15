@@ -175,7 +175,10 @@ pub(super) fn filtered(
         if minification < 4. {
             continue;
         }
-        let div = 1usize << (minification as usize).ilog2().min(12);
+        // The bilinear atlas sample already blends two neighboring mip
+        // texels per axis. Preserve one more octave of color detail before
+        // interpolation to reduce averaging across unrelated UV islands.
+        let div = 1usize << ((minification as usize).ilog2().min(12) - u32::from(map.srgb));
         let bytes = image.width.div_ceil(div)
             * image.height.div_ceil(div)
             * (3 + usize::from(!image.alpha.is_empty()));

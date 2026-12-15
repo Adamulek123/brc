@@ -4,6 +4,12 @@ BRC is a Rust command-line compiler and visual benchmark for agents. Give it a t
 
 [Quick start](docs/quickstart.md) · [Budget fitting](docs/fit-glb.md) · [JSON and MCP](docs/agents.md) · [Mobile benchmark](docs/mobile-benchmark.md) · [Production results](docs/production-results.md) · [Build and install](docs/distribution.md)
 
+[![Four original Blender renders alongside Blender Decimate, gltfpack, BRC and color differences](docs/gallery/overview.png)](docs/gallery/README.md)
+
+[Explore the comparison gallery](docs/gallery/README.md) · [Inspect and repair](docs/automation.md) · [Set a project budget](docs/project.md) · [Build a shared scene](docs/pack.md)
+
+The gallery uses Blender Cycles to render the source and reconstruct each packed result. It includes failed examples, measured costs and commands to repeat the comparison.
+
 ## Reduce a model for mobile
 
 The [200-model benchmark](docs/mobile-matrix.md) checks three budgets, decoded texture sizes and five independent silhouette views. The [production benchmark](docs/production.md) adds dense scans, complex materials and scenes up to 1.5 million triangles. See the [tool comparison](docs/mobile-compare.md) for Blender Decimate and gltfpack.
@@ -23,10 +29,13 @@ For [asset packs and multiple budgets](docs/agents.md#fit-an-asset-pack), send a
 
 ## Choose a workflow
 
+- For a repeatable project policy, run `brc init --json` once. Review `brc.json`, then use `brc estimate prop.glb --profile tight --json` and `brc optimize prop.glb --profile tight --json`.
+- To check a shipped module against its source from five angles, run the [independent verifier](docs/verify-asset.md). Use `brc verify` for the faster structural check.
+
 - For [animation and cloth](docs/scenes.md) use the Blender bridge with a frame range. Inspect sampled fallbacks and test [contacts](docs/contacts.md) at runtime.
 - For [feathers and fabric](docs/fabrics.md), [lightning and particle effects](docs/effects.md) or varying topology, use [evaluated snapshots](docs/brcmesh.md) to compare sampled appearance and motion.
 - Use [dynamic lighting](docs/relighting.md) for a moving camera or changing lights. [Fixed lighting and shader fitting](docs/advanced.md) are specialist options.
-- For [batched conversion](docs/generation.md) and quick checks, keep a JSON Lines worker open. `brc mcp --root PATH` exposes local GLB fitting to an MCP client.
+- For [batched conversion](docs/generation.md) and quick checks, keep a JSON Lines worker open. `brc mcp --root PATH` exposes the [local tool set](docs/agents.md#mcp-and-studio).
 
 ## Run visual benchmarks from the checkout
 

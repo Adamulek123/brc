@@ -31,7 +31,9 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                 return launch([sys.executable, "-c", child + extra], **kwargs)
 
             with patch("subprocess.Popen", worker):
-                return suite.invoke_ready("brc", suite.ROOT, {"fit": {"input": "a.glb"}})
+                return suite.invoke_ready(
+                    "brc", suite.ROOT, {"fit": {"input": "a.glb"}}
+                )
 
         code, result, sample = measure()
         self.assertEqual(code, 1)
@@ -105,8 +107,12 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         self.assertEqual(rows["sample"]["status"], "invalid")
 
     def test_recorded_matrix(self):
+        self.check_matrix("mobile-matrix-windows")
+        self.check_matrix("mobile-v3-windows")
+
+    def check_matrix(self, name):
         report = json.loads(
-            (suite.ROOT / "docs/measurements/mobile-matrix-windows.json").read_bytes()
+            (suite.ROOT / f"docs/measurements/{name}.json").read_bytes()
         )
         models = json.loads(suite.MANIFEST.read_bytes())["models"]
         self.assertEqual(report["manifest_sha256"], suite.sha(suite.MANIFEST))
@@ -122,10 +128,28 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
             set(rows), {f"{m['id']}/{tier}" for m in models for tier in suite.POLICIES}
         )
         self.assertEqual(report["summary"], suite.summarize(rows))
+        if name == "mobile-v3-windows":
+            packs = report["packs"]
+            self.assertEqual(report["trials"], 1)
+            self.assertCountEqual([k for p in packs for k in p["keys"]], rows.keys())
+            self.assertTrue(
+                all(0 < len(p["keys"]) <= report["pack_size"] for p in packs)
+            )
+            self.assertEqual(
+                report["pack_totals"],
+                {
+                    "wall_ms": sum(p["wall_ms"] for p in packs),
+                    "peak_bytes": max(p["peak_bytes"] for p in packs),
+                },
+            )
         for key, row in rows.items():
             with self.subTest(case=key):
                 self.assertEqual(row["status"], "passed")
-                self.assertEqual(len(row["samples"]), report["trials"])
+                if name == "mobile-matrix-windows":
+                    self.assertEqual(len(row["samples"]), report["trials"])
+                else:
+                    self.assertTrue(0 <= row["coverage"]["iou"] <= 1)
+                    self.assertTrue(0 <= row["coverage"]["color"] <= 1)
                 self.assertTrue(0.95 <= row["iou"] <= 1 and 0 <= row["color"] <= 0.06)
                 self.assertEqual(len(row["views"]), 5)
                 self.assertEqual(len({tuple(d) for d in row["directions"]}), 5)
@@ -139,6 +163,30 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                     ("packet_bytes", "packet_bytes"),
                 ):
                     self.assertTrue(0 < actual[metric] <= limits[limit])
+
+    def test_pack_matrix(self):
+        report = json.loads(
+            (suite.ROOT / "docs/measurements/pack-windows.json").read_bytes()
+        )
+        families = report["families"]
+        catalog = json.loads(suite.MANIFEST.read_bytes())
+        self.assertEqual(set(catalog["sources"]), set(families))
+        for key, value in report["total"].items():
+            self.assertEqual(sum(f[key] for f in families.values()), value)
+        for family, row in families.items():
+            count = sum(m["family"] == family for m in catalog["models"])
+            self.assertEqual(row["sources"], count)
+            self.assertEqual(row["placements"], 3 * count)
+            self.assertTrue(0 < row["far"] <= row["near"])
+            self.assertTrue(0 < row["shared_rgba"] <= row["distinct_input_rgba"])
+            self.assertRegex(row["packet_sha256"], r"^[0-9a-f]{64}$")
+            for key, limit in (
+                ("near", "triangles"),
+                ("shared_rgba", "texture_bytes"),
+                ("parts", "parts"),
+                ("packet_bytes", "packet_bytes"),
+            ):
+                self.assertTrue(0 < row[key] <= report["budget"][limit])
 
     def test_recorded_comparison(self):
         report = json.loads(
