@@ -86,6 +86,8 @@ def check(exe, work):
     fixture(work / spec["input"])
     caps = run("--capabilities")
     assert caps["fit"]["inputs"] == ["glb", "blend"] and caps["benchmark_suites"]
+    assert caps["fit"]["array"]["max_jobs"] == 64
+    assert caps["fit"]["keep_blender_jsonl"]
     assert run("-", request={"capabilities": True}) == caps
     assert run("--list")["cases"]
     assert "error" in run("fit", code=2)
@@ -100,6 +102,14 @@ def check(exe, work):
         {"fit": dict(spec, extra=True)},
         {"fit": dict(spec, reference="missing.png")},
         {"fit": dict(spec, triangles=6001)},
+        [],
+        [spec] * 65,
+        [spec, []],
+        [spec, {"fit": spec}],
+        [spec, dict(spec, triangles=0)],
+        [spec, dict(spec, plan=True)],
+        [spec, dict(spec, input="bad.blend")],
+        {"fit": dict(spec, input="bad.blend"), "keep_blender": True},
     ]:
         assert "error" in run("-", request=invalid, code=2)
     plan = run(*opts, "--plan")
@@ -110,6 +120,16 @@ def check(exe, work):
     assert chosen["visual_passed"] and chosen["actual"]["triangles"] == 1
     module = (work / chosen["module"]).read_bytes()
     assert b"CompiledScene" in module
+    rows = run("-", request=[spec, dict(spec, parts=0), spec], code=1)["fits"]
+    assert [r["exit"] for r in rows] == [0, 1, 0]
+    assert rows[1]["result"]["selected"] is None
+    paths = [work / r["result"]["control"]["reference"] for r in rows]
+    assert len(set(paths)) == 3 and len({p.read_bytes() for p in paths}) == 1
+    for r in (rows[0], rows[2]):
+        assert (work / r["result"]["selected"]["module"]).read_bytes() == module
+    mixed = run("-", request=[spec, dict(spec, input="absent.glb"), spec], code=2)
+    assert [r["exit"] for r in mixed["fits"]] == [0, 2, 0]
+    assert "absent.glb" in mixed["fits"][1]["error"]
     independent = run(
         "--input",
         spec["input"],
@@ -166,6 +186,9 @@ def check(exe, work):
         text=True,
     ) as worker:
         for obj, expected in [
+            ([spec, dict(spec, reference=white.name), spec], 1),
+            ([spec, dict(spec, input="absent.glb")], 2),
+            ({"fit": spec, "keep_blender": True}, 2),
             ({"fit": dict(spec, parts=0)}, 1),
             ({"fit": {}}, 2),
             ({"fit": spec, "brief": True}, 0),
@@ -173,6 +196,12 @@ def check(exe, work):
             print(json.dumps(obj), file=worker.stdin, flush=True)
             reply = json.loads(worker.stdout.readline())
             assert reply["exit"] == expected, reply
+            if isinstance(obj, list):
+                rows = reply["result"]["fits"]
+                assert rows[0]["exit"] == 0 and rows[1]["exit"] == expected
+                if expected == 1:
+                    assert rows[1]["result"]["gate_passed"] is False
+                    assert rows[2]["result"]["gate_passed"] is True
         assert reply["result"]["selected"]["actual"] == chosen["actual"]
         worker.stdin.close()
     assert worker.returncode == 0

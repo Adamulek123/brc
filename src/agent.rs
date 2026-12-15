@@ -177,6 +177,8 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
         "requests":["input","batch","fit","list","capabilities"],
         "fit":{"inputs":["glb","blend"],"schema":crate::fit::schema(false),
+            "keep_blender_jsonl":worker,
+            "array":{"max_jobs":MAX_JOBS,"inputs":["glb"],"brief":true,"plan":false,"share":"adjacent_exact_paths"},
             "visual_default":"first_lit_vs_512px_compiler_preview","min_iou":crate::scene::FIT_IOU,"max_color":crate::scene::FIT_COLOR},
         "cli_json":true,"json_stdin":{"args":["--json","-"],"max_bytes":8388608},
         "mcp":{"transport":"stdio","tool":"brc_fit","inputs":["glb"]},

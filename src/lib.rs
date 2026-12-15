@@ -85,7 +85,7 @@ struct Args {
     /// Describe the agent protocol without loading a project.
     #[arg(long, exclusive = true)]
     capabilities: bool,
-    /// JSONL-only option for headless Blender batches.
+    /// JSONL-only option for headless Blender batches and .blend fits.
     #[arg(skip)]
     keep_blender: bool,
     /// List benchmark cases and frames as machine-readable JSON.
@@ -949,6 +949,21 @@ fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Valu
     Ok(results)
 }
 
+// A worker can mix persistent fits and ordinary exports. Release its retained
+// scene before a one-shot launch so two Blender processes never overlap.
+fn blender_session(
+    session: Option<&mut scene::Blender>,
+    keep: bool,
+) -> Option<&mut scene::Blender> {
+    if keep {
+        return session;
+    }
+    if let Some(slot) = session {
+        *slot = scene::Blender::default();
+    }
+    None
+}
+
 fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
     let started = Instant::now();
     if let Some(mut fit) = args.fit.take() {
@@ -960,7 +975,6 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 && args.albedo.is_none()
                 && args.name.is_none()
                 && !args.recover
-                && !args.keep_blender
                 && !args.capabilities
                 && !args.preview_only
                 && !args.verdict_only
@@ -968,7 +982,22 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
             "fit is exclusive"
         );
         fit.plan |= args.check;
-        return fit.run(args.brief);
+        let blend = fit
+            .input
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("blend"));
+        ensure!(
+            !args.keep_blender || (blender.is_some() && blend),
+            "fit keep_blender requires a .blend input on the JSON Lines worker"
+        );
+        if !blend || fit.plan {
+            return fit.run(args.brief);
+        }
+        return fit.execute(
+            args.brief,
+            blender_session(blender, args.keep_blender),
+            &mut scene::FitGroup::default(),
+        );
     }
     ensure!(
         !args.recover || (args.batch.is_some() && !args.check),
@@ -1209,9 +1238,12 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         } else if direct {
             direct_batch(jobs, false)?
         } else {
-            let extract = || {
-                scene::extract_batch(jobs, started, blender.filter(|_| args.keep_blender), shared)
+            let session = if direct_blend {
+                None
+            } else {
+                blender_session(blender, args.keep_blender)
             };
+            let extract = || scene::extract_batch(jobs, started, session, shared);
             if native.is_empty() {
                 scene::compile_batch(extract()?)?
             } else {
@@ -1257,6 +1289,16 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         return agent::preflight([&args], false);
     }
     if let Some(input) = args.input.take() {
+        if !args.direct_glb
+            && !args.direct_blend
+            && input.extension().is_some_and(|ext| {
+                ["glb", "blend", "gltf"]
+                    .iter()
+                    .any(|name| ext.eq_ignore_ascii_case(name))
+            })
+        {
+            blender_session(blender, false);
+        }
         return convert(args, &input);
     }
     ensure!(args.albedo.is_none(), "albedo requires input");
@@ -1531,8 +1573,31 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     Ok(report)
 }
 
-fn dispatch(line: &str, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
+enum JsonHost<'a> {
+    Worker(&'a mut scene::Blender),
+    Single,
+    Embedded,
+}
+
+fn dispatch(line: &str, host: JsonHost<'_>) -> Result<serde_json::Value> {
+    if line.trim_start().starts_with('[') {
+        return fit::many(line);
+    }
     let mut args: Args = serde_json::from_str(line)?;
+    // Single-request stdin already supports the CLI's batch and benchmark
+    // options, but cannot preserve a session across fit requests.
+    let mut temporary = scene::Blender::default();
+    let blender = match host {
+        JsonHost::Worker(session) => Some(session),
+        JsonHost::Single => {
+            ensure!(
+                !(args.keep_blender && args.fit.is_some()),
+                "fit keep_blender requires the JSON Lines worker"
+            );
+            Some(&mut temporary)
+        }
+        JsonHost::Embedded => None,
+    };
     ensure!(
         blender.is_some()
             || args.batch.is_some()
@@ -1550,10 +1615,6 @@ fn dispatch(line: &str, blender: Option<&mut scene::Blender>) -> Result<serde_js
         brief::project(&mut report);
     }
     Ok(report)
-}
-
-fn request(line: &str, blender: Option<&mut scene::Blender>) -> serde_json::Value {
-    envelope(dispatch(line, blender))
 }
 
 fn envelope(result: Result<serde_json::Value>) -> serde_json::Value {
@@ -1597,7 +1658,8 @@ impl Compiler {
     /// Run one fresh input, batch or list request synchronously. Invalid inputs return exit 2.
     /// No generated data or loaded Blender scene is kept between requests.
     pub fn request(&mut self, line: &str) -> serde_json::Value {
-        self.pool.install(|| request(line, None))
+        self.pool
+            .install(|| envelope(dispatch(line, JsonHost::Embedded)))
     }
 }
 
@@ -1606,7 +1668,7 @@ fn worker() -> Result<()> {
     let mut blender = scene::Blender::default();
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
-        let response = request(&line?, Some(&mut blender));
+        let response = envelope(dispatch(&line?, JsonHost::Worker(&mut blender)));
         serde_json::to_writer(&mut out, &response)?;
         writeln!(out)?;
         out.flush()?;
@@ -1645,6 +1707,13 @@ fn execute(mut args: Args, json: bool) -> Result<serde_json::Value> {
 }
 
 fn quality_exit(report: &serde_json::Value) -> u8 {
+    if let Some(rows) = report["fits"].as_array() {
+        return rows
+            .iter()
+            .map(|row| row["exit"].as_u64().unwrap_or(2) as u8)
+            .max()
+            .unwrap_or(2);
+    }
     u8::from(
         report["gate_passed"] == false
             || report["resources"]["passed"] == false
@@ -1678,7 +1747,7 @@ pub fn cli() -> ExitCode {
                 .read_to_string(&mut line)?;
             ensure!(line.len() <= 8 * 1024 * 1024, "request exceeds 8 MiB");
             let args = line.strip_prefix('\u{feff}').unwrap_or(&line);
-            dispatch(args, Some(&mut scene::Blender::default()))
+            dispatch(args, JsonHost::Single)
         })()
     } else {
         match Args::try_parse_from(argv) {

@@ -5,7 +5,7 @@ mod direct;
 mod lighting;
 mod raster;
 mod search;
-pub(crate) use search::fit_profiles;
+pub(crate) use search::{FitGroup, fit_profiles};
 pub(crate) const FIT_IOU: f64 = raster::IOU;
 pub(crate) const FIT_COLOR: f64 = raster::COLOR;
 mod views;
@@ -122,7 +122,7 @@ impl LampKey {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Part {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     mesh_collider: bool,
@@ -586,6 +586,9 @@ fn optimize(
     conservative: bool,
     fit: bool,
 ) -> Vec<Vec<u32>> {
+    if lods == 1 && budget * 3 >= idx.len() {
+        return vec![meshopt::optimize_vertex_cache(idx, verts.len())];
+    }
     let mut result: Vec<Vec<u32>> = vec![];
     let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
     let attr: Vec<f32> = verts
@@ -719,6 +722,13 @@ fn winding(tri: &[u32], vertices: &[[f32; 6]]) -> [[u32; 3]; 3] {
     };
     keys.rotate_left(start);
     keys
+}
+
+fn atlas_uv(uv: [f32; 2], [x, y, w]: [usize; 3], size: usize) -> [f32; 2] {
+    std::array::from_fn(|axis| {
+        let p = [x, y][axis] as f32 + uv[axis] * w as f32;
+        (p / size as f32 * 1e7).round() * 1e-7
+    })
 }
 
 fn geometry(
@@ -905,13 +915,15 @@ fn geometry(
                     }
                     *id = remap[old];
                 }
+                // Keep source UVs for a direct fit until its atlas has been chosen.
                 let uv = ids
                     .iter()
                     .map(|&i| {
-                        std::array::from_fn(|axis| {
-                            let p = [x, y][axis] as f32 + obj.uv[i][axis] * w as f32;
-                            (p / stage.size as f32 * 1e7).round() * 1e-7
-                        })
+                        if fit {
+                            obj.uv[i]
+                        } else {
+                            atlas_uv(obj.uv[i], tile.rect, stage.size)
+                        }
                     })
                     .collect();
                 let part = Part {
@@ -1538,6 +1550,15 @@ pub(super) fn verdicts(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Resul
 }
 
 fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> {
+    compile_profile(args, input, prepared, &mut search::Scratch::default())
+}
+
+fn compile_profile(
+    args: Args,
+    input: &Path,
+    prepared: Prepared,
+    scratch: &mut search::Scratch,
+) -> Result<Value> {
     let start = Instant::now();
     let Options {
         dynamic,
@@ -1575,7 +1596,10 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             };
             source_digest = Some(source.sha256);
             external_images = source.external_images;
-            let import = source.scene.paint(size, args.blender_atlas)?;
+            let import =
+                source
+                    .scene
+                    .paint(size, args.blender_atlas, scratch.atlases.remove(&size))?;
             if !args.module_only
                 && let Some(d) = &d
             {
@@ -1683,59 +1707,88 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     {
         fs::create_dir(dir.join("model"))?;
     }
+    let reusable = &mut scratch.geometry;
     let static_fit = args.fit_search && !args.fit_baseline && args.direct_glb;
-    let existing_issues = stage.issues.len();
-    let (source, mut parts) = geometry(
-        &mut stage,
-        root,
-        samples.as_deref(),
-        budget,
-        lods,
-        args.conservative_lods,
-        static_fit,
-    )?;
-    // Per-group floors and indivisible edge collapses can leave a small
-    // overshoot. Redistribute it before the planner halves the target.
-    // Always use the original geometry. A stalled part can't force retries
-    // indefinitely, even when its topology makes a collapse impossible.
-    if static_fit {
-        let count = |parts: &[Part]| parts.iter().map(|p| p.levels[0].len() / 3).sum::<usize>();
-        let initial = count(&parts);
-        let mut target = budget;
-        let mut actual = initial;
-        for _ in 0..3 {
-            if actual <= budget || actual > budget + budget / 4 {
-                break;
+    let (source, mut parts) = if let Some(saved) = reusable
+        .as_ref()
+        .filter(|g| static_fit && g.budget == budget)
+    {
+        stage.issues.extend_from_slice(&saved.issues);
+        (saved.source, saved.parts.clone())
+    } else {
+        *reusable = None;
+        let existing_issues = stage.issues.len();
+        let (source, mut parts) = geometry(
+            &mut stage,
+            root,
+            samples.as_deref(),
+            budget,
+            lods,
+            args.conservative_lods,
+            static_fit,
+        )?;
+        // Per-group floors and indivisible edge collapses can leave a small
+        // overshoot. Redistribute it before the planner halves the target.
+        // Always use the original geometry. A stalled part can't force retries
+        // indefinitely, even when its topology makes a collapse impossible.
+        if static_fit {
+            let count = |parts: &[Part]| parts.iter().map(|p| p.levels[0].len() / 3).sum::<usize>();
+            let initial = count(&parts);
+            let mut target = budget;
+            let mut actual = initial;
+            for _ in 0..3 {
+                if actual <= budget || actual > budget + budget / 4 {
+                    break;
+                }
+                let adjusted = (target * budget / actual)
+                    .saturating_sub(parts.len() * 2)
+                    .max(16);
+                if adjusted >= target {
+                    break;
+                }
+                target = adjusted;
+                drop(parts);
+                stage.issues.truncate(existing_issues);
+                parts = geometry(
+                    &mut stage,
+                    root,
+                    samples.as_deref(),
+                    target,
+                    lods,
+                    false,
+                    true,
+                )?
+                .1;
+                let next = count(&parts);
+                if next >= actual {
+                    break;
+                }
+                actual = next;
             }
-            let adjusted = (target * budget / actual)
-                .saturating_sub(parts.len() * 2)
-                .max(16);
-            if adjusted >= target {
-                break;
+            if target != budget {
+                stage
+                    .issues
+                    .push(json!({"code":"redistributed_budget","initial":initial,"target":target}));
             }
-            target = adjusted;
-            drop(parts);
-            stage.issues.truncate(existing_issues);
-            parts = geometry(
-                &mut stage,
-                root,
-                samples.as_deref(),
-                target,
-                lods,
-                false,
-                true,
-            )?
-            .1;
-            let next = count(&parts);
-            if next >= actual {
-                break;
-            }
-            actual = next;
         }
-        if target != budget {
-            stage
-                .issues
-                .push(json!({"code":"redistributed_budget","initial":initial,"target":target}));
+        // Geometry is independent of the atlas only on direct static GLBs.
+        // Avoid retaining unbounded data or duplicating user-provided issue text.
+        if static_fit && search::small(&parts, &stage.issues[existing_issues..]) {
+            *reusable = Some(search::Geometry {
+                budget,
+                source,
+                parts: parts.clone(),
+                issues: stage.issues[existing_issues..].to_vec(),
+            });
+        }
+        (source, parts)
+    };
+    if static_fit {
+        for part in &mut parts {
+            let rect = stage.tiles[part.material].rect;
+            for uv in &mut part.uv {
+                *uv = atlas_uv(*uv, rect, size);
+            }
         }
     }
     drop(samples);
@@ -1806,17 +1859,25 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
     let dir = output.context("missing scene output")?;
     let model = dir.join("model");
     if args.fit_baseline {
-        let image = raster::lit(&stage, &parts, &atlas)?;
+        let image = raster::lit(
+            &stage,
+            &parts,
+            &atlas,
+            scratch.camera.get_or_init(raster::camera),
+        )?;
         let path = dir.join("first-lit.png");
-        fs::write(&path, image.encode()?)?;
+        let png = image.encode()?;
+        fs::write(&path, &png)?;
         let texture: usize = CHANNELS
             .iter()
             .map(|(_, c)| map_size(&atlas, size, false, *c).pow(2) * 4)
             .sum();
-        return Ok(
-            json!({"reference":path,"source_triangles":source,"triangles":counts[0],
-            "atlas_size":size,"texture_rgba_bytes":texture,"rgb_sha256":hash(image.data.as_flattened())}),
-        );
+        let report = json!({"reference":path,"source_triangles":source,"triangles":counts[0],
+            "atlas_size":size,"texture_rgba_bytes":texture,"rgb_sha256":hash(image.data.as_flattened())});
+        if args.direct_glb {
+            scratch.control = Some((report.clone(), png));
+        }
+        return Ok(report);
     }
     let mut fit_score = Value::Null;
     let mut resources = args
@@ -1900,7 +1961,13 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
         ensure!(omitted == 0, "cannot publish a size-only measurement");
         if let Some(path) = &args.fit_reference {
             let views = Views([(views::View::Pose(0), path.clone())].into());
-            let (mut results, pass) = raster::verdict(&views, &stage, &parts, &atlas)?;
+            let (mut results, pass) = raster::score(
+                &views,
+                &stage,
+                &parts,
+                &atlas,
+                scratch.camera.get_or_init(raster::camera),
+            )?;
             fit_score = results["1"].take();
             if !pass {
                 return Ok(None);
@@ -1959,6 +2026,9 @@ fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> 
             (write(), inspect())
         };
     let outputs = outputs?;
+    if static_fit && matches!(size, 32 | 64 | 128 | 256) {
+        scratch.atlases.insert(size, atlas);
+    }
     let comparison = if fit_score.is_null() {
         preview?
     } else {

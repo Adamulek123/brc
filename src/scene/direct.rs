@@ -153,6 +153,18 @@ impl Pixels {
     }
 
     #[inline]
+    fn axis(uv: f32, len: usize) -> (usize, usize, f32) {
+        let x = uv * len as f32 - 0.5;
+        let x = if x >= 0. && x < len as f32 {
+            x
+        } else {
+            x.rem_euclid(len as f32)
+        };
+        let i = (x as usize).min(len - 1);
+        (i, if i + 1 == len { 0 } else { i + 1 }, x - i as f32)
+    }
+
+    #[inline]
     fn sample(
         &self,
         uv: Vec2,
@@ -160,21 +172,8 @@ impl Pixels {
         linearize: Option<&[f32; 256]>,
         bridge: Option<(Option<usize>, Option<usize>, usize)>,
     ) -> Vec3 {
-        let axis = |u: f32, length: usize| {
-            let len = length as f32;
-            let v = u * len - 0.5;
-            if v >= 0. && v < len {
-                v
-            } else {
-                v.rem_euclid(len)
-            }
-        };
-        let x = axis(uv.x, self.width);
-        let y = axis(uv.y, self.height);
-        let i = (x as usize).min(self.width - 1);
-        let j = (y as usize).min(self.height - 1);
-        let u = if i + 1 == self.width { 0 } else { i + 1 };
-        let v = if j + 1 == self.height { 0 } else { j + 1 };
+        let (i, u, fx) = Self::axis(uv.x, self.width);
+        let (j, v, fy) = Self::axis(uv.y, self.height);
         let get = |a, b| {
             let k: usize = 3 * (a + b * self.width);
             let channel = |x: u8| match linearize {
@@ -191,22 +190,19 @@ impl Pixels {
             // Blender indexes from the bottom. Exact rational texel centers
             // resolve ties in the opposite direction on the vertical axis.
             let x = col.map_or_else(
-                || if x - i as f32 >= 0.5 { u } else { i },
+                || if fx >= 0.5 { u } else { i },
                 |col| (2 * col + 1) * self.width / (2 * side),
             );
             let y = row.map_or_else(
-                || if y - j as f32 > 0.5 { v } else { j },
+                || if fy > 0.5 { v } else { j },
                 |row| self.height - 1 - (2 * (side - row) - 1) * self.height / (2 * side),
             );
             get(x, y)
         } else if nearest {
-            get(
-                if x - i as f32 >= 0.5 { u } else { i },
-                if y - j as f32 >= 0.5 { v } else { j },
-            )
+            get(if fx >= 0.5 { u } else { i }, if fy >= 0.5 { v } else { j })
         } else {
-            let row = |b| get(i, b).lerp(get(u, b), x - i as f32);
-            row(j).lerp(row(v), y - j as f32)
+            let row = |b| get(i, b).lerp(get(u, b), fx);
+            row(j).lerp(row(v), fy)
         };
         if linearize.is_some() {
             value
@@ -474,6 +470,46 @@ impl Material {
             return pixels;
         }
         let w = width - 4;
+        // A single color texture over the unit square can share coordinate
+        // arithmetic across the tile. Preserve texel rounding and lerp order.
+        if !repeat
+            && !blender_atlas
+            && !composite
+            && mr.is_none()
+            && normal.is_none()
+            && let Some((img, nearest)) = color
+        {
+            let axis = |a: usize, len: usize| {
+                let uv = (a.clamp(2, w + 1) as f32 - 1.5) / w as f32;
+                Pixels::axis(uv, len)
+            };
+            let cols = (0..width).map(|i| axis(i, img.width)).collect::<Vec<_>>();
+            let fixed = paint(Vec2::ZERO, None);
+            pixels
+                .par_chunks_mut(width)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    let (j, v, fy) = axis(y, img.height);
+                    let get = |x: usize, y: usize| {
+                        let p = 3 * (y * img.width + x);
+                        let d = &img.data[p..p + 3];
+                        Vec3::new(d[0] as f32, d[1] as f32, d[2] as f32)
+                    };
+                    for (p, &(i, u, fx)) in row.iter_mut().zip(&cols) {
+                        let sample = |b| get(i, b).lerp(get(u, b), fx);
+                        let rgb = if nearest {
+                            get(if fx >= 0.5 { u } else { i }, if fy >= 0.5 { v } else { j })
+                        } else {
+                            sample(j).lerp(sample(v), fy)
+                        } / 255.;
+                        *p = fixed;
+                        for c in 0..3 {
+                            p[c] = transfer[c][byte(rgb[c]) as usize];
+                        }
+                    }
+                });
+            return pixels;
+        }
         pixels
             .par_chunks_mut(width)
             .enumerate()
@@ -843,14 +879,19 @@ impl Scene {
         Ok(())
     }
 
-    pub fn paint(self, size: usize, blender_atlas: bool) -> Result<Import> {
+    pub(super) fn paint(
+        self,
+        size: usize,
+        blender_atlas: bool,
+        reuse: Option<Vec<u8>>,
+    ) -> Result<Import> {
         // A second verdict may request a smaller atlas than the first.
         self.check_size(size)?;
-        std::panic::catch_unwind(|| self.build(size, blender_atlas))
+        std::panic::catch_unwind(|| self.build(size, blender_atlas, reuse))
             .map_err(|_| anyhow::anyhow!("invalid GLB structure"))
     }
 
-    fn build(self, size: usize, blender_atlas: bool) -> Import {
+    fn build(self, size: usize, blender_atlas: bool, reuse: Option<Vec<u8>>) -> Import {
         let Scene {
             objects,
             samples,
@@ -864,7 +905,7 @@ impl Scene {
         } = self;
         let stride = size / grid;
         let mut tiles = vec![];
-        let mut atlas = vec![[0; 10]; size * size];
+        let mut atlas = Vec::new();
         let mut issues = vec![];
         if blender_atlas {
             issues.push(json!({"code":"blender_atlas","filter":"nearest"}));
@@ -875,13 +916,19 @@ impl Scene {
         for (i, m) in materials.iter().enumerate() {
             let x = i % grid * stride;
             let y = i / grid * stride;
-            let pixels = m.paint(&images, stride, blender_atlas);
-            if i == 0 {
-                atlas.fill(pixels[0])
-            }
-            for (row, data) in pixels.chunks_exact(stride).enumerate() {
-                let a = (y + row) * size + x;
-                atlas[a..a + stride].copy_from_slice(data);
+            if reuse.is_none() {
+                let pixels = m.paint(&images, stride, blender_atlas);
+                if grid == 1 {
+                    atlas = pixels;
+                } else {
+                    if i == 0 {
+                        atlas = vec![pixels[0]; size * size];
+                    }
+                    for (row, data) in pixels.chunks_exact(stride).enumerate() {
+                        let a = (y + row) * size + x;
+                        atlas[a..a + stride].copy_from_slice(data);
+                    }
+                }
             }
             if blender_atlas && m.ao.is_some() {
                 issues.push(json!({"code":"ignored_occlusion","material":m.name}));
@@ -909,7 +956,7 @@ impl Scene {
         }
         Import {
             samples,
-            atlas: atlas.into_flattened(),
+            atlas: reuse.unwrap_or_else(|| atlas.into_flattened()),
             stage: Stage {
                 basis: Some(basis.transpose().to_cols_array_2d()),
                 size,

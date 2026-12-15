@@ -25,19 +25,68 @@ pub(super) fn merge_static(parts: Vec<Part>) -> Vec<Part> {
     out
 }
 
+// Only the current triangle target survives across atlas trials. Source
+// objects and material order are fixed for the lifetime of this GLB fit.
+pub(super) struct Geometry {
+    pub budget: usize,
+    pub source: usize,
+    pub parts: Vec<Part>,
+    pub issues: Vec<Value>,
+}
+
+pub(super) fn small(parts: &[Part], issues: &[Value]) -> bool {
+    // At most one static pose and one level. Bound the retained clone,
+    // including names and the generated per-object diagnostic strings.
+    if parts.len() > 128 || issues.len() > 128 {
+        return false;
+    }
+    let bytes = parts
+        .iter()
+        .map(|p| 512 + p.name.len() + p.uv.len() * 8 + p.levels[0].len() * 4 + p.poses[0].len())
+        .sum::<usize>();
+    bytes <= 768 * 1024
+        && issues.iter().all(|i| {
+            i.as_object().is_some_and(|o| {
+                o.values()
+                    .all(|v| v.as_str().is_none_or(|s| s.len() <= 256))
+            })
+        })
+}
+
+#[derive(Default)]
+pub(super) struct Scratch {
+    pub control: Option<(Value, Vec<u8>)>,
+    pub geometry: Option<Geometry>,
+    pub camera: std::sync::OnceLock<Vec<(glam::Vec4, glam::Vec4)>>,
+    pub atlases: std::collections::BTreeMap<usize, Vec<u8>>,
+}
+
+/// One decoded source per contiguous group. Constructed inside the request,
+/// never owned by a worker or shared with a later request.
+#[derive(Default)]
+pub(crate) struct FitGroup {
+    source: Option<direct::Source>,
+    scratch: Scratch,
+}
+
 pub(crate) fn fit_profiles(
     jobs: Vec<Args>,
     input: &Path,
     report: &mut Value,
     brief: bool,
+    blender: Option<&mut Blender>,
+    group: &mut FitGroup,
 ) -> Result<()> {
     let mut stages = std::collections::BTreeMap::new();
     let mut batch_ms = 0;
     let mut digest = None;
     let source = if jobs[0].direct_glb {
-        Some(direct::decode(input, 512).context(
-            "static GLB import failed, try Blender evaluation with --input or save as .blend",
-        )?)
+        if group.source.is_none() {
+            group.source = Some(direct::decode(input, 512).context(
+                "static GLB import failed, try Blender evaluation with --input or save as .blend",
+            )?);
+        }
+        group.source.as_ref()
     } else {
         // Evaluate once and paint each atlas once, independent of geometry targets.
         let mut seen = std::collections::BTreeSet::new();
@@ -54,7 +103,7 @@ pub(crate) fn fit_profiles(
             })
             .collect();
         let before = digest_file(input)?;
-        let batch = extract_batch(requests, Instant::now(), None, true)?;
+        let batch = extract_batch(requests, Instant::now(), blender, true)?;
         ensure!(
             before == digest_file(input)?,
             "Blender source changed during evaluation"
@@ -71,12 +120,13 @@ pub(crate) fn fit_profiles(
     let mut candidates = vec![];
     let mut selected = Value::Null;
     let mut eligible = false;
+    let scratch = &mut group.scratch;
     for mut job in jobs {
         let size = job.atlas_size.unwrap();
         let budget = job.budget.unwrap();
         let baseline = job.fit_baseline;
         let mut row = json!({"atlas_size":size,"budget":budget});
-        let too_small = if let Some(source) = &source {
+        let too_small = if let Some(source) = source {
             source.scene.check_size(size).is_err()
         } else {
             stages[&size].join("atlas-too-small").try_exists()?
@@ -91,14 +141,22 @@ pub(crate) fn fit_profiles(
             continue;
         }
         let dir = output_dir(job.name.clone())?;
-        let prepared = if let Some(source) = &source {
-            Prepared::Direct(dir, Box::new(source.clone()), Instant::now())
+        let mut result = if baseline && let Some((saved, png)) = &scratch.control {
+            let path = dir.join("first-lit.png");
+            fs::write(&path, png)?;
+            let mut value = saved.clone();
+            value["reference"] = json!(path);
+            value
         } else {
-            job.fit_stage = Some(stages[&size].clone());
-            Prepared::Blender(dir, batch_ms, None, digest.clone())
+            let prepared = if let Some(source) = source {
+                Prepared::Direct(dir, Box::new(source.clone()), Instant::now())
+            } else {
+                job.fit_stage = Some(stages[&size].clone());
+                Prepared::Blender(dir, batch_ms, None, digest.clone())
+            };
+            job.fit_reference = reference.clone();
+            compile_profile(job, input, prepared, scratch)?
         };
-        job.fit_reference = reference.clone();
-        let mut result = compile_scene(job, input, prepared)?;
         if baseline {
             let path = PathBuf::from(result["reference"].as_str().context("missing control")?);
             crate::agent::reference(&path).context(

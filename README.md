@@ -19,6 +19,8 @@ cargo build --release --locked
 
 Replace the example limits with the game's policy. The plan checks paths and options without creating files. A successful build returns `result.selected.module`. Only that [Scene.rbxmx](docs/runtime.md) belongs in a game. Check warnings. By default the first lit CPU view must match a higher-detail compiler control. Use an independent PNG to check against another renderer. Validate on-device performance separately.
 
+For [asset packs and multiple budgets](docs/agents.md#fit-an-asset-pack), send an array of GLB fit specifications to `brc --json -`. Group each model's budgets together. For repeated Blender scenes, a short-lived [JSON Lines worker](docs/agents.md#repeat-blender-fits) can keep Blender open.
+
 ## Choose a workflow
 
 - For [animation and cloth](docs/scenes.md) use the Blender bridge with a frame range. Inspect sampled fallbacks and test [contacts](docs/contacts.md) at runtime.

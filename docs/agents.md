@@ -27,6 +27,36 @@ These are example limits. A mobile profile on a desktop is a resource policy. On
 
 In fit replies, exit 0 covers both plans and successful builds. A plan has no selection. A measured rejection is exit 1. Exit 2 requires correction. Stop on errors and inspect any partial evidence. In other requests use `check:true` for preflight where supported. The CLI exposes `--check` and `--brief`. Worker requests keep these controls on the outer object.
 
+## Fit an asset pack
+
+Read `fit.array` in capabilities. For up to 64 trusted GLB builds, send a JSON array to `brc --json -` on stdin or as one line to `brc --worker`. The embedded host also accepts the array. Each entry is the inner fit specification. Use individual fit objects for plans and full diagnostics. The MCP tool still takes one model at a time.
+
+This example tests two policies on one prop. Add other models to the same array to amortize process startup. In a shell with input redirection, save it as `pack.json` and run `brc --json - < pack.json`. On PowerShell use `Get-Content -Raw pack.json | brc --json -` with UTF-8 output.
+
+```json
+[
+  {"input":"prop.glb","triangles":1500,"texture_bytes":98304,"packet_bytes":800000,"parts":12},
+  {"input":"prop.glb","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12}
+]
+```
+
+Keep the source and all external images stable until the reply. Consecutive identical path spellings share one source snapshot, the high-detail control when requested, and bounded intermediate data. A different path, a build error or the end of the array releases the group. Each row still applies its own limits and reference, scores its candidates and writes separate evidence. No decoded model persists between requests.
+
+1. Validate policies before submitting. Malformed specifications reject the whole array before any output. Plans and Blender scenes require the individual request form.
+2. Read `result.fits` in input order even on nonzero process exit. Each row has its own compact `exit` and `result` or `error`. The outer exit is the largest row exit. Missing files and conversion failures produce a row with exit 2 and later jobs still run.
+3. Use only a successful row's `result.selected.module`. Retry only affected rows. Use the outer `result.ms` for the whole pack and include launch and transport time when measuring agent latency.
+
+## Repeat Blender fits
+
+In a short-lived `brc --worker` process, send one line per saved-frame fit. Check `fit.keep_blender_jsonl` in capabilities. The option belongs on the outer object and requires the JSON Lines worker.
+
+```jsonl
+{"fit":{"input":"bench.blend","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000},"brief":true,"keep_blender":true}
+{"fit":{"input":"lamp.blend","triangles":1500,"texture_bytes":98304,"packet_bytes":800000},"brief":true,"keep_blender":true}
+```
+
+The first request launches headless Blender. Each subsequent request reopens its source with scripts disabled and evaluates fresh stages. Failed extraction discards the child. An ordinary Blender export closes the retained process before launching a new one. Close worker stdin and wait for exit when done. The last scene remains resident while idle, so leave reuse off for memory-constrained hosts or unrelated projects.
+
 ## MCP and Studio
 
 Register BRC alongside the [Roblox Studio MCP server](https://create.roblox.com/docs/studio/mcp) in a client supporting multiple servers. The client calls each independently. This example uses a common client configuration format. Use absolute paths and replace both placeholders.

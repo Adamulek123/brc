@@ -1,0 +1,391 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "base": "ac61e4905a8bffcb0b5f0e6a6f148f749ec2b030",
+  "executable_sha256": [
+    "806e962cf7ee8e92778586e3b47ec89d4beb4788d200f9f97c7e3bee7f24a877",
+    "a327f7f0d72c9f44202c31f057da6c99fc333018ab2db256574d8e59f63902b6"
+  ],
+  "manifest_sha256": "f326b746da401c1118205066dbeb1e77a251854a67e0a44b128622882351b529",
+  "order": [
+    "base",
+    "optimized"
+  ],
+  "units": {
+    "ms": "paired medians except totals and historical matrix",
+    "speedup": "base ms / optimized ms",
+    "peak": "max MiB working set (sampled process tree for Blender)",
+    "idle": "max MiB retained between Blender requests",
+    "wins": "faster optimized pairs"
+  },
+  "results": {
+    "warm_small": {
+      "trials": 7,
+      "ms": [
+        37.64,
+        29.36
+      ],
+      "speedup": 1.282,
+      "peak": [
+        16.79,
+        16.31
+      ],
+      "wins": 7
+    },
+    "warm_ambulance": {
+      "trials": 7,
+      "ms": [
+        66.91,
+        47.93
+      ],
+      "speedup": 1.396,
+      "peak": [
+        17.66,
+        16.73
+      ],
+      "wins": 7
+    },
+    "warm_limit": {
+      "trials": 7,
+      "ms": [
+        143.02,
+        57.81
+      ],
+      "speedup": 2.474,
+      "peak": [
+        16.3,
+        14.97
+      ],
+      "wins": 7
+    },
+    "warm_bottle": {
+      "trials": 7,
+      "ms": [
+        79.25,
+        75.73
+      ],
+      "speedup": 1.046,
+      "peak": [
+        64.75,
+        64.05
+      ],
+      "wins": 6
+    },
+    "warm_boom": {
+      "trials": 7,
+      "ms": [
+        202.11,
+        143.14
+      ],
+      "speedup": 1.412,
+      "peak": [
+        66.3,
+        65.18
+      ],
+      "wins": 7
+    },
+    "warm_fish": {
+      "trials": 7,
+      "ms": [
+        161.83,
+        116.29
+      ],
+      "speedup": 1.392,
+      "peak": [
+        55.02,
+        54.96
+      ],
+      "wins": 7
+    },
+    "warm_budget": {
+      "trials": 7,
+      "ms": [
+        9.43,
+        8.54
+      ],
+      "speedup": 1.104,
+      "peak": [
+        9.54,
+        9.61
+      ],
+      "wins": 6
+    },
+    "cold_small": {
+      "trials": 7,
+      "ms": [
+        140.26,
+        138.99
+      ],
+      "speedup": 1.009,
+      "peak": [
+        16.49,
+        15.45
+      ],
+      "wins": 5
+    },
+    "cold_ambulance": {
+      "trials": 7,
+      "ms": [
+        179.4,
+        153.58
+      ],
+      "speedup": 1.168,
+      "peak": [
+        17.3,
+        16.3
+      ],
+      "wins": 7
+    },
+    "cold_limit": {
+      "trials": 7,
+      "ms": [
+        262.48,
+        158.45
+      ],
+      "speedup": 1.657,
+      "peak": [
+        15.71,
+        14.58
+      ],
+      "wins": 7
+    },
+    "cold_bottle": {
+      "trials": 7,
+      "ms": [
+        199.36,
+        217.52
+      ],
+      "speedup": 0.917,
+      "peak": [
+        64.46,
+        63.63
+      ],
+      "wins": 5
+    },
+    "cold_boom": {
+      "trials": 7,
+      "ms": [
+        325.76,
+        294.5
+      ],
+      "speedup": 1.106,
+      "peak": [
+        66.01,
+        64.8
+      ],
+      "wins": 7
+    },
+    "cold_fish": {
+      "trials": 7,
+      "ms": [
+        280.26,
+        235.06
+      ],
+      "speedup": 1.192,
+      "peak": [
+        54.62,
+        54.7
+      ],
+      "wins": 7
+    },
+    "cold_budget": {
+      "trials": 7,
+      "ms": [
+        131.15,
+        132.32
+      ],
+      "speedup": 0.991,
+      "peak": [
+        9.18,
+        9.25
+      ],
+      "wins": 3
+    },
+    "warm_distinct": {
+      "trials": 7,
+      "ms": [
+        326.54,
+        256.69
+      ],
+      "speedup": 1.272,
+      "peak": [
+        18.44,
+        17.2
+      ],
+      "wins": 7
+    },
+    "cold_distinct": {
+      "trials": 7,
+      "ms": [
+        1206.73,
+        370.48
+      ],
+      "speedup": 3.257,
+      "peak": [
+        17.68,
+        16.95
+      ],
+      "wins": 7
+    },
+    "warm_tiers": {
+      "trials": 7,
+      "ms": [
+        490.35,
+        248.11
+      ],
+      "speedup": 1.976,
+      "peak": [
+        66.93,
+        65.76
+      ],
+      "wins": 7
+    },
+    "cold_tiers": {
+      "trials": 7,
+      "ms": [
+        1514.24,
+        353.46
+      ],
+      "speedup": 4.284,
+      "peak": [
+        66.05,
+        65.31
+      ],
+      "wins": 7
+    },
+    "matrix": {
+      "ms": [
+        92581.95,
+        13275.95
+      ],
+      "speedup": 6.974,
+      "peak": [
+        19.52,
+        18.79
+      ]
+    },
+    "repeat_cold_bottle": {
+      "trials": 11,
+      "ms": [
+        196.745,
+        185.265
+      ],
+      "speedup": 1.062,
+      "peak": [
+        64.45,
+        63.77
+      ],
+      "wins": 9
+    },
+    "repeat_cold_budget": {
+      "trials": 11,
+      "ms": [
+        118.284,
+        113.406
+      ],
+      "speedup": 1.043,
+      "peak": [
+        9.0,
+        9.26
+      ],
+      "wins": 6
+    },
+    "blend_first": {
+      "trials": 9,
+      "ms": [
+        1043.04,
+        904.62
+      ],
+      "speedup": 1.153,
+      "peak": [
+        331.35,
+        331.65
+      ],
+      "wins": 9,
+      "idle": [
+        7.17,
+        246.36
+      ]
+    },
+    "blend_next": {
+      "trials": 9,
+      "ms": [
+        997.06,
+        106.84
+      ],
+      "speedup": 9.332,
+      "peak": [
+        332.87,
+        337.78
+      ],
+      "wins": 9,
+      "idle": [
+        7.32,
+        265.21
+      ]
+    },
+    "blend_next_total": {
+      "trials": 9,
+      "ms": [
+        10668.13,
+        2951.39
+      ],
+      "speedup": 3.615,
+      "peak": [
+        332.87,
+        337.78
+      ],
+      "wins": 9
+    },
+    "ready_matrix_total": {
+      "trials": 10,
+      "ms": [
+        17861.8,
+        10480.748
+      ],
+      "speedup": 1.704,
+      "peak": [
+        20.89,
+        19.65
+      ],
+      "wins": 10
+    }
+  },
+  "ready_matrix_ms": [
+    [
+      1974.35,
+      1897.7,
+      1877.27,
+      1805.06,
+      1803.95,
+      1615.97,
+      1660.26,
+      1808.85,
+      1702.92,
+      1715.47
+    ],
+    [
+      1198.08,
+      1224.22,
+      1103.45,
+      1083.95,
+      1069.7,
+      996.32,
+      884.65,
+      937.31,
+      978.71,
+      1004.35
+    ]
+  ],
+  "packed_matrix_ms": [
+    2358.68,
+    1291.57,
+    1490.51,
+    1307.49,
+    1201.44,
+    1039.82,
+    1174.37,
+    1090.86,
+    1153.15,
+    1168.08
+  ]
+}

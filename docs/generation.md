@@ -245,7 +245,7 @@ Blender already runs in background mode. To keep it running between PBR `.blend`
 {"batch":"second-pair.json","keep_blender":true}
 ```
 
-Each file contains a job array or a profiles object. A single job in an array works too. Give each job a new directory name. Use this top-level worker option only with Blender batches. A plain batch keeps its normal one-process-per-batch behavior.
+Each file contains a job array or a profiles object. A single job in an array works too. Give each job a new directory name. The same top-level option works with individual [Blender fits](agents.md#repeat-blender-fits). A plain batch keeps its normal one-process-per-batch behavior.
 
 The first request starts Blender. Every request reopens its sources with scripts disabled, evaluates the requested frames and writes a new stage. A failed extraction discards the child and returns an error. Read the first job's `stage/blender.log` and use new job names for any retry. Closing worker stdin stops Blender and releases the last open scene. While idle it retains that scene in memory. Prefer short-lived workers when memory is constrained.
 

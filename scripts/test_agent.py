@@ -365,9 +365,14 @@ def exercise(request, embedded):
         ask({"focus": ["burst/6"]}, 2)
         ask({"scores_only": True, "all": True}, 2)
     assert caps["keep_blender"] != embedded and "object" in caps["batch"]
+    assert caps["fit"]["keep_blender_jsonl"] != embedded
     triangle(Path("shape.glb"))
     fit = dict(input="shape.glb", triangles=3000, texture_bytes=524288, packet_bytes=1600000)
     assert ask({"fit": fit, "check": True})["plan"]["control"]
+    for bad in ([fit, dict(fit, parts=None)], [fit, dict(fit, extra=True)], [fit] * 65):
+        ask(bad, 2)
+    if embedded:
+        ask({"fit": dict(fit, input="source.blend"), "keep_blender": True}, 2)
     ask({"fit": dict(fit, triangles=1)}, 2)
     a = dict(name="first", input="shape.glb", direct_glb=True, atlas_size=64)
     b = dict(a, name="second", mobile=True, module_only=True)
@@ -421,6 +426,17 @@ def exercise(request, embedded):
     full = ask({"batch": batch})
     fitted = ask({"fit": fit, "brief": True})
     assert fitted["selected"]["visual_passed"] and Path(fitted["selected"]["module"]).is_file()
+    packed = ask([fit, dict(fit, packet_bytes=1), fit], 1)["result"]["fits"]
+    assert [r["exit"] for r in packed] == [0, 1, 0]
+    original = Path(fitted["selected"]["module"]).read_bytes()
+    for row in (packed[0], packed[2]):
+        assert Path(row["result"]["selected"]["module"]).read_bytes() == original
+    src = Path(fit["input"])
+    data = src.read_bytes()
+    src.write_bytes(b"broken")
+    assert ask([fit], 2)["result"]["fits"][0]["exit"] == 2
+    src.write_bytes(data)
+    assert ask([fit])["fits"][0]["exit"] == 0
     assert len(full["jobs"]) == 2
     before = set(Path("runs").iterdir())
     ask({"batch": [dict(a, name="unused"), b], "check": True}, 2)

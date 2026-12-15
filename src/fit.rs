@@ -75,8 +75,7 @@ pub(super) fn schema(mcp: bool) -> Value {
 }
 
 impl Fit {
-    pub fn run(&self, brief: bool) -> Result<Value> {
-        let start = Instant::now();
+    fn validate(&self) -> Result<bool> {
         ensure!(self.input.to_str().is_some(), "input path must be UTF-8");
         let ext = self.input.extension().unwrap_or_default();
         let direct = ext.eq_ignore_ascii_case("glb");
@@ -92,9 +91,25 @@ impl Fit {
             !self.budget_only || self.reference.is_none(),
             "budget_only conflicts with reference"
         );
+        Ok(direct)
+    }
+
+    pub fn run(&self, brief: bool) -> Result<Value> {
+        self.execute(brief, None, &mut scene::FitGroup::default())
+    }
+
+    pub(super) fn execute(
+        &self,
+        brief: bool,
+        blender: Option<&mut scene::Blender>,
+        group: &mut scene::FitGroup,
+    ) -> Result<Value> {
+        let start = Instant::now();
+        let direct = self.validate()?;
         if let Some(path) = &self.reference {
             agent::reference(path)?;
         }
+
         let limits = scene::resources::Limits::mobile(
             self.triangles,
             self.texture_bytes,
@@ -160,8 +175,45 @@ impl Fit {
             }
             return Ok(report);
         }
-        scene::fit_profiles(jobs, &self.input, &mut report, brief)?;
+        scene::fit_profiles(jobs, &self.input, &mut report, brief, blender, group)?;
         report["ms"] = json!(start.elapsed().as_millis());
         Ok(report)
     }
+}
+
+// A top-level array contains the same named arguments as brc_fit.
+// Validate every policy first. Per-file failures keep their original index.
+pub(super) fn many(line: &str) -> Result<Value> {
+    let started = Instant::now();
+    let raw: agent::Jobs<&serde_json::value::RawValue> = serde_json::from_str(line)?;
+    ensure!(!raw.0.is_empty(), "expected 1..64 fit jobs");
+    let jobs = raw
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, row)| -> Result<Fit> {
+            ensure!(row.get().starts_with('{'), "fit {i} requires an object");
+            let fit: Fit = serde_json::from_str(row.get()).with_context(|| format!("fit {i}"))?;
+            ensure!(
+                fit.validate().with_context(|| format!("fit {i}"))? && !fit.plan,
+                "fit {i} requires a GLB build"
+            );
+            Ok(fit)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut group = scene::FitGroup::default();
+    let mut rows = Vec::with_capacity(jobs.len());
+    for (i, job) in jobs.iter().enumerate() {
+        if i > 0 && jobs[i - 1].input.as_os_str() != job.input.as_os_str() {
+            group = scene::FitGroup::default();
+        }
+        let reply = envelope(job.execute(true, None, &mut group));
+        if reply["exit"] == 2 {
+            group = scene::FitGroup::default();
+        }
+        rows.push(reply);
+    }
+    let mut result = json!({"ms":started.elapsed().as_millis()});
+    result["fits"] = Value::Array(rows);
+    Ok(result)
 }

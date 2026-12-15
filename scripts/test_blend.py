@@ -230,6 +230,28 @@ def test(binary, rig, stress_seed):
                     "name": f"{tag}-{name}",
                 }
 
+            policy = {"triangles": 3000, "texture_bytes": 524288, "packet_bytes": 1600000}
+
+            def fit(name, keep=True):
+                request = {
+                    "fit": dict(policy, input=job(name)["input"]),
+                    "keep_blender": keep,
+                }
+                result = ask(w, request)
+                assert result["gate_passed"] and result["resource_passed"]
+                return (
+                    result["control"]["rgb_sha256"],
+                    result["selected"]["metrics"],
+                    Path(result["selected"]["module"]).read_bytes(),
+                )
+
+            original = fit("flat", False)
+            assert fit("flat") == original
+            broken = dict(policy, input=job("broken")["input"])
+            ask(w, {"fit": broken, "keep_blender": True}, 2)
+            assert fit("flat") == original
+            assert fit("flat", False) == original
+
             for name, reason in [
                 ("broken", "truncated"),
                 ("curved", "nonlinear"),

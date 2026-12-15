@@ -83,12 +83,16 @@ def trial(exe, model, tier, work, module):
     policy = POLICIES[tier]
     spec = {"input": str(ROOT / model["path"]), **policy}
     code, result, sample = invoke(exe, work, {"fit": spec, "brief": True})
+    row = verify_fit(model, tier, work, module, code, result)
+    require(len(list(work.rglob("Scene.rbxmx"))) == int(code == 0), "extra module")
+    return row, sample
+
+
+def verify_fit(model, tier, work, module, code, result):
+    policy = POLICIES[tier]
     selected = result["selected"]
-    modules = list(work.rglob("Scene.rbxmx"))
-    require(
-        (code == 0) == (selected is not None) and len(modules) == int(code == 0),
-        "module publication mismatch",
-    )
+    require(code in (0, 1) and (code == 0) == (selected is not None), "bad selection")
+    require(result["input"] == str(ROOT / model["path"]), "incorrect source")
     control = result["control"]
     row = {
         "source_triangles": control["source_triangles"],
@@ -111,9 +115,9 @@ def trial(exe, model, tier, work, module):
                 for c in result["candidates"]
             ],
         )
-        return row, sample
+        return row
     src = work / selected["module"]
-    require(modules == [src] and src.is_relative_to(work), "unexpected output path")
+    require(src.resolve().is_relative_to(work.resolve()), "unexpected output path")
     manifest = json.loads(src.with_name("manifest.json").read_bytes())
     actual, key = packet_cost(src)
     require(
@@ -157,7 +161,7 @@ def trial(exe, model, tier, work, module):
     )
     if not module.exists():
         shutil.copyfile(src, module)
-    return row, sample
+    return row
 
 
 def verify_views(blender, workspace, jobs):
@@ -210,14 +214,62 @@ def apply_views(rows, scores):
         )
 
 
+def run_packs(args, tasks, workspace):
+    rows, jobs = {}, []
+    for start in range(0, len(tasks), args.pack_size):
+        group = tasks[start : start + args.pack_size]
+        specs = [
+            {"input": str(ROOT / model["path"]), **POLICIES[tier]}
+            for model, tier in group
+        ]
+        keys = [m["id"] + "/" + t for m, t in group]
+        print(f"Fitting pack {start + 1}/{len(tasks)}", file=sys.stderr, flush=True)
+        for n in range(args.trials):
+            with tempfile.TemporaryDirectory(dir=workspace) as tmp:
+                work = Path(tmp)
+                code, result, sample = invoke(args.exe, work, specs)
+                replies = result["fits"]
+                require(max(r["exit"] for r in replies) == code, "bad pack exit")
+                published = set()
+                for i, (key, (model, tier), reply) in enumerate(
+                    zip(keys, group, replies, strict=True)
+                ):
+                    module = workspace / f"{start + i}.rbxmx"
+                    fit = reply["result"]
+                    row = verify_fit(model, tier, work, module, reply["exit"], fit)
+                    require(not n or rows[key] == row, "unstable packed fit")
+                    rows[key] = row
+                    if reply["exit"] == 0:
+                        src = work / fit["selected"]["module"]
+                        require(src not in published, "shared output path")
+                        published.add(src)
+                        if not n:
+                            jobs.append(
+                                {
+                                    "id": key,
+                                    "source": fit["input"],
+                                    "module": str(module),
+                                }
+                            )
+                require(
+                    set(work.rglob("Scene.rbxmx")) == published, "unexpected modules"
+                )
+                args.packs.append(dict(keys=keys, trial=n, **sample))
+    return rows, jobs
+
+
 def run(args, models, workspace):
     rows = {}
     jobs = []
+    tasks = []
     for i, model in enumerate(models):
-        if i % 20 == 0:
+        if not args.pack_size and i % 20 == 0:
             print(f"Fitting {i + 1}/{len(models)}", file=sys.stderr, flush=True)
         tiers = list(POLICIES)
         for tier in tiers[i % len(tiers) :] + tiers[: i % len(tiers)]:
+            if args.pack_size:
+                tasks.append((model, tier))
+                continue
             key = model["id"] + "/" + tier
             module = workspace / f"{len(rows)}.rbxmx"
             samples = []
@@ -251,6 +303,8 @@ def run(args, models, workspace):
                     "status": "invalid",
                     "error": str(e).replace(str(ROOT), "<root>")[:500],
                 }
+    if args.pack_size:
+        rows, jobs = run_packs(args, tasks, workspace)
     if jobs and not args.compile_only:
         print(
             f"Comparing {len(jobs)} modules against Blender imports",
@@ -287,9 +341,19 @@ def main():
         "--split", choices=["all", "development", "holdout"], default="all"
     )
     parser.add_argument("--limit", type=int)
+    parser.add_argument(
+        "--pack-size",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Measure one process per N fits (1..64), default separate invocations",
+    )
     parser.add_argument("--compile-only", action="store_true")
     parser.add_argument("--blender", default=os.getenv("BLENDER") or "blender")
     args = parser.parse_args()
+    if not 0 <= args.pack_size <= 64:
+        parser.error("pack size must be 0..64")
+    args.packs = []
     args.exe = args.exe.resolve(strict=True)
     if args.output.exists():
         parser.error("choose a fresh report path")
@@ -336,6 +400,14 @@ def main():
         "summary": summary,
         "rows": rows,
     }
+    if args.pack_size:
+        report["pack_size"] = args.pack_size
+        report["packs"] = args.packs
+        report["pack_totals"] = {
+            "wall_ms": sum(p["wall_ms"] for p in args.packs),
+            "peak_bytes": max(p["peak_bytes"] for p in args.packs),
+        }
+        print(json.dumps(report["pack_totals"]))
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(report, f, allow_nan=False, separators=(",", ":"))
         f.write("\n")

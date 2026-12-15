@@ -11,10 +11,13 @@ cargo build --release --locked --bin brc
 python scripts/mobile_assets.py --fetch
 python scripts/mobile_suite.py target/release/brc .local/mobile/pilot-results.json --split development --limit 4 --trials 2
 python scripts/mobile_suite.py target/release/brc .local/mobile/all-results.json
+python scripts/mobile_suite.py target/release/brc .local/mobile/packed-results.json --pack-size 60
 python scripts/test_mobile_suite.py
 ```
 
 Choose fresh report paths. The runner verifies the [pinned sources](mobile-sources.md) before and after the batch. Each trial uses a new process and workspace. Repeated trials must agree on the module hash, verdict, scores and accounting. Scratch modules are removed after scoring. Only the small reports and downloaded inputs need to stay on disk. The final command audits the committed Windows measurements offline and checks rejection of malformed evidence.
+
+The default launches one process per fit. With `--pack-size 60`, a process handles 20 models at three budgets per model. The same resource, module and silhouette checks run in both modes. Packed timings and process peaks are recorded once per invocation in `packs`, with the sum of invocation times and maximum process peak under `pack_totals`. The time includes startup and JSON transport and excludes independent verification and cleanup. Use a multiple of three to keep each model's policies together.
 
 For a faster check, `--compile-only` skips Blender. It reports `compiled`, never `passed`. The manual Linux CI job uses this mode with the installed kit. Exit 0 means every requested check succeeded, 1 indicates a refused model or failed silhouette, and invalid evidence or a tool failure stops the run with a nonzero exit. Inspect `rows["model-id/tier"]` for the first failure. Reproduce the fit with the [JSON interface](fit-glb.md) and the model path from the [manifest](../assets/mobile/sources.json). These are test policies. A game's limits may be different.
 
@@ -23,6 +26,40 @@ For a faster check, `--compile-only` skips Blender. It reports `compiled`, never
 | Compact | 1,500 | 12 | 96 KiB | 800,000 |
 | Tight | 3,000 | 12 | 512 KiB | 1,600,000 |
 | Standard | 6,000 | 24 | 1,280 KiB | 3,200,000 |
+
+## How much batching saves
+
+The [Windows timing summary](measurements/fit-speed-windows.json) compares release builds from `ac61e49` and the optimized compiler. Each row covers the same 200 models and 600 policy decisions. Group all three budgets for a model together using the [agent pack format](agents.md#fit-an-asset-pack).
+
+| How the agent submits the work | Individual fits | Packs of 60 | Speedup | Peak compiler memory |
+|---|---:|---:|---:|---:|
+| Launch per request | 92.58 s | 13.28 s | 6.97× | 19.52 → 18.79 MiB |
+| Worker already running | 17.86 s | 10.48 s | 1.70× | 20.89 → 19.65 MiB |
+
+The launch comparison uses the [previously recorded matrix](measurements/mobile-matrix-windows.json) and one new run with ten launches. All 600 module hashes, scores, issue counts, resource measurements and 3,000 silhouette results matched. For the worker comparison, each group of 60 ran on each build with a fresh worker after a capabilities request. Order alternated between groups. All ten groups ran faster with packs. Replies, manifests, module bytes and control images matched after normalizing paths and timings. Both totals include JSON transport and exclude independent verification. Filesystem caches were uncontrolled.
+
+The pack interface amortizes startup. Within each group of adjacent identical paths the compiler decodes once, shares the high-detail control and reuses bounded atlas data. Static GLB fits can also reuse one simplified mesh across atlas trials. Every policy still has its own output directory and verdict. New requests read the inputs again.
+
+### Smaller workloads
+
+Seven alternating pairs per workflow on Windows gave these median request times. The three-model workload uses WaterBottle, the ambulance and a small nut at all three tiers. The eight distinct models are the first eight development entries in manifest order at the compact tier.
+
+| Workload | Previous | Optimized | Speedup |
+|---|---:|---:|---:|
+| Three models × three budgets, fresh launches | 1,514 ms | 353 ms | 4.28× |
+| Same jobs on a ready worker | 490 ms | 248 ms | 1.98× |
+| Eight distinct models, fresh launches | 1,207 ms | 370 ms | 3.26× |
+| Same jobs on a ready worker | 327 ms | 257 ms | 1.27× |
+| One compact ambulance, ready worker | 66.9 ms | 47.9 ms | 1.40× |
+| Ambulance, impossible one-byte packet cap, ready worker | 143.0 ms | 57.8 ms | 2.47× |
+
+Single cold requests remain sensitive to startup. WaterBottle went from 199 to 218 ms in seven pairs and from 197 to 185 ms in an eleven-pair repeat. Budget-only cold medians also changed direction. Treat both as inconclusive. The [four detailed PBR controls](../scripts/bench_mobile.py) still accept WaterBottle and refuse BoomBox, Lantern and BarramundiFish under the test limits. Their refusals are separate from the 600 Kenney jobs.
+
+### Repeated Blender work
+
+For [saved-frame fits](agents.md#repeat-blender-fits), nine paired worker sessions each opened two different Blender files. The rotation used a simple mesh, a modifier scene and a textured bottle. The first request including Blender launch went from 1,043 to 905 ms median. The second went from 997 to 107 ms median with `keep_blender`. The heavier bottle took longer, so the sum of all nine second requests gives a more conservative **3.61×** improvement (10.67 to 2.95 s). Source evaluation and stage output still run every time.
+
+Peak sampled combined working set for the second fit rose from 333 to 338 MiB. Maximum resident memory immediately after the reply rose from 7 to 265 MiB. These estimates sum the worker and child working sets at roughly 13 ms intervals. Close the worker after a burst. Leave reuse disabled when idle memory matters.
 
 ## What counts as a pass
 

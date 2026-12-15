@@ -22,6 +22,8 @@ These example limits apply to the emitted module. Get the policy from the game. 
 | 1 | No candidate passed. Inspect violations, metrics and the suggested next step. Preserve caller limits. |
 | 2 | Correct paths, malformed options or unsupported input. If static import fails, open the asset in Blender and save a .blend copy for evaluation. |
 
+For several assets or multiple budgets, [group GLB fits](agents.md#fit-an-asset-pack). For repeated saved-frame builds, [keep Blender open](agents.md#repeat-blender-fits) when the host can retain the idle scene.
+
 ## How static fitting handles a tight budget
 
 When reducing a multi-object GLB, fit allocates 75% of the triangle target by source triangle count and 25% by world-space surface area. This gives large, sparsely triangulated panels more weight. Small groups retain a floor. A stalled reduction can retry from the original mesh with lower normal weights and higher geometric tolerance while protecting UV seams and checking extent. For overruns up to 25%, fit can redistribute the target up to three times before trying a smaller profile. Look for `redistributed_budget` in the issues.

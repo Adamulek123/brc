@@ -57,7 +57,7 @@ fn sample_quad(x: usize, y: usize) -> (Vec4, Vec4) {
     )
 }
 
-fn camera() -> Vec<(Vec4, Vec4)> {
+pub(super) fn camera() -> Vec<(Vec4, Vec4)> {
     (0..S * S / 4)
         .map(|i| sample_quad(i * 4 % S, i * 4 / S))
         .collect()
@@ -123,6 +123,8 @@ impl std::fmt::Display for SerialPose {
 #[derive(Clone, Copy)]
 enum Pass {
     Preview,
+    Lit,
+    ScoreLit,
     Score,
     Extra,
 }
@@ -137,7 +139,10 @@ fn render(
     level: usize,
     pass: Pass,
 ) -> Result<Buffer> {
-    let mut out = Buffer::new(frame == 0 && level == 0, matches!(pass, Score));
+    let mut out = Buffer::new(
+        frame == 0 && level == 0 && !matches!(pass, Lit | ScoreLit),
+        matches!(pass, Score | ScoreLit),
+    );
     use rayon::prelude::*;
     let side = stage.size;
     let decoded = parts
@@ -359,8 +364,13 @@ fn regions(
 pub(super) const IOU: f64 = 0.95;
 pub(super) const COLOR: f64 = 0.06;
 
-pub(super) fn lit(stage: &Stage, parts: &[Part], atlas: &[u8]) -> Result<Image> {
-    let buf = render(stage, parts, atlas, &camera(), 0, 0, Preview)?;
+pub(super) fn lit(
+    stage: &Stage,
+    parts: &[Part],
+    atlas: &[u8],
+    samples: &[(Vec4, Vec4)],
+) -> Result<Image> {
+    let buf = render(stage, parts, atlas, samples, 0, 0, Lit)?;
     Ok(buf.resolve(&buf.lit))
 }
 
@@ -370,9 +380,17 @@ pub(super) fn verdict(
     parts: &[Part],
     atlas: &[u8],
 ) -> Result<(Value, bool)> {
+    score(views, stage, parts, atlas, &camera())
+}
+pub(super) fn score(
+    views: &Views,
+    stage: &Stage,
+    parts: &[Part],
+    atlas: &[u8],
+    samples: &[(Vec4, Vec4)],
+) -> Result<(Value, bool)> {
     use views::View;
     views.validate(Some(stage.times.len()), parts[0].levels.len())?;
-    let samples = camera();
     let mut results = json!({});
     let mut passed = true;
     // Unlit and pose 1 share geometry, coverage and attribution. Keep only
@@ -384,7 +402,8 @@ pub(super) fn verdict(
             View::Pose(i) => (i, 0),
             View::Lod(i) => (0, i),
         };
-        let buf = render(stage, parts, atlas, &samples, frame, level, Score)?;
+        let pass = if view == View::Unlit { Score } else { ScoreLit };
+        let buf = render(stage, parts, atlas, samples, frame, level, pass)?;
         let mut score = |view: View, path: &Path| -> Result<()> {
             let image = buf.resolve(if view == View::Unlit {
                 &buf.base
