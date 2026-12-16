@@ -350,11 +350,12 @@ impl Material {
         height: usize,
         blender_atlas: bool,
         filter: bool,
+        panel: Option<&super::panels::Plan>,
     ) -> Vec<[u8; 10]> {
         let span = (self.max - self.min).max(Vec2::splat(1e-4));
         let repeat = self.min.min_element() < -0.0001 || self.max.max_element() > 1.0001;
         let mut pixels = vec![[0u8; 10]; width * height];
-        let mips = if filter && !blender_atlas {
+        let mips = if filter && !blender_atlas && panel.is_none() {
             mip::filtered(self, images, height)
         } else {
             Vec::new()
@@ -429,7 +430,14 @@ impl Material {
                 let glow = glow * self.layers.emissive_strength;
                 let glow = glow / glow.max_element().max(1.);
                 let peak = glow.max_element();
-                let c = shaded * (1. - peak) + glow;
+                // Transmitted light and surface glow already share the
+                // stained tint. Mixing emission into the tint a second time
+                // would wash it out under direct illumination.
+                let c = if panel.is_some() {
+                    shaded
+                } else {
+                    shaded * (1. - peak) + glow
+                };
                 (c.to_array().map(|x| byte(srgb(x))), byte(peak))
             } else {
                 (
@@ -438,6 +446,12 @@ impl Material {
                 )
             };
             let rough = m.y * self.rough;
+            let f0 = (filter && !blender_atlas && self.layers.coat > 0.).then(|| {
+                let metal = m.z * self.metal;
+                let albedo =
+                    (self.base * Vec3::from_array(indices.map(|i| decode[i]))).max_element();
+                0.04 * (1. - metal) + albedo * metal
+            });
             [
                 rgb[0],
                 rgb[1],
@@ -447,7 +461,7 @@ impl Material {
                 byte(n.y),
                 byte(n.z),
                 byte(m.z * self.metal),
-                byte(self.layers.roughness(rough, sheen, uv, bridge, &image)),
+                byte(self.layers.roughness(rough, f0, sheen, uv, bridge, &image)),
                 mask,
             ]
         };
@@ -516,6 +530,7 @@ impl Material {
                         };
                         (coord(x, 0), coord(y, 1), w)
                     });
+                    let uv = panel.map_or(uv, |t| Vec2::from_array(t.source(uv.to_array())));
                     *pixel = paint(if repeat { self.min + uv * span } else { uv }, bridge);
                 }
             });
@@ -1072,18 +1087,93 @@ impl Scene {
                 }
             }
         }
+        // A shared geometry may be used for several atlas dimensions.
+        // Discover the same charts for every requested size.
+        let mut panel = None;
+        if filter && !blender_atlas && materials.len() > 1 {
+            for (id, m) in materials.iter().enumerate() {
+                if m.layers.transmission == 0. || m.emissive.is_none() {
+                    continue;
+                }
+                let Some(base) = m.color else { continue };
+                let mut users = objects.iter().filter(|o| o.groups[0].material == id);
+                let Some(object) = users.next() else { continue };
+                if users.next().is_some() {
+                    continue;
+                }
+                let color = Sample::new(base, &images, &[]);
+                let span = (m.max - m.min).max(Vec2::splat(1e-4));
+                let sample = |uv| {
+                    let mut p = Vec2::from_array(uv);
+                    if m.min.min_element() < -0.0001 || m.max.max_element() > 1.0001 {
+                        p = m.min + p * span;
+                    }
+                    let rgb = color.rgb(p, None, None) * 255.;
+                    let alpha = m.layers.alpha(Some(color), p, None, &|id: Option<Map>| {
+                        id.map(|t| Sample::new(t, &images, &[]))
+                    });
+                    [
+                        rgb.x.round() as u8,
+                        rgb.y.round() as u8,
+                        rgb.z.round() as u8,
+                        alpha,
+                    ]
+                };
+                if let Some(plan) = super::panels::Plan::new(
+                    &object.groups[0].indices,
+                    &samples[object.samples[0][0]],
+                    &object.uv,
+                    sample,
+                ) {
+                    panel = Some((id, plan));
+                    issues.push(json!({"code":"paired_uv_panels","material":m.name}));
+                    break;
+                }
+            }
+        }
+        let featured = panel
+            .as_ref()
+            .map(|(i, _)| *i)
+            .filter(|_| size >= 128 && stride >= 24);
         for (i, m) in materials.iter().enumerate() {
-            let x = i % grid * stride;
-            let height = tile_height(
+            let default_height = tile_height(
                 size,
                 grid,
                 materials.len(),
                 i % grid,
                 filter && !blender_atlas,
             );
-            let y = i / grid * height;
+            let (x, y, stride, height) = if let Some(main) = featured {
+                let rows = (materials.len() - 1).div_ceil(grid);
+                let h = (size / 4 / rows).max(8);
+                if i == main {
+                    (0, 0, size, size - rows * h)
+                } else {
+                    let k = i - usize::from(i > main);
+                    (k % grid * stride, size - (rows - k / grid) * h, stride, h)
+                }
+            } else {
+                (
+                    i % grid * stride,
+                    i / grid * default_height,
+                    stride,
+                    default_height,
+                )
+            };
+            let plan = if panel.as_ref().is_some_and(|(id, _)| *id == i) {
+                panel.take().map(|(_, plan)| plan)
+            } else {
+                None
+            };
             if reuse.is_none() {
-                let pixels = m.paint(&images, stride, height, blender_atlas, filter);
+                let pixels = m.paint(
+                    &images,
+                    stride,
+                    height,
+                    blender_atlas,
+                    filter,
+                    plan.as_ref(),
+                );
                 if grid == 1 {
                     atlas = pixels;
                 } else {
@@ -1120,6 +1210,8 @@ impl Scene {
                 name: m.name.clone(),
                 rect: [x + 2, y + 2, stride - 4],
                 fit_height: Some(height - 4),
+                constant: m.textures().next().is_none(),
+                panel: plan,
                 double_sided: m.sides,
             });
         }

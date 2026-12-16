@@ -36,6 +36,13 @@ For multi-object fits the default allocation uses 75% source triangle count and 
 
 On the native GLB fit route, shorter columns of the material grid stretch vertically to use spare atlas space. Each tile retains a two-pixel gutter. Fit filters color textures less aggressively to preserve details through the second sampling step on the mesh. The atlas size and byte ceilings stay fixed. For an independent check of a module against its GLB, use the [five-view verifier](verify-asset.md) from a source checkout.
 
+For static fits, collapsed bevels can leave normals pointing away from the simplified face. When area-weighted alignment falls below 0.9 on a reduced part, the compiler recalculates its normals with squared face-area weights and keeps split vertices separate. A native GLB fit also approximates the substrate and clearcoat reflections with a single roughness value. This cannot preserve two distinct highlights.
+
+Two issue codes identify additional approximations on dense assets.
+
+- `component_proxies` identifies clusters of small, closed, untextured solids reduced with double-sided geometry. Inspect the result from multiple directions, especially at close range. Large, flat, open and irregular components fall back to ordinary simplification.
+- `paired_uv_panels` identifies a transmissive, emissive mesh with opposed regular grids and similar sampled color and opacity. The compiler shares paired texture coordinates, simplifies columns together and reserves extra atlas and triangle space for patterned surfaces. It preserves the surface tint and uses the emissive mask for intensity. Subtle inner-face variations, secondary materials and rim detail can lose fidelity. This does not model refraction.
+
 If the part cap is exceeded and the atlas is fully opaque, fit can combine static parts with the same material and sidedness up to 16,000 triangles per combined part. A merged part retains the first name and has coarser culling. Look for `merged_static_parts`. Use a normal direct export when you need separate objects. The [mobile matrix](mobile-matrix.md) checks the selected module against the original GLB from five angles.
 
 ## If nothing fits

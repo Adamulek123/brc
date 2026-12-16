@@ -1,5 +1,7 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
 mod blend;
+mod components;
+mod panels;
 pub(crate) use blend::check_blend_size;
 mod direct;
 mod lighting;
@@ -25,6 +27,10 @@ struct Tile {
     rect: [usize; 3],
     #[serde(skip)]
     fit_height: Option<usize>,
+    #[serde(skip)]
+    constant: bool,
+    #[serde(skip)]
+    panel: Option<panels::Plan>,
     double_sided: bool,
 }
 #[derive(Deserialize, Serialize)]
@@ -780,6 +786,58 @@ fn optimize(
     result
 }
 
+// Collapsing a bevel can leave its normals on a much broader panel.
+// Recompute only when retained corners disagree substantially with the
+// reduced geometry. Keep split vertices distinct, including UV seams.
+fn reduced_normals(rows: &mut [[f32; 6]], indices: &[u32]) {
+    use glam::Vec3;
+    let mut sums = vec![(Vec3::ZERO, 0.); rows.len()];
+    let mut area = 0f64;
+    let mut alignment = 0f64;
+    for triangle in indices.chunks_exact(3) {
+        let ids = [triangle[0], triangle[1], triangle[2]].map(|i| i as usize);
+        // Use the surface the client actually receives.
+        let [a, b, c] = ids.map(|i| (Vec3::from_slice(&rows[i]) * 16383.).round() / 16383.);
+        let cross = (b - a).cross(c - a);
+        let weight = cross.length();
+        area += f64::from(weight);
+        for i in ids {
+            alignment += f64::from(cross.dot(Vec3::from_slice(&rows[i][3..])));
+            // Squared face area suppresses the influence of narrow slivers.
+            sums[i].0 += cross * weight;
+            sums[i].1 += weight * weight;
+        }
+    }
+    if alignment >= 0.9 * 3. * area {
+        return;
+    }
+    for (row, (sum, total)) in rows.iter_mut().zip(sums) {
+        if sum.length() > total * 1e-5
+            && let Some(normal) = sum.try_normalize()
+        {
+            row[3..].copy_from_slice(&normal.to_array());
+        }
+    }
+}
+
+#[test]
+fn reduced_normals_respect_splits_and_preserve_aligned_sources() {
+    let a = [0., 0., 0., 1., 0., 0.];
+    let b = [1., 0., 0., 1., 0., 0.];
+    let c = [0., 1., 0., 1., 0., 0.];
+    let mut rows = [a, b, c, a, b, c, a];
+    reduced_normals(&mut rows, &[0, 1, 2, 3, 5, 4, 6, 6, 6]);
+    assert_eq!(&rows[0][3..], &[0., 0., 1.]);
+    assert_eq!(&rows[3][3..], &[0., 0., -1.]);
+    assert_eq!(rows[6], a);
+    rows[0][3..].copy_from_slice(&[0.28, 0., 0.96]);
+    let before = rows;
+    reduced_normals(&mut rows, &[0, 1, 2]);
+    assert_eq!(rows, before);
+    reduced_normals(&mut rows, &[0, 1, 2, 2, 1, 0]);
+    assert_eq!(rows, before);
+}
+
 fn pack(verts: &[[f32; 6]], ids: &[usize]) -> String {
     let mut bytes = Vec::with_capacity(ids.len() * 12);
     for &id in ids {
@@ -888,13 +946,56 @@ fn geometry(
         }
     }
     let surface = areas.as_ref().map_or(0., |a| a.iter().sum::<f64>());
+    // Transmissive and emissive patterns are especially sensitive to UV
+    // drift. Reserve some surface-area budget for those, while preserving
+    // the density share of assemblies made up of many untextured solids.
+    let detail = |obj: &Object| stage.tiles[obj.groups[0].material].panel.is_some();
+    let plain = |obj: &Object| stage.tiles[obj.groups[0].material].constant;
+    let redistribute =
+        !assembly && stage.tiles.iter().any(|tile| tile.panel.is_some()) && surface > 0.;
+    let weights = if redistribute {
+        let samples = samples.context("missing direct mesh samples")?;
+        let weights: Vec<_> = stage
+            .objects
+            .iter()
+            .zip(areas.as_ref().unwrap())
+            .map(|(obj, a)| {
+                let share = obj.groups[0].indices.len() as f64 / (3. * total as f64);
+                let weight = 0.75 * share + 0.25 * a / surface;
+                let mut min = glam::Vec3::splat(f32::INFINITY);
+                let mut max = -min;
+                for v in &samples[obj.samples[0][0]] {
+                    let p = glam::Vec3::from_slice(v);
+                    min = min.min(p);
+                    max = max.max(p);
+                }
+                if detail(obj) {
+                    weight * 1.5
+                } else if plain(obj) || (max - min).max_element() * stage.scale >= 3. {
+                    weight * 0.9
+                } else {
+                    0.2 * share + 0.6 * a / surface
+                }
+            })
+            .collect();
+        let sum: f64 = weights.iter().sum();
+        Some((weights, sum))
+    } else {
+        None
+    };
     let mut parts = vec![];
     for (object_index, obj) in stage.objects.iter().enumerate() {
         let object_count: usize = obj.groups.iter().map(|g| g.indices.len() / 3).sum();
         let density = match &areas {
             Some(values) if surface > 0. && object_count > 0 => {
                 let area = values[object_index] / surface * total as f64 / object_count as f64;
-                if assembly { area } else { 0.75 + 0.25 * area }
+                if let Some((weights, sum)) = &weights {
+                    weights[object_index] * total as f64 / (sum * object_count as f64)
+                } else if assembly {
+                    area
+                } else {
+                    0.75 + 0.25 * area
+                }
             }
             _ => 1.,
         };
@@ -991,8 +1092,14 @@ fn geometry(
                 .get(group.material)
                 .context("invalid material")?;
             let [x, y, w] = tile.rect;
+            let h = tile.fit_height.unwrap_or(w);
             ensure!(
-                w > 0 && w <= stage.size && x <= stage.size - w && y <= stage.size - w,
+                w > 0
+                    && w <= stage.size
+                    && h > 0
+                    && h <= stage.size
+                    && x <= stage.size - w
+                    && y <= stage.size - h,
                 "invalid atlas rectangle"
             );
             let mut batches = [Vec::new(), Vec::new()];
@@ -1022,7 +1129,28 @@ fn geometry(
                     as usize)
                     .max(16)
                     .min(good.len() / 3);
-                let mut levels = optimize(&good, &bind, &obj.uv, goal, lods, conservative, mode);
+                let simplified = (fit && lods == 1 && tile.constant)
+                    .then(|| components::reduce(&good, &bind, goal))
+                    .flatten();
+                let proxy = simplified.is_some();
+                let (mut levels, adjusted) = match simplified {
+                    Some((indices, vertices)) => {
+                        stage.issues.push(json!({"code":"component_proxies","object":obj.name,"source_triangles":good.len()/3,"triangles":indices.len()/3}));
+                        (vec![indices], Some(vertices))
+                    }
+                    None if let Some(indices) = tile
+                        .panel
+                        .as_ref()
+                        .filter(|_| good.len() == idx.len() && lods == 1)
+                        .and_then(|p| p.reduce(goal)) =>
+                    {
+                        (vec![indices], None)
+                    }
+                    None => (
+                        optimize(&good, &bind, &obj.uv, goal, lods, conservative, mode),
+                        None,
+                    ),
+                };
                 let mut remap = vec![u32::MAX; bind.len()];
                 let mut ids = vec![];
                 for id in levels.iter_mut().flatten() {
@@ -1038,12 +1166,24 @@ fn geometry(
                     .iter()
                     .map(|&i| {
                         if fit {
-                            obj.uv[i]
+                            tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i))
                         } else {
                             atlas_uv(obj.uv[i], tile.rect, stage.size)
                         }
                     })
                     .collect();
+                let pose = if fit
+                    && !proxy
+                    && lods == 1
+                    && levels[0].len() <= 3 * 6000
+                    && levels[0].len() < good.len()
+                {
+                    let mut rows: Vec<_> = ids.iter().map(|&i| bind[i]).collect();
+                    reduced_normals(&mut rows, &levels[0]);
+                    pack(&rows, &(0..rows.len()).collect::<Vec<_>>())
+                } else {
+                    pack(adjusted.as_deref().unwrap_or(&bind), &ids)
+                };
                 let part = Part {
                     ranges: vec![],
                     mesh_collider: obj.mesh_collider,
@@ -1053,12 +1193,12 @@ fn geometry(
                         .cloth
                         .as_ref()
                         .map(|c| ids.iter().map(|&i| c[i]).collect()),
-                    double_sided: batch == 1,
+                    double_sided: proxy || batch == 1,
                     name: obj.name.clone(),
                     material: group.material,
                     uv,
                     levels,
-                    poses: vec![pack(&bind, &ids)],
+                    poses: vec![pose],
                     keys: vec![1],
                 };
                 tracks.push((part, ids));

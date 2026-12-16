@@ -326,6 +326,7 @@ impl Layers {
     pub fn roughness<'a>(
         &self,
         rough: f32,
+        substrate_f0: Option<f32>,
         sheen: Vec3,
         uv: Vec2,
         bridge: Bridge,
@@ -334,7 +335,10 @@ impl Layers {
         let coat = self.coat * image(self.coat_map).map_or(1., |i| i.rgb(uv, None, bridge).x);
         let target =
             self.coat_rough * image(self.coat_rough_map).map_or(1., |i| i.rgb(uv, None, bridge).y);
-        let mut r = rough + coat * (target - rough);
+        let mut r = match substrate_f0 {
+            Some(f0) if coat > 0. => coated_roughness(rough, target, coat, f0),
+            _ => rough + coat * (target - rough),
+        };
         if sheen != Vec3::ZERO {
             let target =
                 self.sheen_rough * image(self.sheen_rough_map).map_or(1., |i| i.alpha(uv, bridge));
@@ -342,4 +346,25 @@ impl Layers {
         }
         r
     }
+}
+
+// A full coating still reflects only about 4% at normal incidence. The
+// underlying reflection traverses it twice. Approximate both lobes with
+// one RMS microfacet width (width = perceptual roughness squared).
+fn coated_roughness(rough: f32, target: f32, coat: f32, substrate_f0: f32) -> f32 {
+    let outer = 0.04 * coat;
+    let inner = substrate_f0 * (1. - outer).powi(2);
+    let share = outer / (outer + inner).max(f32::EPSILON);
+    ((1. - share) * rough.powi(4) + share * target.powi(4))
+        .sqrt()
+        .sqrt()
+}
+
+#[test]
+fn smooth_coat_keeps_the_rough_substrate_lobe() {
+    let metal = coated_roughness(0.5, 0., 1., 0.6);
+    let dielectric = coated_roughness(0.5, 0., 1., 0.04);
+    assert!(0. < dielectric && dielectric < metal && metal < 0.5);
+    assert_eq!(coated_roughness(0.5, 0.5, 1., 0.6), 0.5);
+    assert_eq!(coated_roughness(0.5, 1., 0., 0.6), 0.5);
 }
