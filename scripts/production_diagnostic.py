@@ -25,6 +25,48 @@ from production_suite import (
 )
 
 
+def check_lighting(evidence):
+    views = evidence["views"]
+    expected = [
+        (pitch, yaw, power)
+        for pitch, yaw in ((-15, 20), (35, 115), (60, 230))
+        for power in (0.25, 1.0)
+    ]
+    require(
+        evidence["scope"] == "cycles_agx_rgba"
+        and evidence["samples"] == 16
+        and [(v["pitch"], v["yaw"], v["light_scale"]) for v in views] == expected,
+        "invalid lighting trials",
+    )
+    for v in views:
+        require(
+            all(type(v[k]) in (float, int) and 0 <= v[k] <= 1 for k in ("color", "iou"))
+            and v["passed"] is (v["color"] <= 0.06 and v["iou"] >= 0.95),
+            "invalid lighting verdict",
+        )
+    require(
+        evidence["passed"] is all(v["passed"] for v in views),
+        "lighting aggregate mismatch",
+    )
+
+
+def failures(report):
+    missed = {}
+    for name, row in report["rows"].items():
+        reasons = []
+        if row["independent_only"] != "passed":
+            reasons.append(row["independent_only"])
+        if "cycles" in row:
+            check_lighting(row["cycles"])
+            if not row["cycles"]["passed"]:
+                reasons.append("cycles")
+        elif "cycles_blender_sha256" in report:
+            require(row["independent_only"] == "budget", "missing lighting views")
+        if reasons:
+            missed[name] = reasons
+    return missed
+
+
 def inspect(exe, blender, work, lit=False):
     pins, models = load(SOURCES)
     policy = POLICIES["standard"]
@@ -154,6 +196,11 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument(
+        "--require-all",
+        action="store_true",
+        help="exit 1 after saving the report if any requested comparison fails",
+    )
+    parser.add_argument(
         "--lit", action="store_true", help="include six extra Cycles views per source"
     )
     parser.add_argument(
@@ -167,6 +214,10 @@ if __name__ == "__main__":
         report = inspect(
             args.exe.resolve(strict=True), args.blender, Path(tmp).resolve(), args.lit
         )
+    missed = failures(report)
     with args.output.open("x", encoding="utf-8") as handle:
         json.dump(report, handle, allow_nan=False, separators=(",", ":"))
         handle.write("\n")
+    print(json.dumps({"tested": len(report["rows"]), "failures": missed}))
+    if args.require_all and missed:
+        raise SystemExit(1)

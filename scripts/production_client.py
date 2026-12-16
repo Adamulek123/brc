@@ -8,6 +8,7 @@ from pathlib import Path
 
 from bench_mobile import ROOT, invoke
 from client_probe import build
+from production_diagnostic import check_lighting
 from production_suite import (
     POLICIES,
     SCRATCH,
@@ -21,7 +22,47 @@ from production_suite import (
 from runtime_probe import run
 
 
-def prepare(exe, report, dest, names, tier):
+def require_lighting(data, diagnostic, names, tier):
+    policy = POLICIES["standard"]
+    require(
+        tier == "standard"
+        and diagnostic["diagnostic_only"] is True
+        and diagnostic["limits"]
+        == {
+            "triangles": policy["triangles"],
+            "mesh_parts": policy["parts"],
+            "texture_rgba_bytes": policy["texture_bytes"],
+            "packet_bytes": policy["packet_bytes"],
+        }
+        and diagnostic["binary_sha256"] == data["binary_sha256"]
+        and diagnostic["manifests"] == data["manifests"]
+        and diagnostic["cycles_blender_sha256"] == data["blender_sha256"],
+        "lighting report has different build, renderer, corpus or budget",
+    )
+    for name in names:
+        verified = diagnostic["rows"][name]
+        selected = data["rows"][name + "/standard"]
+        check_lighting(verified["cycles"])
+        require(
+            verified["cycles"]["passed"]
+            and verified["independent_only"] == selected["status"] == "passed"
+            and all(
+                verified[key] == selected[key]
+                for key in (
+                    "packet_sha256",
+                    "module_sha256",
+                    "actual",
+                    "source_triangles",
+                    "views",
+                    "base_color",
+                    "directions",
+                )
+            ),
+            "missing matching passing independent views for " + name,
+        )
+
+
+def prepare(exe, report, dest, names, tier, lighting_report=None):
     require(not dest.exists(), "choose a fresh run")
     manifests, models = load(SOURCES)
     data = json.loads(report.read_bytes())
@@ -43,6 +84,10 @@ def prepare(exe, report, dest, names, tier):
         "unexpected or repeated asset",
     )
     sources = {}
+    if lighting_report is not None:
+        lighting_digest = sha(lighting_report)
+        require_lighting(data, json.loads(lighting_report.read_bytes()), names, tier)
+        require(sha(lighting_report) == lighting_digest, "lighting report changed")
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         folder = Path(tmp)
         modules = []
@@ -105,6 +150,8 @@ def prepare(exe, report, dest, names, tier):
         "place_sha256": sha(dest / "ClientProbe.rbxlx"),
         "sources": sources,
     }
+    if lighting_report is not None:
+        identity["lighting_report_sha256"] = lighting_digest
     (dest / "sources.json").write_text(
         json.dumps(identity, indent=2) + "\n", encoding="utf-8"
     )
@@ -117,7 +164,17 @@ if __name__ == "__main__":
     parser.add_argument("run", type=run)
     parser.add_argument("models", nargs="+")
     parser.add_argument("--tier", choices=POLICIES, default="standard")
+    parser.add_argument(
+        "--lighting-report",
+        type=Path,
+        help="require the same standard modules to pass six independent Cycles views",
+    )
     args = parser.parse_args()
     prepare(
-        args.exe.resolve(strict=True), args.report, args.run, args.models, args.tier
+        args.exe.resolve(strict=True),
+        args.report,
+        args.run,
+        args.models,
+        args.tier,
+        args.lighting_report,
     )

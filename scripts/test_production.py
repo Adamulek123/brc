@@ -9,6 +9,8 @@ from unittest.mock import Mock
 
 from bench_mobile import accepted
 from production_blend import distinct_faces
+from production_client import require_lighting
+from production_diagnostic import failures
 from production_suite import (
     POLICIES,
     ROOT,
@@ -182,6 +184,50 @@ class Production(unittest.TestCase):
     def test_diagnostic(self):
         self.check_diagnostic("production-diagnostic", "production-v2")
         self.check_diagnostic("production-v3-diagnostic", "production-v3")
+        self.check_diagnostic("production-v4-diagnostic", "production-v4")
+
+    def test_strict_lighting_evidence(self):
+        source = ROOT / "docs/measurements/production-v3-diagnostic-windows.json"
+        report = json.loads(source.read_bytes())
+        missed = failures(report)
+        self.assertEqual(len(missed), 10)
+        self.assertCountEqual(
+            missed["khronos-stainedglasslamp"], ["silhouette", "cycles"]
+        )
+        row = next(iter(report["rows"].values()))
+        views = row["cycles"]["views"]
+        for invalid in (
+            views[:-1],
+            [views[0]] * 6,
+            [dict(views[0], iou=float("nan")), *views[1:]],
+            [dict(views[0], passed=not views[0]["passed"]), *views[1:]],
+        ):
+            row["cycles"]["views"] = invalid
+            with self.assertRaises(ValueError):
+                failures(report)
+
+    def test_exact_lighting_replay(self):
+        root = ROOT / "docs/measurements"
+        data = json.loads((root / "production-v4-coverage-windows.json").read_bytes())
+        proof = json.loads(
+            (root / "production-v4-diagnostic-windows.json").read_bytes()
+        )
+        accepted = []
+        for name, row in proof["rows"].items():
+            module = data["rows"][name + "/standard"]
+            self.assertEqual(row["module_sha256"], module["module_sha256"])
+            if row["independent_only"] == "passed" and row["cycles"]["passed"]:
+                accepted.append(name)
+            else:
+                with self.assertRaises(ValueError):
+                    require_lighting(data, proof, [name], "standard")
+        require_lighting(data, proof, accepted, "standard")
+        with self.assertRaises(ValueError):
+            require_lighting(data, proof, accepted, "compact")
+        first = proof["rows"][accepted[0]]
+        first["packet_sha256"] = "0" * 64
+        with self.assertRaises(ValueError):
+            require_lighting(data, proof, accepted, "standard")
 
     def check_diagnostic(self, diagnostic_file, native_file):
         root = ROOT / "docs/measurements"
@@ -191,7 +237,7 @@ class Production(unittest.TestCase):
         self.assertIs(r["lit_gate_evaluated"], False)
         for key in ("binary_sha256", "manifests"):
             self.assertEqual(native[key], r[key])
-        if native_file == "production-v3":
+        if native_file in ("production-v3", "production-v4"):
             self.assertEqual(native["blender_sha256"], r["cycles_blender_sha256"])
         self.assertEqual(list(r["rows"]), native["models"])
         policy = POLICIES["standard"]
@@ -210,7 +256,7 @@ class Production(unittest.TestCase):
                 self.assertNotIn("status", row)
                 release = native["rows"][name + "/standard"]
                 self.assertEqual(row["source_triangles"], release["source_triangles"])
-                if native_file == "production-v3":
+                if native_file in ("production-v3", "production-v4"):
                     self.assertIn("cycles", row)
                     if release["status"] == "passed":
                         self.assertEqual(row["module_sha256"], release["module_sha256"])
@@ -323,11 +369,13 @@ class Production(unittest.TestCase):
             ("saved-blend", "production-blend-windows"),
             ("native", "production-v2-windows"),
             ("native", "production-v3-windows"),
+            ("native", "production-v4-windows"),
+            ("native", "production-v4-coverage-windows"),
             ("saved-blend", "production-v2-blend-windows"),
         ):
             r = json.loads((ROOT / "docs/measurements" / (file + ".json")).read_bytes())
             self.assertEqual(route, r["route"])
-            if "v2" in file or "v3" in file:
+            if "v2" in file or "v3" in file or "v4" in file:
                 self.assertEqual(
                     r["color_gate"],
                     {"scope": "opaque_base_color", "iou": 0.95, "mae": 0.06},
@@ -350,10 +398,23 @@ class Production(unittest.TestCase):
                 name, tier = key.split("/")
                 with self.subTest(route=route, key=key):
                     self.fit(row, policies[tier], expected[name], route)
-                    if "v3" in file:
+                    if "v3" in file or "v4" in file:
                         for attempt in row.get("misses", [row]):
                             if attempt.get("metrics") or "iou" in attempt:
                                 coverage = attempt["coverage"]
+                                if "coverage" in file:
+                                    self.assertEqual(
+                                        r["control_method"], "coverage_control"
+                                    )
+                                    metric = attempt.get("metrics", attempt)
+                                    for k in ("color", "iou"):
+                                        self.assertEqual(metric[k], coverage[k])
+                                    original = attempt["brightness"]
+                                    score = original["metrics"]
+                                    self.assertIs(
+                                        original["passed"],
+                                        score["iou"] >= 0.95 and score["color"] <= 0.06,
+                                    )
                                 for metric in ("iou", "color"):
                                     self.assertTrue(0 <= coverage[metric] <= 1)
                                 self.assertTrue(

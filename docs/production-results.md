@@ -1,6 +1,52 @@
 # Mobile production results
 
-## Current native run
+## Native visual reliability · revision 4
+
+**18 of 24 standard mobile candidates passed every independent view**, up from 14. These are regression results on known assets. Each model had at most 6,000 triangles, 24 runtime mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. Each view required at least 0.95 silhouette overlap and at most 0.06 mean absolute RGB error. A single miss fails the corresponding group.
+
+| Same standard budget and independent tests | Revision 3 | Revision 4 |
+|---|---:|---:|
+| Within all four resource limits | 24 | 24 |
+| All five silhouettes | 23 | 24 |
+| All five silhouettes and base colors | 22 | 23 |
+| All six Cycles lighting views | 15 | 19 |
+| All independent checks | 14 | 18 |
+| Default fit and all independent checks | 6 | 8 |
+
+[The diagnostic](measurements/production-v4-diagnostic-windows.json) tests the first candidate that fits the budget, even if the compiler would reject its appearance. Lighting improved from 106 to 115 passing views out of 144. ABeautifulGame, FlightHelmet, PotOfCoals and Strawberry Chocolate Cake now pass all six. Correcting normals after bevel collapse and accounting for the reflecting layer beneath a clear coat helped retain highlights. No previously passing lighting view failed.
+
+The [default fit](measurements/production-v4-windows.json) uses the original brightness cutoff. After five-view verification, 5 compact, 7 tight and 11 standard fits passed. No previously passing fit was lost. Of the 11 standard passes, CarConcept, GlassBrokenWindow and GlassVaseFlowers missed at least one Cycles view. Ten independently passing candidates were rejected by the default control.
+
+The [separate coverage run](measurements/production-v4-coverage-windows.json) used [rasterized coverage](fit-glb.md#check-dark-surfaces) for the compiler control. All 24 standard assets passed that internal check. After independent shape and color testing, 7 compact, 13 tight and 23 standard fits passed. All 24 standard module hashes matched the diagnostic. A fresh client probe rebuilt the 18 independently passing modules with matching packet and module hashes. Each of the six remaining assets was refused before generating a probe when the lighting report was required. This measures offline reconstruction. No new Roblox Studio or device captures were taken.
+
+### Remaining misses
+
+| Asset | Failing comparison | Worst error |
+|---|---|---:|
+| SheenCloth | Base color | 0.151 |
+| CarConcept | Relighting | 0.109 |
+| GlassBrokenWindow | Relighting | 0.284 |
+| GlassVaseFlowers | Relighting and lit coverage (0.875 IoU) | 0.138 |
+| MosquitoInAmber | Relighting | 0.167 |
+| StainedGlassLamp | Relighting | 0.207 |
+
+SheenCloth repeats a high-contrast pattern 30 times and has separately scaled occlusion. An experimental tiled reparameterization reduced the worst error to 0.101 at 5,999 triangles. It still missed the limit and was excluded. All five lighting misses use transmission. The current material approximation and Cycles reconstruction cannot reproduce full refraction, volume absorption and view-dependent highlights. Alpha blending alone also lost silhouette coverage in exploratory renders. StainedGlassLamp's 5,936-triangle model now retains enough small solids and patterned panels to reach 0.95036 overlap and 0.05864 color error in the five opaque views. Its margin is small.
+
+### Reproduce the strict comparison
+
+Use the [corpus setup](#reproduce) below and fresh report names. These Windows runs used Blender 4.5.17, HIP and the same release executable. Timings came from concurrent validation with one trial per transport. They do not measure speedup.
+
+```sh
+python scripts/production_suite.py target/release/brc .local/production/default4.json --colors --trials 1
+python scripts/production_suite.py target/release/brc .local/production/coverage4.json --colors --trials 1 --coverage-control
+python scripts/production_diagnostic.py target/release/brc .local/production/light4.json --lit --require-all
+python scripts/production_client.py target/release/brc .local/production/coverage4.json check-light4 ph-drill-press-01 --lighting-report .local/production/light4.json
+python scripts/test_production.py
+```
+
+The first three commands save reports and exit 1 for the recorded misses. The fourth verifies one passing standard module and prepares an unpublished probe. With `--lighting-report`, all requested assets must match the measured binary, corpus, renderer, budgets, views and module identities. The final command audits the committed reports offline.
+
+## Revision 3 native run
 
 **22 of 24 standard-budget candidates passed five independent shape and base-color comparisons, up from 18.** The compiler still accepts 10 of 24 through its normal fit and independent verification. Its lit comparison rejects 14 before publication. All 24 have at least one candidate within the four resource limits. The same 24 assets were used during development, so these results measure regression coverage.
 
@@ -18,7 +64,7 @@ The [native report](measurements/production-v3-windows.json) includes the regula
 - SheenCloth retained the silhouette but lost the fine repeating pattern (0.151 color error). StainedGlassLamp lost detail in the silhouette (0.926 overlap) and color (0.151 error). The opaque comparison cannot measure refraction.
 - Drill Press had 0.739 overlap by brightness and 0.985 by covered samples. The latter counts rasterized subpixels, including dark surfaces. Only StainedGlassLamp missed the coverage threshold on its first eligible standard candidate. Use `brc explain` to distinguish coverage loss from a lighting mismatch. This diagnostic leaves the original gate unchanged.
 
-## Independent relighting
+### Revision 3 independent relighting
 
 The [optional lighting test](verify-asset.md#check-lighting) ran on every standard diagnostic candidate. It compared 144 pairs of Cycles renders across three orientations and two light strengths. **15 of 24** passed all six comparisons. **14** also passed all five geometry and base-color views. These results measure Blender reconstructions. The opaque approximation is especially limited for glass and transmission.
 
