@@ -28,6 +28,10 @@ pub(super) struct Fit {
     #[arg(long)]
     #[serde(default)]
     budget_only: bool,
+    /// Compare geometric sample coverage in the generated lit control. Also report brightness-based metrics.
+    #[arg(long, conflicts_with_all = ["budget_only", "reference"])]
+    #[serde(default)]
+    coverage_control: bool,
     /// Check inputs and describe the search without loading Blender or writing files.
     #[arg(long)]
     #[serde(default)]
@@ -70,6 +74,7 @@ pub(super) fn schema(mcp: bool) -> Value {
         "parts":{"type":"integer","minimum":0,"description":"Runtime mesh chunk count"},
         "reference":{"type":"string","description":"Optional opaque 256px first lit PNG, replaces internal comparison"},
         "budget_only":{"type":"boolean","default":false,"description":"Disable visual scoring. Incompatible with reference."},
+        "coverage_control":{"type":"boolean","default":false,"description":"Use raster coverage and lit RGB for automatic comparison of dark surfaces. Incompatible with reference and budget_only."},
         "plan":{"type":"boolean","default":false,"description":"Validate only, no writes or measured verdict"}
     }})
 }
@@ -90,6 +95,10 @@ impl Fit {
         ensure!(
             !self.budget_only || self.reference.is_none(),
             "budget_only conflicts with reference"
+        );
+        ensure!(
+            !self.coverage_control || (!self.budget_only && self.reference.is_none()),
+            "coverage_control requires an automatic control"
         );
         Ok(direct)
     }
@@ -161,6 +170,7 @@ impl Fit {
                     mobile: true,
                     module_only: true,
                     resource_limits: Some(limits.clone()),
+                    fit_coverage: self.coverage_control,
                     fit_search: true,
                     ..Default::default()
                 });
@@ -168,7 +178,7 @@ impl Fit {
         }
         let plan = agent::preflight(&jobs, !direct)?;
         let mut report = json!({"fit":true,"limits":limits,"input":self.input,
-            "visual":if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
+            "visual":if self.coverage_control {"coverage_control"} else if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
             "reference":self.reference,"gate_passed":null,"resource_passed":null,
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
         if self.plan {

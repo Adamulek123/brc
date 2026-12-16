@@ -2134,7 +2134,7 @@ fn compile_profile(
         // Supplied references always run their own render and comparison.
         let mut packet_digest = None;
         if let Some(path) = &args.fit_reference {
-            let reuse = static_fit && args.direct_glb && scratch.automatic;
+            let reuse = static_fit && args.direct_glb && scratch.automatic && !args.fit_coverage;
             let prior = if reuse && let Some((previous, score)) = scratch.passes.get(&size) {
                 let key = hash(data.as_bytes());
                 let matched = previous == &key;
@@ -2158,7 +2158,7 @@ fn compile_profile(
                         scratch
                             .control_image
                             .as_ref()
-                            .map(|img| (img, scratch.control_mask.as_slice()))
+                            .map(|img| (img, scratch.control_mask.as_slice(), args.fit_coverage))
                     } else {
                         None
                     },

@@ -25,6 +25,9 @@ def prepare(exe, report, dest, names, tier):
     require(not dest.exists(), "choose a fresh run")
     manifests, models = load(SOURCES)
     data = json.loads(report.read_bytes())
+    method = data.get("control_method", "compiler_control")
+    require(method in ("compiler_control", "coverage_control"), "unknown control")
+    coverage = method == "coverage_control"
     require(
         data["route"] == "native"
         and data["color_gate"]
@@ -62,14 +65,21 @@ def prepare(exe, report, dest, names, tier):
                 "need a passing --colors report for " + name,
             )
             job = dict(POLICIES[tier], input=str(ROOT / model["path"]))
+            if coverage:
+                job["coverage_control"] = True
             module = folder / name
             module.mkdir()
             with tempfile.TemporaryDirectory(dir=folder) as temp:
                 work = Path(temp)
                 code, response, _ = invoke(exe, work, [job], timeout=600)
                 result = verify_pack(
-                    model, [tier], work, module, code, response["fits"]
+                    model, [tier], work, module, code, response["fits"], coverage
                 )[tier]
+            require(
+                result["status"] == "compiled"
+                and result.get("brightness") == expected.get("brightness"),
+                "replay control mismatch for " + name,
+            )
             for field in (
                 "control_rgb",
                 "source_triangles",

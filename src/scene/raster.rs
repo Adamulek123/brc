@@ -506,7 +506,7 @@ pub(super) fn score(
     parts: &[Part],
     atlas: &[u8],
     samples: &[(Vec4, Vec4)],
-    control: Option<(&Image, &[u8])>,
+    control: Option<(&Image, &[u8], bool)>,
     strip: bool,
 ) -> Result<(Value, bool)> {
     use views::View;
@@ -539,7 +539,7 @@ pub(super) fn score(
                 })
             });
             let loaded;
-            let original = if let Some((original, _)) = control {
+            let original = if let Some((original, _, _)) = control {
                 original
             } else {
                 loaded = crate::agent::reference(path)
@@ -547,10 +547,22 @@ pub(super) fn score(
                 &loaded
             };
             let (metrics, _) = crate::pixels::compare::<false>(original, &image, None)?;
-            let ok = metrics.iou >= IOU && metrics.color <= COLOR;
+            let mut ok = metrics.iou >= IOU && metrics.color <= COLOR;
             let mut row = json!({"passed":ok,"metrics":metrics,"reference":path,"rgb_sha256":hash(image.data.as_flattened())});
-            if let Some((_, mask)) = control {
-                row["coverage"] = coverage_metrics(mask, &buf.coverage(), original, &image);
+            if let Some((_, mask, by_coverage)) = control {
+                let coverage = coverage_metrics(mask, &buf.coverage(), original, &image);
+                if by_coverage {
+                    let iou = coverage["iou"].as_f64().context("missing sample IoU")?;
+                    let color = coverage["color"]
+                        .as_f64()
+                        .context("missing coverage color")?;
+                    row["brightness"] = json!({"passed":ok,"metrics":metrics});
+                    row["metrics"] = json!({"iou":iou,"color":color,"motion":0.0});
+                    row["method"] = json!("coverage_control");
+                    ok = iou >= IOU && color <= COLOR;
+                    row["passed"] = ok.into();
+                }
+                row["coverage"] = coverage;
             }
             if !ok {
                 if strip {
@@ -818,7 +830,7 @@ fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
                     &parts,
                     &map,
                     &camera,
-                    Some((&reference, &first.coverage())),
+                    Some((&reference, &first.coverage(), false)),
                     strip,
                 )
                 .unwrap()

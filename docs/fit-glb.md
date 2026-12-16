@@ -24,6 +24,12 @@ These example limits apply to the emitted module. Get the policy from the game. 
 
 For several assets or multiple budgets, [group GLB fits](agents.md#fit-an-asset-pack). For repeated saved-frame builds, [keep Blender open](agents.md#repeat-blender-fits) when the host can retain the idle scene.
 
+## Check dark surfaces
+
+The default lit comparison estimates foreground by brightness. On a dark asset a small change in shading can move many pixels across that cutoff. Use `--coverage-control` on `brc fit` or `"coverage_control":true` in a fit request to measure the silhouette from the renderer's four covered samples per pixel. Choose the comparison method before testing. This option requires an automatic control and conflicts with both `reference` and `budget_only`.
+
+The alternative requires IoU ≥ 0.95 and lit RGB error ≤ 0.06 over the coverage union. It uses the smaller covered count for intersection, the larger for union and weights each pixel's absolute color error by the union count. The report names the method in `visual` and retains the original brightness verdict under `brightness` for each scored attempt. A control without visible foreground still fails validation. Partial transparency counts as geometric coverage. Check the [independent views and lighting](verify-asset.md) before relying on a fit, especially for transmissive materials.
+
 ## How static fitting handles a tight budget
 
 For multi-object fits the default allocation uses 75% source triangle count and 25% world-space surface area. With eight or more objects and a reduction of at least 64×, fit allocates by area alone, capping each object's weight at 4.5 times the median positive area (upper median for even counts). This protects smaller objects when a single large panel dominates the scene. Small groups retain a floor. A stalled reduction can retry from the original mesh with lower normal weights and higher geometric tolerance while protecting UV seams and checking extent. For overruns up to 25%, fit can redistribute the target up to three times before trying a smaller profile. Look for `redistributed_budget` in the issues.

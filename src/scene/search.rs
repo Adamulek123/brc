@@ -346,6 +346,9 @@ pub(crate) fn fit_profiles(
         row["violations"] = result["resources"]["violations"].take();
         row["visual_passed"] = result["gate_passed"].take();
         row["metrics"] = result["comparison"]["metrics"].clone();
+        if let Some(value) = result["comparison"].get("brightness") {
+            row["brightness"] = value.clone();
+        }
         if let Some(value) = result["comparison"].get("coverage") {
             row["coverage"] = value.clone();
         }

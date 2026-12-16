@@ -86,7 +86,7 @@ def refusal(row, result):
     row["misses"] = attempts
 
 
-def verify_pack(model, tiers, work, dest, code, replies):
+def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
     require(
         len(tiers) == len(replies) and max(r["exit"] for r in replies) == code,
         "bad pack exit or length",
@@ -99,6 +99,11 @@ def verify_pack(model, tiers, work, dest, code, replies):
             continue
         result = reply["result"]
         selected = result["selected"]
+        require(
+            result["visual"]
+            == ("coverage_control" if coverage else "compiler_control"),
+            "unexpected visual comparison",
+        )
         row = verify_fit(
             model, tier, work, dest / (tier + ".rbxmx"), reply["exit"], result
         )
@@ -108,6 +113,20 @@ def verify_pack(model, tiers, work, dest, code, replies):
         )
         if selected:
             path = work / selected["module"]
+            if coverage:
+                data = json.loads(path.with_name("manifest.json").read_bytes())[
+                    "comparison"
+                ]
+                require(
+                    data["method"] == "coverage_control"
+                    and data["brightness"] == selected["brightness"]
+                    and all(
+                        selected["metrics"][key] == selected["coverage"][key]
+                        for key in ("iou", "color")
+                    ),
+                    "coverage metrics do not match selected module",
+                )
+                row["brightness"] = data["brightness"]
             require(path not in published, "shared output")
             published.add(path)
             row["module_bytes"] = path.stat().st_size
@@ -115,17 +134,34 @@ def verify_pack(model, tiers, work, dest, code, replies):
                 path.with_name("manifest.json").read_bytes()
             )["studio_key"].removeprefix("model/1-")
         else:
+            if coverage:
+                for miss, attempt in zip(
+                    row["misses"], result["candidates"], strict=True
+                ):
+                    if miss["metrics"] is None:
+                        continue
+                    require(
+                        all(
+                            miss["metrics"][k] == miss["coverage"][k]
+                            for k in ("iou", "color")
+                        ),
+                        "coverage mismatch on rejected candidate",
+                    )
+                    miss["brightness"] = attempt["brightness"]
             refusal(row, result)
         results[tier] = row
     require(set(work.rglob("Scene.rbxmx")) == published, "unexpected module")
     return results
 
 
-def native(exe, model, dest, trials, index):
+def native(exe, model, dest, trials, index, coverage=False):
     spec = [
         dict(policy, input=str(ROOT / model["path"])) for policy in POLICIES.values()
     ]
     samples = {"cold": [], "ready": []}
+    if coverage:
+        for request in spec:
+            request["coverage_control"] = True
     rows = None
     for i in range(trials):
         order = [("cold", invoke), ("ready", invoke_ready)]
@@ -138,7 +174,7 @@ def native(exe, model, dest, trials, index):
                     exe, work, spec, allow_fit_errors=True, timeout=600
                 )
                 observed = verify_pack(
-                    model, POLICIES, work, dest, code, result["fits"]
+                    model, POLICIES, work, dest, code, result["fits"], coverage
                 )
                 require(
                     rows is None or observed == rows,
@@ -249,7 +285,9 @@ def run(args, models, workspace):
 
             results, measured = saved(args, m, dest, verify_pack)
         else:
-            results, measured = native(args.exe, m, dest, args.trials, i)
+            results, measured = native(
+                args.exe, m, dest, args.trials, i, args.coverage_control
+            )
         for mode, pack in measured.items():
             samples[mode][name] = pack
         print(
@@ -292,7 +330,16 @@ def main():
         action="store_true",
         help="standard policy on a saved Blender import",
     )
+    parser.add_argument(
+        "--coverage-control",
+        action="store_true",
+        help="report raster sample coverage control alongside brightness for native GLBs",
+    )
     args = parser.parse_args()
+    require(
+        not (args.saved_blend and args.coverage_control),
+        "use native GLBs with coverage control",
+    )
     args.exe = args.exe.resolve(strict=True)
     require(not args.output.exists(), "choose a new report path")
     args.blender = shutil.which(os.environ.get("BLENDER") or "blender")
@@ -337,6 +384,9 @@ def main():
         "trials": args.trials,
         "policies": policies,
         "route": "saved-blend" if args.saved_blend else "native",
+        "control_method": "coverage_control"
+        if args.coverage_control
+        else "compiler_control",
         "color_gate": {"scope": "opaque_base_color", "mae": 0.06, "iou": 0.95}
         if args.colors
         else None,
