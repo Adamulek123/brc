@@ -1,0 +1,509 @@
+{
+  "binary_sha256": "b688628b024073846b7c57c1d47546e2db66da2643d57f86f246e2121f38f438",
+  "texture_basis": "Each embedded GLB image once, including variants, versus every decoded module map. Width × height × 4 bytes, RGBA8 without mipmaps. Not device memory.",
+  "triangle_basis": "Default GLB scene triangle instances versus module level 1 triangles.",
+  "timing": "Three separate Windows brc fit processes per model. Wall time through process exit, including I/O and selection. Excludes planning, verification and Blender rendering. OS caches may be warm.",
+  "changes": "Original GLBs packed and rendered in Blender. Compiled versions simplified, retextured and reconstructed from the selected modules for matching Cycles renders.",
+  "reports": [
+    "docs/measurements/production-v4-coverage-windows.json",
+    "docs/measurements/production-v4-diagnostic-windows.json"
+  ],
+  "cases": [
+    {
+      "id": "drill",
+      "name": "Drill Press",
+      "model_id": "ph-drill-press-01",
+      "source": {
+        "image": "images/drill-source.png",
+        "path": ".local/production/polyhaven/drill_press_01.glb",
+        "sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+        "triangles": 58526,
+        "texture_rgba_bytes": 50331648,
+        "images": 3,
+        "url": "https://polyhaven.com/a/drill_press_01",
+        "license": "CC0-1.0",
+        "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "provenance": "https://polyhaven.com/a/drill_press_01",
+        "authors": [
+          "Viktor"
+        ]
+      },
+      "module": {
+        "image": "images/drill-module.png",
+        "sha256": "08f0885b514af6405c8f827e81de8b2e76d1e9fcdad53520cffd198e9c3130fa",
+        "packet_sha256": "e3e1e76f0b4e6e4f957e5d131a0c251cb59202006c4afaae8547daaea639237e",
+        "triangles": 5976,
+        "mesh_parts": 1,
+        "packet_bytes": 1729620,
+        "texture_rgba_bytes": 1048576
+      },
+      "trials_ms": [
+        704.366,
+        754.371,
+        707.306
+      ],
+      "median_ms": 707.306,
+      "command": "brc fit .local/production/polyhaven/drill_press_01.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json",
+      "pitch": 15,
+      "yaw": -36,
+      "v4": {
+        "status": "passed",
+        "min_iou": 0.9781191542429567,
+        "max_color_mae": 0.025387476459915577,
+        "views": [
+          0.9781191542429567,
+          0.988390814337768,
+          0.985875875276797,
+          0.9874009611637875,
+          0.9838321913691549
+        ],
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "base_color": {
+          "colors": [
+            0.025387476459915577,
+            0.02314933377735838,
+            0.02428274093700364,
+            0.022127107175193336,
+            0.01989502902881871
+          ],
+          "ious": [
+            0.9781191542429567,
+            0.988390814337768,
+            0.985875875276797,
+            0.9874009611637875,
+            0.9838321913691549
+          ],
+          "scope": "opaque_base_color",
+          "flags": [],
+          "passed": true
+        },
+        "cycles": {
+          "scope": "cycles_agx_rgba",
+          "samples": 16,
+          "views": [
+            {
+              "pitch": -15,
+              "yaw": 20,
+              "light_scale": 0.25,
+              "iou": 0.9816684321471425,
+              "color": 0.016497129340062384,
+              "passed": true
+            },
+            {
+              "pitch": -15,
+              "yaw": 20,
+              "light_scale": 1.0,
+              "iou": 0.9816684321471425,
+              "color": 0.02956744835322953,
+              "passed": true
+            },
+            {
+              "pitch": 35,
+              "yaw": 115,
+              "light_scale": 0.25,
+              "iou": 0.9855569437729298,
+              "color": 0.01481711410154845,
+              "passed": true
+            },
+            {
+              "pitch": 35,
+              "yaw": 115,
+              "light_scale": 1.0,
+              "iou": 0.9855569437729298,
+              "color": 0.026299964563949264,
+              "passed": true
+            },
+            {
+              "pitch": 60,
+              "yaw": 230,
+              "light_scale": 0.25,
+              "iou": 0.9890891483559134,
+              "color": 0.015369835467338368,
+              "passed": true
+            },
+            {
+              "pitch": 60,
+              "yaw": 230,
+              "light_scale": 1.0,
+              "iou": 0.9890891483559134,
+              "color": 0.029355634449342177,
+              "passed": true
+            }
+          ],
+          "passed": true
+        },
+        "max_lit_mae": 0.02956744835322953,
+        "issues": {
+          "degenerate": 15,
+          "merged_static_parts": 1,
+          "redistributed_budget": 1
+        }
+      }
+    },
+    {
+      "id": "helmet",
+      "name": "Flight Helmet",
+      "model_id": "khronos-flighthelmet",
+      "source": {
+        "image": "images/helmet-source.png",
+        "path": ".local/production/khronos/FlightHelmet.glb",
+        "sha256": "431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb",
+        "triangles": 94722,
+        "texture_rgba_bytes": 213909504,
+        "images": 15,
+        "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/FlightHelmet",
+        "license": "CC0-1.0",
+        "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "provenance": "https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/FlightHelmet/LICENSE.md",
+        "authors": [
+          "Gary Hsu, Maya conversion 2018"
+        ]
+      },
+      "module": {
+        "image": "images/helmet-module.png",
+        "sha256": "cd05b2ad15a85d17c793b4f50e4a58762c2c632c874bfcf44b07b018683974e9",
+        "packet_sha256": "caccc10baf6cd89958dd4bff10f273c75afb151e327649b3b0a9b5fed9a4af5e",
+        "triangles": 5993,
+        "mesh_parts": 6,
+        "packet_bytes": 1652048,
+        "texture_rgba_bytes": 1048576
+      },
+      "trials_ms": [
+        815.865,
+        830.68,
+        852.377
+      ],
+      "median_ms": 830.68,
+      "command": "brc fit .local/production/khronos/FlightHelmet.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json",
+      "pitch": 12,
+      "yaw": 32,
+      "v4": {
+        "status": "passed",
+        "min_iou": 0.9804779986598169,
+        "max_color_mae": 0.04685206189702178,
+        "views": [
+          0.9804779986598169,
+          0.991450125733445,
+          0.9846806182464779,
+          0.9898481346979201,
+          0.9903754407799211
+        ],
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "base_color": {
+          "colors": [
+            0.033199504591129914,
+            0.032455899055680595,
+            0.04685206189702178,
+            0.0339581552824483,
+            0.041414407225529526
+          ],
+          "ious": [
+            0.9804779986598169,
+            0.991450125733445,
+            0.9846806182464779,
+            0.9898481346979201,
+            0.9903754407799211
+          ],
+          "scope": "opaque_base_color",
+          "flags": [
+            "KHR_materials_transmission",
+            "occlusion",
+            "module_alpha"
+          ],
+          "passed": true
+        },
+        "cycles": {
+          "scope": "cycles_agx_rgba",
+          "samples": 16,
+          "views": [
+            {
+              "pitch": -15,
+              "yaw": 20,
+              "light_scale": 0.25,
+              "iou": 0.986882982129119,
+              "color": 0.035558070226621594,
+              "passed": true
+            },
+            {
+              "pitch": -15,
+              "yaw": 20,
+              "light_scale": 1.0,
+              "iou": 0.986882982129119,
+              "color": 0.05325389988435864,
+              "passed": true
+            },
+            {
+              "pitch": 35,
+              "yaw": 115,
+              "light_scale": 0.25,
+              "iou": 0.9900858293508041,
+              "color": 0.024294686939137937,
+              "passed": true
+            },
+            {
+              "pitch": 35,
+              "yaw": 115,
+              "light_scale": 1.0,
+              "iou": 0.9900858293508041,
+              "color": 0.03723260821505001,
+              "passed": true
+            },
+            {
+              "pitch": 60,
+              "yaw": 230,
+              "light_scale": 0.25,
+              "iou": 0.9911351507424411,
+              "color": 0.02335590417584434,
+              "passed": true
+            },
+            {
+              "pitch": 60,
+              "yaw": 230,
+              "light_scale": 1.0,
+              "iou": 0.9911351507424411,
+              "color": 0.037898479768373954,
+              "passed": true
+            }
+          ],
+          "passed": true
+        },
+        "max_lit_mae": 0.05325389988435864,
+        "issues": {
+          "approximate_lobe": 6,
+          "ignored_occlusion": 1,
+          "source_texture_reduction": 1
+        }
+      }
+    },
+    {
+      "id": "lamp",
+      "name": "Stained Glass Lamp",
+      "model_id": "khronos-stainedglasslamp",
+      "source": {
+        "image": "images/lamp-source.png",
+        "path": ".local/production/khronos/StainedGlassLamp.glb",
+        "sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+        "triangles": 35132,
+        "texture_rgba_bytes": 244580352,
+        "images": 19,
+        "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/StainedGlassLamp",
+        "license": "CC-BY-4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "provenance": "https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/StainedGlassLamp/LICENSE.md",
+        "authors": [
+          "Eric Chadwick © Wayfair 2021"
+        ]
+      },
+      "module": {
+        "image": "images/lamp-module.png",
+        "sha256": "e5cf8820527b31f9f726ab00b341a0438f498b969dd2a8a33c3b6a605f2f8ded",
+        "packet_sha256": "09c192a77be0419820d5c85c7051d8243b804dd2187a59c080e315ffd8d77aec",
+        "triangles": 5936,
+        "mesh_parts": 8,
+        "packet_bytes": 2110553,
+        "texture_rgba_bytes": 1310720
+      },
+      "trials_ms": [
+        705.836,
+        701.613,
+        740.579
+      ],
+      "median_ms": 705.836,
+      "command": "brc fit .local/production/khronos/StainedGlassLamp.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json",
+      "pitch": 10,
+      "yaw": -25,
+      "v4": {
+        "status": "lighting_failed",
+        "min_iou": 0.9503576450449349,
+        "max_color_mae": 0.05863724404312897,
+        "views": [
+          0.9503576450449349,
+          0.9924637944341036,
+          0.9666271296096615,
+          0.9759052362363709,
+          0.9665009940357853
+        ],
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "base_color": {
+          "colors": [
+            0.05129481329825479,
+            0.051142815667468415,
+            0.05863724404312897,
+            0.05709049188907763,
+            0.0535833050570134
+          ],
+          "ious": [
+            0.9503576450449349,
+            0.9924637944341036,
+            0.9666271296096615,
+            0.9759052362363709,
+            0.9665009940357853
+          ],
+          "scope": "opaque_base_color",
+          "flags": [
+            "KHR_materials_clearcoat",
+            "KHR_materials_ior",
+            "KHR_materials_transmission",
+            "KHR_materials_variants",
+            "KHR_materials_volume",
+            "alpha",
+            "emission",
+            "occlusion",
+            "module_alpha"
+          ],
+          "passed": true
+        },
+        "cycles": {
+          "scope": "cycles_agx_rgba",
+          "samples": 16,
+          "views": [
+            {
+              "pitch": -15,
+              "yaw": 20,
+              "light_scale": 0.25,
+              "iou": 0.9644185634381398,
+              "color": 0.17913513193178204,
+              "passed": false
+            },
+            {
+              "pitch": -15,
+              "yaw": 20,
+              "light_scale": 1.0,
+              "iou": 0.9644185634381398,
+              "color": 0.1857813479535179,
+              "passed": false
+            },
+            {
+              "pitch": 35,
+              "yaw": 115,
+              "light_scale": 0.25,
+              "iou": 0.9709153069226216,
+              "color": 0.18132244883085882,
+              "passed": false
+            },
+            {
+              "pitch": 35,
+              "yaw": 115,
+              "light_scale": 1.0,
+              "iou": 0.9709153069226216,
+              "color": 0.16624958534705925,
+              "passed": false
+            },
+            {
+              "pitch": 60,
+              "yaw": 230,
+              "light_scale": 0.25,
+              "iou": 0.9885471844853042,
+              "color": 0.2074741484307747,
+              "passed": false
+            },
+            {
+              "pitch": 60,
+              "yaw": 230,
+              "light_scale": 1.0,
+              "iou": 0.9885471844853042,
+              "color": 0.18046604967580512,
+              "passed": false
+            }
+          ],
+          "passed": false
+        },
+        "max_lit_mae": 0.2074741484307747,
+        "issues": {
+          "approximate_lobe": 16,
+          "component_proxies": 1,
+          "default_variant_only": 1,
+          "ignored_occlusion": 1,
+          "paired_uv_panels": 1,
+          "source_texture_reduction": 1
+        }
+      }
+    }
+  ],
+  "render": {
+    "blender": "4.5.17 LTS",
+    "engine": "Cycles",
+    "device": "GPU",
+    "samples": 64,
+    "size": 1024,
+    "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module uses the v4 opaque Cycles reconstruction. These showcase views are separate from the independent tests."
+  }
+}

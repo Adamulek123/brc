@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BRC — Mobile model comparisons</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#17232a;--paper:#f8f9fa;--accent:#fa552c;--rule:#c9d1d6;--mono:Consolas,ui-monospace,monospace}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.48 'Segoe UI',system-ui,sans-serif}
+main{width:min(1120px,94%);margin:0 auto 50px}
+a{color:inherit;text-underline-offset:3px}
+nav,header,section,.caption,.labels,footer,.method{display:flex;align-items:center;justify-content:space-between;gap:12px}
+nav{padding:18px 0;border-bottom:1px solid var(--ink);font-size:14px}
+nav b{display:flex;align-items:center;gap:12px;letter-spacing:-.3px}
+svg{width:37px;height:31px}
+header{margin:18px 0;flex-wrap:wrap}
+button{color:inherit;cursor:pointer;font:600 14px inherit;font-family:inherit;font-weight:600;background:transparent;border:0;padding:10px 15px;border-radius:4px}
+button:hover{background:#e2e8eb}
+button[aria-pressed=true]{background:var(--ink);color:white}
+button:focus-visible,input:focus-visible{outline:3px solid #067cca;outline-offset:2px}
+#choices{display:flex;gap:3px;flex-wrap:wrap}
+#mode{border:1px solid var(--rule)}
+figure{margin:0;container-type:inline-size}
+.board{position:relative;isolation:isolate;background:radial-gradient(ellipse at 49% 35%,#f8fafc 0,#e1e9ee 90%);overflow:hidden}
+.board:before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#405f7810 1px,transparent 1px),linear-gradient(#405f7810 1px,transparent 1px);background-size:4cqw 4cqw;background-position:center}
+.labels{position:relative;padding:2.2cqw 3cqw 0;display:grid;grid-template-columns:1fr 1fr;gap:6cqw}
+.labels div{display:flex;gap:1cqw;align-items:center;font-size:2cqw;font-weight:650;letter-spacing:-.05cqw}
+.labels div:before{content:'';border:solid .24cqw currentColor;width:.73cqw;height:.73cqw}
+.labels div+div:before{background:var(--accent);border-color:var(--accent)}
+.pair{position:relative;display:flex;height:39cqw;margin:0 0 1.6cqw}
+.pair:before{content:'';background:#92a4b2;position:absolute;left:50%;top:-2.5cqw;bottom:1.6cqw;width:1px}
+.pair div{width:50%;height:100%;position:relative}
+.pair img{display:block;width:100%;height:100%;object-fit:contain;position:relative;user-select:none;filter:drop-shadow(0 .8cqw .65cqw #10202e21)}
+.pair div:before{content:'';position:absolute;bottom:.4cqw;left:18%;right:18%;height:2.9cqw;background:radial-gradient(ellipse,#06151e44,transparent 70%)}
+.caption{position:absolute;inset:auto 0 0 0;align-items:flex-end;pointer-events:none;white-space:nowrap}
+.caption b{position:absolute;left:3cqw;bottom:2.5cqw;writing-mode:vertical-rl;transform:rotate(180deg);font:1.35cqw var(--mono);letter-spacing:.07cqw}
+.caption span{position:absolute;right:3cqw;bottom:2.5cqw;writing-mode:vertical-rl;font:1.35cqw var(--mono);letter-spacing:.07cqw}
+section{display:grid;grid-template-columns:1.15fr 1fr .73fr;padding:2.2cqw 3cqw 2.45cqw;gap:0;background:#13212a;color:#fff}
+section div+div{padding-left:3cqw;border-left:1px solid #42535d}
+section strong,section small{display:block}
+section small{font-size:1.72cqw;line-height:1.35;color:#ccd8df}
+section strong{font-size:3.75cqw;font-weight:600;line-height:1.17;letter-spacing:-.14cqw;white-space:nowrap;margin-top:.38cqw;font-variant-numeric:tabular-nums}
+section i{font-style:normal;color:#ff794b;font-weight:400}
+#divider,input{display:none}
+.swipe .pair{height:min(64cqw,65vh);cursor:ew-resize}
+.swipe .pair:before{display:none}
+.swipe .pair div{position:absolute;inset:0;width:100%}
+.swipe .pair div+div{clip-path:inset(0 0 0 var(--pos))}
+.swipe input{display:block;position:absolute;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+.swipe #divider{display:grid;place-items:center;position:absolute;inset:0 auto 0 var(--pos);width:2px;background:var(--accent);pointer-events:none}
+#divider:after{content:'↔';border-radius:50%;background:#fff;border:2px solid var(--accent);font:24px/36px var(--mono);width:36px;text-align:center;transform:translateX(-48%)}
+.swipe .pair:focus-within{outline:3px solid #067cca;outline-offset:-3px}
+article{display:grid;grid-template-columns:1fr 1fr;gap:5%;margin:25px 0}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,3vw,44px);line-height:1.1;letter-spacing:-.045em;margin-bottom:12px}
+h2{font-size:18px;margin-bottom:7px}
+#note{max-width:48ch;color:#374954}
+#verdict{font-weight:650;color:#086447}
+#verdict.miss{color:#ab3217}
+dl{margin:7px 0 0;display:grid;grid-template-columns:auto auto}
+dt,dd{margin:0;padding:6px 0;border-top:1px solid var(--rule);font-size:14px}
+dd{font-family:var(--mono);text-align:right}
+.method{border-top:1px solid var(--ink);padding-top:15px}
+pre{background:#e7edf0;padding:14px 18px;font:14px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0 14px}
+footer,details{font-size:14px;color:#405461}
+details p{margin:9px 0;max-width:86ch}
+summary{cursor:pointer}
+footer{padding-top:17px;border-top:1px solid var(--rule);margin-top:24px;flex-wrap:wrap}
+@media(max-width:680px){
+nav a,nav b{font-size:12px}nav{padding:10px 0}
+button{font-size:12px;padding:8px}header{margin:12px 0}
+article{grid-template-columns:1fr;gap:16px;margin:17px 0}
+.labels div{font-size:3.35cqw}
+.labels{padding-top:3cqw}
+.pair{height:52cqw}
+.caption{display:none}
+section small{font-size:2.7cqw}section strong{font-size:4.15cqw}section{padding:3cqw 2cqw}
+section div+div{padding-left:2cqw}
+.swipe .pair{height:94cqw}
+}
+</style>
+</head>
+<body>
+<main>
+<nav><b><svg viewBox="0 0 44 36" aria-hidden="true"><path fill="#fa552c" d="M0 34 19 1 19 34Z"/><path fill="#17232a" d="M22 1 42 34 22 23ZM22 26 37 34 22 34Z"/></svg>BRC / Mobile models</b><a href="../gallery/index.html">Compare tools ↗</a></nav>
+<header><div id="choices" role="group" aria-label="Model"></div><button id="mode" aria-pressed="false">Drag to compare</button></header>
+<figure id="comparison" style="--pos:50%">
+<div class="board">
+<div class="labels"><div>Original GLB</div><div>Roblox module</div></div>
+<div class="pair"><div><img id="source" draggable="false"></div><div><img id="compiled" draggable="false"></div><span id="divider"></span><input aria-label="Source and module divider" type="range" min="0" max="100" value="50"></div>
+<div class="caption"><b id="model"></b><span>Blender Cycles</span></div>
+</div>
+<section>
+<div><small>Triangles</small><strong id="tri"></strong></div>
+<div><small>RGBA maps · MiB</small><strong id="tex"></strong></div>
+<div><small>Median build</small><strong id="time"></strong></div>
+</section>
+</figure>
+<article>
+<div aria-live="polite"><h1 id="title"></h1><p id="note"></p></div>
+<div><p id="verdict"></p><dl>
+<dt>Lowest silhouette overlap</dt><dd id="iou"></dd>
+<dt>Worst base color error</dt><dd id="color"></dd>
+<dt>Worst relit color error</dt><dd id="lit"></dd>
+</dl></div></article>
+<div class="method"><h2>Reproduce this fit</h2><button id="copy">Copy command</button></div>
+<pre id="command"></pre>
+<details><summary>How to read these measurements</summary>
+<p>Both images are Blender Cycles renders with matching cameras and lights. The right side reconstructs the compiled module. Roblox Studio and real devices can look different.</p>
+<p>The five geometry and base color views and six relighting views are scored separately from the images above. Each must reach 0.95 overlap and at most 0.06 color error. The automatic coverage check in the command uses one internal view.</p>
+<p>Texture cost counts all unique embedded GLB images, including variants, and every module map at four bytes per pixel. It excludes mipmaps and runtime overhead. Build time is the median of three new Windows processes including I/O and selection. Blender rendering and verification are separate.</p>
+<p>Run the command from a prepared source checkout. See the <a href="README.md">rebuild guide</a>, <a href="data.json">raw data</a> and <a href="../measurements/production-v4-diagnostic-windows.json">independent results</a>.</p>
+</details>
+<footer><span id="credit"></span><span>Compiled geometry simplified and retextured.</span></footer>
+</main>
+<script id="data" type="application/json">[{"id":"helmet","name":"Flight Helmet","model_id":"khronos-flighthelmet","source":{"image":"images/helmet-source.png","path":".local/production/khronos/FlightHelmet.glb","sha256":"431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb","triangles":94722,"texture_rgba_bytes":213909504,"images":15,"url":"https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/FlightHelmet","license":"CC0-1.0","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","provenance":"https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/FlightHelmet/LICENSE.md","authors":["Gary Hsu, Maya conversion 2018"]},"module":{"image":"images/helmet-module.png","sha256":"cd05b2ad15a85d17c793b4f50e4a58762c2c632c874bfcf44b07b018683974e9","packet_sha256":"caccc10baf6cd89958dd4bff10f273c75afb151e327649b3b0a9b5fed9a4af5e","triangles":5993,"mesh_parts":6,"packet_bytes":1652048,"texture_rgba_bytes":1048576},"trials_ms":[815.865,830.68,852.377],"median_ms":830.68,"command":"brc fit .local/production/khronos/FlightHelmet.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json","pitch":12,"yaw":32,"v4":{"status":"passed","min_iou":0.9804779986598169,"max_color_mae":0.04685206189702178,"views":[0.9804779986598169,0.991450125733445,0.9846806182464779,0.9898481346979201,0.9903754407799211],"directions":[[1,0,0],[0,1,0],[0,0,1],[1,1,1],[-2,1,1]],"base_color":{"colors":[0.033199504591129914,0.032455899055680595,0.04685206189702178,0.0339581552824483,0.041414407225529526],"ious":[0.9804779986598169,0.991450125733445,0.9846806182464779,0.9898481346979201,0.9903754407799211],"scope":"opaque_base_color","flags":["KHR_materials_transmission","occlusion","module_alpha"],"passed":true},"cycles":{"scope":"cycles_agx_rgba","samples":16,"views":[{"pitch":-15,"yaw":20,"light_scale":0.25,"iou":0.986882982129119,"color":0.035558070226621594,"passed":true},{"pitch":-15,"yaw":20,"light_scale":1.0,"iou":0.986882982129119,"color":0.05325389988435864,"passed":true},{"pitch":35,"yaw":115,"light_scale":0.25,"iou":0.9900858293508041,"color":0.024294686939137937,"passed":true},{"pitch":35,"yaw":115,"light_scale":1.0,"iou":0.9900858293508041,"color":0.03723260821505001,"passed":true},{"pitch":60,"yaw":230,"light_scale":0.25,"iou":0.9911351507424411,"color":0.02335590417584434,"passed":true},{"pitch":60,"yaw":230,"light_scale":1.0,"iou":0.9911351507424411,"color":0.037898479768373954,"passed":true}],"passed":true},"max_lit_mae":0.05325389988435864,"issues":{"approximate_lobe":6,"ignored_occlusion":1,"source_texture_reduction":1}}},{"id":"drill","name":"Drill Press","model_id":"ph-drill-press-01","source":{"image":"images/drill-source.png","path":".local/production/polyhaven/drill_press_01.glb","sha256":"8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c","triangles":58526,"texture_rgba_bytes":50331648,"images":3,"url":"https://polyhaven.com/a/drill_press_01","license":"CC0-1.0","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","provenance":"https://polyhaven.com/a/drill_press_01","authors":["Viktor"]},"module":{"image":"images/drill-module.png","sha256":"08f0885b514af6405c8f827e81de8b2e76d1e9fcdad53520cffd198e9c3130fa","packet_sha256":"e3e1e76f0b4e6e4f957e5d131a0c251cb59202006c4afaae8547daaea639237e","triangles":5976,"mesh_parts":1,"packet_bytes":1729620,"texture_rgba_bytes":1048576},"trials_ms":[704.366,754.371,707.306],"median_ms":707.306,"command":"brc fit .local/production/polyhaven/drill_press_01.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json","pitch":15,"yaw":-36,"v4":{"status":"passed","min_iou":0.9781191542429567,"max_color_mae":0.025387476459915577,"views":[0.9781191542429567,0.988390814337768,0.985875875276797,0.9874009611637875,0.9838321913691549],"directions":[[1,0,0],[0,1,0],[0,0,1],[1,1,1],[-2,1,1]],"base_color":{"colors":[0.025387476459915577,0.02314933377735838,0.02428274093700364,0.022127107175193336,0.01989502902881871],"ious":[0.9781191542429567,0.988390814337768,0.985875875276797,0.9874009611637875,0.9838321913691549],"scope":"opaque_base_color","flags":[],"passed":true},"cycles":{"scope":"cycles_agx_rgba","samples":16,"views":[{"pitch":-15,"yaw":20,"light_scale":0.25,"iou":0.9816684321471425,"color":0.016497129340062384,"passed":true},{"pitch":-15,"yaw":20,"light_scale":1.0,"iou":0.9816684321471425,"color":0.02956744835322953,"passed":true},{"pitch":35,"yaw":115,"light_scale":0.25,"iou":0.9855569437729298,"color":0.01481711410154845,"passed":true},{"pitch":35,"yaw":115,"light_scale":1.0,"iou":0.9855569437729298,"color":0.026299964563949264,"passed":true},{"pitch":60,"yaw":230,"light_scale":0.25,"iou":0.9890891483559134,"color":0.015369835467338368,"passed":true},{"pitch":60,"yaw":230,"light_scale":1.0,"iou":0.9890891483559134,"color":0.029355634449342177,"passed":true}],"passed":true},"max_lit_mae":0.02956744835322953,"issues":{"degenerate":15,"merged_static_parts":1,"redistributed_budget":1}}},{"id":"lamp","name":"Stained Glass Lamp","model_id":"khronos-stainedglasslamp","source":{"image":"images/lamp-source.png","path":".local/production/khronos/StainedGlassLamp.glb","sha256":"d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4","triangles":35132,"texture_rgba_bytes":244580352,"images":19,"url":"https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/StainedGlassLamp","license":"CC-BY-4.0","license_url":"https://creativecommons.org/licenses/by/4.0/","provenance":"https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/StainedGlassLamp/LICENSE.md","authors":["Eric Chadwick © Wayfair 2021"]},"module":{"image":"images/lamp-module.png","sha256":"e5cf8820527b31f9f726ab00b341a0438f498b969dd2a8a33c3b6a605f2f8ded","packet_sha256":"09c192a77be0419820d5c85c7051d8243b804dd2187a59c080e315ffd8d77aec","triangles":5936,"mesh_parts":8,"packet_bytes":2110553,"texture_rgba_bytes":1310720},"trials_ms":[705.836,701.613,740.579],"median_ms":705.836,"command":"brc fit .local/production/khronos/StainedGlassLamp.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json","pitch":10,"yaw":-25,"v4":{"status":"lighting_failed","min_iou":0.9503576450449349,"max_color_mae":0.05863724404312897,"views":[0.9503576450449349,0.9924637944341036,0.9666271296096615,0.9759052362363709,0.9665009940357853],"directions":[[1,0,0],[0,1,0],[0,0,1],[1,1,1],[-2,1,1]],"base_color":{"colors":[0.05129481329825479,0.051142815667468415,0.05863724404312897,0.05709049188907763,0.0535833050570134],"ious":[0.9503576450449349,0.9924637944341036,0.9666271296096615,0.9759052362363709,0.9665009940357853],"scope":"opaque_base_color","flags":["KHR_materials_clearcoat","KHR_materials_ior","KHR_materials_transmission","KHR_materials_variants","KHR_materials_volume","alpha","emission","occlusion","module_alpha"],"passed":true},"cycles":{"scope":"cycles_agx_rgba","samples":16,"views":[{"pitch":-15,"yaw":20,"light_scale":0.25,"iou":0.9644185634381398,"color":0.17913513193178204,"passed":false},{"pitch":-15,"yaw":20,"light_scale":1.0,"iou":0.9644185634381398,"color":0.1857813479535179,"passed":false},{"pitch":35,"yaw":115,"light_scale":0.25,"iou":0.9709153069226216,"color":0.18132244883085882,"passed":false},{"pitch":35,"yaw":115,"light_scale":1.0,"iou":0.9709153069226216,"color":0.16624958534705925,"passed":false},{"pitch":60,"yaw":230,"light_scale":0.25,"iou":0.9885471844853042,"color":0.2074741484307747,"passed":false},{"pitch":60,"yaw":230,"light_scale":1.0,"iou":0.9885471844853042,"color":0.18046604967580512,"passed":false}],"passed":false},"max_lit_mae":0.2074741484307747,"issues":{"approximate_lobe":16,"component_proxies":1,"default_variant_only":1,"ignored_occlusion":1,"paired_uv_panels":1,"source_texture_reduction":1}}}]</script>
+<script>
+const $=id=>document.getElementById(id);
+const show=(id,value)=>$(id).textContent=value;
+const models=JSON.parse($('data').textContent);
+const notes={
+ helmet:"The goggles and leather keep their shape. Look closely at the corrugated hose and the lettering on the brass plate to see where detail was lost.",
+ drill:"The narrow drill bit and open cover survive reduction. Compare the raised housing for texture stretching.",
+ lamp:"The silhouette clears the threshold by a narrow margin. The glass loses its transmitted color, and the beads lose detail. All six lighting views fail."
+};
+const cost=(id,a,b)=>$(id).replaceChildren(a.toLocaleString('en-US'),Object.assign(document.createElement('i'),{textContent:' → '}),b.toLocaleString('en-US'));
+function choose(id){
+ const item=models.find(m=>m.id===id);
+ const {source:a,module:b,v4:q}=item;
+ for(const btn of $('choices').children)btn.setAttribute('aria-pressed',String(btn.dataset.id===id));
+ for(const [key,asset] of [['source',a],['compiled',b]]){
+   $(key).src=asset.image;$(key).alt=item.name+' · '+key+' · Blender Cycles';
+ }
+ show('title',item.name);show('model',item.name);show('note',notes[id]);
+ cost('tri',a.triangles,b.triangles);cost('tex',a.texture_rgba_bytes/1048576,b.texture_rgba_bytes/1048576);
+ show('time',Math.round(item.median_ms)+' ms');
+ const passed=q.status==='passed';
+ show('verdict',passed?'Passed all independent views':'Failed independent lighting');
+ $('verdict').classList.toggle('miss',!passed);
+ show('iou',q.min_iou.toFixed(5));show('color',q.max_color_mae.toFixed(5));show('lit',q.max_lit_mae.toFixed(5));
+ show('command',item.command);
+ const link=(href,text)=>Object.assign(document.createElement('a'),{href,textContent:text});
+ $('credit').replaceChildren(link(a.url,item.name),' by '+a.authors.join(', ')+' · ',link(a.license_url,a.license));
+}
+for(const item of models){
+ const button=document.createElement('button');button.textContent=item.name;button.dataset.id=item.id;
+ button.onclick=()=>choose(item.id);$('choices').append(button);
+}
+choose('helmet');
+$('mode').onclick=()=>{
+ const enabled=$('comparison').classList.toggle('swipe');
+ $('mode').setAttribute('aria-pressed',String(enabled));show('mode',enabled?'Side by side':'Drag to compare');
+};
+document.querySelector('input').oninput=e=>$('comparison').style.setProperty('--pos',e.target.value+'%');
+$('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText($('command').textContent);show('copy','Copied')}
+ catch{const selection=getSelection();selection.selectAllChildren($('command'));show('copy','Select and copy')}
+ setTimeout(()=>show('copy','Copy command'),1800)
+};
+</script>
+</body></html>

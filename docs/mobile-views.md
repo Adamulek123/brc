@@ -14,8 +14,8 @@ Supply a JSON list with absolute paths. For example, replace the run directory b
 [
   {
     "id": "WaterBottle",
-    "source": "C:/rouglike/blender-roblox-compiler/.local/library/glb/WaterBottle.glb",
-    "module": "C:/rouglike/blender-roblox-compiler/.local/mobile/viewdev/runs/SELECTED/Scene.rbxmx"
+    "source": "/absolute/path/to/WaterBottle.glb",
+    "module": "/absolute/path/to/runs/SELECTED/Scene.rbxmx"
   }
 ]
 ```
