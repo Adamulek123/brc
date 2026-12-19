@@ -1,0 +1,18 @@
+name: Workflow improvement
+description: Suggest an improvement for artists, developers or agents.
+title: "[Request] "
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to build?
+      description: Describe the source, today's steps and where they fall short.
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: How would you check success?
+      description: Include any known asset limits, expected output or example command.
+    validations:
+      required: true

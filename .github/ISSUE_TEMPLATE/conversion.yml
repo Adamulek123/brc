@@ -1,0 +1,28 @@
+name: Conversion or quality problem
+description: Report a rejected fit, incorrect result or visual regression.
+title: "[Conversion] "
+body:
+  - type: markdown
+    attributes:
+      value: Remove private paths and credentials. Use the private channel in SECURITY.md for sensitive reports.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction
+      description: Include the exact CLI or JSON request, budget, input format and a minimal shareable example if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed results
+      description: Include the exit code, relevant metrics and warnings. Label Blender, preview and Studio images separately.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Versions
+      description: Include the OS, CPU architecture, brc --version, and relevant Blender or Studio versions.
+    validations:
+      required: true
