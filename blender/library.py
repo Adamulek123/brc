@@ -24,6 +24,9 @@ def load_scene(model):
     bpy.ops.import_scene.gltf(filepath=str(path))
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
+    from pathlib import Path as DevicePath
+    import runpy
+    runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](scene)
     scene.cycles.samples = 32
     scene.cycles.use_adaptive_sampling = False
     scene.cycles.use_denoising = False

@@ -3,16 +3,25 @@
 Use only a new local, unpublished Benchmark.rbxlx, in Edit mode. Leave unrelated sessions alone. The Studio operator lists instances, identifies the exact owned session and loads applicable MCP guidance for import and evidence. Do not start a playtest. No uploads, plugin installation or server required.
 
 1. From the repository run `pwsh -File scripts/check.ps1 -All -Name candidate`. Use a unique name. For a shorter queue pass `-Only drape` instead of `-All`. The output is a local place containing an inert ModuleScript and one indexed mesh packet per frame.
-2. Open that run's Benchmark.rbxlx in an empty Studio instance. Use open_place with the absolute file_path when an empty instance is available. Verify the returned studio_id, local file and Edit mode. The packet names include SHA-256 digests. Leave the camera, viewport and lighting alone. Keep editor overlays outside the central square.
-3. In an agent environment with Studio MCP and functions.exec, inspect scripts/studio-capture.js and run its async expression with the owned studio_id. This example assumes the tool workspace is C:/rouglike. For a tool rooted in this repository set root to the empty string and adjust the read path. Use only a reviewed local script.
+2. Run `pwsh -NoProfile -File scripts/studio-session.ps1 Start -Run candidate -Owner compiler`. Keep the returned RunId. Match the exact Benchmark-<RunId>.rbxlx in the MCP list and verify Edit mode and local ownership. Never use an unrelated empty editor. Preserve the viewport and lighting.
+3. Review both JS expressions. In functions.exec use the exact owned Studio ID and RunId. Set root to an empty string when already inside this repository. Supply a profile that identifies the machine, viewport, DPI, graphics backend and quality settings. Change it whenever any rendering setting changes.
 
 ```js
-const source = await tools.exec_command({cmd:"Get-Content -Raw blender-roblox-compiler/scripts/studio-capture.js"})
-const capture = eval(source.output)
-text(await capture({studio_id: ownedId, root:"blender-roblox-compiler", run:"candidate"}))
+const root = "blender-roblox-compiler"
+const read = async name => eval((await tools.exec_command({
+    cmd:"Get-Content -Raw "+(root ? root+"/" : "")+"scripts/"+name+".js"
+})).output)
+const capture = await read("studio-capture")
+const managed = await read("managed-capture")
+text(await managed({capture, studio_id:ownedId, root, run:"candidate",
+    session:runId, profile:"desktop_2314x962_100pct_d3d11_high"}))
 ```
 
-The adapter selects each exact packet through require, checks the acknowledgment, waits briefly for rendering and stores the original MCP bytes as base64. It accepts an optional case ID in `only`. Keep one operator per place. Use different run folders for retries. A stale or obstructed capture is invalid evidence. If tool output is truncated for a large corpus, generate smaller shards.
+The wrapper validates the registered source, renews the lease during capture, checks the saved bytes and stops the owned process in a finally block. Use one fresh run per call. Optional `only` selects one case. A failed operation leaves partial evidence outside the disposable place. Never use a failed run as a cache source.
+
+For development only, pass `reuse:"previousRun"` to copy identical frames from a visually reviewed managed run. The profile is operator-supplied. If uncertain, omit reuse. The cache checks the embedded renderer, capture scripts, Studio version, profile, packet, fixture and original byte hashes. Inspect captures/verified.json for provenance. Use fresh captures for performance, noise measurements, release runs and baseline promotion. Keep the existing ingestion and scoring checks.
+
+One active registered run per repository across worktrees. On contention wait and retry. Reserve `-Parallel` for explicitly isolated concurrent testing. The 45-minute lease can be changed with `-LeaseMinutes`. For manual recovery use `scripts/studio-session.ps1 Status`, `Renew -RunId <id>`, `Stop -RunId <id>` or `Reap` for expired leases. Never repurpose a managed editor. Run tests with pwsh -File scripts/test-session.ps1, python scripts/test_capture_cache.py and node scripts/test-managed.js.
 
 4. In the repository convert the raw JPEG or PNG captures using Python with Pillow, then use Rust to score the same selection.
 
@@ -24,7 +33,7 @@ python scripts/review.py runs/measured
 
 The ingestion tool checks the original packet digest. The scorer reconstructs the packet from current sources and requires its corresponding image. A missing capture raises an error. The digest ties the filename to the packet, not to the Studio version or Luau code. Always recapture after a Studio adapter change. Record the commit and capture environment. The measured run reports comparison time separately from the external capture phase.
 
-5. Inspect the saved images before accepting a result. Verify that only the central square is scored, no editor overlays cover it, movement is visible, and the intended object is present. Save only the owned disposable local place if needed to close it. Close it once the bytes are verified. Regenerate a fresh place on the next run.
+5. Inspect the saved images before accepting a result. Verify that only the central square is scored, no editor overlays cover it, movement is visible, and the intended object is present. Confirm Status shows the run closed. Regenerate a fresh place on the next run.
 
 The Studio baseline used a 2314×962 editor viewport returned as a 1920×798 MCP JPEG. Appearance can change across graphics settings. The black backdrop, full ambient and disabled environment contribution isolate geometry and baked colors. If a reopened editor returns a uniform viewport, keep that failed attempt separate and launch the generated place in a fresh local Studio process. Always inspect the new viewport.
 

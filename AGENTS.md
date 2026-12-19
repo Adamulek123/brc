@@ -28,3 +28,6 @@ This is a standalone Rust tool and benchmark. Work in this Git repository. The a
 ## Parallel work
 
 Use one owner per file and one Studio operator. See docs/workflow.md for the queue. Do not start delegates without authorization. When authorized, use T3 Code delegate_task for durable tasks. Check capabilities and supported worktree placement first. Use a worktree only if the orchestrator guarantees a path under C:/rouglike, preferably .worktrees/blender-roblox-compiler/<branch>. Otherwise use disjoint scoped shared work if safe, or report the limitation. Never create a child's checkout through a shell or its prompt. Use the same committed local base. No nested delegation. Keep target/ and runs/ local to each checkout.
+
+## Blender rendering
+For Cycles renders, call configure(scene) from blender/cycles_device.py after resetting or loading the scene. Factory startup bypasses saved preferences. Keep HIP enabled on the Radeon RX 6700 XT and avoid forcing CPU in individual scripts.

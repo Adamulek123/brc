@@ -30,6 +30,9 @@ def capture(name):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s = bpy.context.scene
     s.render.engine = 'CYCLES'
+    from pathlib import Path as DevicePath
+    import runpy
+    runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](s)
     s.cycles.samples = 48
     s.cycles.use_denoising = False
     s.cycles.use_adaptive_sampling = False
