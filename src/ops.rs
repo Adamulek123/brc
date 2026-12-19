@@ -86,11 +86,17 @@ pub(super) enum Tool {
     Pack { input: PathBuf },
     /// Create an editable brc.json policy in this directory.
     Init,
-    /// Apply a named brc.json policy to a trusted GLB or Blender scene.
+    /// Fit a trusted GLB or saved Blender frame to a project profile or target.
     Optimize {
         input: PathBuf,
-        #[arg(long, default_value = "standard")]
-        profile: String,
+        /// Profile in brc.json (default: standard).
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        /// Use the project's standard profile, or built-in limits if brc.json is absent.
+        #[arg(long, conflicts_with = "profile", value_parser = [MOBILE_TARGET])]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
         #[arg(long)]
         plan: bool,
         #[arg(long)]
@@ -140,12 +146,25 @@ impl Tool {
     }
 }
 
+const MOBILE_TARGET: &str = "roblox-mobile";
+const STANDARD: Budget = Budget {
+    triangles: 6000,
+    texture_bytes: 1310720,
+    parts: 24,
+    packet_bytes: 3200000,
+};
+
+pub(super) fn optimize_capabilities() -> Value {
+    json!({"targets":{(MOBILE_TARGET):{"profile":"standard","fallback":STANDARD}},
+        "conflicts":["target","profile"]})
+}
+
 fn init() -> Result<Value> {
     let path = Path::new("brc.json");
     let config = json!({"version":1,"profiles":{
         "compact":{"triangles":1500,"texture_bytes":98304,"parts":12,"packet_bytes":800000},
         "tight":{"triangles":3000,"texture_bytes":524288,"parts":12,"packet_bytes":1600000},
-        "standard":{"triangles":6000,"texture_bytes":1310720,"parts":24,"packet_bytes":3200000}
+        "standard":STANDARD
     }});
     let mut file = fs::File::create_new(path)
         .context("cannot create brc.json, existing policies are never replaced")?;
@@ -175,11 +194,50 @@ struct Job {
     op: String,
     input: PathBuf,
     profile: Option<String>,
+    target: Option<String>,
     #[serde(default)]
     plan: bool,
     #[serde(default)]
     brief: bool,
     reference: Option<PathBuf>,
+}
+
+fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
+    let path = Path::new("brc.json");
+    let profile = job.profile.as_deref().unwrap_or("standard");
+    let mut policy = json!({"profile":profile});
+    if let Some(target) = &job.target {
+        ensure!(job.op == "optimize", "target requires optimize");
+        ensure!(job.profile.is_none(), "target conflicts with profile");
+        ensure!(target == MOBILE_TARGET, "unknown optimize target");
+        policy["target"] = json!(target);
+        // A broken link or unreadable project must not bypass the user's limits.
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                policy["source"] = json!("builtin");
+                return Ok((STANDARD, policy));
+            }
+            Err(e) => return Err(e).context("check brc.json"),
+            Ok(_) => policy["source"] = json!("brc.json"),
+        }
+    }
+    let bytes =
+        read(path).context("run brc init in the project directory and review the limits")?;
+    let raw = parse(&bytes)?;
+    ensure!(
+        raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
+            && p.iter()
+                .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
+        "expected named profiles in brc.json"
+    );
+    let mut cfg: Policy = serde_json::from_value(raw)?;
+    ensure!(cfg.version == 1, "unsupported brc.json version");
+    let limits = cfg
+        .profiles
+        .remove(profile)
+        .context("unknown profile in brc.json")?;
+    policy["sha256"] = json!(hash(&bytes));
+    Ok((limits, policy))
 }
 
 fn policy(request: &Value) -> Result<Value> {
@@ -188,23 +246,8 @@ fn policy(request: &Value) -> Result<Value> {
         "omit unused options instead of passing null"
     );
     let job: Job = serde_json::from_value(request.clone())?;
-    let bytes = read(Path::new("brc.json"))
-        .context("run brc init in the project directory and review the limits")?;
-    let raw = parse(&bytes)?;
-    ensure!(
-        raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
-            && p.iter()
-                .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
-        "expected named profiles in brc.json"
-    );
-    let cfg: Policy = serde_json::from_value(raw)?;
-    ensure!(cfg.version == 1, "unsupported brc.json version");
-    let profile = job.profile.as_deref().unwrap_or("standard");
-    let limits = cfg
-        .profiles
-        .get(profile)
-        .context("unknown profile in brc.json")?;
-    let mut spec = serde_json::to_value(limits)?;
+    let (limits, policy) = resolve_policy(&job)?;
+    let mut spec = serde_json::to_value(&limits)?;
     spec["input"] = json!(job.input);
     let estimate = job.op == "estimate";
     spec["plan"] = json!(estimate || job.plan);
@@ -219,7 +262,7 @@ fn policy(request: &Value) -> Result<Value> {
                 "base64_bytes_per_full_map":4*bytes.div_ceil(3)})
         }));
     }
-    result["policy"] = json!({"profile":profile,"sha256":hash(&bytes)});
+    result["policy"] = policy;
     Ok(result)
 }
 pub(super) fn run(request: &Value) -> Result<Value> {

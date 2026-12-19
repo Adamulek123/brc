@@ -10,7 +10,89 @@ from pathlib import Path
 from test_kit import fixture
 
 
-def check(exe, work):
+def check_mobile_target(exe, work):
+    run = runner(exe, work)
+    fixture(work / "prop.glb")
+    mobile = "roblox-mobile"
+    args = ("optimize", "prop.glb", "--target", mobile)
+    spec = {"op": "optimize", "input": "prop.glb", "target": mobile, "plan": True}
+    config = work / "brc.json"
+    caps = run("--capabilities")["optimize"]["targets"][mobile]
+    assert caps["profile"] == "standard"
+    run("optimize", "prop.glb", expected=2)
+    run(*args, "--profile", "standard", expected=2)
+    run(*args, "--target", mobile, expected=2)
+    run(*args, "--triangles", "42", expected=2)
+    run(*args, "--reference", "missing.png", expected=2)
+    run("optimize", "prop.glb", "--target", "unknown", expected=2)
+    run("estimate", "prop.glb", "--target", mobile, expected=2)
+    for invalid in [
+        dict(spec, profile="standard"),
+        dict(spec, target=None),
+        dict(spec, target="unknown"),
+        dict(spec, op="estimate"),
+        dict(spec, triangles=42),
+    ]:
+        run("-", wire=json.dumps(invalid), expected=2)
+    plan = run(*args, "--plan")
+    assert plan["policy"] == {
+        "target": mobile,
+        "profile": "standard",
+        "source": "builtin",
+    }
+    assert plan["gate_passed"] is None and plan["plan"]["control"]
+    assert plan["limits"] == {
+        "triangles": 6000,
+        "mesh_parts": 24,
+        "texture_rgba_bytes": 1310720,
+        "packet_bytes": 3200000,
+    }
+    assert run("-", wire=json.dumps(spec))["policy"] == plan["policy"]
+    assert not config.exists() and not (work / "runs").exists()
+    built = run(*args)
+    assert built["gate_passed"] and built["policy"] == plan["policy"]
+    run("verify", built["selected"]["module"])
+    # A bad target must leave the worker usable for a scored reference build.
+    jobs = [
+        dict(spec, target="unknown"),
+        dict(spec, plan=False, brief=True, reference=built["control"]["reference"]),
+    ]
+    output = subprocess.check_output(
+        [exe, "--worker"],
+        cwd=work,
+        input="".join(json.dumps(job) + "\n" for job in jobs),
+        text=True,
+        timeout=60,
+    )
+    error, reply = map(json.loads, output.splitlines())
+    assert error["exit"] == 2 and reply["exit"] == 0
+    result = reply["result"]
+    assert result["visual"] == "provided_reference" and result["gate_passed"]
+    assert result["selected"]["actual"] == built["selected"]["actual"]
+    assert not config.exists()
+
+    policy = run("init")["policy"]
+    assert caps["fallback"] == policy["profiles"]["standard"]
+    assert run("optimize", "prop.glb", "--plan")["limits"] == plan["limits"]
+    policy["profiles"]["standard"]["texture_bytes"] = 0
+    data = json.dumps(policy).encode()
+    config.write_bytes(data)
+    rejected = run(*args, "--brief", expected=1)
+    assert rejected["selected"] is None and not rejected["resource_passed"]
+    assert rejected["limits"]["texture_rgba_bytes"] == 0
+    assert rejected["policy"] == dict(
+        plan["policy"], source="brc.json", sha256=hashlib.sha256(data).hexdigest()
+    )
+    assert run("-", wire=json.dumps(spec))["limits"] == rejected["limits"]
+    assert config.read_bytes() == data
+    del policy["profiles"]["standard"]
+    for bad in [json.dumps(policy), "not json"]:
+        config.write_text(bad)
+        run(*args, expected=2)
+        assert config.read_text() == bad
+
+
+def runner(exe, work):
     def run(*args, expected=0, wire=None):
         p = subprocess.run(
             [exe, "--json", *args],
@@ -26,6 +108,11 @@ def check(exe, work):
         assert reply["exit"] == expected, reply
         return reply.get("result", reply)
 
+    return run
+
+
+def check(exe, work):
+    run = runner(exe, work)
     fixture(work / "prop.glb")
     run("estimate", "prop.glb", expected=2)
     result = run("init")
@@ -86,6 +173,7 @@ def check(exe, work):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
-        check(Path(sys.argv[1]).resolve(), Path(temp))
+    for test in (check, check_mobile_target):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+            test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")

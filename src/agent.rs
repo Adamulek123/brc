@@ -173,7 +173,7 @@ impl Interrupted {
 }
 
 pub(super) fn capabilities(worker: bool) -> Value {
-    json!({
+    let mut caps = json!({
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
         "requests":["input","batch","fit","list","capabilities","op"],
         "operations":["doctor","inspect","repair","verify","compare","explain","pack","init","optimize","estimate"],
@@ -206,7 +206,9 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
         "focus":worker,
         "exits":{"0":"success","1":"quality or resource miss","2":"error"}
-    })
+    });
+    caps["optimize"] = crate::ops::optimize_capabilities();
+    caps
 }
 
 pub(super) fn preflight<'a>(
