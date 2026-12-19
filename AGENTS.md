@@ -29,5 +29,12 @@ This is a standalone Rust tool and benchmark. Work in this Git repository. The a
 
 Use one owner per file and one Studio operator. See docs/workflow.md for the queue. Do not start delegates without authorization. When authorized, use T3 Code delegate_task for durable tasks. Check capabilities and supported worktree placement first. Use a worktree only if the orchestrator guarantees a path under C:/rouglike, preferably .worktrees/blender-roblox-compiler/<branch>. Otherwise use disjoint scoped shared work if safe, or report the limitation. Never create a child's checkout through a shell or its prompt. Use the same committed local base. No nested delegation. Keep target/ and runs/ local to each checkout.
 
+## Communication between agents
+
+- Work quietly by default. Only message, steer or restart another thread when the user explicitly requests that coordination or the assigned work genuinely requires it. Permission to spawn or monitor agents covers the necessary assignment and tracking. It does not invite routine steering.
+- A delegated agent should put progress, file locations, findings, test results and optional suggestions in its final result. T3 delivers completion automatically. Do not send duplicate completion messages, status updates or unsolicited instructions to the parent or siblings.
+- For a blocking decision, first check the brief and available context. Prefer a dedicated parent-question tool if one is exposed. For a question already pending in a child, the parent can use `t3_pending_request` with `list`, `read` and `respond` on that child thread. This tool cannot create questions or approve permissions. Do not prompt the user just to reach the parent.
+- If no parent-question channel is available, send one concise question to the parent via `t3_thread_send` or the native parent messaging tool. Include the blocker and the decision needed. Continue independent work. Reserve interruptions for situations where waiting would cause a real problem, such as conflicting edits or data loss.
+
 ## Blender rendering
 For Cycles renders, call configure(scene) from blender/cycles_device.py after resetting or loading the scene. Factory startup bypasses saved preferences. Keep HIP enabled on the Radeon RX 6700 XT and avoid forcing CPU in individual scripts.
