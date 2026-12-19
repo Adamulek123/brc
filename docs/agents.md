@@ -1,15 +1,36 @@
 # Driving the compiler from an agent
 
-For “shrink this model for mobile”, start with [the budget recipe](fit-glb.md). Fit is a static or saved-frame workflow. Only deliver the selected module. No selection is a valid, actionable result.
+For “shrink this model for mobile”, use the [quick start](quickstart.md). Fit is a static or saved-frame workflow. Only deliver the selected module. No selection is a valid, actionable result.
+
+## Install the BRC skill
+
+The kit and source checkout include a self-contained [SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` directory to a skill search path supported by your agent. The resulting path should end in `brc/SKILL.md`. The skill provides instructions. Install the native executable separately, keep its `blender` folder beside it and put the executable directory on the agent's PATH.
+
+For example, from the kit or checkout root, install for one user in a host that reads `~/.agents/skills`. These examples leave an existing installation alone.
+
+```sh
+dest="$HOME/.agents/skills"
+mkdir -p "$dest" && mkdir "$dest/brc" && cp -R skills/brc/. "$dest/brc/"
+```
+
+```powershell
+$dest = Join-Path $HOME '.agents/skills/brc'
+if (Test-Path -LiteralPath $dest) { throw "Skill already present at $dest" }
+New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
+Copy-Item -Path 'skills/brc/*' -Destination $dest -Recurse
+```
+
+For a project-only installation, choose the agent's project skill directory instead. Reload skills or start a fresh session. Try “Use $brc to plan a Roblox mobile fit for prop.glb and show the limits.” Confirm that the agent finds the executable and reports the plan without writing a module. Hosts without skill discovery can read the same file directly.
 
 ## Choose the shortest route
 
-Start with `brc doctor --json` and `brc --capabilities --json`. Use [inspect, repair, explain, verify and compare](automation.md) for individual assets. Use [a reviewed project budget](project.md) across builds. Choose [pack](pack.md) for several props sharing one scene budget.
+Start with `brc doctor --json` and `brc --capabilities --json`. Check `result.optimize.targets["roblox-mobile"]` for the shortcut and its fallback limits. Use [inspect, repair, explain, verify and compare](automation.md) for individual assets. Use [a reviewed project budget](project.md) across builds. Choose [pack](pack.md) for several props sharing one scene budget.
 
 From a source checkout, compare a selected static native module against the original GLB with [the independent verifier](verify-asset.md). Add `--lit` for six controlled Cycles comparisons. This catches changes to shadows, roughness and normal response that a single internal fit view can miss. An exit 1 warrants a review of the saved images before delivery.
 
 | Request | Command or request | What to verify |
 |---|---|---|
+| General mobile fit | `brc optimize prop.glb --target roblox-mobile --json` | Read `result.policy.source` and `result.limits`. The current directory's standard profile takes precedence. Only a missing `brc.json` allows the built-in defaults. |
 | Static GLB or saved Blender frame under hard limits | `brc fit INPUT --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --json` | Substitute project limits. Check `result.selected`, warnings and visual status. |
 | Known settings, skip the search | `brc --input prop.glb --direct-glb --mobile --module-only --atlas-size 128 --budget 3000 --json` | A budget alone is a target. Add `resource_limits` for hard caps. |
 | Rig or cloth over time | `brc --input cape.blend --frames 1:24:2 --mobile --json` | Inspect skinned and cloth part counts, sampled fallback issues, pins, contacts and time stepping in Studio. |
@@ -18,13 +39,15 @@ From a source checkout, compare a selected static native module against the orig
 | Relightable materials | `--relightable` or `--mobile` | Review approximations and test other angles. Reserve static baking for a fixed lighting requirement. |
 | Fast diagnosis | `--focus burst/6 --scores-only --against baselines/preview.json --json` from the checkout | Inspect first mismatch, motion and predecessor context. Drop scores-only to see images. |
 
-These are example limits. A mobile profile on a desktop is a resource policy. Only measurements on the device establish memory headroom or frame time.
+Honor the game's limits over the examples. Choose either `--target` or `--profile` with `optimize`. Use [fit](fit-glb.md) for explicit numbers. A mobile profile on a desktop is a resource policy. Only measurements on the device establish memory headroom or frame time.
 
 ## Machine interface
 
 `brc --capabilities --json` exposes the fit input schema, host flags and exit meanings. Add `--json` to a one-shot command to get one stdout line with `exit` and either `result` or `error`. Help and version are human-readable. Use `brc --json -` with a single UTF-8 request on stdin (8 MiB maximum, read to EOF) to avoid shell quoting and option parsing. Send the same JSON as individual lines to `brc --worker` for repeated work. Both JSON input routes bypass benchmark artifact reuse. A worker is local and serial. Do not mix concurrent writes on its stdin.
 
 ```jsonl
+{"op":"optimize","input":"prop.glb","target":"roblox-mobile","plan":true}
+{"op":"optimize","input":"prop.glb","target":"roblox-mobile","brief":true}
 {"fit":{"input":"prop.glb","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12,"plan":true}}
 {"fit":{"input":"prop.glb","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12},"brief":true}
 ```

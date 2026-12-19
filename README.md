@@ -1,37 +1,46 @@
-# Blender to Roblox compiler
+# BRC · Blender to Roblox compiler
 
-BRC is a Rust command-line compiler and visual benchmark for agents. Give it a trusted static GLB or Blender scene, a triangle ceiling and byte limits. It tries smaller texture atlases and mesh targets, measures the result and returns a local Roblox module or a reason it could not fit.
+**Optimize Blender assets for Roblox.** Fit triangle and texture budgets, check visual quality and generate an insertable Roblox module. Built for AI agents.
 
-[Quick start](docs/quickstart.md) · [Budget fitting](docs/fit-glb.md) · [JSON and MCP](docs/agents.md) · [Mobile benchmark](docs/mobile-benchmark.md) · [Production results](docs/production-results.md) · [Build and install](docs/distribution.md)
+[Quick start](docs/quickstart.md) · [Install](docs/distribution.md) · [Agent skill](skills/brc/SKILL.md) · [JSON and MCP](docs/agents.md) · [Production results](docs/production-results.md)
 
-[![Four original Blender renders alongside Blender Decimate, gltfpack, BRC and color differences](docs/gallery/overview.png)](docs/gallery/README.md)
+[![Flight Helmet, original GLB and decoded Roblox module. 94,722 to 5,993 triangles, 204 to 1 MiB of decoded maps, 831 ms median build.](docs/showcase/comparison.png)](docs/showcase/README.md)
 
-[Explore the comparison gallery](docs/gallery/README.md) · [Inspect and repair](docs/automation.md) · [Set a project budget](docs/project.md) · [Build a shared scene](docs/pack.md)
+[Inspect all three models](docs/showcase/README.md) · [Compare Blender Decimate and gltfpack](docs/gallery/README.md) · [Download measurements](docs/showcase/data.json)
 
-The gallery uses Blender Cycles to render the source and reconstruct each packed result. It includes failed examples, measured costs and commands to repeat the comparison.
+Both images are Blender Cycles renders. The right side reconstructs the compiled module. The helmet passed five independent shape and base color views and six lighting views. The hose and plaque still lose detail. Map sizes assume RGBA8 without mipmaps and exclude device overhead. Time is the median of three fresh Windows builds. [Flight Helmet by Gary Hsu, CC0](docs/showcase/README.md#credits).
 
-## Reduce a model for mobile
+<details>
+<summary>Reproduce the helmet result</summary>
 
-The [200-model benchmark](docs/mobile-matrix.md) checks three budgets, decoded texture sizes and five independent silhouette views. The [production benchmark](docs/production.md) adds dense scans, complex materials and scenes up to 1.5 million triangles. See the [tool comparison](docs/mobile-compare.md) for Blender Decimate and gltfpack.
-
-Use a native kit or build with stable Rust, Cargo and a C++ compiler. Run from a writable directory. The native GLB route needs no Blender, Python, PowerShell, account or network. A .blend input uses headless Blender 4.5 at the saved frame. Set `BLENDER` to the executable if needed.
+Build the release executable and add its folder to PATH. From the repository root, fetch the pinned Khronos collection and run the exact fit.
 
 ```sh
-cargo build --release --locked
-./target/release/brc --capabilities --json
-./target/release/brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json
-./target/release/brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --brief --json
+python scripts/production_khronos.py --fetch
+brc fit .local/production/khronos/FlightHelmet.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json
 ```
 
-Replace the example limits with the game's policy. The plan checks paths and options without creating files. A successful build returns `result.selected.module`. Only that [Scene.rbxmx](docs/runtime.md) belongs in a game. Check warnings. By default the first lit CPU view must match a higher-detail compiler control. Use an independent PNG to check against another renderer. Validate on-device performance separately.
+This example explicitly checks geometric coverage for dark surfaces. The default fit uses brightness. Both use a single lit view against a higher-detail compiler control. See [independent verification](docs/verify-asset.md) for additional views and [rebuild instructions](docs/showcase/README.md#rebuild) for the renders.
+</details>
 
-For [asset packs and multiple budgets](docs/agents.md#fit-an-asset-pack), send an array of GLB fit specifications to `brc --json -`. Group each model's budgets together. For repeated Blender scenes, a short-lived [JSON Lines worker](docs/agents.md#repeat-blender-fits) can keep Blender open.
+## Try your own model
+
+The alpha is available from source. Build with stable Rust, Cargo and a C++ toolchain using `cargo build --release --locked --bin brc`. Put `target/release` on PATH or use the executable's full path. The [native kit](docs/distribution.md) includes the bridge, licenses and offline guides. Static GLBs need no Blender or network. A trusted saved Blender scene needs Blender 4.5.
+
+```sh
+brc doctor --json
+brc optimize prop.glb --target roblox-mobile --plan --json
+brc optimize prop.glb --target roblox-mobile --json
+```
+
+Use a writable asset directory. The mobile target uses the [project's standard profile](docs/project.md), or built-in limits if there is no `brc.json`. To set your own limits, use [brc fit](docs/fit-glb.md). Only use `result.selected.module` from a successful build. Check the warnings and verify the module on the target device. A rejected fit returns the measured costs and reasons so your agent can decide what to change.
+
+[200-model mobile benchmark](docs/mobile-matrix.md) · [Dense production assets](docs/production-results.md) · [Studio integration](docs/runtime.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Choose a workflow
 
 - For a repeatable project policy, run `brc init --json` once. Review `brc.json`, then use `brc estimate prop.glb --profile tight --json` and `brc optimize prop.glb --profile tight --json`.
 - To check a shipped module against its source from five angles, run the [independent verifier](docs/verify-asset.md). Use `brc verify` for the faster structural check.
-
 - For [animation and cloth](docs/scenes.md) use the Blender bridge with a frame range. Inspect sampled fallbacks and test [contacts](docs/contacts.md) at runtime.
 - For [feathers and fabric](docs/fabrics.md), [lightning and particle effects](docs/effects.md) or varying topology, use [evaluated snapshots](docs/brcmesh.md) to compare sampled appearance and motion.
 - Use [dynamic lighting](docs/relighting.md) for a moving camera or changing lights. [Fixed lighting and shader fitting](docs/advanced.md) are specialist options.
@@ -90,4 +99,4 @@ Each invocation writes a fresh `runs/<name>`. Use `--name` for a reproducible la
 
 With Blender 4.5.17 LTS and Python with Pillow, run `pwsh -File scripts/rebuild.ps1`. Set BLENDER to the executable if needed. The script fetches 18 SHA-256 verified GLBs if missing, renders into .local, rebuilds the sampling calibration and compares decoded pixels and exact source data. It leaves tracked fixtures alone. Different Blender versions or hardware can change results. Review drift explicitly.
 
-To expand the corpus, add one isolated diagnostic and one distinct model or camera per new failure family. Register provenance, then add a generator and manifest entry. Keep the smoke tier small. Store large downloaded assets in a verified local cache. Scale the full suite with independent model batches before increasing frame counts. The current snapshot format repeats geometry and texture bytes in each frame. A production converter still needs deduplicated buffers, animated rigs, native effects and device performance checks.
+To expand the corpus, add one isolated diagnostic and one distinct model or camera per new failure family. Register provenance, then add a generator and manifest entry. Keep the smoke tier small. Store large downloaded assets in a verified local cache. Scale the full suite with independent model batches before increasing frame counts. The current snapshot format repeats geometry and texture bytes in each frame. For shared assets see [scene packs](docs/pack.md). Check animation and effect playback separately on the target device.

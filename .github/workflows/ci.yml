@@ -13,10 +13,10 @@ jobs:
         os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -25,6 +25,7 @@ jobs:
       - run: cargo +stable test --release --locked
       - run: python scripts/test_mobile_suite.py
       - run: python scripts/test_production.py
+      - run: python scripts/showcase_page.py --check
       - run: cargo +stable build --release --locked --bin brc
       - name: Pinned preview gate
         run: ./target/release/brc --json --all --brief --scores-only --against baselines/preview.json --name ci
@@ -33,7 +34,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           kit=$(echo target/dist/*.tar.gz)
-          sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")" brc-kit
+          sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")"
           python scripts/test_kit.py brc-kit/brc
           python scripts/test_project.py brc-kit/brc
           python scripts/test_automation.py brc-kit/brc
@@ -43,11 +44,13 @@ jobs:
         run: |
           $kit = (Get-ChildItem target/dist/*.zip).FullName
           $hash = (Get-Content "$kit.sha256").Split(' ')[0]
-          ./scripts/install.ps1 $kit $hash brc-kit
+          ./scripts/install.ps1 $kit $hash
           foreach ($script in 'test_kit', 'test_project', 'test_automation', 'test_pack') {
             python "scripts/$script.py" brc-kit/brc.exe
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Check distribution contents, installers and release validation
+        run: python scripts/test_distribution.py brc-kit
       - name: Measure pinned mobile GLBs on manual runs
         if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: |
@@ -55,10 +58,38 @@ jobs:
           python scripts/mobile_assets.py --fetch
           python scripts/test_pack_mobile.py brc-kit/brc --out target/dist/packs.json
           python scripts/mobile_suite.py brc-kit/brc target/dist/mobile-compiler.json --compile-only
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: success() || (failure() && github.event_name == 'workflow_dispatch' && runner.os == 'Linux')
         with:
           name: brc-${{ matrix.os }}
           path: target/dist/
           if-no-files-found: error
           retention-days: 7
+
+  draft:
+    needs: native
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: brc-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify tag, native archives and checksums
+        run: python scripts/release.py release-assets > release-notes.md
+      - name: Create unpublished prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --prerelease --title "brc $GITHUB_REF_NAME" \
+            --notes-file release-notes.md release-assets/* scripts/install.sh scripts/install.ps1
