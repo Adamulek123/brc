@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 
-def fixture(path, alpha=False):
+def fixture(path, alpha=False, black=False):
     vertices = [0, 0, 0, 1, 0, 0, 0, 1, 0]
     binary = struct.pack("<18f", *vertices, *([0, 0, 1] * 3))
     scene = {
@@ -39,6 +39,11 @@ def fixture(path, alpha=False):
                 "alphaMode": "BLEND",
                 "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.7]},
             }
+        ]
+        scene["meshes"][0]["primitives"][0]["material"] = 0
+    if black:
+        scene["materials"] = [
+            {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}}
         ]
         scene["meshes"][0]["primitives"][0]["material"] = 0
     raw = json.dumps(scene).encode()
@@ -125,7 +130,9 @@ def check(exe, work):
         assert "error" in run("-", request=invalid, code=2)
     plan = run(*opts, "--plan")
     assert run(*opts, "--adaptive", "--bake-normals", "--plan")["bake_normals"]
-    assert run("-", request={"fit": dict(spec, adaptive=True, bake_normals=True, plan=True)})["bake_normals"]
+    assert run(
+        "-", request={"fit": dict(spec, adaptive=True, bake_normals=True, plan=True)}
+    )["bake_normals"]
     assert plan["plan"]["control"] and plan["gate_passed"] is None
     jobs = plan["plan"]["jobs"]
     assert len(jobs) == 13
@@ -283,7 +290,20 @@ def check(exe, work):
         )
         rpc("notifications/initialized", notify=True)
         tools = rpc("tools/list")["result"]["tools"]
-        assert tools[0]["name"] == "brc_fit" and len(tools) == 10
+        assert tools[0]["name"] == "brc_fit" and "brc_optimize" in {
+            t["name"] for t in tools
+        }
+
+        def optimize(**args):
+            return rpc("tools/call", {"name": "brc_optimize", "arguments": args})[
+                "result"
+            ]
+
+        assert optimize(input="../asset.glb")["isError"]
+        assert optimize(input=spec["input"], adaptive=True)["isError"]
+        auto = optimize(input=spec["input"])["structuredContent"]["result"]
+        assert auto["selected"]["decisions"]["normal_transfer"] is False
+        assert auto["visual"] == "coverage_control"
         assert not rpc("tools/call", {"name": "brc_doctor"})["result"]["isError"]
         for ref in ["../other.png", str(white)]:
             assert rpc(

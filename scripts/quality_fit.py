@@ -2,7 +2,7 @@
 
 python scripts/quality_fit.py target/release/brc model.glb .local/quality/run1
     [--blender PATH] [--sha256 EXPECTED] [--triangles 3000] [--parts 12]
-    [--texture-bytes 524288] [--packet-bytes 1600000] [--bake-normals]
+    [--texture-bytes 524288] [--packet-bytes 1600000] [--no-bake-normals]
 
 Provide a trusted, standalone static GLB and a fresh work directory. Limits may
 only tighten the standard mobile budget. All fits use coverage control. Each
@@ -270,8 +270,9 @@ def main(argv=None):
     parser.add_argument("--sha256")
     parser.add_argument(
         "--bake-normals",
-        action="store_true",
-        help="Also test adaptive fitting with source normal transfer",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Include adaptive fitting with source normal transfer (default on)",
     )
     for field, limit in STANDARD.items():
         parser.add_argument("--" + field.replace("_", "-"), type=int, default=limit)

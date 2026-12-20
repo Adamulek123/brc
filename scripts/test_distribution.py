@@ -1,6 +1,7 @@
 """Offline checks for an installed native kit and the draft release inputs."""
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -130,12 +131,49 @@ def check_release(directory):
     rejected()
 
 
+def check_updates(work, archive, installed):
+    home = work / "test home"
+    key = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+    def run(*options, ok=True):
+        proc = subprocess.run(
+            [sys.executable, installed / "update/kit.py", "--home", home, *options],
+            capture_output=True,
+            check=False,
+        )
+        assert (proc.returncode == 0) == ok, proc
+        if ok:
+            return json.loads(proc.stdout)
+
+    run("--archive", archive, "--sha256", "0" * 64, ok=False)
+    assert not home.exists()
+    result = run("--archive", archive, "--sha256", key)
+    assert run("--list") == [key] and run("--use", key) == result
+    launcher = Path(result["launcher"])
+    before = launcher.read_bytes()
+    run("--use", "f" * 64, ok=False)
+    assert launcher.read_bytes() == before
+    assert (
+        subprocess.check_output([launcher, "--version"], text=True).strip()
+        == result["version"]
+    )
+    launcher.write_text("custom script")
+    run("--use", key, ok=False)
+    assert launcher.read_text() == "custom script"
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions for distribution checks")
     check_kit(Path(sys.argv[1]).resolve(strict=True))
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         check_installer(Path(temp))
+        if len(sys.argv) > 2:
+            check_updates(
+                Path(temp),
+                Path(sys.argv[2]).resolve(strict=True),
+                Path(sys.argv[1]).resolve(strict=True),
+            )
         assets = Path(temp) / "assets"
         assets.mkdir()
         check_release(assets)

@@ -294,10 +294,17 @@ pub(crate) fn fit_profiles(
     let mut eligible = false;
     let scratch = &mut group.scratch;
     scratch.automatic = jobs[0].fit_baseline;
+    let auto = report.get("optimization").is_some();
+    let mut retry = false;
     for mut job in jobs {
         let size = job.atlas_size.unwrap();
         let budget = job.budget.unwrap();
         let baseline = job.fit_baseline;
+        let fallback = auto && job.direct_glb && !baseline && !job.fit_bake_normals;
+        if fallback && !retry {
+            continue;
+        }
+        retry = false;
         let mut row = json!({"atlas_size":size,"budget":budget});
         let too_small = if let Some(source) = source {
             source.scene.check_size(size).is_err()
@@ -333,15 +340,48 @@ pub(crate) fn fit_profiles(
         if baseline {
             let path = PathBuf::from(result["reference"].as_str().context("missing control")?);
             if scratch.control_image.is_none() {
-                scratch.control_image = Some(crate::agent::reference(&path).context(
+                scratch.control_image = Some(if auto && report["visual"] == "coverage_control" {
+                    ensure!(
+                        scratch.control_mask.iter().any(|&v| v != 0),
+                        "empty control geometry"
+                    );
+                    Image::reference(&path)?
+                } else {
+                    crate::agent::reference(&path).context(
                     "control view is blank, supply a reference or explicitly choose budget_only",
-                )?);
+                )?
+                });
             }
             reference = Some(path);
             report["control"] = result;
             continue;
         }
         eligible |= result["resources"]["passed"] == true;
+        if auto {
+            let issues = result["issues"]
+                .as_array()
+                .context("missing fit diagnostics")?;
+            let has = |code: &str| issues.iter().any(|i| i["code"] == code);
+            let transferred = has("baked_detail_normals");
+            retry = transferred && !fallback && !result["game_module"].is_string();
+            let metrics = &result["comparison"]["metrics"];
+            // A single control view cannot clear transmission, small text or occlusion.
+            // Surface borderline scores without changing the caller's acceptance limits.
+            let marginal = metrics["iou"].as_f64().is_some_and(|v| v < 0.975)
+                || metrics["color"].as_f64().is_some_and(|v| v > 0.045);
+            row["decisions"] = json!({
+                "normal_transfer": transferred,
+                "retried_without_transfer": fallback,
+                "attachment_anchors":has("attachment_anchors"),
+                "adaptive_atlas":has("adaptive_atlas"),
+                "directional_strips":has("directional_texture_strips"),
+                "review_fine_detail": has("protected_label_tiles") || has("component_proxies")
+                    || has("directional_texture_strips") || has("attachment_anchors")
+                    || issues.iter().any(|i| i["channel"] == "Sheen Weight"),
+                "review_other_angles": marginal,
+                "review_transparency":issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
+            });
+        }
         row["actual"] = result["resources"]["actual"].take();
         row["violations"] = result["resources"]["violations"].take();
         row["visual_passed"] = result["gate_passed"].take();

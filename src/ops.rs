@@ -156,6 +156,7 @@ const STANDARD: Budget = Budget {
 
 pub(super) fn optimize_capabilities() -> Value {
     json!({"targets":{(MOBILE_TARGET):{"profile":"standard","fallback":STANDARD}},
+        "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
         "conflicts":["target","profile"]})
 }
 
@@ -254,7 +255,7 @@ fn policy(request: &Value) -> Result<Value> {
     if let Some(path) = job.reference {
         spec["reference"] = json!(path)
     }
-    let mut result = serde_json::from_value::<fit::Fit>(spec)?.run(job.brief)?;
+    let mut result = serde_json::from_value::<fit::Fit>(spec)?.optimize(job.brief)?;
     if estimate {
         result["estimates"]=json!([256u64,128,64,32].map(|size|{
             let bytes=4*size*size;

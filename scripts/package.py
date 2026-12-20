@@ -69,6 +69,8 @@ def contents():
         if path.is_file():
             files[path.relative_to(root).as_posix()] = path
 
+    for tool in ("kit.py", "install.ps1", "install.sh"):
+        files[f"update/{tool}"] = root / "scripts" / tool
     for script in (
         "scene_export",
         "scene_dynamics",

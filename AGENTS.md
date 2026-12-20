@@ -11,7 +11,7 @@ Start with the user's deliverable. A model that fits a byte budget can still los
 | Automate repeated jobs | [JSON Lines and MCP](docs/agents.md) | Exit code, nullable gates and per-job failures |
 | Keep animation, cloth or effects | [Scene export](docs/scenes.md) · [Snapshots](docs/brcmesh.md) | Inspect motion between samples and identify baked fallbacks |
 | Investigate visual defects | [Edge cases](docs/edge-sources.md) · [Independent verification](docs/verify-asset.md) | Same view at full resolution, then a second angle and independent lighting |
-| Decide whether a detailed GLB can ship | [Independent quality search](docs/quality-search.md) | Keep both trials. If neither passes, report the failed view and do not recommend a module. |
+| Decide whether a detailed GLB can ship | [Independent quality search](docs/quality-search.md) | Keep all trials. If none pass, report the failed view and do not recommend a module. |
 | Change the compiler | [Benchmark](docs/mobile-benchmark.md) · [Studio](docs/studio.md) | Reproduce one failure before running the family and suite |
 
 ## First mobile fit
@@ -30,11 +30,11 @@ brc optimize prop.glb --target roblox-mobile --json
 
 Use `--brief` in loops. Report the selected module, budget versus actual, checks performed and remaining risks. Never pick an output by directory timestamp.
 
-For static GLBs with small attachments, narrow grooves, multicolored vertices or transmitting materials, add `--adaptive --coverage-control` to a fit with the same four caps. For a release decision from the checkout, run `python scripts/quality_fit.py target/release/brc prop.glb .local/quality/new-run`. Set `BLENDER` to Blender 4.5 or pass `--blender PATH`. The search scores both layouts independently. The fast fit alone is insufficient to claim visual parity.
+Read `selected.decisions` for review warnings. For standard GLB budgets use `optimize` or MCP `brc_optimize`. The compiler handles coverage, adaptive detail allocation and eligible normal transfer. With explicit caps on `fit`, add `--adaptive --coverage-control` when needed. For a release decision from the checkout, run `python scripts/quality_fit.py target/release/brc prop.glb .local/quality/new-run`. Set `BLENDER` to Blender 4.5 or pass `--blender PATH`. The search independently scores standard, adaptive and normal-transfer candidates. The fast fit alone is insufficient to claim visual parity.
 
 ## Inspect before claiming fidelity
 
-For shallow relief, rerun `quality_fit.py` with `--bake-normals` in a fresh folder to compare a third candidate at the same limits. Inspect [local detail](docs/detail-scoring.md) for labels, cutouts and engraving even when the global score passes.
+Inspect [local detail](docs/detail-scoring.md) for labels, cutouts and engraving even when the global score passes.
 
 For static scenery, test `freezeStatic = true` in the [runtime](docs/runtime.md) if editable mesh allocations fail. Report which mode ran. Use the [phone probe](docs/phone-probe.md) to distinguish Studio, emulator and operator-reported physical client measurements. Never publish a probe or upload assets without explicit authorization.
 

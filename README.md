@@ -1,33 +1,10 @@
 # BRC · Blender to Roblox compiler
 
-**Optimize Blender assets for Roblox.** Fit triangle and texture budgets, check visual quality and generate an insertable Roblox module. Built for AI agents.
-
-[Quick start](docs/quickstart.md) · [Install](docs/distribution.md) · [Agent skill](skills/brc/SKILL.md) · [JSON and MCP](docs/agents.md) · [Production results](docs/production-results.md)
-
-[![Flight Helmet, original GLB and decoded Roblox module. 94,722 to 5,993 triangles, 204 to 1 MiB of decoded maps, 859 ms median build.](docs/showcase/comparison.png)](docs/showcase/README.md)
-
-[Inspect the three models](docs/showcase/README.md) · [Review nine mobile fits](docs/quality-results.md) · [Compare Blender Decimate and gltfpack](docs/gallery/README.md) · [Download measurements](docs/measurements/edge-adaptive-windows.json)
-
-**Before shipping a prop** · [Check labels and attachments](docs/detail-scoring.md) · [Compare normal transfer](docs/quality-search.md) · [Measure a Roblox client](docs/phone-probe.md) · [Release readiness](docs/release-readiness.md)
-
-Both images are Blender Cycles renders. The right side reconstructs the compiled module. The helmet passed five independent shape and base color views and six lighting views. The plaque loses its lettering, the lenses change tint and the hose loses ridges. Map sizes assume RGBA8 without mipmaps and exclude device overhead. Time is the median of three fresh Windows builds. [Flight Helmet by Gary Hsu, CC0](docs/showcase/README.md#credits).
-
-<details>
-<summary>Reproduce the helmet result</summary>
-
-Build the release executable and add its folder to PATH. From the repository root, fetch the pinned Khronos collection and run the exact fit.
-
-```sh
-python scripts/production_khronos.py --fetch
-brc fit .local/production/khronos/FlightHelmet.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json
-```
-
-This example explicitly checks geometric coverage for dark surfaces. The default fit uses brightness. Both use a single lit view against a higher-detail compiler control. See [independent verification](docs/verify-asset.md) for additional views and [rebuild instructions](docs/showcase/README.md#rebuild) for the renders.
-</details>
+[![Top row shows the source helmet, hydrants, strawberry cake and drill press. Bottom row shows their BRC mobile modules reconstructed in Blender.](docs/showcase/mobile.png)](docs/showcase/mobile.md)
 
 ## Try your own model
 
-The first alpha targets **Windows x64**. Use the [unsigned Windows kit](docs/distribution.md) if supplied, or build from source with stable Rust, Cargo and a C++ toolchain using `cargo build --release --locked --bin brc`. Put `target/release` on PATH or use the executable's full path. The kit includes the bridge, licenses and offline guides. Static GLBs need no Blender or network. A trusted saved Blender scene needs Blender 4.5.
+[Install or update BRC](docs/distribution.md) on Windows or Linux x64. From source, run `cargo build --release --locked --bin brc` with Rust and a C++ toolchain, then put `target/release` on PATH. Static GLBs work offline. For trusted saved Blender scenes, install Blender 4.5.
 
 ```sh
 brc doctor --json
@@ -37,24 +14,11 @@ brc optimize prop.glb --target roblox-mobile --json
 
 Use a writable asset directory. The mobile target uses the [project's standard profile](docs/project.md), or built-in limits if there is no `brc.json`. To set your own limits, use [brc fit](docs/fit-glb.md). Only use `result.selected.module` from a successful build. Check the warnings and verify the module on the target device. A rejected fit returns the measured costs and reasons so your agent can decide what to change.
 
-[200-model mobile benchmark](docs/mobile-matrix.md) · [Dense production assets](docs/production-results.md) · [Studio integration](docs/runtime.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Four-model comparison and timings](docs/showcase/mobile.md) · [200-model mobile benchmark](docs/mobile-matrix.md) · [Dense production assets](docs/production-results.md) · [Studio integration](docs/runtime.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## What survives a mobile budget?
 
-With [adaptive fitting](docs/quality-search.md), **eight of nine models** passed every independent whole-view check under the same mobile budgets. The [stained-glass lamp](docs/quality-results.md) still loses detail in the metalwork and misses four lighting checks. The extinguisher below passed, but its label is unreadable. Check the smallest feature that matters to your game.
-
-| Source GLB | Fitted module reconstructed in Blender |
-|---|---|
-| ![Fire extinguisher with printed instructions](docs/edge/korean_fire_extinguisher_01-source.png) | ![Fitted extinguisher with blurred label](docs/edge/korean_fire_extinguisher_01-module.png) |
-
-<details>
-<summary>Why can a model pass and still lose a label?</summary>
-
-A small label contributes few pixels to a whole-view average. The [detail report](docs/measurements/edge-detail.json) also measures overlapping patches. On the extinguisher’s front view, the whole-image error was 0.034 and the worst patch reached 0.096. These patches tell you where to inspect. They cannot tell whether the text is readable.
-
-[Inspect the showcase](docs/showcase/README.md) for a drill with attached plates and a lamp with transparent glass. [Reproduce the measurements](docs/edge-sources.md#repeat-the-full-review) to review another build.
-
-</details>
+[Independent Blender checks](docs/showcase/mobile.md#visual-checks) cleared 24 of 30 production props. The benchmark recovered the chess scene and spinning wheel by retrying the standard layout. Five lighting failures and one patterned fabric remain unresolved. Check [lettering and small details](docs/detail-scoring.md) separately, even on a passing model.
 
 ## Choose a workflow
 

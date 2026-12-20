@@ -546,8 +546,18 @@ pub(super) fn score(
                     .with_context(|| format!("scene view {}", view.key()))?;
                 &loaded
             };
-            let (metrics, _) = crate::pixels::compare::<false>(original, &image, None)?;
-            let mut ok = metrics.iou >= IOU && metrics.color <= COLOR;
+            // Only a generated, geometry-backed control can be entirely dark.
+            // External references still need visible pixels.
+            let dark = control.is_some_and(|(_, _, coverage)| coverage)
+                && !original.data.iter().flatten().any(|&x| x >= 48);
+            let metrics = if dark {
+                None
+            } else {
+                Some(crate::pixels::compare::<false>(original, &image, None)?.0)
+            };
+            let mut ok = metrics
+                .as_ref()
+                .is_some_and(|m| m.iou >= IOU && m.color <= COLOR);
             let mut row = json!({"passed":ok,"metrics":metrics,"reference":path,"rgb_sha256":hash(image.data.as_flattened())});
             if let Some((_, mask, by_coverage)) = control {
                 let coverage = coverage_metrics(mask, &buf.coverage(), original, &image);
@@ -556,7 +566,8 @@ pub(super) fn score(
                     let color = coverage["color"]
                         .as_f64()
                         .context("missing coverage color")?;
-                    row["brightness"] = json!({"passed":ok,"metrics":metrics});
+                    row["brightness"] =
+                        json!({"passed":metrics.as_ref().map(|_|ok),"metrics":metrics});
                     row["metrics"] = json!({"iou":iou,"color":color,"motion":0.0});
                     row["method"] = json!("coverage_control");
                     ok = iou >= IOU && color <= COLOR;

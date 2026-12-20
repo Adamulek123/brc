@@ -126,6 +126,32 @@ def check(exe, root):
     limited = invoke({"fit": {**baked, "texture_bytes": 16}}, 1)
     assert limited["selected"] is None
 
+    def automatic(texture_bytes):
+        profile = {
+            "triangles": 64,
+            "parts": 24,
+            "texture_bytes": texture_bytes,
+            "packet_bytes": 3200000,
+        }
+        (root / "brc.json").write_text(
+            json.dumps({"version": 1, "profiles": {"standard": profile}})
+        )
+        return invoke(
+            {
+                "op": "optimize",
+                "input": "fan.glb",
+                "target": "roblox-mobile",
+                "brief": True,
+            },
+            0,
+        )
+
+    rich = automatic(1310720)["selected"]
+    assert rich["decisions"]["normal_transfer"] and data(rich) == data(b)
+    tight = automatic(a["actual"]["texture_rgba_bytes"])
+    assert tight["selected"]["decisions"]["retried_without_transfer"]
+    assert tight["candidates"][0]["violations"] and data(tight["selected"]) == data(a)
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=".") as scratch:

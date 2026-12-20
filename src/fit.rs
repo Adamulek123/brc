@@ -40,6 +40,9 @@ pub(super) struct Fit {
     #[arg(long)]
     #[serde(default)]
     bake_normals: bool,
+    #[arg(skip)]
+    #[serde(skip)]
+    automatic: bool,
     /// Check inputs and describe the search without loading Blender or writing files.
     #[arg(long)]
     #[serde(default)]
@@ -121,6 +124,14 @@ impl Fit {
         Ok(direct)
     }
 
+    pub fn optimize(mut self, brief: bool) -> Result<Value> {
+        self.automatic = true;
+        self.coverage_control = self.reference.is_none();
+        self.adaptive = self.validate()?;
+        self.bake_normals = self.adaptive;
+        self.run(brief)
+    }
+
     pub fn run(&self, brief: bool) -> Result<Value> {
         self.execute(brief, None, &mut scene::FitGroup::default())
     }
@@ -180,21 +191,25 @@ impl Fit {
         budgets.dedup();
         for budget in budgets {
             for size in [256, 128, 64, 32] {
-                jobs.push(Args {
-                    input: Some(self.input.clone()),
-                    name: Some(format!("{prefix}-{budget}-{size}")),
-                    direct_glb: direct,
-                    atlas_size: Some(size),
-                    budget: Some(budget),
-                    mobile: true,
-                    module_only: true,
-                    resource_limits: Some(limits.clone()),
-                    fit_coverage: self.coverage_control,
-                    fit_adaptive: self.adaptive,
-                    fit_bake_normals: self.bake_normals,
-                    fit_search: true,
-                    ..Default::default()
-                });
+                // Retry a rejected transfer at the same resolution before dropping detail.
+                for retry in 0..=usize::from(self.automatic && direct) {
+                    let suffix = if retry == 0 { "" } else { "-original" };
+                    jobs.push(Args {
+                        input: Some(self.input.clone()),
+                        name: Some(format!("{prefix}-{budget}-{size}{suffix}")),
+                        direct_glb: direct,
+                        atlas_size: Some(size),
+                        budget: Some(budget),
+                        mobile: true,
+                        module_only: true,
+                        resource_limits: Some(limits.clone()),
+                        fit_coverage: self.coverage_control,
+                        fit_adaptive: self.adaptive,
+                        fit_bake_normals: self.bake_normals && retry == 0,
+                        fit_search: true,
+                        ..Default::default()
+                    });
+                }
             }
         }
         let plan = agent::preflight(&jobs, !direct)?;
@@ -202,6 +217,14 @@ impl Fit {
             "visual":if self.coverage_control {"coverage_control"} else if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
             "reference":self.reference,"gate_passed":null,"resource_passed":null,
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
+        if self.automatic {
+            report["optimization"] = json!({
+                "layout": if direct {"adaptive"} else {"blender"},
+                "normals": if direct {"transfer_if_reduced_and_unique"} else {"source"},
+                "retry_without_transfer": direct,
+                "control": report["visual"],
+            });
+        }
         if self.adaptive {
             report["adaptive"] = true.into();
         }
@@ -212,6 +235,17 @@ impl Fit {
             report["plan"] = plan;
             report["plan"]["source_evaluations"] = json!(1);
             report["plan"]["control"] = json!(control);
+            if self.automatic && direct {
+                for retry in report["plan"]["jobs"]
+                    .as_array_mut()
+                    .context("missing planned jobs")?
+                    .iter_mut()
+                    .skip(usize::from(control) + 1)
+                    .step_by(2)
+                {
+                    retry["when"] = json!("previous_transfer_rejected");
+                }
+            }
             if control {
                 report["plan"]["jobs"][0]["role"] = json!("control");
             }

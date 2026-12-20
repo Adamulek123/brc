@@ -15,6 +15,7 @@ Honor user and project limits. Resolve conflicts before building. Run the chosen
 
 - For explicit limits, substitute the actual numbers in `brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json`. Omit `--parts` only if uncapped.
 - For a reviewed profile in the current directory's `brc.json`, use `brc optimize prop.glb --profile tight --plan --json` with that profile name.
+- Inspect `selected.decisions` for review flags. On detailed static GLBs, use the checkout's `scripts/quality_fit.py` with Blender before approval. It chooses among three fits or refuses all.
 - For a general mobile request, check `result.optimize.targets["roblox-mobile"]` in capabilities. Use `brc optimize prop.glb --target roblox-mobile --plan --json`. Report `result.policy.source`. This uses the project's standard profile or, only without a policy file, the built-in example budget. Ask for missing game limits if compliance with a particular game is required.
 
 Default scoring checks one lit CPU view against a higher-detail compiler control. Both can share import errors. Use `--reference expected.png` for an approved matching opaque 256×256 first lit view on black. Keep the comparison method fixed across retries.

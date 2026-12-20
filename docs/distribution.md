@@ -4,6 +4,17 @@ The Windows alpha build and CI use Rust 1.97.1. To reproduce the toolchain, run 
 
 **This alpha targets Windows x64 only and is unsigned.** It runs the CLI, JSON Lines worker and MCP server from one kit. Linux users can [test a local build](#test-a-local-linux-build) from source. Review the [known limitations](release-readiness.md) before approving models.
 
+## Install, upgrade or roll back
+
+Use Python 3.11+ with PowerShell 7 on Windows or `sh`, `tar` and `sha256sum` on Linux. Get a trusted archive digest from the maintainer. On a private repo, sign into GitHub CLI and choose a completed full kit run. Run **one** install command from the checkout. The equivalent helper inside an extracted kit is `update/kit.py`.
+
+```sh
+python scripts/kit.py --run RUN_ID --sha256 TRUSTED_SHA256
+python scripts/kit.py --archive PATH_TO_ARCHIVE --sha256 TRUSTED_SHA256
+```
+
+Add the reported launcher directory (`~/.brc/bin`) to PATH once. For an MCP host use the absolute native executable path from the JSON response. A host pinned to that path will stay on that version until explicitly reconfigured. An update installs beside existing kits and replaces only the managed launcher after validation. Run `python scripts/kit.py --list` and `python scripts/kit.py --use PREVIOUS_SHA256` for offline rollback. Use `--home PATH` consistently for an alternate location. Keep this directory private. Checksums do not authenticate a publisher. BRC never checks for updates during conversion, modifies PATH or deletes older kits.
+
 ## Install from a release
 
 Once a maintainer shares a release, download the ZIP and review `install.ps1`. For private releases, download both manually while signed in. Verify the SHA-256 against a digest you trust. A checksum distributed with the ZIP detects accidental corruption but does not authenticate the publisher.
@@ -58,16 +69,14 @@ Rebuild after source changes. The packager checks the executable version against
 
 Kits include the MIT [license](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md), the complete `notices/` directory and [portable skill](../skills/brc/SKILL.md). The allowlist excludes fixtures, local assets, caches, captures, benchmark runs, host DLLs and development scripts. Packaged guides label checkout-only references.
 
-## Prepare a draft by hand
+## Release process
 
-The [CI workflow](../.github/workflows/ci.yml) runs independent Windows x64 and Ubuntu 24.04 x64 jobs with read-only repository permissions. Each push and pull request builds and installs both native kits. The installed binaries run the CLI, JSON Lines, MCP, scene pack and pinned preview checks. Both jobs download checksum-pinned Blender 4.5.17 and compare native import against headless evaluation. Windows also audits the ZIP and prepares draft notes.
+The [workflow](../.github/workflows/ci.yml) runs with read-only repository permissions. Pull requests and pushes to main build, package and install both native kits with faster code generation. They run Rust checks, offline tests, CLI, JSON Lines and MCP examples, then score the smoke fixtures. No Blender download, remote corpus or redistributable build is needed for this path.
 
-For a manual run, open **Actions → Build and verify the agent kit → Run workflow**. Both choices default to off. Select either or both.
-
-- **benchmark** runs the pinned library fits, six scene packs and 200 mobile models under three policies with Blender geometry verification. Download the per-platform JSON reports from the run's artifacts. These check compiler behavior and shape, not client frame rates.
-- **upload_kit** on `main` saves each successful job's unsigned archive, checksum and installer. Windows includes its draft notes. Linux produces a test tarball. Extract the outer Actions artifact before using the installer.
-
-Artifacts expire after seven days. Pushes and pull requests never upload kits. A green build does not publish a release or test Roblox Studio.
+1. For a candidate, update Cargo.toml and Cargo.lock together. Review the changelog and outstanding visual failures. Use **Run workflow** with **benchmark** to rehearse, or **upload_kit** on main to also retain installation artifacts. Both request full release settings.
+2. With owner approval, tag the exact commit `v<Cargo version>-alpha` (for example `v0.1.0-alpha`). A version tag runs the full suite and saves unsigned kits. No workflow creates tags or publishes releases.
+3. Check both jobs. Full runs add all preview fixtures, worker and pack tests, pinned Blender 4.5.17, native import and retention checks, library inputs and both manual and automatic 600-build mobile matrices. Linux runs the more expensive [30-prop visual checks](showcase/mobile.md#visual-checks) once. A missing input, changed selection or new unsupported prop blocks approval. Six known failures remain visible. Inspect their metrics before approval. Run the independent suite locally with `--require-all` to reject any missed selection.
+4. Save the reports, archive digests and installer files before artifacts expire in seven days. Only promote a fully successful workflow. A single platform can finish while the other is still running. Treat Linux as a test kit during the Windows alpha. Studio and phone validation remain separate.
 
 `scripts/release.py` checks the exact Windows x64 ZIP and checksum pair, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout. The proposed tag is `v0.1.0-alpha` for Cargo version `0.1.0`. The URLs are placeholders until an owner creates that release. The workflow never creates tags, drafts or releases.
 

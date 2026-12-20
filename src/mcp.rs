@@ -51,6 +51,11 @@ const TOOLS: &[(&str, &str, bool)] = &[
         false,
     ),
     (
+        "optimize",
+        "Automatically fit a static GLB to the project's standard mobile limits or built-in defaults. Use plan=true first.",
+        false,
+    ),
+    (
         "inspect",
         "Read static GLB geometry, material and import diagnostics.",
         true,
@@ -97,6 +102,9 @@ pub(super) fn tools() -> Value {
     Value::Array(TOOLS.iter().map(|&(op,description,read_only)|{
         let schema=match op{
             "fit"=>fit::schema(true),
+            "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
+                "properties":{"input":{"type":"string","description":"Relative GLB path"},
+                    "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
             "fit_blend"=>{
                 let mut schema=fit::schema(true);
                 schema["properties"]["input"]["description"]=json!("Relative path to a trusted .blend under the server root");
@@ -126,6 +134,37 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
         "tool name already specifies the operation"
     );
     match op {
+        "optimize" => {
+            ensure!(
+                args.as_object().is_some_and(|o| o
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "input" | "plan" | "reference"))),
+                "expected input, optional plan and reference"
+            );
+            local(
+                root,
+                Path::new(args["input"].as_str().context("missing input")?),
+                "glb",
+            )?;
+            if let Some(path) = args.get("reference") {
+                local(
+                    root,
+                    Path::new(path.as_str().context("expected reference path")?),
+                    "png",
+                )?;
+            }
+            if root.join("brc.json").is_symlink() || root.join("brc.json").try_exists()? {
+                local(root, Path::new("brc.json"), "json")?;
+            }
+            if args["plan"] != true {
+                outputs(root)?;
+            }
+            let mut request = args.clone();
+            request["op"] = json!("optimize");
+            request["target"] = json!("roblox-mobile");
+            request["brief"] = json!(true);
+            ops::run(&request)
+        }
         "fit" | "fit_blend" => {
             let spec: fit::Fit = serde_json::from_value(args.clone())?;
             check_fit(root, &spec, if op == "fit" { "glb" } else { "blend" })?;
