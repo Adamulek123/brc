@@ -382,10 +382,11 @@ pub(crate) fn fit_profiles(
                 "adaptive_atlas":has("adaptive_atlas"),
                 "directional_strips":has("directional_texture_strips"),
                 "review_fine_detail": has("protected_label_tiles") || has("component_proxies")
+                    || has("repeat_relief") || has("paired_uv_panels")
                     || has("directional_texture_strips") || has("attachment_anchors")
                     || issues.iter().any(|i| i["channel"] == "Sheen Weight"),
                 "review_other_angles": marginal,
-                "review_transparency":has("hollow_glass_proxy") || issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
+                "review_transparency":has("hollow_glass_proxy") || has("paired_sheet") || issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
             });
         }
         row["actual"] = result["resources"]["actual"].take();

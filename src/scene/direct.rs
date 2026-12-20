@@ -1,5 +1,6 @@
 //! Static GLB path with embedded geometry and embedded or local textures.
 mod coat;
+mod filter;
 mod layers;
 mod layout;
 mod mip;
@@ -416,6 +417,79 @@ impl Material {
             .chain(self.layers.textures())
     }
 
+    fn panel_images(
+        &self,
+        panel: &super::panels::Plan,
+        images: &[Option<Pixels>],
+        width: usize,
+        height: usize,
+    ) -> Option<Vec<(Map, Pixels)>> {
+        if panel.shelves.is_empty() {
+            return None;
+        }
+        let repeat = self.min.min_element() < -0.0001 || self.max.max_element() > 1.0001;
+        let coord = |p: Vec2| {
+            if repeat {
+                self.min + p * (self.max - self.min)
+            } else {
+                p
+            }
+        };
+        let mut maps = Vec::new();
+        for map in self.textures() {
+            if map.transform.is_some() || map.nearest || map.point_minification {
+                return None;
+            }
+            if maps.iter().any(|(m, _)| *m == map) {
+                continue;
+            }
+            let src = images[map.index].as_ref()?;
+            let alpha = !src.alpha.is_empty();
+            // Associate alpha only for the base binding that actually uses
+            // it. Data channels can share an RGBA image with a cutout.
+            if alpha
+                && (Some(map) != self.color
+                    || !self.layers.alpha_maps(self.color).any(|m| m == map)
+                    || self.textures().filter(|m| m.index == map.index).count() != 1)
+            {
+                return None;
+            }
+            let mut out = Pixels {
+                width,
+                height,
+                data: vec![0; width * height * 3],
+                alpha: if alpha {
+                    vec![0; width * height]
+                } else {
+                    vec![]
+                },
+            };
+            for shelf in &panel.shelves {
+                let [x, y, r, b] = shelf.bounds;
+                let chart = filter::chart(
+                    src,
+                    coord(shelf.lo).to_array(),
+                    coord(shelf.hi).to_array(),
+                    r - x,
+                    b - y,
+                )?;
+                for j in y.saturating_sub(1)..(b + 1).min(height) {
+                    for i in x.saturating_sub(1)..(r + 1).min(width) {
+                        let k = (j.clamp(y, b - 1) - y) * (r - x) + i.clamp(x, r - 1) - x;
+                        let target = j * width + i;
+                        out.data[target * 3..target * 3 + 3]
+                            .copy_from_slice(&chart.data[k * 3..k * 3 + 3]);
+                        if alpha {
+                            out.alpha[target] = chart.alpha[k];
+                        }
+                    }
+                }
+            }
+            maps.push((map, out));
+        }
+        Some(maps)
+    }
+
     fn paint(
         &self,
         images: &[Option<Pixels>],
@@ -423,7 +497,7 @@ impl Material {
         colors: &[Vec3],
         options: PaintOptions,
         filter: bool,
-        panel: Option<&super::panels::Plan>,
+        (panel, relief): (Option<&super::panels::Plan>, Option<&super::relief::Plan>),
     ) -> Vec<[u8; 10]> {
         let PaintOptions {
             blender_atlas,
@@ -457,7 +531,11 @@ impl Material {
                 [width, height],
             );
         let mut pixels = vec![[0u8; 10]; width * height];
-        let mips = if filter && !blender_atlas && panel.is_none() {
+        let sheets = panel.and_then(|plan| self.panel_images(plan, images, width - 4, height - 4));
+        let filtered_panel = sheets.is_some();
+        let mips = if let Some(maps) = sheets {
+            maps
+        } else if filter && !blender_atlas && panel.is_none() && relief.is_none() {
             mip::filtered(self, images, height)
         } else {
             Vec::new()
@@ -667,6 +745,22 @@ impl Material {
                 // Approximate light from the paired side by a diffuse
                 // hemisphere's mean cosine. Never create glow on dark lead.
                 mask = (mask as f32 * (1. + 0.5 * pane)).round() as u8;
+                if filtered_panel {
+                    // The single target lobe carries both the diffuse return
+                    // and the highlight. Attenuate the outgoing glow once
+                    // at the air interface and blend a neutral reflection.
+                    let glow = (mask as f32 * (6. / 255.)).min(1.);
+                    let pigment = Vec3::from_array(rgb.map(|c| decode[c as usize]));
+                    let loss = 1. - self.layers.slab_throughput;
+                    let neutral = Vec3::splat(pigment.element_sum() / 3.);
+                    rgb = pigment
+                        .lerp(neutral, (2.4 * loss).min(1.) * glow)
+                        .to_array()
+                        .map(|x| byte(srgb(x)));
+                    metal += (1. - metal) * 0.48 * glow;
+                    width *= 1. + 0.3 * glow;
+                    mask = (mask as f32 * self.layers.slab_throughput).round() as u8;
+                }
             }
             [
                 rgb[0],
@@ -746,7 +840,12 @@ impl Material {
                         };
                         (coord(x, 0), coord(y, 1), w)
                     });
+                    if filtered_panel {
+                        *pixel = paint(uv, None, Vec3::ONE);
+                        continue;
+                    }
                     let uv = panel.map_or(uv, |t| Vec2::from_array(t.source(uv.to_array())));
+                    let uv = relief.map_or(uv, |t| Vec2::from_array(t.source(uv.to_array())));
                     let tint = colors.get(y * width + x).copied().unwrap_or(Vec3::ONE);
                     *pixel = paint(if repeat { self.min + uv * span } else { uv }, bridge, tint);
                 }
@@ -1418,7 +1517,7 @@ impl Scene {
             .as_ref()
             .map(|(i, _)| *i)
             .filter(|_| size >= 128 && stride >= 24);
-        let allocation = if adaptive && !blender_atlas {
+        let mut allocation = if adaptive && !blender_atlas {
             if let Some(main) = featured {
                 layout::featured(&materials, main, size)
             } else if panel.is_none() {
@@ -1429,7 +1528,6 @@ impl Scene {
         } else {
             None
         };
-        let mut allocation = allocation;
         let mut strips = None;
         if adaptive
             && filter
@@ -1443,7 +1541,7 @@ impl Scene {
             if plan.width() > 0 {
                 let width = size - plan.width();
                 let shared = |i: usize| {
-                    materials[i].paint(&images, [width, size], &[], ADAPTIVE, true, None)
+                    materials[i].paint(&images, [width, size], &[], ADAPTIVE, true, (None, None))
                 };
                 if grid == 1 || shared(0) == shared(1) {
                     allocation = Some(vec![(0, 0, width, size); materials.len()]);
@@ -1454,6 +1552,62 @@ impl Scene {
                         issues.push(json!({"code":"directional_texture_strips","columns":plan.strip_width()}));
                     }
                     strips = Some(std::sync::Arc::new(plan));
+                }
+            }
+        }
+        let mut relief = None;
+        if let (Some(main), Some(rects)) = (featured, &mut allocation)
+            && size >= 256
+        {
+            for (id, m) in materials.iter().enumerate() {
+                if id == main
+                    || m.normal.is_none()
+                    || m.sides
+                    || m.tint.is_some()
+                    || m.textures().any(|t| t.transform.is_some())
+                    || (m.max - m.min).max_element() <= 1.
+                {
+                    continue;
+                }
+                let mut users = objects.iter().filter(|o| o.groups[0].material == id);
+                let Some(obj) = users.next() else { continue };
+                if users.next().is_some() {
+                    continue;
+                }
+                let raw: Vec<_> = obj
+                    .uv
+                    .iter()
+                    .map(|&v| (m.min + Vec2::from_array(v) * (m.max - m.min)).to_array())
+                    .collect();
+                if let Some(plan) =
+                    super::relief::plan(&obj.groups[0].indices, &samples[obj.samples[0][0]], &raw)
+                {
+                    // Dedicate the wider part of the trim row to the repeating
+                    // normal map. Keep a minimum of eight pixels per sibling.
+                    let mut rest: Vec<_> = (0..materials.len())
+                        .filter(|&i| i != id && i != main)
+                        .collect();
+                    rest.sort_by_key(|&i| std::cmp::Reverse(rects[i].2 * rects[i].3));
+                    let y = rects[main].3;
+                    let h = size - y;
+                    let w = size / 4;
+                    if rest.is_empty() || rest.len() > h / 8 + 1 {
+                        continue;
+                    }
+                    rects[id] = (w, y, size - w, h);
+                    if rest.len() == 1 {
+                        rects[rest[0]] = (0, y, w, h);
+                    } else {
+                        let n = rest.len() - 1;
+                        let col = (h / n).min(w / 2);
+                        rects[rest[0]] = (0, y, w - col, h);
+                        for (j, &i) in rest[1..].iter().enumerate() {
+                            rects[i] = (w - col, y + j * (h / n), col, h / n);
+                        }
+                    }
+                    issues.push(json!({"code":"repeat_relief","material":m.name}));
+                    relief = Some((id, plan));
+                    break;
                 }
             }
         }
@@ -1494,8 +1648,16 @@ impl Scene {
                     default_height,
                 )
             };
-            let plan = if panel.as_ref().is_some_and(|(id, _)| *id == i) {
+            let mut plan = if panel.as_ref().is_some_and(|(id, _)| *id == i) {
                 panel.take().map(|(_, plan)| plan)
+            } else {
+                None
+            };
+            if backlit_atlas && let Some(p) = &mut plan {
+                p.layout(stride - 4, height - 4);
+            }
+            let emboss = if relief.as_ref().is_some_and(|(id, _)| *id == i) {
+                relief.take().map(|(_, plan)| plan)
             } else {
                 None
             };
@@ -1515,7 +1677,7 @@ impl Scene {
                     &colors,
                     paint_options,
                     filter,
-                    plan.as_ref(),
+                    (plan.as_ref(), emboss.as_ref()),
                 );
                 if grid == 1 && strips.is_none() {
                     atlas = pixels;
@@ -1582,6 +1744,7 @@ impl Scene {
                     0.
                 },
                 panel: plan,
+                relief: emboss,
                 double_sided: m.sides,
             });
         }

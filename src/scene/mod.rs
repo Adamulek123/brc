@@ -6,6 +6,8 @@ mod components;
 mod extent;
 mod hollow;
 mod panels;
+mod relief;
+
 pub(crate) use blend::check_blend_size;
 mod direct;
 mod lighting;
@@ -42,6 +44,9 @@ struct Tile {
     glossy_coat: f32,
     #[serde(skip)]
     panel: Option<panels::Plan>,
+    #[serde(skip)]
+    relief: Option<relief::Plan>,
+
     double_sided: bool,
 }
 #[derive(Deserialize, Serialize)]
@@ -1052,6 +1057,34 @@ fn geometry(
     } else {
         None
     };
+    // A one-sided matched shell can use a double-sided film at source
+    // resolution. Spend only the saved faces on repeated relief.
+    let shell = if redistribute
+        && lods == 1
+        && stage.times.len() == 1
+        && stage.tiles.iter().any(|tile| tile.relief.is_some())
+    {
+        stage.objects.iter().enumerate().find_map(|(id, obj)| {
+            let tile = &stage.tiles[obj.groups[0].material];
+            let p = tile.panel.as_ref()?;
+            if tile.double_sided
+                || p.shelves.is_empty()
+                || obj.groups.len() != 1
+                || obj.skin.is_some()
+                || obj.cloth.is_some()
+                || obj.mesh_collider
+            {
+                return None;
+            }
+            let (weights, sum) = weights.as_ref()?;
+            let allowed = (budget as f64 * weights[id] / sum) as usize;
+            let faces = p.outer_faces(&samples?[obj.samples[0][0]], allowed)?;
+            let spare = allowed - faces.len() / 3;
+            Some((id, faces, spare))
+        })
+    } else {
+        None
+    };
     let mut parts = vec![];
     for (object_index, obj) in stage.objects.iter().enumerate() {
         let object_count: usize = obj.groups.iter().map(|g| g.indices.len() / 3).sum();
@@ -1207,6 +1240,14 @@ fn geometry(
                         stage.issues.push(json!({"code":"component_proxies","object":obj.name,"source_triangles":good.len()/3,"triangles":indices.len()/3}));
                         (vec![indices], Some(vertices))
                     }
+                    None if let Some((id, faces, _)) = &shell
+                        && *id == object_index =>
+                    {
+                        stage
+                            .issues
+                            .push(json!({"code":"paired_sheet","object":obj.name}));
+                        (vec![faces.clone()], None)
+                    }
                     None if let Some(indices) = tile
                         .panel
                         .as_ref()
@@ -1232,6 +1273,16 @@ fn geometry(
                         None,
                     ),
                 };
+                let sheet = shell.as_ref().is_some_and(|(i, _, _)| *i == object_index);
+                if let Some((_, _, spare)) = &shell
+                    && let Some(plan) = &tile.relief
+                    && let Some(refined) = plan.refine(&good, &bind, &obj.uv, &levels[0], *spare)
+                {
+                    levels[0] = refined;
+                    stage
+                        .issues
+                        .push(json!({"code":"retained_relief","object":obj.name}));
+                }
                 let mut anchored = false;
                 if matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
                     && !redistribute
@@ -1276,10 +1327,14 @@ fn geometry(
                 let mut uv = ids
                     .iter()
                     .map(|&i| {
-                        if fit {
-                            tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i))
+                        let point = if let Some(plan) = &tile.relief {
+                            plan.packed(i)
                         } else {
-                            let point = tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i));
+                            tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i))
+                        };
+                        if fit {
+                            point
+                        } else {
                             let mut result = atlas_uv(point, tile.rect, stage.size);
                             if h != w {
                                 result[1] = ((y as f32 + point[1] * h as f32) / stage.size as f32
@@ -1292,6 +1347,7 @@ fn geometry(
                     })
                     .collect();
                 let pose = if fit
+                    && !sheet
                     && !proxy
                     && lods == 1
                     && levels[0].len() <= 3 * 6000
@@ -1299,6 +1355,13 @@ fn geometry(
                 {
                     let mut rows: Vec<_> = ids.iter().map(|&i| bind[i]).collect();
                     reduced_normals(&mut rows, &levels[0]);
+                    if let Some(plan) = &tile.relief {
+                        for (row, &i) in rows.iter_mut().zip(&ids) {
+                            if plan.protected(i) {
+                                row[3..].copy_from_slice(&bind[i][3..]);
+                            }
+                        }
+                    }
                     // Coarse spokes can inherit the normal of a flat cap.
                     // Retain some authored curvature on anchored meshes while
                     // keeping the actual reduced surface dominant.
@@ -1315,6 +1378,7 @@ fn geometry(
                     }
                     if !tile.constant
                         && tile.panel.is_none()
+                        && tile.relief.is_none()
                         && stage.times.len() == 1
                         && obj.skin.is_none()
                         && obj.cloth.is_none()
@@ -1349,7 +1413,7 @@ fn geometry(
                         .cloth
                         .as_ref()
                         .map(|c| ids.iter().map(|&i| c[i]).collect()),
-                    double_sided: proxy || batch == 1,
+                    double_sided: sheet || proxy || batch == 1,
                     name: obj.name.clone(),
                     material: group.material,
                     uv,
@@ -2142,7 +2206,11 @@ fn compile_profile(
     // Both direct and grouped Blender fit jobs share one geometry evaluation.
     // Blender export() computes tracks before painting any atlas. The map is
     // scoped to that single export. Standalone stage replays never enter it.
-    let reusable_geometry = static_fit && !stage.tiles.iter().any(|t| t.strips.is_some());
+    let reusable_geometry = static_fit
+        && !stage
+            .tiles
+            .iter()
+            .any(|t| t.strips.is_some() || t.panel.is_some());
     let (source, mut parts) = if reusable_geometry && let Some(saved) = reusable.get(&budget) {
         stage.issues.extend_from_slice(&saved.issues);
         (saved.source, saved.parts.clone())
@@ -2236,6 +2304,24 @@ fn compile_profile(
     // Bake only on the final reduced topology. Never feed an already baked
     // normal map back into a subsequent fit with another triangle budget.
     let mut direct_atlas = direct_atlas;
+    let mut sheet_alpha = false;
+    if static_fit && let Some(atlas) = direct_atlas.as_mut() {
+        for part in &parts {
+            let tile = &stage.tiles[part.material];
+            if tile.panel.is_none() || tile.double_sided || !part.double_sided {
+                continue;
+            }
+            let [x, y, w] = tile.rect;
+            let h = tile.fit_height.unwrap_or(w);
+            sheet_alpha = true;
+            for j in y - 2..y + h + 2 {
+                for i in x - 2..x + w + 2 {
+                    let a = &mut atlas[10 * (j * stage.size + i) + 3];
+                    *a = panels::sheet_alpha(*a);
+                }
+            }
+        }
+    }
     let repeated = if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
         plan.apply(&mut stage, &mut parts, atlas, static_fit)
     } else {
@@ -2556,7 +2642,13 @@ fn compile_profile(
             (write(), inspect())
         };
     let outputs = outputs?;
-    if static_fit && !repeated && !baked && !hollow && matches!(size, 32 | 64 | 128 | 256) {
+    if static_fit
+        && !sheet_alpha
+        && !repeated
+        && !baked
+        && !hollow
+        && matches!(size, 32 | 64 | 128 | 256)
+    {
         scratch.atlases.insert(size, atlas);
     }
     let comparison = if fit_score.is_null() {

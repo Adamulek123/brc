@@ -4,7 +4,7 @@ The first public alpha targets **Windows x64**. Continuous integration also test
 
 ## Mobile visual reliability on Windows
 
-**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-vessels-windows.json) used Blender 4.5.17, Cycles HIP and the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting improved from [168](measurements/visual-materials-windows.json) to 170 of 180 views. First-choice passes increased from [22](measurements/automatic-production-windows.json) to [26](measurements/visual-repairs-windows.json) and now 27.
+**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-panels-windows.json) used Blender 4.5.17, Cycles HIP and the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting improved from [168](measurements/visual-materials-windows.json) to 170 of 180 views. First-choice passes increased from [22](measurements/automatic-production-windows.json) to [26](measurements/visual-repairs-windows.json) and now 27.
 
 The maximum permitted color error is 0.06 and minimum silhouette overlap is 0.95 in every view. The [256-sample diagnostic and three-strategy searches](measurements/visual-materials-diagnostics-windows.json) use separate reports. Higher sampling never changes a 16-sample verdict.
 
@@ -13,7 +13,7 @@ The maximum permitted color error is 0.06 and minimum silhouette overlap is 0.95
 | Mosquito in Amber | 0.06544 | 0.05995 | 0.04945 | Pass with little margin. The shell still softens highlights and interior detail. |
 | Car Concept | 0.09544 | 0.09235 | 0.06948 | Fail. Glass reveals too much of the interior and the painted roof has broad highlights. |
 | Glass Vase Flowers | 0.11994 | 0.09700 | [0.08594](measurements/visual-vessels-diagnostics-windows.json) | Fail. Minimum lit overlap rose from 0.74113 to 0.95502. The low and overhead dim views pass. The foot stays too bright and the glass obscures stems. |
-| Stained Glass Lamp | 0.08236 | 0.08214 | 0.06714 | Fail. All three bright views miss. The shade is oversaturated and the base loses engraving. |
+| Stained Glass Lamp | [0.08214](measurements/visual-vessels-windows.json) | 0.07766 | [0.06318](measurements/visual-panels-diagnostics-windows.json) | Fail. All three bright views miss at 16 samples. At 256 samples the bright underside view still fails. |
 
 The adaptive path reserves more texture space for volumes with varying pigment and roughness. The car's lighting improved in all six views at a cost in worst base-color error from 0.04788 to 0.05202. The material model cannot reproduce true refraction.
 
@@ -25,11 +25,20 @@ The latest change affects only Glass Vase Flowers in this corpus. The module kee
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_depth.py -- .local/visual .local/depth khronos-glassvaseflowers khronos-carconcept khronos-stainedglasslamp
 ```
 
-The [new close-ups](measurements/visual-materials-details-windows.json) passed all four drill regions, including a side-label edge F1 of 0.910. The rear motor label is still blurred. Keeping angular supports around thin rails improved the lamp pendant overlap from 0.725 to 0.766 and edge F1 from 0.464 to 0.474. All four lamp regions still fail. These checks render the emitted module data in Blender. Test legibility, reflection and transparency in the target Roblox scene before shipping.
+**Seven of eight close-ups pass.** All four drill regions passed, though the rear motor label is still blurred. Three lamp regions recovered at the same limits. The glass pattern passes by only 0.00032. The hanging beads and supports remain visibly different from the source, particularly from below. These checks render the emitted module data in Blender. Test legibility, reflection and transparency in the target Roblox scene before shipping.
+
+| Lamp region | [Previous color error](measurements/visual-materials-details-windows.json) | [Current color error](measurements/visual-panels-details-windows.json) | Current edge F1 | Result |
+|---|---:|---:|---:|---|
+| Foot engraving | 0.1622 | 0.0548 | 0.638 | Pass |
+| Upper lattice region | 0.1078 | 0.0555 | 0.760 | Pass |
+| Glass pattern | 0.0723 | 0.0597 | 0.726 | Pass |
+| Pendants | 0.1445 | 0.1451 | 0.476 | Fail. Overlap fell from 0.766 to 0.764. |
+
+The [panel comparison](optics.md#automatic-mobile-fit) uses 5,983 triangles, eight mesh parts and 1,310,720 decoded texture bytes. The lamp was the only automatic module whose bytes changed since the vessel run.
 
 Earlier [GPU](measurements/visual-noise-windows.json) and [CPU](measurements/visual-noise-cpu-windows.json) controls used the [previous screen](measurements/visual-repairs-windows.json). Changing only the seed caused the source itself to exceed 0.06 in at least one view of each of these four models at 16 samples. Same-seed repeats were exact on CPU and differed by less than 0.00000025 in mean color error on GPU. See [noise diagnostics](quality-search.md#diagnose-noisy-lighting).
 
-Reproduce after fetching the [edge and production assets](edge-sources.md). Run from a fresh output directory. Full CI guards all five repaired first choices, the drill regions and each passing lighting coverage and color check, even on models that still fail another view. The final command below also fails on known misses. Run it without `--require-all` to check only for regressions.
+Reproduce after fetching the [edge and production assets](edge-sources.md). Run from a fresh output directory. Full CI guards all five repaired first choices, the seven passing close-ups and each passing lighting coverage and color check, even on models that still fail another view. The final command below also fails on known misses. Run it without `--require-all` to check only for regressions.
 
 ```sh
 python scripts/edge_suite.py target/release/brc .local/visual --automatic --production

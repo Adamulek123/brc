@@ -136,6 +136,7 @@ pub(super) fn apply(
             // Component proxies carry unrelated UVs and are double-sided.
             || (tile.constant && part.double_sided)
             || tile.panel.is_some()
+            || tile.relief.is_some()
             || tile.strips.is_some()
             || part.levels[0].len() > 6000 * 3
             || stage.tiles.iter().filter(|t| t.rect == tile.rect).count() != 1

@@ -17,6 +17,9 @@ REPAIRED = {
     "khronos-glassbrokenwindow",
     "khronos-sheencloth",
 }
+REPAIRED_DETAILS = {
+    "khronos-stainedglasslamp": {"foot-engraving", "lattice", "glass-pattern"}
+}
 CAPS = {
     "triangles": STANDARD["triangles"],
     "mesh_parts": STANDARD["parts"],
@@ -191,7 +194,9 @@ def check_details(report, details, policy):
             failed = set(result["failed_checks"])
             allowed = baseline[key]["regions"][name]["failed_checks"]
             require(
-                failed and not failed.difference(allowed),
+                name not in REPAIRED_DETAILS.get(key, ())
+                and failed
+                and not failed.difference(allowed),
                 f"close-up regression on {key} {name}: {sorted(failed)}",
             )
             print(f"::warning::{key} failed close-up {name} {sorted(failed)}")

@@ -175,7 +175,15 @@ fn same_paint(a: &Grid, b: &Grid, uv: &[[f32; 2]], sample: &impl Fn([f32; 2]) ->
 }
 
 #[derive(Clone, Debug)]
+struct Strip {
+    outer: Vec<u32>,
+    inner: Vec<u32>,
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct Plan {
+    pub(super) shelves: Vec<Shelf>,
+    strips: Vec<Strip>,
     charts: Vec<(Rect, Rect)>,
     packed: Vec<[f32; 2]>,
     indices: Vec<u32>,
@@ -183,6 +191,31 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    #[cfg(test)]
+    pub(super) fn test_shelves() -> Self {
+        let rect = |x, y, w, h| Rect {
+            lo: Vec2::new(x, y),
+            span: Vec2::new(w, h),
+        };
+        let charts = vec![
+            (rect(0., 0., 1., 0.6), rect(0.01, 0.01, 0.98, 0.58)),
+            (rect(0., 0.6, 0.5, 0.4), rect(0.01, 0.61, 0.48, 0.38)),
+            (rect(0.5, 0.6, 0.5, 0.4), rect(0.51, 0.61, 0.48, 0.38)),
+        ];
+        let packed = charts
+            .iter()
+            .flat_map(|(_, r)| [r.lo.to_array(), (r.lo + r.span).to_array()])
+            .collect();
+        Self {
+            shelves: vec![],
+            strips: vec![],
+            charts,
+            packed,
+            indices: vec![],
+            cuts: vec![],
+        }
+    }
+
     pub(super) fn new(
         idx: &[u32],
         verts: &[[f32; 6]],
@@ -208,6 +241,7 @@ impl Plan {
         }
         let mut locations = vec![None; verts.len()];
         let mut ranked = Vec::new();
+        let mut strips = Vec::new();
         while let Some(a) = grids.pop() {
             let (j, flip) = grids
                 .iter()
@@ -250,6 +284,12 @@ impl Plan {
                 rows = transpose(&rows);
                 b.rows = transpose(&b.rows);
                 axis = 1;
+            }
+            for (p, q) in rows.iter().zip(&b.rows) {
+                strips.push(Strip {
+                    outer: p.clone(),
+                    inner: q.clone(),
+                });
             }
             // Collapse matching columns together. Choose the vertex with
             // the smallest interpolation error in texture coordinates.
@@ -319,7 +359,9 @@ impl Plan {
         }
         ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
         Some(Self {
+            shelves: Vec::new(),
             charts,
+            strips,
             packed,
             indices: idx.to_vec(),
             cuts: ranked.into_iter().map(|(_, cut)| cut).collect(),
@@ -343,6 +385,72 @@ impl Plan {
 
     pub(super) fn packed(&self, id: usize) -> [f32; 2] {
         self.packed[id]
+    }
+
+    // A broad illuminated sheet above a row of smaller charts. Snap their
+    // boundaries to texels before filtering and clamp the two sides of each
+    // gutter independently. Leave irregular multi-row layouts untouched.
+    pub(super) fn layout(&mut self, w: usize, h: usize) {
+        if !(2..=8).contains(&self.charts.len()) || w < 64 || h < 48 || w > 512 || h > 512 {
+            return;
+        }
+        let main = &self.charts[0].1;
+        if main.span.x < 0.95
+            || main.span.y < 0.5
+            || self.charts[1..].iter().any(|(_, r)| {
+                (r.lo.y - self.charts[1].1.lo.y).abs() > EPS || r.lo.y < main.lo.y + main.span.y
+            })
+        {
+            return;
+        }
+        let y = (h + 4) * 4 / 5 - 2;
+        let mut shelves = vec![];
+        let sum = self.charts[1..].iter().map(|(r, _)| r.span.x).sum::<f32>();
+        let mut cursor = 0;
+        let mut acc = 0.;
+        let mut packed = vec![];
+        for (i, (from, _)) in self.charts.iter().enumerate() {
+            let [x0, y0, x1, y1] = if i == 0 {
+                [0, 0, w, y]
+            } else {
+                acc += from.span.x;
+                let end = if i + 1 == self.charts.len() {
+                    w
+                } else {
+                    (acc / sum * w as f32).round() as usize
+                };
+                if end <= cursor + 6 {
+                    return;
+                }
+                let bounds = [cursor, y + 2, end - usize::from(end < w) * 2, h];
+                cursor = end;
+                bounds
+            };
+            shelves.push(Shelf {
+                lo: from.lo,
+                hi: from.lo + from.span,
+                bounds: [x0, y0, x1, y1],
+            });
+            let size = Vec2::new(w as f32, h as f32);
+            packed.push(Rect {
+                lo: Vec2::new(x0 as f32, y0 as f32) / size,
+                span: Vec2::new((x1 - x0) as f32, (y1 - y0) as f32) / size,
+            });
+        }
+        for uv in &mut self.packed {
+            let p = Vec2::from_array(*uv);
+            for ((_, old), new) in self.charts.iter().zip(&packed) {
+                let t = old.local(p);
+                if t.min_element() >= -EPS && t.max_element() <= 1. + EPS {
+                    *uv = new.at(t.clamp(Vec2::ZERO, Vec2::ONE)).to_array();
+                    break;
+                }
+            }
+        }
+        for ((_, r), new) in self.charts.iter_mut().zip(packed) {
+            *r = new;
+        }
+        self.shelves = shelves;
     }
 
     pub(super) fn reduce(&self, budget: usize) -> Option<Vec<u32>> {
@@ -376,9 +484,31 @@ impl Plan {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct Shelf {
+    pub lo: Vec2,
+    pub hi: Vec2,
+    pub bounds: [usize; 4],
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shelf_repacking_preserves_source_coordinates_and_separate_gutters() {
+        for (w, h) in [(124, 76), (252, 156), (508, 316)] {
+            let mut p = Plan::test_shelves();
+            let before: Vec<_> = p.packed.iter().map(|&uv| p.source(uv)).collect();
+            p.layout(w, h);
+            assert_eq!(p.shelves.len(), 3);
+            for (uv, src) in p.packed.iter().zip(before) {
+                assert!(Vec2::from_array(p.source(*uv)).abs_diff_eq(Vec2::from_array(src), EPS));
+            }
+            assert_eq!(p.shelves[0].bounds[3] + 2, p.shelves[1].bounds[1]);
+            assert_eq!(p.shelves[1].bounds[2] + 2, p.shelves[2].bounds[0]);
+        }
+    }
 
     #[test]
     fn validates_both_sides_before_sharing_a_chart() {
@@ -403,6 +533,10 @@ mod tests {
         }
         let plain = |_| [127, 164, 255, 255];
         let plan = Plan::new(&indices, &vertices, &uv, plain).unwrap();
+        // These planar sheets have equal area. The stable area sort takes
+        // the last chart as the representative, with its original winding.
+        assert_eq!(plan.outer_faces(&vertices, 8).unwrap(), &indices[24..]);
+        assert!(plan.outer_faces(&vertices, 7).is_none());
         for (i, p) in uv.iter().enumerate().take(10) {
             assert_eq!(plan.packed(i), plan.packed(i + 10));
             let source = plan.source(plan.packed(i));
@@ -429,9 +563,80 @@ mod tests {
             .is_none()
         );
         vertices[10][5] = 1.;
+        assert!(plan.outer_faces(&vertices, 8).is_none());
         assert!(Plan::new(&indices, &vertices, &uv, plain).is_none());
         vertices[10][5] = -1.;
         vertices[10][2] = -0.5;
         assert!(Plan::new(&indices, &vertices, &uv, plain).is_none());
+    }
+}
+
+impl Plan {
+    /// Collapse each matched sheet to its outer grid. Use the existing
+    /// geometric correspondence, including split UVs. Never drop faces on
+    /// a rim that has visible texture area, or on unoriented surfaces.
+    pub(super) fn outer_faces(&self, bind: &[[f32; 6]], budget: usize) -> Option<Vec<u32>> {
+        if bind.len() != self.packed.len() || budget == 0 || self.strips.is_empty() {
+            return None;
+        }
+        let mut sides = vec![0u8; bind.len()];
+        for strip in &self.strips {
+            if strip.outer.len() != strip.inner.len() {
+                return None;
+            }
+            for (&outer, &inner) in strip.outer.iter().zip(&strip.inner) {
+                let (a, b) = (outer as usize, inner as usize);
+                let x = bind.get(a)?;
+                let y = bind.get(b)?;
+                let gap = Vec3::from_slice(x) - Vec3::from_slice(y);
+                if sides[a] != 0
+                    || sides[b] != 0
+                    || a == b
+                    || self.packed[a] != self.packed[b]
+                    || gap.dot(Vec3::from_slice(&x[3..])) <= 0.
+                    || gap.dot(Vec3::from_slice(&y[3..])) >= 0.
+                {
+                    return None;
+                }
+                sides[a] = 1;
+                sides[b] = 2;
+            }
+        }
+        let mut exterior = Vec::new();
+        let mut interior = 0;
+        for tri in self.indices.chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| i as usize);
+            match (sides[a], sides[b], sides[c]) {
+                (1, 1, 1) => exterior.extend_from_slice(tri),
+                (2, 2, 2) => interior += 3,
+                (0, 0, 0) => {
+                    let [u, v, w] = [a, b, c].map(|i| Vec2::from_array(self.packed[i]));
+                    if (v - u).perp_dot(w - u).abs() > EPS {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        if exterior.is_empty() || exterior.len() != interior || exterior.len() / 3 > budget {
+            return None;
+        }
+        Some(exterior)
+    }
+}
+
+/// A ray sees two equal opacity samples on the original shell. Preserve
+/// their combined straight-alpha transmission on the surviving sheet.
+/// Apply exactly once to encoded texels, including the atlas gutters.
+pub(super) fn sheet_alpha(alpha: u8) -> u8 {
+    let transmission = 255 - u32::from(alpha);
+    (255 - (transmission * transmission + 127) / 255) as u8
+}
+
+#[test]
+fn single_sheet_preserves_combined_transmission() {
+    for alpha in 0..=255u8 {
+        let t = 1. - f64::from(alpha) / 255.;
+        assert_eq!(sheet_alpha(alpha), ((1. - t * t) * 255.).round() as u8);
     }
 }

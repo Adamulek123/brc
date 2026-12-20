@@ -52,4 +52,15 @@ The illustrations below are 48-sample Cycles renders of the source and reconstru
 | ![Original stained glass and metal base](edge/khronos-stainedglasslamp-source.png) | ![Updated glass and simplified base](edge/optics-module.png) |
 | ![Original shade viewed from below](edge/optics-below-source.png) | ![Darker interior and angular pendants](edge/optics-below-module.png) |
 
+## Automatic mobile fit
+
+| Source | BRC module in Cycles |
+|---|---|
+| ![Front of original lamp](edge/khronos-stainedglasslamp-source.png) | ![Mobile fit with glass patterns and relief restored](edge/panels-front.png) |
+| ![Original seen from below](edge/optics-below-source.png) | ![Mobile fit showing simplified pendants, supports and bulbs](edge/panels-below.png) |
+
+The adaptive importer filters each matched chart into its own part of the atlas with separate gutters. A repeated engraving on a disconnected component can share one copy of its texture across integer UV translations. Triangles crossing texture periods are ineligible for folding.
+
+When both sides of a backlit panel match, the static single-LOD fit can keep one full-resolution grid and render it double-sided. It combines the two opacity samples as `1 − (1 − α)²` and spends spare triangles on the engraved component. The approximation loses physical thickness and cannot reproduce true refraction. Check the [measured limits](release-readiness.md#mobile-visual-reliability-on-windows) before using it.
+
 [StainedGlassLamp](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/StainedGlassLamp) by Eric Chadwick © Wayfair 2021, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Simplified, retextured and rendered for comparison.

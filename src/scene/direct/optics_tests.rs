@@ -11,6 +11,30 @@ fn material(data: Value) -> Result<Material> {
 }
 
 #[test]
+fn shelf_filter_respects_shared_data_channels_and_nearest_minification() {
+    let mut m = material(
+        json!({"alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}),
+    )
+    .unwrap();
+    m.min = Vec2::ZERO;
+    m.max = Vec2::ONE;
+    let images = [Some(Pixels {
+        width: 2,
+        height: 1,
+        data: vec![255, 0, 0, 0, 0, 255],
+        alpha: vec![0, 255],
+    })];
+    let mut panel = super::super::panels::Plan::test_shelves();
+    panel.layout(124, 76);
+    assert!(m.panel_images(&panel, &images, 124, 76).is_some());
+    m.normal = m.color;
+    assert!(m.panel_images(&panel, &images, 124, 76).is_none());
+    m.normal = None;
+    m.color.as_mut().unwrap().point_minification = true;
+    assert!(m.panel_images(&panel, &images, 124, 76).is_none());
+}
+
+#[test]
 fn adaptive_mask_preserves_real_holes_and_the_reflecting_surface() {
     let mut pane = material(json!({
         "alphaMode":"MASK",
@@ -25,7 +49,7 @@ fn adaptive_mask_preserves_real_holes_and_the_reflecting_surface() {
             data: vec![255; 6],
             alpha: vec![0, 255],
         };
-        m.paint(&[Some(pixels)], [16, 16], &[], options, false, None)
+        m.paint(&[Some(pixels)], [16, 16], &[], options, false, (None, None))
     };
     pane.layers.set_cutout(0, 255);
     let tile = paint(&pane, ADAPTIVE);
@@ -92,8 +116,8 @@ fn mapped_volume_requires_both_color_and_roughness_variation() {
     }))
     .unwrap();
     assert_eq!(
-        m.paint(&constant, [16, 16], &[], ADAPTIVE, false, None),
-        plain.paint(&[], [16, 16], &[], ADAPTIVE, false, None)
+        m.paint(&constant, [16, 16], &[], ADAPTIVE, false, (None, None)),
+        plain.paint(&[], [16, 16], &[], ADAPTIVE, false, (None, None))
     );
 }
 
@@ -105,7 +129,7 @@ fn double_sided_glass_preserves_reflected_energy() {
         "extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}
     }))
     .unwrap();
-    let pixel = pane.paint(&[], [16, 16], &[], ADAPTIVE, true, None)[0];
+    let pixel = pane.paint(&[], [16, 16], &[], ADAPTIVE, true, (None, None))[0];
     assert!(pixel[0] > 231 && pixel[3] < 25);
     let linear = ((f32::from(pixel[0]) / 255. + 0.055) / 1.055).powf(2.4);
     let response = linear * f32::from(pixel[3]) / 255.;
@@ -119,7 +143,7 @@ fn clear_sheet_conserves_reflected_energy() {
         "extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}
     }))
     .unwrap();
-    let pixel = pane.paint(&[], [16, 16], &[], ADAPTIVE, true, None)[0];
+    let pixel = pane.paint(&[], [16, 16], &[], ADAPTIVE, true, (None, None))[0];
     // IOR 1.5 gives a slab reflectance of 1/13. Split it across 31/255 coverage.
     assert_eq!(pixel[..4], [231, 231, 231, 25]);
     let linear = ((f32::from(pixel[0]) / 255. + 0.055) / 1.055).powf(2.4);
@@ -130,7 +154,7 @@ fn clear_sheet_conserves_reflected_energy() {
         ..ADAPTIVE
     };
     assert_eq!(
-        pane.paint(&[], [16, 16], &[], legacy, true, None)[0][..4],
+        pane.paint(&[], [16, 16], &[], legacy, true, (None, None))[0][..4],
         [255, 255, 255, 31]
     );
 }
@@ -156,7 +180,7 @@ fn independent_glow_uses_the_best_scalar_mask() {
                 ..ADAPTIVE
             },
             true,
-            None,
+            (None, None),
         )
     };
     assert_eq!(paint(true)[0][9], 43);
@@ -179,7 +203,7 @@ fn adaptive_glass_preserves_alpha_and_reduces_the_diffuse_share() {
             data: vec![red, 0, 0],
             alpha: vec![],
         };
-        m.paint(&[Some(pixels)], [16, 16], &[], options, false, None)[0]
+        m.paint(&[Some(pixels)], [16, 16], &[], options, false, (None, None))[0]
     };
     let mut expected = paint(
         PaintOptions {
@@ -249,7 +273,7 @@ fn coated_panel_keeps_the_opaque_tint_and_respects_coat_coverage() {
             data: vec![b; 3],
             alpha: vec![],
         };
-        panel.paint(&[Some(px)], [16, 16], &[], options, true, None)[0]
+        panel.paint(&[Some(px)], [16, 16], &[], options, true, (None, None))[0]
     };
     let dark = paint(opts, 0);
     assert_eq!((dark[7], dark[8], dark[9]), (0, 204, 0));

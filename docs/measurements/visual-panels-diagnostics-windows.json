@@ -1,0 +1,60 @@
+{
+  "samples": 256,
+  "diagnostic": true,
+  "rows": {
+    "khronos-stainedglasslamp": {
+      "module_sha256": "bdf26e8a0d4f249daef3ea4be79db730fcbeb0d1b2f19051be6a453756f0c33e",
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9678562832924774,
+          "color": 0.048398882077672345,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9678562832924774,
+          "color": 0.06317888447952338,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9722421933944242,
+          "color": 0.03631074059142144,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9722421933944242,
+          "color": 0.04625518999318076,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9882734486943222,
+          "color": 0.03904948977061756,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9882734486943222,
+          "color": 0.046663090062324906,
+          "passed": true
+        }
+      ]
+    }
+  }
+}

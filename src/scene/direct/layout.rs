@@ -57,7 +57,7 @@ pub(super) fn plan(
     let mut weights = Vec::new();
     let mut samples = Vec::new();
     for (i, m) in materials.iter().enumerate() {
-        let tile = m.paint(images, [32, 32], &[], super::ADAPTIVE, true, None);
+        let tile = m.paint(images, [32, 32], &[], super::ADAPTIVE, true, (None, None));
         let score = contrast(&tile, 32);
         // Reserve room for high-frequency text and for tints not in the probe.
         let weight = if m.tint.is_some() {
@@ -83,8 +83,16 @@ pub(super) fn plan(
         && materials.iter().all(|m| m.tint.is_none())
         && samples[0] == samples[1]
     {
-        let full =
-            |i: usize| materials[i].paint(images, [size, size], &[], super::ADAPTIVE, true, None);
+        let full = |i: usize| {
+            materials[i].paint(
+                images,
+                [size, size],
+                &[],
+                super::ADAPTIVE,
+                true,
+                (None, None),
+            )
+        };
         if full(0) == full(1) {
             return Some(vec![(0, 0, size, size); 2]);
         }

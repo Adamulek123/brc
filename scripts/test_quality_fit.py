@@ -204,11 +204,20 @@ class ReleaseGate(unittest.TestCase):
         )
         policy = json.loads((fit.ROOT / "docs/edge/detail-regions.json").read_bytes())
         with redirect_stdout(io.StringIO()):
-            self.assertFalse(release.check_details(report, details, policy))
-            lamp = details["cases"]["khronos-stainedglasslamp"]
-            lamp["regions"]["lattice"]["failed_checks"].append("iou")
+            key = "khronos-stainedglasslamp"
             with self.assertRaisesRegex(ValueError, "close-up regression"):
                 release.check_details(report, details, policy)
+            lamp = details["cases"]["khronos-stainedglasslamp"]
+            for name in release.REPAIRED_DETAILS[key]:
+                lamp["regions"][name].update(passed=True, failed_checks=[])
+            self.assertFalse(release.check_details(report, details, policy))
+            for name in ("foot-engraving", "lattice", "glass-pattern"):
+                with self.subTest(region=name):
+                    region = lamp["regions"][name]
+                    region.update(passed=False, failed_checks=["color"])
+                    with self.assertRaisesRegex(ValueError, "close-up regression"):
+                        release.check_details(report, details, policy)
+                    region.update(passed=True, failed_checks=[])
 
     def test_disclose_approximations(self):
         def candidate():
