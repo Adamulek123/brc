@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import random
+import struct
 import subprocess
 import sys
 import uuid
@@ -238,6 +239,26 @@ def compare(left, right):
         )
 
 
+def address_cases(root):
+    """Reproduce Linux RenderInfo address reuse on every Blender 4.5 host."""
+    data = bytearray((root / "flat.blend").read_bytes())
+    assert data[:12] == b"BLENDER-v405"
+    offset = 12
+    headers = {}
+    while offset < len(data):
+        code, size = struct.unpack_from("<4sI", data, offset)
+        end = offset + 24 + size
+        headers[code] = (offset, end)
+        offset = end
+    render, _ = headers[b"REND"]
+    glob, end = headers[b"GLOB"]
+    data[render + 8 : render + 16] = data[glob + 8 : glob + 16]
+    (root / "render-alias.blend").write_bytes(data)
+    (root / "duplicate.blend").write_bytes(data[:glob] + data[glob:end] + data[glob:])
+    struct.pack_into("<I", data, render + 20, 2)
+    (root / "bad-render.blend").write_bytes(data)
+
+
 def test(binary, rig, stress_seed):
     from test_worker import ask
 
@@ -264,6 +285,7 @@ def test(binary, rig, stress_seed):
             stderr=subprocess.STDOUT,
         )
     (root / "broken.blend").write_bytes((root / "flat.blend").read_bytes()[:64])
+    address_cases(root)
     batch = root / "batch.json"
     with subprocess.Popen(
         [str(binary.resolve()), "--worker"],
@@ -306,6 +328,8 @@ def test(binary, rig, stress_seed):
 
             for name, reason in [
                 ("broken", "truncated"),
+                ("duplicate", "duplicate .blend block address"),
+                ("bad-render", "invalid .blend RenderInfo"),
                 ("curved", "nonlinear"),
                 ("modifier", "modifiers"),
                 ("coat", "Coat Weight"),
@@ -387,6 +411,8 @@ def test(binary, rig, stress_seed):
                 assert stage_check["resources"]["actual"]["texture_rgba_bytes"] == single["texture_rgba_bytes"]
                 assert stage_check["resources"]["actual"]["packet_bytes"] is None
                 if req == inputs[0]:
+                    alias = ask(w, dict(job("render-alias", "1:1"), direct_blend=True))
+                    assert alias["studio_key"] == single["studio_key"]
                     # Exercise both sides of the in-request buffer limit.
                     # A second desktop atlas exceeds the remaining budget.
                     # The smaller third profile must still use its own stage.

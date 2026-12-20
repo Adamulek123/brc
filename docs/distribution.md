@@ -2,7 +2,7 @@
 
 The Windows alpha build and CI use Rust 1.97.1. To reproduce the toolchain, run `rustup toolchain install 1.97.1 --profile minimal --component rustfmt,clippy` and set `$env:RUSTUP_TOOLCHAIN = "1.97.1"` in PowerShell. Newer Clippy versions can introduce additional warnings.
 
-**This alpha targets Windows x64 only and is unsigned.** It runs the CLI, JSON Lines worker and MCP server from one kit. The portable source remains available. No other platform has a verified installer for this release. Review the [known limitations](release-readiness.md) before approving models.
+**This alpha targets Windows x64 only and is unsigned.** It runs the CLI, JSON Lines worker and MCP server from one kit. Linux users can [test a local build](#test-a-local-linux-build) from source. Review the [known limitations](release-readiness.md) before approving models.
 
 ## Install from a release
 
@@ -20,6 +20,24 @@ The installer accepts a local file or public HTTPS URL, checks its digest, extra
 Open `brc-kit/START.md`. Keep the executable, `blender/` bridge and offline guides together. Use the absolute executable path from your asset workspace or add the kit to PATH yourself. The [agent guide](agents.md#install-the-brc-skill) covers the optional bundled skill.
 
 Supported static GLBs need no other software. For trusted Blender scenes, install Blender 4.5 and set `BLENDER` to its executable if discovery fails. A custom build or DLL host can set `BRC_ROOT` to a trusted kit or checkout containing `blender/scene_export.py`. Avoid pointing it to an input folder. Studio validation is separate.
+
+## Test a local Linux build
+
+Tested on Ubuntu 24.04 x86-64 under WSL2. Use a Linux checkout with LF line endings, Rust 1.97.1, a C++ toolchain (`build-essential` on Ubuntu), Python 3.11+, `tar` and `sha256sum`. Run as a regular user in a writable checkout. The separate target folder keeps Linux archives out of the Windows release directory. Choose a new install directory and run name for each check.
+
+```sh
+set -eu
+export CARGO_TARGET_DIR="$PWD/target/linux-check"
+cargo build --locked --release --bin brc
+python3 scripts/package.py
+kit="$CARGO_TARGET_DIR/dist/brc-0.1.0-linux-x86_64.tar.gz"
+sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")" brc-kit
+python3 scripts/test_distribution.py brc-kit
+python3 scripts/test_kit.py brc-kit/brc
+./brc-kit/brc --json --all --brief --scores-only --against baselines/preview.json --name linux-check
+```
+
+For Blender import tests, set `BLENDER` to an absolute path to the Linux Blender 4.5 executable and install NumPy and Pillow for Python. Run `python3 scripts/test_blend.py brc-kit/brc --stress`. This compares native import with headless Blender. Roblox Studio and physical device checks are separate.
 
 ## Verify a local candidate
 
