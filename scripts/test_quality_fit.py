@@ -50,7 +50,7 @@ class QualitySearch(unittest.TestCase):
         region = {"passed": True, "failed_checks": []}
         case = dict(hashes, regions={"side-plate": region})
         details = {"cases": {key: case}}
-        release.check_details(report, details, policy)
+        self.assertTrue(release.check_details(report, details, policy))
         region["passed"] = False
         region["failed_checks"] = ["edge_f1"]
         with self.assertRaisesRegex(ValueError, "close-up regression"):
@@ -204,7 +204,7 @@ class ReleaseGate(unittest.TestCase):
         )
         policy = json.loads((fit.ROOT / "docs/edge/detail-regions.json").read_bytes())
         with redirect_stdout(io.StringIO()):
-            release.check_details(report, details, policy)
+            self.assertFalse(release.check_details(report, details, policy))
             lamp = details["cases"]["khronos-stainedglasslamp"]
             lamp["regions"]["lattice"]["failed_checks"].append("iou")
             with self.assertRaisesRegex(ValueError, "close-up regression"):
@@ -212,11 +212,14 @@ class ReleaseGate(unittest.TestCase):
 
     def test_disclose_approximations(self):
         def candidate():
-            path = release.PIN.with_name("visual-repairs-windows.json")
+            path = release.PIN.with_name("visual-materials-windows.json")
             return json.loads(path.read_bytes())
 
         with redirect_stdout(io.StringIO()):
-            release.check(candidate())
+            self.assertFalse(release.check(candidate()))
+            old = release.PIN.with_name("visual-repairs-windows.json")
+            with self.assertRaisesRegex(ValueError, "khronos-mosquitoinamber"):
+                release.check(json.loads(old.read_bytes()))
             for key, flag in (
                 ("khronos-sheencloth", "ignored_occlusion"),
                 ("khronos-sheencloth", "sheen_roughness_only"),

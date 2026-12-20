@@ -4,25 +4,29 @@ The first public alpha targets **Windows x64**. Continuous integration also test
 
 ## Mobile visual reliability on Windows
 
-The [30-model screen](measurements/visual-repairs-windows.json) used Blender 4.5.17, Cycles HIP and the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 30 cleared all five silhouette and base-color views. Of 180 lighting views, 165 passed. First-choice verification rose from [22 models](measurements/automatic-production-windows.json) to 26. The chessboard and spinning wheel previously required a retry. The broken window and sheen cloth previously failed both attempts. The other four still fail both attempts. The strict release command exits 1.
+**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-materials-windows.json) used Blender 4.5.17, Cycles HIP and the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting improved from 165 to 168 of 180 views. First-choice passes increased from [22](measurements/automatic-production-windows.json) to [26](measurements/visual-repairs-windows.json) and now 27.
 
-| Failing model | Worst lighting error, 16 samples | At 256 samples, diagnostic | Limitation |
-|---|---:|---:|---|
-| Car Concept | 0.09544 | 0.07263 | Glossy coat and curved highlights |
-| Glass Vase Flowers | 0.11994 | 0.11114 | Refracted interior and coverage, minimum lit IoU 0.74113 |
-| Mosquito in Amber | 0.06544 | 0.05226 | Sampling noise and tinted volume |
-| Stained Glass Lamp | 0.08236 | 0.06766 | Bright glass, metalwork and pendants |
+The maximum permitted color error is 0.06 and minimum silhouette overlap is 0.95 in every view. The [256-sample diagnostic and three-strategy searches](measurements/visual-materials-diagnostics-windows.json) use separate reports. Higher sampling never changes a 16-sample verdict.
 
-The [GPU diagnostic](measurements/visual-noise-windows.json) used the build before the drill support fix. The [CPU control](measurements/visual-noise-cpu-windows.json) used the next build before the final cloth seam correction. All four source and module hashes match the final screen. At 16 samples, changing only the seed caused the original to exceed the 0.06 limit in at least one view of each model. The same-seed GPU check detected small differences on three models, with worst mean color error below 0.00000025. The strict reproducibility check failed on GPU and passed on CPU. At 256 samples the CPU and GPU worst errors agree within 0.00013 for all four models. These [diagnostics](quality-search.md#diagnose-noisy-lighting) do not replace the 16-sample verdict.
+| Model | Previous worst lighting error | Current | At 256 samples | Observations |
+|---|---:|---:|---:|---|
+| Mosquito in Amber | 0.06544 | 0.05995 | 0.04945 | Pass with little margin. The shell still softens highlights and interior detail. |
+| Car Concept | 0.09544 | 0.09235 | 0.06948 | Fail. Glass reveals too much of the interior and the painted roof has broad highlights. |
+| Glass Vase Flowers | 0.11994 | 0.11994 | 0.11114 | Fail. The far wall and stem are too bright. Minimum lit overlap is 0.74113. |
+| Stained Glass Lamp | 0.08236 | 0.08214 | 0.06714 | Fail. All three bright views miss. The shade is oversaturated and the base loses engraving. |
 
-The [pinned close-ups](measurements/visual-details-windows.json) passed all four drill regions, including a side-label edge F1 of 0.910. All four lamp regions still failed. The broken window preserves cutout coverage with reflective pixels that can obscure objects behind it. These are Blender renders of module data. Verify the actual target scene in Roblox before relying on transmission or text legibility.
+The adaptive path reserves more texture space for volumes with varying pigment and roughness. It approximates the two glass interfaces with a single reflective layer. The car's lighting improved in all six views at a cost in worst base-color error from 0.04788 to 0.05202. The material model cannot reproduce true refraction. A vessel experiment that added a dark inner layer improved coverage but still missed the bright views and relied on a particular mesh layout. It was excluded.
 
-Reproduce after fetching the [edge and production assets](edge-sources.md). Run the detail checks even after a quality miss. Full CI enforces the four new first-choice passes and the drill regions while listing the remaining known failures.
+The [new close-ups](measurements/visual-materials-details-windows.json) passed all four drill regions, including a side-label edge F1 of 0.910. The rear motor label is still blurred. Keeping angular supports around thin rails improved the lamp pendant overlap from 0.725 to 0.766 and edge F1 from 0.464 to 0.474. All four lamp regions still fail. These checks render the emitted module data in Blender. Test legibility, reflection and transparency in the target Roblox scene before shipping.
+
+Earlier [GPU](measurements/visual-noise-windows.json) and [CPU](measurements/visual-noise-cpu-windows.json) controls used the [previous screen](measurements/visual-repairs-windows.json). Changing only the seed caused the source itself to exceed 0.06 in at least one view of each of these four models at 16 samples. Same-seed repeats were exact on CPU and differed by less than 0.00000025 in mean color error on GPU. See [noise diagnostics](quality-search.md#diagnose-noisy-lighting).
+
+Reproduce after fetching the [edge and production assets](edge-sources.md). Run from a fresh output directory. Full CI guards all five repaired first choices and the drill regions. The final command below also fails on known misses. Run it without `--require-all` to check only for regressions.
 
 ```sh
-python scripts/edge_suite.py target/release/brc .local/visual --automatic --production --require-all
+python scripts/edge_suite.py target/release/brc .local/visual --automatic --production
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/edge_render.py -- .local/visual .local/details --size 768 --samples 48 --only ph-drill-press-01 khronos-stainedglasslamp
-python scripts/check_visual_release.py .local/visual/report.json --details .local/details
+python scripts/check_visual_release.py .local/visual/report.json --details .local/details --require-all
 ```
 
 ## Earlier Windows alpha candidate

@@ -42,6 +42,56 @@ fn adaptive_mask_preserves_real_holes_and_the_reflecting_surface() {
 }
 
 #[test]
+fn mapped_volume_requires_both_color_and_roughness_variation() {
+    let m = material(json!({
+        "pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":0}},
+        "extensions":{
+            "KHR_materials_transmission":{"transmissionFactor":1},
+            "KHR_materials_volume":{"thicknessFactor":0.5}
+        }
+    })).unwrap();
+    let pixels = |data: Vec<u8>| {
+        [Some(Pixels {
+            width: 2,
+            height: 1,
+            data,
+            alpha: vec![],
+        })]
+    };
+    let constant = pixels(vec![255; 6]);
+    assert!(!m.textured_volume(&constant));
+    assert!(!m.textured_volume(&pixels(vec![255, 255, 255, 50, 255, 255])));
+    assert!(m.textured_volume(&pixels(vec![255, 255, 255, 255, 50, 255])));
+    let plain = material(json!({
+        "pbrMetallicRoughness":{"metallicFactor":0},
+        "extensions":{
+            "KHR_materials_transmission":{"transmissionFactor":1},
+            "KHR_materials_volume":{"thicknessFactor":0.5}
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        m.paint(&constant, [16, 16], &[], ADAPTIVE, false, None),
+        plain.paint(&[], [16, 16], &[], ADAPTIVE, false, None)
+    );
+}
+
+#[test]
+fn double_sided_glass_preserves_reflected_energy() {
+    let pane = material(json!({
+        "doubleSided":true,
+        "pbrMetallicRoughness":{"metallicFactor":0, "roughnessFactor":0},
+        "extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}
+    }))
+    .unwrap();
+    let pixel = pane.paint(&[], [16, 16], &[], ADAPTIVE, true, None)[0];
+    assert!(pixel[0] > 231 && pixel[3] < 25);
+    let linear = ((f32::from(pixel[0]) / 255. + 0.055) / 1.055).powf(2.4);
+    let response = linear * f32::from(pixel[3]) / 255.;
+    assert!((response - (1. - pane.layers.slab_throughput)).abs() < 0.002);
+}
+
+#[test]
 fn clear_sheet_conserves_reflected_energy() {
     let pane = material(json!({
         "pbrMetallicRoughness":{"metallicFactor":0, "roughnessFactor":0},

@@ -67,6 +67,13 @@ pub(super) fn plan(
         } else {
             (score + 1.).sqrt()
         };
+        // A textured dielectric volume shades both the shell and the
+        // geometry seen through it. Allocate for both sampled interfaces.
+        let weight = if m.textured_volume(images) {
+            weight * (1. + m.layers.transmission)
+        } else {
+            weight
+        };
         weights.push((i, weight));
         samples.push(tile);
     }

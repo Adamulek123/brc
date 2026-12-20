@@ -158,6 +158,26 @@ pub(super) fn known(ext: &str) -> bool {
 }
 
 impl Layers {
+    pub(super) fn uniform_volume(&self) -> bool {
+        self.transmission > 0.
+            && self.transmission_map.is_none()
+            && self.thickness > 0.
+            && self.thickness_map.is_none()
+            && self.slab_throughput > 0.
+    }
+
+    // Fit a single reflective lobe to a textured slab. Use roughness to
+    // soften broad returns, roll off saturated pigment, and deduct the
+    // interface loss at both boundaries. This does not model refraction.
+    pub(super) fn volume_response(&self, c: Vec3, rough: f32, t: f32) -> (Vec3, f32) {
+        // The first-order fit is only useful for moderate attenuation.
+        // Bound its loss to retain pigment even at unit roughness.
+        let gain = (1. + 2. * t * (1. / 3. - rough) - t * t * c.max_element()).max(1. / 3.);
+        let rgb = c * (Vec3::ONE - c * (t / 3.)) * gain;
+        let metal = t * (1. - 2. * t * (1. - self.slab_throughput)).max(0.);
+        (rgb.min(Vec3::ONE), metal)
+    }
+
     pub fn new(m: &gltf::Material<'_>, file: &gltf::Document, opacity: f32) -> Result<Self> {
         let ext = |key| m.extension_value(key).unwrap_or(&Value::Null);
         let coat = ext("KHR_materials_clearcoat");
@@ -543,12 +563,28 @@ fn solid_reflection_uses_linear_pigment_and_neutral_interface_light() {
     assert_eq!(layers.solid_tint(Vec3::ONE, 1.), None);
     assert_eq!(layers.solid_tint(pigment, 0.), None);
     let corrected = layers.solid_tint(pigment, 1.).unwrap();
+    assert!(layers.uniform_volume());
+    assert_eq!(layers.volume_response(pigment, 0.3, 0.), (pigment, 0.));
+    for c in [Vec3::ZERO, Vec3::ONE, pigment, Vec3::splat(0.5)] {
+        let (smooth, specular) = layers.volume_response(c, 0., 0.75);
+        let (rough, weight) = layers.volume_response(c, 1., 0.75);
+        assert!(smooth.cmple(Vec3::ONE).all() && rough.cmpge(Vec3::ZERO).all());
+        assert!(rough.cmple(smooth).all());
+        assert_eq!(weight, specular);
+        assert!((0.0..0.75).contains(&weight));
+        if c != Vec3::ZERO {
+            for r in [0.5, 1.] {
+                assert!(layers.volume_response(c, r, 1.).0.max_element() > 0.);
+            }
+        }
+    }
     assert!(corrected.x < pigment.x && corrected.z > 0.);
     assert!(
         (corrected.element_sum() - pigment.element_sum() * layers.slab_throughput.powi(2)).abs()
             < 1e-6
     );
     layers.thickness = 0.;
+    assert!(!layers.uniform_volume());
     assert_eq!(layers.solid_tint(pigment, 1.), None);
 }
 

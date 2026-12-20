@@ -11,6 +11,7 @@ PIN = ROOT / "docs/measurements/automatic-production-windows.json"
 # Keep the original baseline for comparisons. These subsequent repairs
 # must also pass the first conversion, even if a retry would succeed.
 REPAIRED = {
+    "khronos-mosquitoinamber",
     "khronos-abeautifulgame",
     "ph-spinning-wheel-01",
     "khronos-glassbrokenwindow",
@@ -118,6 +119,7 @@ def check(report, *, require_repairs=True):
         require(not regressions, f"lost automatic visual repairs: {regressions}")
         for key, row in rows.items():
             check_decisions(key, row)
+    return not failures
 
 
 def check_decisions(key, row):
@@ -141,6 +143,7 @@ def check_decisions(key, row):
 
 
 def check_details(report, details, policy):
+    passed = True
     baseline = json.loads(PIN.with_name("visual-details-windows.json").read_bytes())[
         "cases"
     ]
@@ -154,6 +157,7 @@ def check_details(report, details, policy):
         for name, result in regions.items():
             if result["passed"] is True:
                 continue
+            passed = False
             failed = set(result["failed_checks"])
             allowed = baseline[key]["regions"][name]["failed_checks"]
             require(
@@ -161,21 +165,36 @@ def check_details(report, details, policy):
                 f"close-up regression on {key} {name}: {sorted(failed)}",
             )
             print(f"::warning::{key} failed close-up {name} {sorted(failed)}")
+    return passed
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("--details", type=Path, help="edge_render.py output directory")
+    parser.add_argument(
+        "--require-all",
+        action="store_true",
+        help="Require a verified module for every model and passing close-ups",
+    )
     args = parser.parse_args()
+    if args.require_all and not args.details:
+        parser.error("--require-all needs --details to check the pinned close-ups")
     report = json.loads(args.report.read_bytes())
-    check(report)
+    passed = check(report)
     if args.details:
         from detail_review import review
 
         refs = ROOT / "docs/edge"
         policy = json.loads((refs / "detail-regions.json").read_bytes())
         details = review(args.details, policy, refs, edges=True)
-        with (args.details / "regions.json").open("x", encoding="utf-8") as file:
-            json.dump(details, file, indent=2, allow_nan=False)
-        check_details(report, details, policy)
+        path = args.details / "regions.json"
+        encoded = json.dumps(details, indent=2, allow_nan=False)
+        if path.exists():
+            require(path.read_text(encoding="utf-8") == encoded, "stale region report")
+        else:
+            with path.open("x", encoding="utf-8") as file:
+                file.write(encoded)
+        passed = check_details(report, details, policy) and passed
+    if args.require_all and not passed:
+        raise SystemExit(1)

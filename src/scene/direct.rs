@@ -299,6 +299,26 @@ struct Material {
 }
 
 impl Material {
+    fn textured_volume(&self, images: &[Option<Pixels>]) -> bool {
+        // Adding a constant white texture to either binding must not
+        // activate the response for a uniform material. Only roughness
+        // (green) matters here, even if the image also carries occlusion.
+        let varying = |map: Map, roughness: bool| {
+            let data = &images[map.index].as_ref().expect("referenced image").data;
+            data.chunks_exact(3).skip(1).any(|p| {
+                if roughness {
+                    p[1] != data[1]
+                } else {
+                    p != &data[..3]
+                }
+            })
+        };
+        self.layers.uniform_volume()
+            && self.layers.is_dielectric_sheet_or_solid()
+            && self.color.is_some_and(|m| varying(m, false))
+            && self.mr.is_some_and(|m| varying(m, true))
+    }
+
     fn coated_panel(&self, options: PaintOptions) -> bool {
         options.adaptive
             && options.backlit_atlas
@@ -485,6 +505,7 @@ impl Material {
                 })
             })
         };
+        let textured_volume = glass_reflection && self.textured_volume(images);
         let paint = |uv: Vec2, bridge, tint: Vec3| {
             let m = mr.map_or(Vec3::ONE, |i| i.rgb(uv, None, bridge));
             let n = normal.map_or(Vec3::new(0.5, 0.5, 1.), |i| {
@@ -570,6 +591,15 @@ impl Material {
                 let gain = (reflected / f32::from(alpha).max(1.)).min(1.).sqrt();
                 if gain == 0. {
                     (rgb, 0)
+                } else if self.sides {
+                    // A second visible face can compound the attenuation.
+                    // Give its tint half the log correction and solve for
+                    // coverage to retain the same reflected energy.
+                    let tint = gain.sqrt();
+                    (
+                        [byte(srgb(tint)); 3],
+                        (reflected.min(f32::from(alpha)) / tint).round() as u8,
+                    )
                 } else {
                     (
                         [byte(srgb(gain)); 3],
@@ -579,20 +609,28 @@ impl Material {
             } else {
                 (rgb, alpha)
             };
-            let rgb = if glass_reflection
-                && mask == 0
-                && m.z * self.metal == 0.
-                && let Some(adjusted) = self.layers.solid_tint(
-                    Vec3::from_array(rgb.map(|i| decode[i as usize])),
-                    transmitted,
-                ) {
-                adjusted.to_array().map(|x| byte(srgb(x)))
-            } else {
-                rgb
-            };
+            let mut volume = None;
+            let mut rgb =
+                if glass_reflection && mask == 0 && m.z * self.metal == 0. && transmitted > 0. {
+                    let linear = Vec3::from_array(rgb.map(|i| decode[i as usize]));
+                    let adjusted = self
+                        .layers
+                        .solid_tint(linear, transmitted)
+                        .unwrap_or(linear);
+                    let adjusted = if textured_volume {
+                        let (c, weight) = self.layers.volume_response(adjusted, rough, transmitted);
+                        volume = Some(weight);
+                        c
+                    } else {
+                        adjusted
+                    };
+                    adjusted.to_array().map(|x| byte(srgb(x)))
+                } else {
+                    rgb
+                };
             let metal = m.z * self.metal;
             let mut metal = if glass_reflection {
-                metal + (1. - metal) * transmitted
+                metal + (1. - metal) * volume.unwrap_or(transmitted)
             } else {
                 metal
             };
@@ -601,6 +639,18 @@ impl Material {
             let n = if painted_metal && coat > 0. && metal > 0. {
                 let base = self.base * Vec3::from_array(indices.map(|i| decode[i])) * tint;
                 let (weight, normal) = coat::flatten(base, metal, coat, outer, n, unresolved);
+                // Approximate a smooth dielectric coat on unresolved metallic
+                // flakes. Pigment is attenuated twice, entering and leaving.
+                // Keep a small neutral return for the removed metallic energy.
+                if unresolved && self.color.is_none() && !composite && weight > 0. && weight < metal
+                {
+                    let f0 = 0.04_f32;
+                    let share = metal / weight - 1.;
+                    let neutral = (metal - weight) * f0 * f0.sqrt();
+                    rgb = base
+                        .to_array()
+                        .map(|x| byte(srgb(x * (1. - share * f0).powi(2) + neutral)));
+                }
                 metal = weight;
                 normal
             } else {

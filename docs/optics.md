@@ -2,15 +2,23 @@
 
 **The stained-glass lamp still fails independent lighting.** Its shade keeps more color under changing light, but the underside remains too dark and the base loses engraving. The [quality search](quality-search.md) returned exit 1 and selected no module. The model stays in the test set.
 
-[New measurements](measurements/optics-windows.json) · [Previous adaptive fit](measurements/edge-adaptive-windows.json) · [Previous noise controls](measurements/edge-lighting-noise.json)
+## Current adaptive fit
 
-## What changed
+The [mobile release check](release-readiness.md#mobile-visual-reliability-on-windows) evaluates both the whole asset and named close-ups. The adaptive reducer keeps several points per cross-section of thin circular rails in backlit assemblies. It checks winding across welded edges so a slot in an open ring stays a slot. The [pendant close-up](measurements/visual-materials-details-windows.json) still shows gaps in the support hardware and angular beads. The bright overhead view got slightly worse, from 0.07377 to 0.07382 color error.
+
+On constant-thickness glass with varying color and roughness textures, the importer reserves more atlas area and estimates a single reflection from roughness, pigment and interface loss. Uniform maps keep the plain-material treatment. Clear double-sided sheets split attenuation across the surface tint and coverage. None of these approximations bends a ray through the material. Inspect objects behind the glass and compare both a grazing view and a face-on view under bright lighting.
+
+## Earlier atlas experiment
+
+[Measurements](measurements/optics-windows.json) · [Previous adaptive fit](measurements/edge-adaptive-windows.json) · [Previous noise controls](measurements/edge-lighting-noise.json)
+
+### What changed
 
 - For constant-thickness solids, the importer estimates the fraction of light passing through two parallel interfaces at normal incidence. It computes the [glTF reflectance](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior) from the index of refraction and combines transmission with tint and attenuation. For thin sheets and varying thickness it keeps the earlier estimate. This cannot reproduce background distortion, angle-dependent reflection or internal light transport.
 - For an adaptive atlas with a featured backlit panel, BRC fits the glow mask to the source emission in linear RGB. For each channel the tint keeps the brighter of the surface and emitted values. The mask minimizes squared error between the requested glow and the shared tint times the mask. Differently colored light and reflected color still compete for one tint.
 - In this layout BRC leaves indirect occlusion out of the color map and reports `ignored_occlusion`. Materials with only occlusion maps can share the narrow column of constant tiles. The lamp's grill, hardware and base each get 77 or 78 × 96 pixels instead of 49 or 50 × 80, including borders. The shade gives up 16 rows. Triangle allocation stays the same. Trials that moved more triangles to the base lost too much silhouette accuracy.
 
-## Results
+### Results
 
 The lamp used 5,936 triangles, eight mesh parts, 1,310,720 decoded texture bytes and 2,111,443 packet bytes. Minimum overlap stayed at 0.95036. Worst opaque color error fell from 0.05942 to 0.05796. All six 16-sample lighting errors decreased.
 

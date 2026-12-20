@@ -1,0 +1,358 @@
+{
+  "samples": 256,
+  "diagnostic": true,
+  "rows": {
+    "khronos-carconcept": {
+      "module_sha256": "1296ae8e6adb9ff80ca4779566820e049590803046be3c8389563c9fcbb233d5",
+      "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9891873351686855,
+          "color": 0.03702990428315795,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9891873351686855,
+          "color": 0.04819010795811359,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9921335090311872,
+          "color": 0.05227810795616472,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9921335090311872,
+          "color": 0.06379916475074364,
+          "passed": false
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9942515475028664,
+          "color": 0.047769228674915475,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9942515475028664,
+          "color": 0.06948311028883628,
+          "passed": false
+        }
+      ],
+      "strategies": {
+        "limits": {
+          "triangles": 6000,
+          "parts": 24,
+          "texture_bytes": 1310720,
+          "packet_bytes": 3200000
+        },
+        "rows": {
+          "standard": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5827,
+              "mesh_parts": 22,
+              "packet_bytes": 2068569,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9914208122454018,
+            "worst_color": 0.19303938263524256
+          },
+          "adaptive": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5631,
+              "mesh_parts": 22,
+              "packet_bytes": 2052863,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9869127723933576,
+            "worst_color": 0.09226917636469667
+          },
+          "baked": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5631,
+              "mesh_parts": 22,
+              "packet_bytes": 2052863,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9869127723933576,
+            "worst_color": 0.09235431812712819
+          }
+        },
+        "selected": null,
+        "exit": 1
+      }
+    },
+    "khronos-glassvaseflowers": {
+      "module_sha256": "f789eea8fe3f377b46c11383e4f935c2397184f0ade172268b231b0db2633dce",
+      "source_sha256": "faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.7438850299405242,
+          "color": 0.06720176990437539,
+          "passed": false
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.7438850299405242,
+          "color": 0.10798804184520559,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.7827023541236572,
+          "color": 0.06284992939019156,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.7827023541236572,
+          "color": 0.09761759619541602,
+          "passed": false
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.7777372226138509,
+          "color": 0.06895224784260102,
+          "passed": false
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.7777372226138509,
+          "color": 0.11113742430976967,
+          "passed": false
+        }
+      ],
+      "strategies": {
+        "limits": {
+          "triangles": 6000,
+          "parts": 24,
+          "texture_bytes": 1310720,
+          "packet_bytes": 3200000
+        },
+        "rows": {
+          "standard": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5997,
+              "mesh_parts": 4,
+              "packet_bytes": 1274747,
+              "texture_rgba_bytes": 786436
+            },
+            "worst_iou": 0.7369865105449717,
+            "worst_color": 0.13395886043459482
+          },
+          "adaptive": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5997,
+              "mesh_parts": 4,
+              "packet_bytes": 1624278,
+              "texture_rgba_bytes": 1048576
+            },
+            "worst_iou": 0.7411262669580014,
+            "worst_color": 0.11993918894662903
+          },
+          "baked": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5997,
+              "mesh_parts": 4,
+              "packet_bytes": 1624278,
+              "texture_rgba_bytes": 1048576
+            },
+            "worst_iou": 0.7411262669580014,
+            "worst_color": 0.11993918894662903
+          }
+        },
+        "selected": null,
+        "exit": 1
+      }
+    },
+    "khronos-mosquitoinamber": {
+      "module_sha256": "8cba9d169a9b54c6edb68169150256441ee3bf0e4627fa24dbe6dd380d523f13",
+      "source_sha256": "1c0b49000650e8a8c00d69bc8d64e46d33527871a47d74e4f2278887325cc35f",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9991193290695554,
+          "color": 0.033466764546144744,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9991193290695554,
+          "color": 0.0416881181332823,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.997971341450344,
+          "color": 0.03151977073873224,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.997971341450344,
+          "color": 0.047230368313289056,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9981799810859464,
+          "color": 0.03513016793350474,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9981799810859464,
+          "color": 0.04945158829898977,
+          "passed": true
+        }
+      ]
+    },
+    "khronos-stainedglasslamp": {
+      "module_sha256": "53f5b514573fa363e8884526dd036b9f977530e9b67d0f06045db2d97d2ba0a9",
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9654026059641378,
+          "color": 0.04456775122104524,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9654026059641378,
+          "color": 0.06713913396231591,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9691745797669546,
+          "color": 0.03505592794614288,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9691745797669546,
+          "color": 0.05507878344435165,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9862527969814614,
+          "color": 0.03709882231520834,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9862527969814614,
+          "color": 0.055265698937186816,
+          "passed": true
+        }
+      ],
+      "strategies": {
+        "limits": {
+          "triangles": 6000,
+          "parts": 24,
+          "texture_bytes": 1310720,
+          "packet_bytes": 3200000
+        },
+        "rows": {
+          "standard": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5936,
+              "mesh_parts": 8,
+              "packet_bytes": 2110553,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.8316528360194636,
+            "worst_color": 0.18056462852869953
+          },
+          "adaptive": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5961,
+              "mesh_parts": 8,
+              "packet_bytes": 2100231,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9513939838591343,
+            "worst_color": 0.08370340963744202
+          },
+          "baked": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5961,
+              "mesh_parts": 8,
+              "packet_bytes": 2100231,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9513939838591343,
+            "worst_color": 0.08213682213808116
+          }
+        },
+        "selected": null,
+        "exit": 1
+      }
+    }
+  },
+  "method": "Blender 4.5.17 HIP, verify_lighting.compare with transparency=True and samples=256 on identical source and module bytes. Separate 16-sample quality_fit.py searches under the original caps."
+}

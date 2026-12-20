@@ -115,6 +115,187 @@ fn supports(group: &[usize], pos: &[[f32; 3]], out: &mut Vec<usize>) {
     }
 }
 
+// Test for a path winding around the center. A slotted ring can occupy
+// every angular bin. Unwrap the angle along welded edges and require two
+// paths to the same point whose winding numbers differ.
+fn winds(triangles: &[[usize; 3]], group: &[usize], pos: &[[f32; 3]], turns: &[f32]) -> bool {
+    let key = |i: usize| pos[i].map(|x| if x == 0. { 0 } else { x.to_bits() });
+    let ids: HashMap<_, _> = group
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| (key(v), i))
+        .collect();
+    let mut links = vec![Vec::new(); group.len()];
+    for tri in triangles {
+        let [a, b, c] = tri.map(|v| ids[&key(v)]);
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            links[u].push(v);
+            links[v].push(u);
+        }
+    }
+    let mut seen = vec![None; group.len()];
+    let mut stack = vec![(0, 0)];
+    while let Some((i, offset)) = stack.pop() {
+        if let Some(previous) = seen[i] {
+            if previous != offset {
+                return true;
+            }
+            continue;
+        }
+        seen[i] = Some(offset);
+        for &j in &links[i] {
+            stack.push((j, offset + (turns[i] - turns[j]).round() as i32));
+        }
+    }
+    false
+}
+
+// A narrow circular rail can disappear almost completely in a mesh that
+// also contains small rivets. Its bounding box alone misses entire arcs.
+// Recognize closed thin annuli by sampling cross-sections around their axis.
+pub(super) fn rails(
+    source: &[u32],
+    pos: &[[f32; 3]],
+    budget: usize,
+) -> Option<Vec<SimplifyVertex>> {
+    let (groups, component) = islands(source, pos);
+    if groups.len() < 4 {
+        return None;
+    }
+    let p = |i: usize| Vec3::from_array(pos[i]);
+    let mut locks = Vec::new();
+    let mut by_component = HashMap::<usize, Vec<[usize; 3]>>::new();
+    for group in groups {
+        if !(144..=4096).contains(&group.len()) {
+            continue;
+        }
+        let c = group.iter().map(|&i| p(i)).sum::<Vec3>() / group.len() as f32;
+        let axis = |v: Vec3| {
+            group
+                .iter()
+                .map(|&i| p(i) - c)
+                .map(|d| d - d.dot(v) * v)
+                .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+                .unwrap()
+        };
+        let x = axis(Vec3::ZERO);
+        let radius = x.length();
+        if radius < 0.25 {
+            continue;
+        }
+        let x = x / radius;
+        let y = axis(x).normalize_or_zero();
+        let z = x.cross(y);
+        // Refine the plane normal by averaging the axial residuals.
+        let tilt = group
+            .iter()
+            .map(|&i| {
+                let d = p(i) - c;
+                (d - d.dot(z) * z) * d.dot(z)
+            })
+            .sum::<Vec3>()
+            * (2. / (radius * radius * group.len() as f32));
+        let z = (z - tilt).normalize_or_zero();
+        let y = z.cross(x).normalize_or_zero();
+        let x = y.cross(z);
+        let n = (group.len() / 12).clamp(24, 48);
+        let mut sections = vec![Vec::new(); n];
+        let mut turns = Vec::with_capacity(group.len());
+        for &i in &group {
+            let d = p(i) - c;
+            if d.dot(z).abs() > radius * 0.025 || d.length() < 0.96 * radius {
+                break;
+            }
+            let turn = d.dot(y).atan2(d.dot(x)) / std::f32::consts::TAU;
+            turns.push(turn);
+            sections[((turn * n as f32).round() as i32).rem_euclid(n as i32) as usize].push(i);
+        }
+        if sections.iter().any(|s| s.len() < 3)
+            || sections.iter().map(Vec::len).sum::<usize>() != group.len()
+        {
+            continue;
+        }
+        if locks.len() + 3 * n > budget / 4 {
+            continue;
+        }
+        if by_component.is_empty() {
+            for f in source.chunks_exact(3) {
+                let tri = [f[0] as usize, f[1] as usize, f[2] as usize];
+                by_component.entry(component[tri[0]]).or_default().push(tri);
+            }
+        }
+        if !winds(&by_component[&component[group[0]]], &group, pos, &turns) {
+            continue;
+        }
+        for section in sections {
+            let extreme = |v: Vec3| {
+                *section
+                    .iter()
+                    .max_by(|&&i, &&j| p(i).dot(v).total_cmp(&p(j).dot(v)))
+                    .unwrap()
+            };
+            locks.extend([
+                extreme(z),
+                extreme(-z),
+                *section
+                    .iter()
+                    .min_by(|&&i, &&j| {
+                        p(i).distance_squared(c)
+                            .total_cmp(&p(j).distance_squared(c))
+                    })
+                    .unwrap(),
+            ]);
+        }
+    }
+    if locks.is_empty() {
+        return None;
+    }
+    let mut flags = vec![SimplifyVertex::None; pos.len()];
+    for i in locks {
+        flags[i] = SimplifyVertex::Lock;
+    }
+    Some(flags)
+}
+
+#[test]
+fn rail_anchors_follow_the_plane_and_require_a_closed_loop() {
+    let mut pos = Vec::new();
+    let mut faces = Vec::new();
+    for i in 0..72u32 {
+        let (s, c) = (std::f32::consts::TAU * i as f32 / 72.).sin_cos();
+        for j in 0..6u32 {
+            let (z, r) = (std::f32::consts::TAU * j as f32 / 6.).sin_cos();
+            let y = (1. + 0.005 * r) * s;
+            let h = z * 0.005;
+            pos.push([
+                (1. + 0.005 * r) * c + 0.25,
+                0.6 * y - 0.8 * h,
+                0.8 * y + 0.6 * h,
+            ]);
+            let a = i * 6;
+            let b = (i + 1) % 72 * 6;
+            let k = (j + 1) % 6;
+            faces.extend([a + j, b + j, a + k, a + k, b + j, b + k]);
+        }
+    }
+    for i in 0..3 {
+        let a = pos.len() as u32;
+        let h = i as f32 / 8.;
+        pos.extend([[h, 0., 0.], [h, 0.01, 0.], [h, 0., 0.01]]);
+        faces.extend([a, a + 1, a + 2]);
+    }
+    let flags = rails(&faces, &pos, 512).unwrap();
+    assert!(
+        flags[..432]
+            .chunks_exact(24)
+            .all(|s| s.contains(&SimplifyVertex::Lock))
+    );
+    assert!(flags[432..].iter().all(|f| *f == SimplifyVertex::None));
+    assert!(rails(&faces, &pos, 256).is_none());
+    assert!(rails(&faces[36..], &pos, 512).is_none());
+    assert!(rails(&faces[18 * 36..], &pos, 512).is_none());
+}
+
 // A raised rectangular plate may sit less than one simplification error
 // above the casing. Pin the large, parallel support faces inside its slab
 // as well. This keeps the casing behind the label without moving the label.

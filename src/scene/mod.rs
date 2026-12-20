@@ -623,6 +623,39 @@ pub(crate) fn pack_lod(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Vec<
         .unwrap()
 }
 
+// A highly reduced backlit assembly can lose the thin support rings
+// behind its panels. Preserve angular coverage within the same part budget.
+fn rail_trim(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]], budget: usize) -> Option<Vec<u32>> {
+    if idx.len() > 300_000 || verts.len() > 150_000 || budget < 256 || idx.len() < budget * 6 {
+        return None;
+    }
+    let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
+    let flags = attachments::rails(idx, &pos, budget)?;
+    let attr: Vec<f32> = verts
+        .iter()
+        .zip(uv)
+        .flat_map(|(v, t)| [v[3], v[4], v[5], t[0], t[1]])
+        .collect();
+    let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
+        idx,
+        &pos,
+        &attr,
+        &[0.015, 0.015, 0.015, 0.15, 0.15],
+        20,
+        &flags,
+        budget * 3,
+        0.075,
+        meshopt::SimplifyOptions::Permissive
+            | meshopt::SimplifyOptions::ErrorClamped
+            | meshopt::SimplifyOptions::PreserveFolds,
+        None,
+    );
+    if !reduced.is_empty() && reduced.len() <= budget * 3 && !loses_extent(&pos, idx, &reduced) {
+        return Some(meshopt::optimize_vertex_cache(&reduced, verts.len()));
+    }
+    None
+}
+
 fn optimize(
     idx: &[u32],
     verts: &[[f32; 6]],
@@ -1176,6 +1209,18 @@ fn geometry(
                         .as_ref()
                         .filter(|_| good.len() == idx.len() && lods == 1)
                         .and_then(|p| p.reduce(goal)) =>
+                    {
+                        (vec![indices], None)
+                    }
+                    None if redistribute
+                        && !tile.constant
+                        && tile.panel.is_none()
+                        && lods == 1
+                        && matches!(
+                            mode,
+                            Reduction::Adaptive | Reduction::AdaptiveRedistribute
+                        )
+                        && let Some(indices) = rail_trim(&good, &bind, &obj.uv, goal) =>
                     {
                         (vec![indices], None)
                     }
