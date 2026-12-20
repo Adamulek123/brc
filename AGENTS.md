@@ -34,7 +34,9 @@ For static GLBs with small attachments, narrow grooves, multicolored vertices or
 
 ## Inspect before claiming fidelity
 
-For static scenery, test `freezeStatic = true` in the [runtime](docs/runtime.md) if editable mesh allocations fail. Report which mode ran. Studio phone presets measure a desktop client. Keep physical-device performance claims separate.
+For shallow relief, rerun `quality_fit.py` with `--bake-normals` in a fresh folder to compare a third candidate at the same limits. Inspect [local detail](docs/detail-scoring.md) for labels, cutouts and engraving even when the global score passes.
+
+For static scenery, test `freezeStatic = true` in the [runtime](docs/runtime.md) if editable mesh allocations fail. Report which mode ran. Use the [phone probe](docs/phone-probe.md) to distinguish Studio, emulator and operator-reported physical client measurements. Never publish a probe or upload assets without explicit authorization.
 
 1. Read the source and module images side by side at native size. Use the same camera, lights, exposure and background. Include a second view showing the rear or underside.
 2. Zoom into the smallest meaningful detail. Look at plate edges, screws, seam streaks, labels, holes, wires, reflections and glass. Check a transparent asset against light and dark backgrounds. Record a precise region and describe any defect even on a passing frame.

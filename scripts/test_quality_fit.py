@@ -85,7 +85,7 @@ class QualitySearch(unittest.TestCase):
 
         def views(blender, workspace, jobs, rows, colors):
             self.assertTrue(colors)
-            self.assertEqual(len(jobs), 2)
+            self.assertEqual(len(jobs), len(scores))
             for row in rows.values():
                 geometry(row)
 
@@ -104,8 +104,19 @@ class QualitySearch(unittest.TestCase):
             patch.object(fit.subprocess, "run", render),
         ):
             return self.invoke(
-                code, "--triangles", "3000", "--sha256", fit.sha(self.src)
+                code,
+                "--triangles",
+                "3000",
+                "--sha256",
+                fit.sha(self.src),
+                *(["--bake-normals"] if "baked" in scores else []),
             )
+
+    def test_bake_must_beat_both_other_candidates(self):
+        result = self.trial(0, {"standard": 0.06, "adaptive": 0.05, "baked": 0.03})
+        self.assertEqual(result["selected"]["strategy"], "baked")
+        with self.assertRaises(ValueError):
+            fit.choose({"standard": {}, "adaptive": {}}, True)
 
     def test_select_lowest_error_and_stable_tie(self):
         result = self.trial(0, {"standard": 0.06, "adaptive": 0.03})

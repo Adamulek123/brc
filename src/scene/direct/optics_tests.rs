@@ -39,6 +39,66 @@ fn independent_glow_uses_the_best_scalar_mask() {
 }
 
 #[test]
+fn adaptive_glass_preserves_alpha_and_reduces_the_diffuse_share() {
+    let m = material(json!({
+        "pbrMetallicRoughness":{"metallicFactor":0.25},
+        "extensions":{"KHR_materials_transmission":{
+            "transmissionFactor":0.75,"transmissionTexture":{"index":0}
+        }}
+    }))
+    .unwrap();
+    let paint = |options, red| {
+        let pixels = Pixels {
+            width: 1,
+            height: 1,
+            data: vec![red, 0, 0],
+            alpha: vec![],
+        };
+        m.paint(&[Some(pixels)], [16, 16], &[], options, false, None)[0]
+    };
+    let mut expected = paint(
+        PaintOptions {
+            adaptive: false,
+            ..ADAPTIVE
+        },
+        255,
+    );
+    assert_eq!(expected[7], 64);
+    assert_eq!(
+        paint(
+            PaintOptions {
+                blender_atlas: true,
+                ..ADAPTIVE
+            },
+            255
+        ),
+        expected
+    );
+    assert_eq!(
+        paint(
+            PaintOptions {
+                backlit_atlas: true,
+                ..ADAPTIVE
+            },
+            255
+        ),
+        expected
+    );
+    expected[7] = 207; // round(255 * (0.25 + 0.75 * 0.75))
+    assert_eq!(paint(ADAPTIVE, 255), expected);
+    assert_eq!(paint(ADAPTIVE, 0)[7], 64);
+    assert_eq!(paint(ADAPTIVE, 128)[7], 136);
+    for mode in ["BLEND", "MASK"] {
+        let pane = material(json!({
+            "alphaMode":mode, "pbrMetallicRoughness":{"metallicFactor":0},
+            "extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}
+        }))
+        .unwrap();
+        assert!(!pane.glass_reflection(ADAPTIVE));
+    }
+}
+
+#[test]
 fn solid_ior_changes_only_adaptive_transmission() {
     let pane = |ior, thickness| {
         material(json!({"extensions":{
@@ -49,7 +109,8 @@ fn solid_ior_changes_only_adaptive_transmission() {
     };
     let alpha = |m: Material, adaptive| {
         m.layers
-            .alpha(None, Vec2::ZERO, None, &|_| None, adaptive, Vec3::ONE)
+            .optics(None, Vec2::ZERO, None, &|_| None, adaptive, Vec3::ONE)
+            .0
     };
     assert_eq!(alpha(pane(1.5, 1.).unwrap(), true), 20);
     assert_eq!(alpha(pane(1., 1.).unwrap(), true), 0);

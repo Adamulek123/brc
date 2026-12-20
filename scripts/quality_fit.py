@@ -1,18 +1,18 @@
-"""Choose between two mobile fits using independent Blender checks.
+"""Choose between mobile fits using independent Blender checks.
 
 python scripts/quality_fit.py target/release/brc model.glb .local/quality/run1
     [--blender PATH] [--sha256 EXPECTED] [--triangles 3000] [--parts 12]
-    [--texture-bytes 524288] [--packet-bytes 1600000]
+    [--texture-bytes 524288] [--packet-bytes 1600000] [--bake-normals]
 
 Provide a trusted, standalone static GLB and a fresh work directory. Limits may
-only tighten the standard mobile budget. Both fits use coverage control. Each
+only tighten the standard mobile budget. All fits use coverage control. Each
 compiled module must pass packet verification, five silhouette and opaque RGB
 views, and six straight-alpha Cycles views. These are Blender checks, not Studio
 captures. The winner minimizes the worst fraction of any independent error
 limit consumed. Ties prefer smaller packets, then the original allocation.
 
 Read the JSON line on stdout. Exit 0 selects a verified module in its evidence
-directory, 1 means both strategies missed and 2 means invalid input or evidence.
+directory, 1 means all strategies missed and 2 means invalid input or evidence.
 Keep the directory for report.json, compiler replies, failed trials and renders.
 """
 
@@ -73,8 +73,10 @@ def compile_fit(exe, model, folder, key, limits, row):
     options = ["--coverage-control", "--brief"]
     for field, value in limits.items():
         options.extend(["--" + field.replace("_", "-"), str(value)])
-    if key == "adaptive":
+    if key in {"adaptive", "baked"}:
         options.append("--adaptive")
+    if key == "baked":
+        options.append("--bake-normals")
     code, result = brc(folder, [exe, "fit", model["path"], *options], "reply.json")
     expected = {
         "triangles": limits["triangles"],
@@ -85,7 +87,8 @@ def compile_fit(exe, model, folder, key, limits, row):
     require(
         result["limits"] == expected
         and result["visual"] == "coverage_control"
-        and result.get("adaptive", False) is (key == "adaptive"),
+        and result.get("adaptive", False) is (key in {"adaptive", "baked"})
+        and result.get("bake_normals", False) is (key == "baked"),
         "fit policy mismatch",
     )
     path = folder / "candidate.rbxmx"
@@ -149,8 +152,11 @@ def score(row, light):
     row["worst_fraction"] = max((1 - min(masks)) / 0.05, max(colors) / 0.06)
 
 
-def choose(rows):
-    require(set(rows) == {"standard", "adaptive"}, "incomplete search")
+def choose(rows, bake_normals=False):
+    expected = {"standard", "adaptive"}
+    if bake_normals:
+        expected.add("baked")
+    require(set(rows) == expected, "incomplete search")
     rank = []
     for key, row in rows.items():
         require(
@@ -188,7 +194,10 @@ def choose(rows):
 def search(exe, model, work, blender, report):
     jobs = []
     rows = report["rows"]
-    for key in ("standard", "adaptive"):
+    bake_normals = report.get("bake_normals", False)
+    for key in (
+        ("standard", "adaptive", "baked") if bake_normals else ("standard", "adaptive")
+    ):
         rows[key] = {}
         try:
             job = compile_fit(exe, model, work / key, key, report["limits"], rows[key])
@@ -238,7 +247,7 @@ def search(exe, model, work, blender, report):
         and sha(exe) == report["binary_sha256"],
         "source or compiler changed during search",
     )
-    winner = choose(rows)
+    winner = choose(rows, bake_normals)
     if winner is None:
         return 1
     row = rows[winner]
@@ -259,11 +268,18 @@ def main(argv=None):
     parser.add_argument("work", type=Path)
     parser.add_argument("--blender", default=os.getenv("BLENDER") or "blender")
     parser.add_argument("--sha256")
+    parser.add_argument(
+        "--bake-normals",
+        action="store_true",
+        help="Also test adaptive fitting with source normal transfer",
+    )
     for field, limit in STANDARD.items():
         parser.add_argument("--" + field.replace("_", "-"), type=int, default=limit)
     args = parser.parse_args(argv)
     limits = {field: getattr(args, field) for field in STANDARD}
     report = {"limits": limits, "rows": {}, "selected": None, "exit": 2}
+    if args.bake_normals:
+        report["bake_normals"] = True
     try:
         for field, value in limits.items():
             require(

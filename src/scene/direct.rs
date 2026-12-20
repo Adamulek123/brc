@@ -297,6 +297,20 @@ struct Material {
 }
 
 impl Material {
+    // A transmissive dielectric diverts some incident light away from
+    // diffuse reflection. Straight alpha alone leaves the remaining surface
+    // fully diffuse, particularly on deeply tinted solids. Use part of the
+    // target specular lobe to carry that tint. Backlit assemblies estimate
+    // transmitted radiance through the glow mask instead.
+    fn glass_reflection(&self, options: PaintOptions) -> bool {
+        options.adaptive
+            && !options.blender_atlas
+            && !options.backlit_atlas
+            && self.layers.is_dielectric_sheet_or_solid()
+            && (self.metal < 1. || self.mr.is_some())
+            && (self.emission == Vec3::ZERO || self.layers.emissive_strength == 0.)
+    }
+
     fn new(m: gltf::Material<'_>, file: &gltf::Document, factor: glam::Vec4) -> Result<Self> {
         let p = m.pbr_metallic_roughness();
         let base = p.base_color_factor();
@@ -375,14 +389,16 @@ impl Material {
         images: &[Option<Pixels>],
         [width, height]: [usize; 2],
         colors: &[Vec3],
-        PaintOptions {
-            blender_atlas,
-            adaptive,
-            backlit_atlas,
-        }: PaintOptions,
+        options: PaintOptions,
         filter: bool,
         panel: Option<&super::panels::Plan>,
     ) -> Vec<[u8; 10]> {
+        let PaintOptions {
+            blender_atlas,
+            adaptive,
+            backlit_atlas,
+        } = options;
+        let glass_reflection = self.glass_reflection(options);
         let span = (self.max - self.min).max(Vec2::splat(1e-4));
         let repeat = self.min.min_element() < -0.0001 || self.max.max_element() > 1.0001;
         let mut pixels = vec![[0u8; 10]; width * height];
@@ -508,16 +524,24 @@ impl Material {
                     (self.base * Vec3::from_array(indices.map(|i| decode[i])) * tint).max_element();
                 0.04 * (1. - metal) + albedo * metal
             });
+            let (alpha, transmitted) =
+                self.layers
+                    .optics(color, uv, bridge, &image, adaptive, self.base * tint);
+            let metal = m.z * self.metal;
+            let metal = if glass_reflection {
+                metal + (1. - metal) * transmitted
+            } else {
+                metal
+            };
             [
                 rgb[0],
                 rgb[1],
                 rgb[2],
-                self.layers
-                    .alpha(color, uv, bridge, &image, adaptive, self.base * tint),
+                alpha,
                 byte(n.x),
                 byte(n.y),
                 byte(n.z),
-                byte(m.z * self.metal),
+                byte(metal),
                 byte(self.layers.roughness(rough, f0, sheen, uv, bridge, &image)),
                 mask,
             ]
@@ -1209,7 +1233,7 @@ impl Scene {
                         p = m.min + p * span;
                     }
                     let rgb = color.rgb(p, None, None) * 255.;
-                    let alpha = m.layers.alpha(
+                    let (alpha, _) = m.layers.optics(
                         Some(color),
                         p,
                         None,
@@ -1280,6 +1304,11 @@ impl Scene {
         }
         let mut raster_budget = 32_000_000;
         let backlit_atlas = featured.is_some() && allocation.is_some();
+        let paint_options = PaintOptions {
+            blender_atlas,
+            adaptive,
+            backlit_atlas,
+        };
         for (i, m) in materials.iter().enumerate() {
             let default_height = tile_height(
                 size,
@@ -1326,11 +1355,7 @@ impl Scene {
                     &images,
                     [stride, height],
                     &colors,
-                    PaintOptions {
-                        blender_atlas,
-                        adaptive,
-                        backlit_atlas,
-                    },
+                    paint_options,
                     filter,
                     plan.as_ref(),
                 );
@@ -1348,6 +1373,9 @@ impl Scene {
             }
             if (blender_atlas || backlit_atlas || m.ignored_ao) && m.ao.is_some() {
                 issues.push(json!({"code":"ignored_occlusion","material":m.name}));
+            }
+            if m.glass_reflection(paint_options) {
+                issues.push(json!({"code":"glass_specular_proxy","material":m.name}));
             }
             for (channel, active) in [
                 ("Sheen Weight", m.layers.sheen.max_element() > 0.),

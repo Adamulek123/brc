@@ -64,7 +64,7 @@ python scripts/detail_review.py .local/edge-back .local/back.json
 
 On Windows use `target/release/brc.exe`. The two render commands use the five available stress models. To check a custom asset instead, supply a folder under this checkout with matching `NAME.glb` and `NAME.rbxmx` files in place of `.local/edge-test`.
 
-The detail report ranks overlapping windows one eighth of the shorter side, stepped by half a window. At least a quarter of a window must be covered by either render. It reports the highest visible RGB error and lowest alpha overlap with top-left pixel coordinates. It does not assess readability. Inspect text and critical attachments separately even if another area scores worse.
+The detail report ranks overlapping windows one eighth of the shorter side, stepped by half a window. At least a quarter of a window must be covered by either render. It reports the highest visible RGB error and lowest alpha overlap with top-left pixel coordinates. Add `--edges` for the [lowest edge agreement](detail-scoring.md). Inspect text and critical attachments separately even if another area scores worse.
 
 ## First measured build
 

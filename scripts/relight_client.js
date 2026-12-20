@@ -1,5 +1,5 @@
 // Run on a registered, disposable ClientProbe. No Benchmark or game sessions.
-(async function profile({studio_id, session, root="", run, presets}) {
+(async function profile({studio_id, session, root="", run, presets, phone=false}) {
     if (!/^[0-9a-f]{32}$/.test(session) || !/^[a-zA-Z0-9_./-]*$/.test(root)
         || root.includes("..") || root.startsWith("/") || !/^[a-zA-Z0-9_-]+$/.test(run)
         || !presets.length || !presets.every(x=>/^[a-zA-Z0-9_]+$/.test(x))) throw Error("unsafe probe options")
@@ -18,7 +18,7 @@
         if(await mode()!=="Edit")throw Error("wrong ClientProbe session")
         const value=await lua("Edit",'local s=game:GetService("StudioDeviceSimulatorService");'+
             'game.Lighting.LightingStyle=Enum.LightingStyle.Realistic;game.Lighting.PrioritizeLightingQuality=true;'+
-            (id==="default"?'s:StopSimulationAsync()':'s:SetDeviceAsync("'+id+'")')+' return s:GetDeviceAsync()')
+            (id==="default"?'s:StopSimulationAsync()':'s:SetDeviceAsync("'+id+'")')+' task.wait(0.2) return s:GetDeviceAsync()')
         if(value!==id)throw Error("unexpected device "+value)
     }
     const play=async is_start=>{
@@ -38,10 +38,14 @@
             await device(preset)
             await play(true)
             started=true
-            for(let attempt=0;attempt<60;attempt++){
+            for(let attempt=0;attempt<(phone?600:60);attempt++){
                 await pause()
                 if(await mode()!=="Play")continue
-                const record=await lua("Client",`local s=game.ReplicatedStorage
+                const record=await lua("Client",phone ? `local s=game.ReplicatedStorage
+                    if not s:GetAttribute("Finished") then return "pending" end
+                    local report=s:GetAttribute("BRCPhoneReport")
+                    assert(report and game.Players.LocalPlayer.PlayerGui.BRCMeasurements:FindFirstChildOfClass("TextBox").Text==report)
+                    return report` : `local s=game.ReplicatedStorage
                     if not s:GetAttribute("Finished") then return "pending" end
                     local t={}
                     for _,m in s:GetChildren() do
@@ -56,7 +60,7 @@
                 const saved=await tools.apply_patch("*** Begin Patch\n*** Add File: "+path+"\n+"+
                     JSON.stringify(data,null,2).split("\n").join("\n+")+"\n*** End Patch")
                 if(saved?.error)throw Error("cannot save "+preset)
-                profiles[preset]=data.map(row=>row.ok ?
+                profiles[preset]=(phone ? data.trials : data).map(row=>row.ok ?
                     [row.scene,row.result.viewport,row.result.stepMs.p95,row.result.frameMs.p95,row.result.shadows] : row)
                 break
             }

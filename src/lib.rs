@@ -74,6 +74,9 @@ struct Args {
     fit_adaptive: bool,
     #[arg(skip)]
     #[serde(skip)]
+    fit_bake_normals: bool,
+    #[arg(skip)]
+    #[serde(skip)]
     fit_search: bool,
     #[arg(skip)]
     #[serde(skip)]

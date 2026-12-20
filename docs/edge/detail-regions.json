@@ -1,0 +1,112 @@
+{
+  "ph-drill-press-01": {
+    "source_png": "0fdb7f5b50cd45cf84fff565101ded210b4709d92eae60d15eff326aaf0b304d",
+    "view": {
+      "pitch": 18,
+      "yaw": -32,
+      "source_sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+      "samples": 48
+    },
+    "regions": {
+      "front-plate": {
+        "xywh": [
+          313,
+          257,
+          45,
+          87
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5
+      },
+      "side-plate": {
+        "xywh": [
+          414,
+          233,
+          34,
+          81
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5
+      },
+      "side-label": {
+        "xywh": [
+          422,
+          250,
+          22,
+          32
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5
+      },
+      "table-slots": {
+        "xywh": [
+          273,
+          540,
+          154,
+          51
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5
+      }
+    }
+  },
+  "khronos-stainedglasslamp": {
+    "source_png": "7571df43a4cccda572f8b525fabc4eae494a71ce86b02f7e9df534b056f1abf0",
+    "view": {
+      "pitch": 18,
+      "yaw": -32,
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "samples": 48
+    },
+    "regions": {
+      "foot-engraving": {
+        "xywh": [
+          313,
+          651,
+          142,
+          38
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5
+      },
+      "lattice": {
+        "xywh": [
+          336,
+          161,
+          96,
+          23
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5
+      },
+      "pendants": {
+        "xywh": [
+          193,
+          314,
+          114,
+          80
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5
+      },
+      "glass-pattern": {
+        "xywh": [
+          279,
+          203,
+          196,
+          74
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5
+      }
+    }
+  }
+}

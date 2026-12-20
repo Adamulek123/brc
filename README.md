@@ -8,6 +8,8 @@
 
 [Inspect the three models](docs/showcase/README.md) · [Review nine mobile fits](docs/quality-results.md) · [Compare Blender Decimate and gltfpack](docs/gallery/README.md) · [Download measurements](docs/measurements/edge-adaptive-windows.json)
 
+**Before shipping a prop** · [Check labels and attachments](docs/detail-scoring.md) · [Compare normal transfer](docs/quality-search.md) · [Measure a Roblox client](docs/phone-probe.md) · [Release readiness](docs/release-readiness.md)
+
 Both images are Blender Cycles renders. The right side reconstructs the compiled module. The helmet passed five independent shape and base color views and six lighting views. The plaque loses its lettering, the lenses change tint and the hose loses ridges. Map sizes assume RGBA8 without mipmaps and exclude device overhead. Time is the median of three fresh Windows builds. [Flight Helmet by Gary Hsu, CC0](docs/showcase/README.md#credits).
 
 <details>

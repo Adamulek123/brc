@@ -100,6 +100,10 @@ pub(super) fn tools() -> Value {
             "fit_blend"=>{
                 let mut schema=fit::schema(true);
                 schema["properties"]["input"]["description"]=json!("Relative path to a trusted .blend under the server root");
+                if let Some(fields)=schema["properties"].as_object_mut(){
+                    fields.remove("adaptive");
+                    fields.remove("bake_normals");
+                }
                 schema
             }
             "pack"=>pack::schema(),

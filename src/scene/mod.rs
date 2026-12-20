@@ -7,6 +7,7 @@ mod panels;
 pub(crate) use blend::check_blend_size;
 mod direct;
 mod lighting;
+mod normal_bake;
 mod raster;
 mod search;
 pub(crate) use search::{FitGroup, fit_profiles};
@@ -2158,6 +2159,18 @@ fn compile_profile(
         }
         (source, parts)
     };
+    // Bake only on the final reduced topology. Never feed an already baked
+    // normal map back into a subsequent fit with another triangle budget.
+    let mut direct_atlas = direct_atlas;
+    let mut baked = false;
+    if static_fit
+        && args.fit_bake_normals
+        && args.direct_glb
+        && lods == 1
+        && let (Some(samples), Some(atlas)) = (samples.as_deref(), direct_atlas.as_mut())
+    {
+        baked = normal_bake::apply(&mut stage, &parts, samples, atlas)?;
+    }
     if static_fit {
         for part in &mut parts {
             let tile = stage.tiles.get(part.material).context("invalid fit tile")?;
@@ -2455,7 +2468,7 @@ fn compile_profile(
             (write(), inspect())
         };
     let outputs = outputs?;
-    if static_fit && matches!(size, 32 | 64 | 128 | 256) {
+    if static_fit && !baked && matches!(size, 32 | 64 | 128 | 256) {
         scratch.atlases.insert(size, atlas);
     }
     let comparison = if fit_score.is_null() {

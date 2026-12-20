@@ -32,11 +32,13 @@ python scripts/quality_fit.py target/release/brc model.glb .local/quality/trial-
 
 Use a fresh output directory and a self-contained GLB with embedded images. Supply `--sha256` for a pinned source. Defaults match the four limits above. Each may be tightened. Keep the original file unchanged throughout.
 
-Both strategies run with the same limits and coverage control. The helper verifies packet integrity, five independent geometry and opaque color views, then six straight-alpha Cycles views at three angles and two lighting levels. Every view needs IoU ≥ 0.95 and color error ≤ 0.06. The winner has the most headroom on its worst independent metric. Ties prefer a smaller packet, then the standard layout.
+The default search tests standard and adaptive fitting. Append `--bake-normals` to also test an adaptive candidate with high-to-low normal transfer. All strategies run with the same limits and coverage control. The helper verifies packet integrity, five independent geometry and opaque color views, then six straight-alpha Cycles views at three angles and two lighting levels. Every view needs IoU ≥ 0.95 and color error ≤ 0.06. The winner has the most headroom on its worst independent metric. Ties prefer a smaller packet, then the standard layout.
 
 Read the final JSON line. Exit 0 selects a module. Exit 1 leaves `selected` null and preserves the misses. Exit 2 indicates invalid input or incomplete evidence. Never take a candidate file from a failed trial as an approved module. See `report.json` for per-view results. These renders reconstruct the module in Blender. Test the actual client separately.
 
 ## Check a critical region
+
+For lettering, grooves and engravings, enable [local edge checks](detail-scoring.md). The drill's side plate passes the original coverage and color gates while its lettering loses most of the source contrast.
 
 Use `scripts/edge_render.py` from Blender to render a directory with matching `NAME.glb` and `NAME.rbxmx` files in the checkout. Choose a view that exposes the feature. Run a second view from behind or below.
 

@@ -96,6 +96,7 @@ def check(exe, work):
     assert caps["fit"]["inputs"] == ["glb", "blend"] and caps["benchmark_suites"]
     assert caps["fit"]["array"]["max_jobs"] == 64
     assert caps["fit"]["keep_blender_jsonl"]
+    assert caps["fit"]["schema"]["properties"]["bake_normals"]["default"] is False
     assert run("-", request={"capabilities": True}) == caps
     assert run("--list")["cases"]
     assert "error" in run("fit", code=2)
@@ -110,6 +111,8 @@ def check(exe, work):
         {"fit": dict(spec, extra=True)},
         {"fit": dict(spec, reference="missing.png")},
         {"fit": dict(spec, triangles=6001)},
+        {"fit": dict(spec, bake_normals=True)},
+        {"fit": dict(spec, adaptive=True, bake_normals="yes")},
         [],
         [spec] * 65,
         [spec, []],
@@ -121,6 +124,8 @@ def check(exe, work):
     ]:
         assert "error" in run("-", request=invalid, code=2)
     plan = run(*opts, "--plan")
+    assert run(*opts, "--adaptive", "--bake-normals", "--plan")["bake_normals"]
+    assert run("-", request={"fit": dict(spec, adaptive=True, bake_normals=True, plan=True)})["bake_normals"]
     assert plan["plan"]["control"] and plan["gate_passed"] is None
     jobs = plan["plan"]["jobs"]
     assert len(jobs) == 13

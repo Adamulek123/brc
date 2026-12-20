@@ -290,7 +290,13 @@ impl Layers {
         };
         (a * 255.).round() as u8
     }
-    pub fn alpha<'a>(
+    pub fn is_dielectric_sheet_or_solid(&self) -> bool {
+        self.transmission > 0. && self.mode == AlphaMode::Opaque
+    }
+
+    // Sample the transmission texture once. The same factor drives both
+    // straight-alpha coverage and the optional reflected-light proxy.
+    pub fn optics<'a>(
         &self,
         base: Option<Sample>,
         uv: Vec2,
@@ -298,15 +304,18 @@ impl Layers {
         image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
         adaptive: bool,
         volume_tint: Vec3,
-    ) -> u8 {
+    ) -> (u8, f32) {
         let coverage = self.opacity(base.map_or(1., |i| i.alpha(uv, bridge)));
         let transmitted = self.transmission
             * image(self.transmission_map).map_or(1., |i| i.rgb(uv, None, bridge).x);
         if !adaptive {
-            return (coverage as f32 * (1. - 0.88 * transmitted)).round() as u8;
+            return (
+                (coverage as f32 * (1. - 0.88 * transmitted)).round() as u8,
+                transmitted,
+            );
         }
         if transmitted <= 0. || coverage == 0 {
-            return coverage;
+            return (coverage, 0.);
         }
         // A straight-alpha surface cannot refract or filter the background.
         // For colored solids, only the least-transmitted fraction of white
@@ -352,7 +361,10 @@ impl Layers {
         } else {
             0.
         };
-        approximate_alpha(coverage, transmitted, throughput, coat)
+        (
+            approximate_alpha(coverage, transmitted, throughput, coat),
+            transmitted,
+        )
     }
     pub fn sheen_color<'a>(
         &self,

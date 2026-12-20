@@ -26,8 +26,11 @@ OPTIONS = [
 ]
 
 
-def run(exe, work, blender, adaptive=False):
+def run(exe, work, blender, adaptive=False, bake_normals=False):
+    require(not bake_normals or adaptive, "normal transfer requires adaptive fitting")
     options = OPTIONS + (["--adaptive"] if adaptive else [])
+    if bake_normals:
+        options.append("--bake-normals")
     sources = {
         "edge": "assets/edge/sources.json",
         **{k: f"assets/production/{k}.json" for k in ("khronos", "polyhaven")},
@@ -58,7 +61,9 @@ def run(exe, work, blender, adaptive=False):
         require(proc.returncode == reply["exit"], "inconsistent exit")
         require(proc.returncode in (0, 1), reply.get("error", "invalid fit"))
         require(
-            reply["result"].get("adaptive", False) is adaptive, "fit strategy mismatch"
+            reply["result"].get("adaptive", False) is adaptive
+            and reply["result"].get("bake_normals", False) is bake_normals,
+            "fit strategy mismatch",
         )
         path = folder / "selected.rbxmx"
         row = verify_fit(
@@ -140,9 +145,16 @@ if __name__ == "__main__":
     parser.add_argument("--blender", default=os.getenv("BLENDER") or "blender")
     parser.add_argument("--require-all", action="store_true")
     parser.add_argument("--adaptive", action="store_true")
+    parser.add_argument("--bake-normals", action="store_true")
     args = parser.parse_args()
+    if args.bake_normals and not args.adaptive:
+        parser.error("--bake-normals requires --adaptive")
     passed = run(
-        args.exe.resolve(strict=True), args.work.resolve(), args.blender, args.adaptive
+        args.exe.resolve(strict=True),
+        args.work.resolve(),
+        args.blender,
+        args.adaptive,
+        args.bake_normals,
     )
     if args.require_all and not passed:
         raise SystemExit(1)

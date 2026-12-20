@@ -7,7 +7,7 @@ from pathlib import Path
 from runtime_probe import run
 
 
-def build(dest, modules, relight=False, freeze_static=False):
+def build(dest, modules, relight=False, freeze_static=False, *, phone=None):
     if freeze_static and not relight:
         raise ValueError("Use --freeze-static with --relight")
     root = ET.Element("roblox", version="4")
@@ -46,6 +46,13 @@ def build(dest, modules, relight=False, freeze_static=False):
         ET.SubElement(props, "ProtectedString", name="Source").text = Path(
             "scripts", filename
         ).read_text()
+        if label == "Runner" and phone is not None:
+            if not (relight and freeze_static):
+                raise ValueError("The phone probe requires static relighting")
+            source = Path("scripts/phone_runner.luau").read_text(encoding="utf-8")
+            props.find("ProtectedString").text = (
+                'local config = game:GetService("HttpService"):JSONDecode([[' + phone + ']])\n' + source
+            )
         if label == "Profile" and freeze_static:
             marker = ET.SubElement(
                 entry, "Item", {"class": "BoolValue", "referent": "Mode"}

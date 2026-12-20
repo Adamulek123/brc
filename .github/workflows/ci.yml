@@ -25,6 +25,14 @@ jobs:
       - run: cargo +stable test --release --locked
       - run: python scripts/test_mobile_suite.py
       - run: python scripts/test_production.py
+      - run: python scripts/test_quality_fit.py
+      - run: python scripts/test_edge_client.py
+      - run: python scripts/test_phone_probe.py
+      - name: Test local visual detail scoring
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install numpy pillow
+          python scripts/test_detail_review.py
       - run: python scripts/showcase_page.py --check
       - run: cargo +stable build --release --locked --bin brc
       - name: Pinned preview gate
@@ -36,6 +44,7 @@ jobs:
           kit=$(echo target/dist/*.tar.gz)
           sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")"
           python scripts/test_kit.py brc-kit/brc
+          python scripts/test_normal_fit.py brc-kit/brc
           python scripts/test_project.py brc-kit/brc
           python scripts/test_automation.py brc-kit/brc
           python scripts/test_pack.py brc-kit/brc
@@ -45,7 +54,7 @@ jobs:
           $kit = (Get-ChildItem target/dist/*.zip).FullName
           $hash = (Get-Content "$kit.sha256").Split(' ')[0]
           ./scripts/install.ps1 $kit $hash
-          foreach ($script in 'test_kit', 'test_project', 'test_automation', 'test_pack') {
+          foreach ($script in 'test_kit', 'test_normal_fit', 'test_project', 'test_automation', 'test_pack') {
             python "scripts/$script.py" brc-kit/brc.exe
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }

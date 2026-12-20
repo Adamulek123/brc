@@ -1,5 +1,11 @@
 # Fit a GLB or Blender scene to a mobile budget
 
+For static GLBs with rounded trim, shallow ridges or stamped details, try `--adaptive --bake-normals` with the original budget. JSON and MCP fit requests use `"adaptive": true, "bake_normals": true`. The top-level flag records the request. Look for `baked_detail_normals` in the selected issue counts to confirm that pixels actually changed.
+
+The compiler transfers shading from the original mesh to eligible opaque texels of the reduced surface. It skips ambiguous UV overlaps, distant samples and unsupported layouts. The existing normal texture is rotated into the corrected orientation. A uniform map may grow to a full tile and hit a byte limit. A normal map cannot restore a silhouette, fill holes or recover unreadable text. Use [quality search](quality-search.md) to compare all three strategies and [local detail checks](detail-scoring.md) for individual features.
+
+Adaptive glass can report `glass_specular_proxy`. For eligible transmitting surfaces this uses the metalness channel to approximate the share of light reflected instead of diffusely scattered. The generated value is a rendering approximation. Do not interpret it as the source metalness or accurate refraction.
+
 Static GLBs also support [adaptive fitting and independent quality search](quality-search.md). Use these when preserving small features matters more than a single fast conversion.
 
 Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The deliverable is an insertable Roblox module. Use a glTF optimizer if you need a smaller GLB. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.

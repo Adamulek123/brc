@@ -1,6 +1,7 @@
 """Build a local Play probe for all nine stress cases, including visual misses.
 
-Run from the checkout with a trusted edge_suite directory. Never publish probes.
+Run from the checkout with a trusted edge_suite directory. Keep this local probe
+unpublished. The separate phone_probe entry point can target an approved place.
 """
 
 import argparse
@@ -24,7 +25,7 @@ def suite(work):
     return rows
 
 
-def assemble(work, dest, frozen):
+def assemble(work, dest, frozen, *, phone=None):
     rows = suite(work)
     manifest = {"freezeStatic": frozen, "modules": {}, "visual_misses": []}
     with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -43,7 +44,9 @@ def assemble(work, dest, frozen):
                 manifest["visual_misses"].append(name)
             manifest["modules"][name] = row["module_sha256"]
             modules.append(module.parent)
-        build(dest, modules, relight=True, freeze_static=frozen)
+        build(dest, modules, relight=True, freeze_static=frozen, phone=phone)
+    if phone is not None:
+        manifest["phone"] = json.loads(phone)
     manifest["place_sha256"] = sha(dest / "ClientProbe.rbxlx")
     (dest / "probe.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
