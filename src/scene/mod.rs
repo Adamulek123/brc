@@ -3,6 +3,7 @@ mod attachments;
 mod blend;
 mod charts;
 mod components;
+mod extent;
 mod panels;
 pub(crate) use blend::check_blend_size;
 mod direct;
@@ -34,6 +35,8 @@ struct Tile {
     strips: Option<std::sync::Arc<direct::strips::Plan>>,
     #[serde(skip)]
     constant: bool,
+    #[serde(skip)]
+    glossy_coat: f32,
     #[serde(skip)]
     panel: Option<panels::Plan>,
     double_sided: bool,
@@ -772,20 +775,31 @@ fn optimize(
                         *flag = meshopt::SimplifyVertex::Priority;
                     }
                 }
-                let retry = meshopt::simplify_with_attributes_and_locks_decoder(
-                    idx,
-                    &pos,
-                    &attr,
-                    &[0.015, 0.015, 0.015, 0.15, 0.15],
-                    20,
-                    &priority,
-                    target,
-                    0.075,
-                    meshopt::SimplifyOptions::Permissive
-                        | meshopt::SimplifyOptions::ErrorClamped
-                        | meshopt::SimplifyOptions::PreserveFolds,
-                    None,
-                );
+                let reduce = |priority: &[meshopt::SimplifyVertex]| {
+                    meshopt::simplify_with_attributes_and_locks_decoder(
+                        idx,
+                        &pos,
+                        &attr,
+                        &[0.015, 0.015, 0.015, 0.15, 0.15],
+                        20,
+                        priority,
+                        target,
+                        0.075,
+                        meshopt::SimplifyOptions::Permissive
+                            | meshopt::SimplifyOptions::ErrorClamped
+                            | meshopt::SimplifyOptions::PreserveFolds,
+                        None,
+                    )
+                };
+                let mut retry = reduce(&priority);
+                if mode == Reduction::AdaptiveRedistribute
+                    && !retry.is_empty()
+                    && retry.len() < last.len()
+                    && loses_extent(&pos, idx, &retry)
+                {
+                    extent::lock_faces(idx, &pos, &mut priority);
+                    retry = reduce(&priority);
+                }
                 if !retry.is_empty() && retry.len() < last.len() && !loses_extent(&pos, idx, &retry)
                 {
                     last = retry;
@@ -964,7 +978,8 @@ fn geometry(
     let plain = |obj: &Object| stage.tiles[obj.groups[0].material].constant;
     let redistribute =
         !assembly && stage.tiles.iter().any(|tile| tile.panel.is_some()) && surface > 0.;
-    let weights = if redistribute {
+    let coated = !assembly && surface > 0. && stage.tiles.iter().any(|tile| tile.glossy_coat > 0.);
+    let weights = if redistribute || coated {
         let samples = samples.context("missing direct mesh samples")?;
         let weights: Vec<_> = stage
             .objects
@@ -973,6 +988,13 @@ fn geometry(
             .map(|(obj, a)| {
                 let share = obj.groups[0].indices.len() as f64 / (3. * total as f64);
                 let weight = 0.75 * share + 0.25 * a / surface;
+                if !redistribute {
+                    // Glossy reflections swing by twice the normal error.
+                    // Mix squared sensitivities of 1 and 4, then distribute
+                    // the fixed budget proportional to their RMS.
+                    let gloss = f64::from(stage.tiles[obj.groups[0].material].glossy_coat);
+                    return weight * (1. + 3. * gloss).sqrt();
+                }
                 let mut min = glam::Vec3::splat(f32::INFINITY);
                 let mut max = -min;
                 for v in &samples[obj.samples[0][0]] {
@@ -1913,6 +1935,7 @@ fn compile_profile(
         lods,
     } = options(&args, input)?;
     let mut native = None;
+    let mut pattern = None;
     let mut source_digest = None;
     let mut external_images = Vec::new();
     let (output, batch_extract_ms, decoded, start) = match prepared {
@@ -1941,6 +1964,9 @@ fn compile_profile(
             };
             source_digest = Some(source.sha256);
             external_images = source.external_images;
+            if args.fit_search && args.fit_adaptive {
+                pattern = direct::pattern::Plan::detect(&source.scene);
+            }
             let import = source.scene.paint_with_layout(
                 size,
                 args.blender_atlas,
@@ -2162,8 +2188,14 @@ fn compile_profile(
     // Bake only on the final reduced topology. Never feed an already baked
     // normal map back into a subsequent fit with another triangle budget.
     let mut direct_atlas = direct_atlas;
+    let repeated = if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
+        plan.apply(&mut stage, &mut parts, atlas, static_fit)
+    } else {
+        false
+    };
     let mut baked = false;
     if static_fit
+        && !repeated
         && args.fit_bake_normals
         && args.direct_glb
         && lods == 1
@@ -2468,7 +2500,7 @@ fn compile_profile(
             (write(), inspect())
         };
     let outputs = outputs?;
-    if static_fit && !baked && matches!(size, 32 | 64 | 128 | 256) {
+    if static_fit && !repeated && !baked && matches!(size, 32 | 64 | 128 | 256) {
         scratch.atlases.insert(size, atlas);
     }
     let comparison = if fit_score.is_null() {

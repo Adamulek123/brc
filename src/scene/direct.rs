@@ -1,9 +1,11 @@
 //! Static GLB path with embedded geometry and embedded or local textures.
+mod coat;
 mod layers;
 mod layout;
 mod mip;
 #[cfg(test)]
 mod optics_tests;
+pub(super) mod pattern;
 pub(super) mod strips;
 mod texture_png;
 mod tint;
@@ -410,8 +412,30 @@ impl Material {
         } = options;
         let glass_reflection = self.glass_reflection(options);
         let coated = self.coated_panel(options);
+        // Only smooth, untextured, untinted dielectrics have a known
+        // white specular response at every texel. Keep mapped glass,
+        // cutouts and solids on their respective existing paths.
+        let clear_sheet = glass_reflection
+            && self.layers.clear_sheet()
+            && self.base == Vec3::ONE
+            && self.metal == 0.
+            && self.rough == 0.
+            && self.textures().next().is_none()
+            && colors.is_empty();
         let span = (self.max - self.min).max(Vec2::splat(1e-4));
         let repeat = self.min.min_element() < -0.0001 || self.max.max_element() > 1.0001;
+        let painted_metal = adaptive
+            && !blender_atlas
+            && !backlit_atlas
+            && self.layers.coat > 0.
+            && self.layers.transmission == 0.
+            && self.emission == Vec3::ZERO;
+        let unresolved = painted_metal
+            && coat::undersampled(
+                self.normal,
+                if repeat { span } else { Vec2::ONE },
+                [width, height],
+            );
         let mut pixels = vec![[0u8; 10]; width * height];
         let mips = if filter && !blender_atlas && panel.is_none() {
             mip::filtered(self, images, height)
@@ -538,6 +562,34 @@ impl Material {
             let (alpha, transmitted) =
                 self.layers
                     .optics(color, uv, bridge, &image, adaptive, self.base * tint);
+            let (rgb, alpha) = if clear_sheet && rgb == [255; 3] {
+                // A white, fully metallic proxy reflects the entire alpha
+                // fraction. Split the energy correction evenly between
+                // coverage and linear tint: A*g*g = slab reflectance.
+                let reflected = (1. - self.layers.slab_throughput) * 255.;
+                let gain = (reflected / f32::from(alpha).max(1.)).min(1.).sqrt();
+                if gain == 0. {
+                    (rgb, 0)
+                } else {
+                    (
+                        [byte(srgb(gain)); 3],
+                        (f32::from(alpha) * gain).round() as u8,
+                    )
+                }
+            } else {
+                (rgb, alpha)
+            };
+            let rgb = if glass_reflection
+                && mask == 0
+                && m.z * self.metal == 0.
+                && let Some(adjusted) = self.layers.solid_tint(
+                    Vec3::from_array(rgb.map(|i| decode[i as usize])),
+                    transmitted,
+                ) {
+                adjusted.to_array().map(|x| byte(srgb(x)))
+            } else {
+                rgb
+            };
             let metal = m.z * self.metal;
             let mut metal = if glass_reflection {
                 metal + (1. - metal) * transmitted
@@ -546,6 +598,14 @@ impl Material {
             };
             let (mut width, coat, outer) =
                 self.layers.roughness(rough, f0, sheen, uv, bridge, &image);
+            let n = if painted_metal && coat > 0. && metal > 0. {
+                let base = self.base * Vec3::from_array(indices.map(|i| decode[i])) * tint;
+                let (weight, normal) = coat::flatten(base, metal, coat, outer, n, unresolved);
+                metal = weight;
+                normal
+            } else {
+                n
+            };
             if coated && transmitted * coat > 0. {
                 // A transmitting substrate contributes less diffuse return.
                 // Favor the outer lobe and use a bounded perceptual proxy
@@ -1073,6 +1133,25 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
             .map(read)
             .collect::<Result<Vec<_>>>()?
     };
+    // A MASK flag alone is also valid on fully transparent glass without
+    // holes. Preserve coverage only when the image actually crosses the
+    // material cutoff. Shared textures need at most one scan per import.
+    let mut bounds = vec![None; images.len()];
+    for m in &mut materials {
+        if m.layers.transmission > 0.
+            && let Some(map) = m.color
+            && let Some(image) = &images[map.index]
+            && !image.alpha.is_empty()
+        {
+            let (lo, hi) = *bounds[map.index].get_or_insert_with(|| {
+                image
+                    .alpha
+                    .iter()
+                    .fold((255u8, 0u8), |(lo, hi), &v| (lo.min(v), hi.max(v)))
+            });
+            m.layers.set_cutout(lo, hi);
+        }
+    }
     Ok((
         Scene {
             objects: objects.into(),
@@ -1405,6 +1484,9 @@ impl Scene {
             }
             if m.glass_reflection(paint_options) {
                 issues.push(json!({"code":"glass_specular_proxy","material":m.name}));
+                if m.layers.cutout_sheet() {
+                    issues.push(json!({"code":"reflective_cutout","material":m.name}));
+                }
             }
             if m.coated_panel(paint_options) {
                 issues.push(json!({"code":"coated_panel_proxy","material":m.name}));
@@ -1432,6 +1514,11 @@ impl Scene {
                 fit_height: Some(height - 4),
                 strips: strips.clone(),
                 constant: m.tint.is_none() && m.textures().next().is_none(),
+                glossy_coat: if adaptive && m.mr.is_none() && m.layers.transmission == 0. {
+                    (m.layers.coat * m.metal * (1. - m.rough)).clamp(0., 1.)
+                } else {
+                    0.
+                },
                 panel: plan,
                 double_sided: m.sides,
             });

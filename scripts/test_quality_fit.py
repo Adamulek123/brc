@@ -42,6 +42,25 @@ def geometry(row):
 
 
 class QualitySearch(unittest.TestCase):
+    def test_details_are_bound_to_the_actual_module(self):
+        key = "ph-drill-press-01"
+        hashes = {"source_sha256": "a" * 64, "module_sha256": "b" * 64}
+        report = {"rows": {key: hashes}}
+        policy = {key: {"regions": {"side-plate": {}}}}
+        region = {"passed": True, "failed_checks": []}
+        case = dict(hashes, regions={"side-plate": region})
+        details = {"cases": {key: case}}
+        release.check_details(report, details, policy)
+        region["passed"] = False
+        region["failed_checks"] = ["edge_f1"]
+        with self.assertRaisesRegex(ValueError, "close-up regression"):
+            release.check_details(report, details, policy)
+        region["passed"] = True
+        region["failed_checks"] = []
+        case["module_sha256"] = "c" * 64
+        with self.assertRaisesRegex(ValueError, "stale"):
+            release.check_details(report, details, policy)
+
     def setUp(self):
         scratch = fit.ROOT / ".local" / "quality-tests"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -177,15 +196,59 @@ class QualitySearch(unittest.TestCase):
 
 
 class ReleaseGate(unittest.TestCase):
+    def test_existing_lamp_miss_does_not_hide_new_failures(self):
+        baseline = release.PIN.with_name("visual-details-windows.json")
+        details = json.loads(baseline.read_bytes())
+        report = json.loads(
+            release.PIN.with_name("visual-repairs-windows.json").read_bytes()
+        )
+        policy = json.loads((fit.ROOT / "docs/edge/detail-regions.json").read_bytes())
+        with redirect_stdout(io.StringIO()):
+            release.check_details(report, details, policy)
+            lamp = details["cases"]["khronos-stainedglasslamp"]
+            lamp["regions"]["lattice"]["failed_checks"].append("iou")
+            with self.assertRaisesRegex(ValueError, "close-up regression"):
+                release.check_details(report, details, policy)
+
+    def test_disclose_approximations(self):
+        def candidate():
+            path = release.PIN.with_name("visual-repairs-windows.json")
+            return json.loads(path.read_bytes())
+
+        with redirect_stdout(io.StringIO()):
+            release.check(candidate())
+            for key, flag in (
+                ("khronos-sheencloth", "ignored_occlusion"),
+                ("khronos-sheencloth", "sheen_roughness_only"),
+                ("khronos-glassbrokenwindow", "reflective_cutout"),
+            ):
+                report = candidate()
+                report["rows"][key]["decisions"][flag] = False
+                with self.assertRaisesRegex(ValueError, "disclosure"):
+                    release.check(report)
+            report = candidate()
+            report["rows"]["khronos-sheencloth"]["decisions"]["normal_transfer"] = True
+            with self.assertRaisesRegex(ValueError, "periodic normal transfer"):
+                release.check(report)
+
     def test_incomplete_or_false_pass(self):
         def original():
             return json.loads(release.PIN.read_bytes())
 
         with redirect_stdout(io.StringIO()):
-            release.check(original())
+            release.check(original(), require_repairs=False)
+            with self.assertRaisesRegex(ValueError, "lost automatic visual repairs"):
+                release.check(original())
             for mutate in (
                 lambda d: d["verified"].clear(),
                 lambda d: d["standard_retry"].clear(),
+                lambda d: d["rows"]["ph-drill-press-01"]["actual"].update(
+                    triangles=6001
+                ),
+                lambda d: d["rows"]["ph-drill-press-01"].update(worst_color=0.0),
+                lambda d: d["rows"]["ph-drill-press-01"]["base_color"].update(
+                    passed=False
+                ),
                 lambda d: d["rows"]["ph-drill-press-01"]["views"].pop(),
                 lambda d: d["rows"]["ph-drill-press-01"]["base_color"].update(
                     colors=[0.1] * 5
@@ -197,7 +260,7 @@ class ReleaseGate(unittest.TestCase):
                 report = original()
                 mutate(report)
                 with self.assertRaises(ValueError):
-                    release.check(report)
+                    release.check(report, require_repairs=False)
 
 
 if __name__ == "__main__":

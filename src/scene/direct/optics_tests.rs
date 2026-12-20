@@ -11,6 +11,60 @@ fn material(data: Value) -> Result<Material> {
 }
 
 #[test]
+fn adaptive_mask_preserves_real_holes_and_the_reflecting_surface() {
+    let mut pane = material(json!({
+        "alphaMode":"MASK",
+        "pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":{"index":0}},
+        "extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}
+    }))
+    .unwrap();
+    let paint = |m: &Material, options| {
+        let pixels = Pixels {
+            width: 2,
+            height: 1,
+            data: vec![255; 6],
+            alpha: vec![0, 255],
+        };
+        m.paint(&[Some(pixels)], [16, 16], &[], options, false, None)
+    };
+    pane.layers.set_cutout(0, 255);
+    let tile = paint(&pane, ADAPTIVE);
+    assert_eq!(tile[4][3], 0);
+    assert_eq!((tile[11][3], tile[11][7]), (255, 255));
+    let regular = paint(
+        &pane,
+        PaintOptions {
+            adaptive: false,
+            ..ADAPTIVE
+        },
+    );
+    assert_eq!((regular[4][3], regular[11][3]), (0, 31));
+}
+
+#[test]
+fn clear_sheet_conserves_reflected_energy() {
+    let pane = material(json!({
+        "pbrMetallicRoughness":{"metallicFactor":0, "roughnessFactor":0},
+        "extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}
+    }))
+    .unwrap();
+    let pixel = pane.paint(&[], [16, 16], &[], ADAPTIVE, true, None)[0];
+    // IOR 1.5 gives a slab reflectance of 1/13. Split it across 31/255 coverage.
+    assert_eq!(pixel[..4], [231, 231, 231, 25]);
+    let linear = ((f32::from(pixel[0]) / 255. + 0.055) / 1.055).powf(2.4);
+    let response = linear * f32::from(pixel[3]) / 255.;
+    assert!((response - (1. - pane.layers.slab_throughput)).abs() < 0.002);
+    let legacy = PaintOptions {
+        adaptive: false,
+        ..ADAPTIVE
+    };
+    assert_eq!(
+        pane.paint(&[], [16, 16], &[], legacy, true, None)[0][..4],
+        [255, 255, 255, 31]
+    );
+}
+
+#[test]
 fn independent_glow_uses_the_best_scalar_mask() {
     let tint = Vec3::new(1., 0.3, 0.2);
     let glow = Vec3::new(0.1, 0.6, 0.25);

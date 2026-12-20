@@ -14,13 +14,16 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def main(directory, key, dest):
+def main(directory, key, dest, expected=None):
     jobs = json.loads((directory / "lights.json").read_bytes())
     (job,) = [j for j in jobs if j["id"] == key]
 
     def check():
         for label in ("source", "module"):
-            if digest(job[label]) != job[label + "_sha256"]:
+            field = label + "_sha256"
+            if expected is not None and job[field] != expected[field]:
+                raise ValueError(f"{label} does not match the screened artifact")
+            if digest(job[label]) != job[field]:
                 raise ValueError(f"{label} bytes changed")
 
     check()
@@ -34,12 +37,6 @@ def main(directory, key, dest):
             rows = compare(
                 job, folder, transparency=True, samples=samples, source_repeat_seed=seed
             )
-            if (
-                samples == 16
-                and seed == 7
-                and any(r["color"] != 0 or r["iou"] != 1 for r in rows["views"])
-            ):
-                raise ValueError("Identical seed was not reproducible")
             results[label] = rows
             print(label, max(v["color"] for v in rows["views"]), flush=True)
     check()
@@ -48,14 +45,70 @@ def main(directory, key, dest):
         "source_sha256": job["source_sha256"],
         "module_sha256": job["module_sha256"],
         "reference_seed": 7,
+        "same_seed_exact": all(
+            r["color"] == 0 and r["iou"] == 1 for r in results["16-source-7"]["views"]
+        ),
         "diagnostic": True,
         "results": results,
     }
     (dest / "noise.json").write_text(
         json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
+    return report
+
+
+def diagnose_misses(directory, dest, device_override=None):
+    """Keep the original screen and diagnostic results in separate fields."""
+    data = json.loads((directory / "report.json").read_bytes())
+    dest.mkdir(parents=True)
+    summary = {"diagnostic": True, "binary_sha256": data["binary_sha256"], "rows": {}}
+    if device_override:
+        summary["cycles_device_override"] = device_override
+    for key, row in data["rows"].items():
+        if row["status"] == "passed":
+            continue
+        if Path(key).name != key or key in ("", ".", ".."):
+            raise ValueError("invalid case id")
+        # Budget refusals have no module for the lighting diagnostic.
+        item = {"screen": row["status"]}
+        summary["rows"][key] = item
+        if "cycles" not in row:
+            continue
+        report = main(directory, key, dest / key, row)
+        item.update(
+            same_seed_exact=report["same_seed_exact"],
+            source_sha256=report["source_sha256"],
+            module_sha256=report["module_sha256"],
+            minimum_iou=row["worst_iou"],
+            maximum_base_color=max(row["base_color"]["colors"]),
+            maximum_screen_lighting=max(v["color"] for v in row["cycles"]["views"]),
+            renders={
+                label: {
+                    "minimum_iou": min(v["iou"] for v in render["views"]),
+                    "maximum_color": max(v["color"] for v in render["views"]),
+                }
+                for label, render in report["results"].items()
+            },
+        )
+    (dest / "summary.json").write_text(
+        json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
+    return all(r.get("same_seed_exact", True) for r in summary["rows"].values())
 
 
 if __name__ == "__main__":
-    directory, key, dest = sys.argv[sys.argv.index("--") + 1 :]
-    main(Path(directory).resolve(), key, Path(dest).resolve())
+    args = sys.argv[sys.argv.index("--") + 1 :]
+    # Cycles consumes its own device override after the Blender delimiter.
+    # Allow an independent CPU control without changing the release renderer.
+    cpu = args[3:] == ["--cycles-device", "CPU"]
+    directory, key, dest = args[:3] if cpu else args
+    if key == "--misses":
+        exact = diagnose_misses(
+            Path(directory).resolve(), Path(dest).resolve(), "CPU" if cpu else None
+        )
+    else:
+        exact = main(Path(directory).resolve(), key, Path(dest).resolve())[
+            "same_seed_exact"
+        ]
+    if not exact:
+        raise ValueError("Identical seed was not reproducible. See diagnostic results.")

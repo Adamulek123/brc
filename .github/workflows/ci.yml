@@ -155,7 +155,8 @@ jobs:
           python scripts/production_khronos.py --fetch
           python scripts/production_polyhaven.py --fetch
           python scripts/edge_suite.py ${{ matrix.exe }} target/production --automatic --production > target/production.log || { tail -50 target/production.log; exit 1; }
-          python scripts/check_visual_release.py target/production/report.json
+          "$BLENDER" -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/edge_render.py -- target/production target/details --size 768 --samples 48 --only ph-drill-press-01 khronos-stainedglasslamp > target/details.log || { tail -50 target/details.log; exit 1; }
+          python scripts/check_visual_release.py target/production/report.json --details target/details
       - name: Save benchmark reports including measured failures
         if: always() && env.FULL == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -167,6 +168,7 @@ jobs:
             target/mobile.json
             target/automatic.json
             target/production/report.json
+            target/details/regions.json
           if-no-files-found: warn
           retention-days: 7
       - name: Save unsigned test kit

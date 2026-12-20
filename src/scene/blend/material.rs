@@ -243,6 +243,7 @@ pub(super) fn atlas(d: &Dna<'_>, materials: &[u64], size: usize) -> Result<(Vec<
             fit_height: None,
             strips: None,
             constant: false,
+            glossy_coat: 0.,
             panel: None,
         });
     }

@@ -442,10 +442,13 @@ pub(super) fn refine(
     }
     let mut anchors = Vec::new();
     let mut checks = 0;
+    let mut backing_found = false;
     for group in groups {
         supports(&group, &pos, &mut anchors);
         if group.len() == 8 && checks < 8 {
+            let before = anchors.len();
             backing(&group, &pos, source, &mut anchors);
+            backing_found |= anchors.len() > before;
             checks += 1;
         }
     }
@@ -542,6 +545,21 @@ pub(super) fn refine(
         }
     }
     if score(&candidate) <= before || super::loses_extent(&pos, baseline, &candidate) {
+        return None;
+    }
+    // Favor the anchor proposal only when it does not increase the total
+    // loss of projected area along the three local axes.
+    let projected = |indices: &[u32]| {
+        indices.chunks_exact(3).fold(Vec3::ZERO, |sum, t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from_array(pos[i as usize]));
+            sum + (b - a).cross(c - a).abs()
+        })
+    };
+    let full = projected(source);
+    let loss = |indices: &[u32]| (full - projected(indices)).abs().element_sum();
+    // The projected area of a raised label says nothing about whether
+    // the casing occludes it. Keep the dedicated attachment constraints.
+    if !backing_found && strips.is_none() && loss(&candidate) > loss(baseline) {
         return None;
     }
     Some(meshopt::optimize_vertex_cache(&candidate, verts.len()))

@@ -2,7 +2,30 @@
 
 The first public alpha targets **Windows x64**. Continuous integration also tests the Linux x64 kit on Ubuntu 24.04. See the [startup investigation](mount-probe.md) for controlled desktop timings. Physical phone testing is deferred.
 
-## Windows alpha candidate
+## Mobile visual reliability on Windows
+
+The [30-model screen](measurements/visual-repairs-windows.json) used Blender 4.5.17, Cycles HIP and the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 30 cleared all five silhouette and base-color views. Of 180 lighting views, 165 passed. First-choice verification rose from [22 models](measurements/automatic-production-windows.json) to 26. The chessboard and spinning wheel previously required a retry. The broken window and sheen cloth previously failed both attempts. The other four still fail both attempts. The strict release command exits 1.
+
+| Failing model | Worst lighting error, 16 samples | At 256 samples, diagnostic | Limitation |
+|---|---:|---:|---|
+| Car Concept | 0.09544 | 0.07263 | Glossy coat and curved highlights |
+| Glass Vase Flowers | 0.11994 | 0.11114 | Refracted interior and coverage, minimum lit IoU 0.74113 |
+| Mosquito in Amber | 0.06544 | 0.05226 | Sampling noise and tinted volume |
+| Stained Glass Lamp | 0.08236 | 0.06766 | Bright glass, metalwork and pendants |
+
+The [GPU diagnostic](measurements/visual-noise-windows.json) used the build before the drill support fix. The [CPU control](measurements/visual-noise-cpu-windows.json) used the next build before the final cloth seam correction. All four source and module hashes match the final screen. At 16 samples, changing only the seed caused the original to exceed the 0.06 limit in at least one view of each model. The same-seed GPU check detected small differences on three models, with worst mean color error below 0.00000025. The strict reproducibility check failed on GPU and passed on CPU. At 256 samples the CPU and GPU worst errors agree within 0.00013 for all four models. These [diagnostics](quality-search.md#diagnose-noisy-lighting) do not replace the 16-sample verdict.
+
+The [pinned close-ups](measurements/visual-details-windows.json) passed all four drill regions, including a side-label edge F1 of 0.910. All four lamp regions still failed. The broken window preserves cutout coverage with reflective pixels that can obscure objects behind it. These are Blender renders of module data. Verify the actual target scene in Roblox before relying on transmission or text legibility.
+
+Reproduce after fetching the [edge and production assets](edge-sources.md). Run the detail checks even after a quality miss. Full CI enforces the four new first-choice passes and the drill regions while listing the remaining known failures.
+
+```sh
+python scripts/edge_suite.py target/release/brc .local/visual --automatic --production --require-all
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/edge_render.py -- .local/visual .local/details --size 768 --samples 48 --only ph-drill-press-01 khronos-stainedglasslamp
+python scripts/check_visual_release.py .local/visual/report.json --details .local/details
+```
+
+## Earlier Windows alpha candidate
 
 [Measurements and module hashes](measurements/windows-alpha.json) cover the nine stress props with the same four budgets as the earlier rehearsal. All nine passed the five independent shape and base-color views. Of 54 lighting views, 51 passed. The lamp cleared the three dim views and missed all three bright views. Its worst color error fell from 0.08764 to 0.08236, still above 0.06. The bright underside view worsened slightly.
 

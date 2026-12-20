@@ -1,13 +1,27 @@
 """Check release coverage. Known unsupported cases remain explicit failures."""
 
+import argparse
 import json
-import sys
 from pathlib import Path
 
 from mobile_suite import ROOT, require, sha
-from quality_fit import score
+from quality_fit import STANDARD, score
 
 PIN = ROOT / "docs/measurements/automatic-production-windows.json"
+# Keep the original baseline for comparisons. These subsequent repairs
+# must also pass the first conversion, even if a retry would succeed.
+REPAIRED = {
+    "khronos-abeautifulgame",
+    "ph-spinning-wheel-01",
+    "khronos-glassbrokenwindow",
+    "khronos-sheencloth",
+}
+CAPS = {
+    "triangles": STANDARD["triangles"],
+    "mesh_parts": STANDARD["parts"],
+    "texture_rgba_bytes": STANDARD["texture_bytes"],
+    "packet_bytes": STANDARD["packet_bytes"],
+}
 
 
 def validate(row):
@@ -26,9 +40,21 @@ def validate(row):
     checked = dict(row, status=status)
     score(checked, row["cycles"])
     require(checked["status"] == row["status"], "inconsistent visual result")
+    require(
+        base["passed"] is (min(base["ious"]) >= 0.95 and max(base["colors"]) <= 0.06)
+        and all(row[k] == checked[k] for k in ("worst_color", "worst_iou")),
+        "inconsistent view summary",
+    )
+    require(
+        all(
+            type(row["actual"].get(k)) is int and 0 < row["actual"][k] <= cap
+            for k, cap in CAPS.items()
+        ),
+        "invalid mobile resource counts",
+    )
 
 
-def check(report):
+def check(report, *, require_repairs=True):
     sources = {
         "edge": ROOT / "assets/edge/sources.json",
         **{k: ROOT / f"assets/production/{k}.json" for k in ("polyhaven", "khronos")},
@@ -85,7 +111,71 @@ def check(report):
         if pin["verified"][k] is not None or pin["standard_retry"][k]["status"] != v
     }
     require(not unexpected, f"production regressions: {unexpected}")
+    if require_repairs:
+        regressions = sorted(
+            k for k in REPAIRED if report["verified"][k] != "automatic"
+        )
+        require(not regressions, f"lost automatic visual repairs: {regressions}")
+        for key, row in rows.items():
+            check_decisions(key, row)
+
+
+def check_decisions(key, row):
+    for flag in (
+        "periodic_texture",
+        "periodic_surface_fit",
+        "sheen_roughness_only",
+        "ignored_occlusion",
+        "reflective_cutout",
+    ):
+        require(
+            row["decisions"].get(flag) is (row["issues"].get(flag, 0) > 0),
+            f"inconsistent {flag} disclosure on {key}",
+        )
+    if row["decisions"]["periodic_texture"]:
+        require(
+            row["decisions"]["normal_transfer"] is False
+            and not row["issues"].get("baked_detail_normals"),
+            f"invalid periodic normal transfer on {key}",
+        )
+
+
+def check_details(report, details, policy):
+    baseline = json.loads(PIN.with_name("visual-details-windows.json").read_bytes())[
+        "cases"
+    ]
+    require(details["cases"].keys() == policy.keys(), "missing or extra close-up case")
+    for key, spec in policy.items():
+        case = details["cases"][key]
+        for field in ("source_sha256", "module_sha256"):
+            require(case[field] == report["rows"][key][field], f"stale {key} {field}")
+        regions = case["regions"]
+        require(regions.keys() == spec["regions"].keys(), "missing or extra region")
+        for name, result in regions.items():
+            if result["passed"] is True:
+                continue
+            failed = set(result["failed_checks"])
+            allowed = baseline[key]["regions"][name]["failed_checks"]
+            require(
+                failed and not failed.difference(allowed),
+                f"close-up regression on {key} {name}: {sorted(failed)}",
+            )
+            print(f"::warning::{key} failed close-up {name} {sorted(failed)}")
 
 
 if __name__ == "__main__":
-    check(json.loads(Path(sys.argv[1]).read_bytes()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--details", type=Path, help="edge_render.py output directory")
+    args = parser.parse_args()
+    report = json.loads(args.report.read_bytes())
+    check(report)
+    if args.details:
+        from detail_review import review
+
+        refs = ROOT / "docs/edge"
+        policy = json.loads((refs / "detail-regions.json").read_bytes())
+        details = review(args.details, policy, refs, edges=True)
+        with (args.details / "regions.json").open("x", encoding="utf-8") as file:
+            json.dump(details, file, indent=2, allow_nan=False)
+        check_details(report, details, policy)
