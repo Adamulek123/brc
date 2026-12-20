@@ -99,6 +99,46 @@ fn adaptive_glass_preserves_alpha_and_reduces_the_diffuse_share() {
 }
 
 #[test]
+fn coated_panel_keeps_the_opaque_tint_and_respects_coat_coverage() {
+    let panel = material(json!({
+        "alphaMode": "MASK",
+        "pbrMetallicRoughness":{"metallicFactor":0.0, "roughnessFactor":0.8},
+        "emissiveFactor":[0.25,0.25,0.25],
+        "emissiveTexture":{"index":0},
+        "extensions":{
+            "KHR_materials_transmission":{"transmissionFactor":1.0},
+            "KHR_materials_clearcoat":{"clearcoatFactor":1.0, "clearcoatTexture":{"index":0}}
+        }
+    }))
+    .unwrap();
+    let opts = PaintOptions {
+        backlit_atlas: true,
+        ..ADAPTIVE
+    };
+    assert!(panel.coated_panel(opts));
+    assert!(!panel.coated_panel(ADAPTIVE));
+    let paint = |options, b| {
+        let px = Pixels {
+            width: 1,
+            height: 1,
+            data: vec![b; 3],
+            alpha: vec![],
+        };
+        panel.paint(&[Some(px)], [16, 16], &[], options, true, None)[0]
+    };
+    let dark = paint(opts, 0);
+    assert_eq!((dark[7], dark[8], dark[9]), (0, 204, 0));
+    let full = paint(opts, 255);
+    assert_eq!(full[3], 245);
+    assert_eq!(full[0], full[1]);
+    assert_eq!(full[1], full[2]);
+    assert_eq!(full[7], 71);
+    assert!(full[8] < dark[8]);
+    assert_eq!(full[9], 104);
+    assert_eq!(paint(ADAPTIVE, 255)[7], 0);
+}
+
+#[test]
 fn solid_ior_changes_only_adaptive_transmission() {
     let pane = |ior, thickness| {
         material(json!({"extensions":{

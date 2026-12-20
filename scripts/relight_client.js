@@ -35,7 +35,7 @@
         if(await mode()!=="Edit" || await lua("Edit",'return game:GetService("StudioDeviceSimulatorService"):GetDeviceAsync()')!=="default")throw Error("expected idle default device")
         let started=false
         try {
-            await device(preset)
+            if(preset!=="default")await device(preset)
             await play(true)
             started=true
             for(let attempt=0;attempt<(phone?600:60);attempt++){
@@ -68,7 +68,7 @@
         } finally {
             if(started && await mode()==="Play")await play(false)
             for(let i=0;i<15 && await mode()!=="Edit";i++)await pause()
-            await device("default")
+            if(preset!=="default")await device("default")
         }
     }
     return profiles

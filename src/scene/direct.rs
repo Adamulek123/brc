@@ -297,6 +297,16 @@ struct Material {
 }
 
 impl Material {
+    fn coated_panel(&self, options: PaintOptions) -> bool {
+        options.adaptive
+            && options.backlit_atlas
+            && !options.blender_atlas
+            && self.layers.backlit_coating
+            && self.layers.emissive_strength > 0.
+            && self.layers.coat > 0.
+            && self.layers.transmission > 0.
+    }
+
     // A transmissive dielectric diverts some incident light away from
     // diffuse reflection. Straight alpha alone leaves the remaining surface
     // fully diffuse, particularly on deeply tinted solids. Use part of the
@@ -399,6 +409,7 @@ impl Material {
             backlit_atlas,
         } = options;
         let glass_reflection = self.glass_reflection(options);
+        let coated = self.coated_panel(options);
         let span = (self.max - self.min).max(Vec2::splat(1e-4));
         let repeat = self.min.min_element() < -0.0001 || self.max.max_element() > 1.0001;
         let mut pixels = vec![[0u8; 10]; width * height];
@@ -462,7 +473,7 @@ impl Material {
             let c = color.map_or(Vec3::ONE, |i| i.rgb(uv, None, bridge));
             let indices = c.to_array().map(|x| byte(x) as usize);
             let sheen = self.layers.sheen_color(uv, bridge, &decode, &image);
-            let (rgb, mask) = if composite {
+            let (rgb, mut mask) = if composite {
                 let base = self.base * Vec3::from_array(indices.map(|i| decode[i])) * tint;
                 let occlusion = if strength == 0. {
                     1.
@@ -528,11 +539,25 @@ impl Material {
                 self.layers
                     .optics(color, uv, bridge, &image, adaptive, self.base * tint);
             let metal = m.z * self.metal;
-            let metal = if glass_reflection {
+            let mut metal = if glass_reflection {
                 metal + (1. - metal) * transmitted
             } else {
                 metal
             };
+            let (mut width, coat, outer) =
+                self.layers.roughness(rough, f0, sheen, uv, bridge, &image);
+            if coated && transmitted * coat > 0. {
+                // A transmitting substrate contributes less diffuse return.
+                // Favor the outer lobe and use a bounded perceptual proxy
+                // for slab reflectance, without changing coverage or tint.
+                let pane = transmitted * coat;
+                let reflection = (1. - self.layers.slab_throughput).sqrt();
+                metal += (1. - metal) * pane * reflection;
+                width += (outer - width) * pane * (1. - reflection);
+                // Approximate light from the paired side by a diffuse
+                // hemisphere's mean cosine. Never create glow on dark lead.
+                mask = (mask as f32 * (1. + 0.5 * pane)).round() as u8;
+            }
             [
                 rgb[0],
                 rgb[1],
@@ -542,7 +567,7 @@ impl Material {
                 byte(n.y),
                 byte(n.z),
                 byte(metal),
-                byte(self.layers.roughness(rough, f0, sheen, uv, bridge, &image)),
+                byte(width),
                 mask,
             ]
         };
@@ -1293,8 +1318,12 @@ impl Scene {
                 };
                 if grid == 1 || shared(0) == shared(1) {
                     allocation = Some(vec![(0, 0, width, size); materials.len()]);
-                    issues
-                        .push(json!({"code":"directional_texture_strips","columns":plan.width()}));
+                    if plan.labels() > 0 {
+                        issues.push(json!({"code":"protected_label_tiles","count":plan.labels()}));
+                    }
+                    if plan.strip_width() > 0 {
+                        issues.push(json!({"code":"directional_texture_strips","columns":plan.strip_width()}));
+                    }
                     strips = Some(std::sync::Arc::new(plan));
                 }
             }
@@ -1376,6 +1405,9 @@ impl Scene {
             }
             if m.glass_reflection(paint_options) {
                 issues.push(json!({"code":"glass_specular_proxy","material":m.name}));
+            }
+            if m.coated_panel(paint_options) {
+                issues.push(json!({"code":"coated_panel_proxy","material":m.name}));
             }
             for (channel, active) in [
                 ("Sheen Weight", m.layers.sheen.max_element() > 0.),

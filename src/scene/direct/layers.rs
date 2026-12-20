@@ -405,7 +405,7 @@ impl Layers {
         uv: Vec2,
         bridge: Bridge,
         image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
-    ) -> f32 {
+    ) -> (f32, f32, f32) {
         let coat = self.coat * image(self.coat_map).map_or(1., |i| i.rgb(uv, None, bridge).x);
         let target =
             self.coat_rough * image(self.coat_rough_map).map_or(1., |i| i.rgb(uv, None, bridge).y);
@@ -418,7 +418,7 @@ impl Layers {
                 self.sheen_rough * image(self.sheen_rough_map).map_or(1., |i| i.alpha(uv, bridge));
             r += 0.15 * sheen.max_element() * (target - r);
         }
-        r
+        (r, coat, target)
     }
 }
 

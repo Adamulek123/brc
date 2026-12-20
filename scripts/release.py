@@ -1,67 +1,89 @@
-"""Verify the native CI downloads and prepare draft notes. No network access."""
+"""Audit one Windows x64 alpha and print draft notes. No network or tag writes."""
 
+import argparse
 import hashlib
 import os
 import re
-import sys
+import zipfile
 from pathlib import Path
 
-from package import VERSION
+from package import VERSION, windows_arch, windows_contents
+
+TAG = f"v{VERSION}-alpha"
+ARCHIVE = f"brc-{VERSION}-windows-x86_64.zip"
 
 
-def verify(tag, directory):
-    if tag != f"v{VERSION}":
-        raise ValueError(f"Expected tag v{VERSION}, got {tag!r}")
-
-    kits = {}
-    for system in ("windows", "linux", "macos"):
-        suffix = ".zip" if system == "windows" else ".tar.gz"
-        prefix = f"brc-{VERSION}-{system}-"
-        matches = list(directory.glob(f"{prefix}*{suffix}"))
-        if len(matches) != 1:
-            raise ValueError(f"Expected one {system} archive, found {len(matches)}")
-        kit = matches[0]
-        arch = kit.name[len(prefix) : -len(suffix)]
-        if arch not in {"x86_64", "aarch64"}:
-            raise ValueError(f"Unexpected architecture: {kit}")
-        digest = hashlib.sha256(kit.read_bytes()).hexdigest()
-        checksum = directory / (kit.name + ".sha256")
-        if checksum.read_text("ascii") != f"{digest}  {kit.name}\n":
-            raise ValueError(f"Invalid checksum for {kit}")
-        kits[kit.name] = digest
-    expected = set(kits) | {name + ".sha256" for name in kits}
-    if {path.name for path in directory.iterdir()} != expected:
-        raise ValueError("Unexpected files in release artifacts")
-    return kits
+def verify(tag, directory, executable=None):
+    if tag != TAG:
+        raise ValueError(f"Expected tag {TAG}, got {tag!r}")
+    kit = directory / ARCHIVE
+    checksum = directory / (ARCHIVE + ".sha256")
+    if {p.name for p in directory.iterdir()} != {kit.name, checksum.name} or any(
+        p.is_symlink() or not p.is_file() for p in (kit, checksum)
+    ):
+        raise ValueError(f"Expected only {kit.name} and its checksum")
+    digest = hashlib.sha256(kit.read_bytes()).hexdigest()
+    if checksum.read_text("ascii") != f"{digest}  {kit.name}\n":
+        raise ValueError(f"Invalid checksum for {kit}")
+    expected = windows_contents()
+    with zipfile.ZipFile(kit) as archive:
+        if sorted(archive.namelist()) != sorted([*expected, "brc.exe"]):
+            raise ValueError("Unexpected, missing or duplicate ZIP entry")
+        for name, data in expected.items():
+            if (
+                archive.getinfo(name).file_size != len(data)
+                or archive.read(name) != data
+            ):
+                raise ValueError(f"Kit file differs from source checkout: {name}")
+        with archive.open("brc.exe") as binary:
+            if windows_arch(binary) != "x86_64":
+                raise ValueError("This alpha supports Windows x64 only")
+        if executable is not None:
+            with archive.open("brc.exe") as binary, executable.open("rb") as built:
+                if (
+                    hashlib.file_digest(binary, "sha256").digest()
+                    != hashlib.file_digest(built, "sha256").digest()
+                ):
+                    raise ValueError("Archived binary differs from the release build")
+        if archive.testzip() is not None:
+            raise ValueError("Corrupt ZIP entry")
+    return {kit.name: digest}
 
 
 def notes(repo, tag, kits):
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise ValueError("Expected GitHub owner/repository")
     base = f"https://github.com/{repo}/releases/download/{tag}"
-    lines = [
-        (
-            f"Download and review [install.ps1]({base}/install.ps1) for Windows or "
-            f"[install.sh]({base}/install.sh) for Linux and macOS. From its folder, "
-            "run the command for your platform. Use a fresh destination."
-        ),
-    ]
-    for name, digest in kits.items():
-        shell, command = (
-            ("powershell", "./install.ps1")
-            if name.endswith(".zip")
-            else ("sh", "sh ./install.sh")
-        )
-        lines.append(
-            f"### {name}\n\n```{shell}\n{command} '{base}/{name}' '{digest}'\n```"
-        )
-    lines.append(
-        "Keep the kit together and open `brc-kit/START.md`. These builds are unsigned."
-    )
-    return "\n\n".join(lines)
+    digest = kits[ARCHIVE]
+    return f"""**Windows x64 only · unsigned alpha**
+
+For trusted static props. Review transparency, fine lettering and engraving in
+[known limitations](https://github.com/{repo}/blob/{tag}/docs/release-readiness.md).
+The stained-glass lamp misses all three bright views and loses fine metalwork.
+Studio simulations do not establish physical phone performance.
+
+Download and review [install.ps1]({base}/install.ps1). For a public release,
+run this from the installer's folder in PowerShell with a fresh destination.
+
+```powershell
+./install.ps1 '{base}/{ARCHIVE}' '{digest}'
+```
+
+For a private release, download the ZIP while signed in and replace the URL
+with its local path. Verify the checksum against an independently trusted
+source. Keep the kit together and open `brc-kit/START.md`."""
 
 
 if __name__ == "__main__":
-    tag = os.environ["GITHUB_REF_NAME"]
-    kits = verify(tag, Path(sys.argv[1]))
-    print(notes(os.environ["GITHUB_REPOSITORY"], tag, kits))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
+    parser.add_argument(
+        "--exe", type=Path, help="Override the local release build path"
+    )
+    parser.add_argument("--tag", default=TAG)
+    args = parser.parse_args()
+    if not args.repo:
+        parser.error("Provide --repo OWNER/REPOSITORY or GITHUB_REPOSITORY")
+    exe = args.exe or args.directory.parent / "release" / "brc.exe"
+    print(notes(args.repo, args.tag, verify(args.tag, args.directory, exe)))

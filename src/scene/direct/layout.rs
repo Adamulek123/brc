@@ -117,14 +117,51 @@ pub(super) fn featured(materials: &[Material], main: usize, size: usize) -> Opti
     let mut out = vec![(0, 0, 0, 0); materials.len()];
     let y = size - bottom;
     out[main] = (0, 0, size, y);
-    for (i, &id) in detailed.iter().enumerate() {
-        let edge = |i: usize| i * (size - col) / detailed.len();
-        out[id] = (edge(i), y, edge(i + 1) - edge(i), bottom);
+    // On small backlit atlases glancing reflections carry shallow relief.
+    // Give normal-mapped metal a larger share of the trim row, preserving
+    // the panel and minimum widths. Leave the 512px control unchanged.
+    let weights: Vec<usize> = detailed
+        .iter()
+        .map(|&id| {
+            let m = &materials[id];
+            if size <= 256 && m.normal.is_some() && m.metal >= 0.5 {
+                3
+            } else {
+                2
+            }
+        })
+        .collect();
+    for (&id, (x, width)) in detailed.iter().zip(trim_widths(size - col, &weights)) {
+        out[id] = (x, y, width, bottom);
     }
     for (i, &id) in constant.iter().enumerate() {
         out[id] = (size - col, y + col * i, col, col);
     }
     Some(out)
+}
+
+fn trim_widths(width: usize, weights: &[usize]) -> impl Iterator<Item = (usize, usize)> {
+    let total: usize = weights.iter().sum();
+    let free = width - 8 * weights.len();
+    let mut consumed = 0;
+    let mut x = 0;
+    weights.iter().enumerate().map(move |(i, w)| {
+        consumed += w;
+        let end = 8 * (i + 1) + free * consumed / total;
+        let start = x;
+        x = end;
+        (start, end - start)
+    })
+}
+
+#[test]
+fn reflective_trim_uses_only_spare_width() {
+    let row = |w| trim_widths(w, &[2, 2, 3]).collect::<Vec<_>>();
+    assert_eq!(row(24), [(0, 8), (8, 8), (16, 8)]);
+    assert_eq!(row(234), [(0, 68), (68, 68), (136, 98)]);
+    for w in 24..256 {
+        assert_eq!(row(w).iter().map(|r| r.1).sum::<usize>(), w);
+    }
 }
 
 #[test]

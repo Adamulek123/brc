@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import zipfile
 from pathlib import Path
 
-from package import ROOT, VERSION
-from release import notes, verify
+from package import ROOT, windows_contents
+from release import ARCHIVE, TAG, notes, verify
 
 
 def check_kit(kit):
@@ -32,6 +33,8 @@ def check_kit(kit):
         assert (kit / path).read_bytes() == (ROOT / path).read_bytes(), path
     assert not (kit / "scripts").exists()
     start = kit / "START.md"
+    if os.name == "nt":
+        assert "unsigned alpha" in start.read_text(encoding="utf-8")
     assert "](docs/project.md)" in start.read_text(encoding="utf-8")
     for doc in (
         start,
@@ -79,36 +82,52 @@ def check_installer(work):
 
 
 def check_release(directory):
-    tag = "v" + VERSION
-    for suffix in ("windows-x86_64.zip", "macos-aarch64.tar.gz", "linux-x86_64.tar.gz"):
-        kit = directory / f"brc-{VERSION}-{suffix}"
-        kit.write_bytes(suffix.encode())
-        digest = hashlib.sha256(kit.read_bytes()).hexdigest()
-        checksum = directory / (kit.name + ".sha256")
-        checksum.write_text(f"{digest}  {kit.name}\n", encoding="ascii")
-    kits = verify(tag, directory)
-    body = notes("owner/project", tag, kits)
-    assert len(kits) == 3
-    for name, digest in kits.items():
-        assert f"/owner/project/releases/download/{tag}/{name}' '{digest}'" in body
+    kit = directory / ARCHIVE
+    checksum = directory / (kit.name + ".sha256")
 
-    def rejected(ref):
+    def build(machine=0x8664, extra=None):
+        # A non-executable PE header isolates the release architecture check.
+        exe = bytes(b"MZ" + bytes(58) + (64).to_bytes(4, "little"))
+        exe += b"PE\0\0" + machine.to_bytes(2, "little")
+        with zipfile.ZipFile(kit, "w") as archive:
+            archive.writestr("brc.exe", exe)
+            for name, data in windows_contents().items():
+                archive.writestr(name, data)
+            if extra:
+                archive.writestr(extra, b"private")
+        digest = hashlib.sha256(kit.read_bytes()).hexdigest()
+        checksum.write_text(f"{digest}  {kit.name}\n", encoding="ascii")
+
+    def rejected(ref=TAG, executable=None):
         try:
-            verify(ref, directory)
+            verify(ref, directory, executable)
         except (ValueError, FileNotFoundError):
             return
         raise AssertionError(f"Accepted invalid release {ref}")
 
-    rejected(tag + "-other")
+    build()
+    kits = verify(TAG, directory)
+    body = notes("owner/project", TAG, kits)
+    assert list(kits) == [ARCHIVE]
+    assert (
+        f"/owner/project/releases/download/{TAG}/{ARCHIVE}' '{kits[ARCHIVE]}'" in body
+    )
+    assert "unsigned" in body and "install.ps1" in body and "install.sh" not in body
+    rejected(TAG + "-other")
+    rejected(executable=checksum)
     extra = directory / "mobile.json"
     extra.touch()
-    rejected(tag)
+    rejected()
     extra.unlink()
     kit.write_bytes(b"corrupt")
-    rejected(tag)
+    rejected()
+    build(0xAA64)
+    rejected()
+    build(extra="runs/private.png")
+    rejected()
     kit.unlink()
     checksum.unlink()
-    rejected(tag)
+    rejected()
 
 
 if __name__ == "__main__":

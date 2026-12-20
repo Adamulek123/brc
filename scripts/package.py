@@ -42,9 +42,22 @@ def guide(name, path, files):
     ).encode()
 
 
-def contents(executable):
+def windows_arch(binary):
+    """Use the executable's PE machine field, even under Windows emulation."""
+    header = binary.read(64)
+    if len(header) == 64 and header[:2] == b"MZ":
+        binary.seek(int.from_bytes(header[60:64], "little"))
+        pe = binary.read(6)
+        if pe[:4] == b"PE\0\0":
+            machine = int.from_bytes(pe[4:6], "little")
+            if machine in (0x8664, 0xAA64):
+                return "x86_64" if machine == 0x8664 else "aarch64"
+    raise ValueError("Expected a Windows x64 or ARM64 executable")
+
+
+def contents():
     root = ROOT
-    files = {executable.name: executable}
+    files = {}
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "skills/brc/SKILL.md"):
         files[name] = root / name
     notices = sorted((root / "notices").rglob("*"))
@@ -101,6 +114,16 @@ def contents(executable):
             files[name] = guide(name, path, files)
         elif not path.is_file() or path.is_symlink() or not path.stat().st_size:
             raise ValueError(f"Missing or invalid kit file: {path}")
+    return {k: v if isinstance(v, bytes) else v.read_bytes() for k, v in files.items()}
+
+
+def windows_contents():
+    files = contents()
+    files["START.md"] = (
+        f"> **BRC {VERSION} · Windows · unsigned alpha**  \n"
+        "> Use trusted assets. Review glass, lettering and fine details before shipping. "
+        "Mobile hardware performance remains unverified.\n\n"
+    ).encode() + files["START.md"]
     return files
 
 
@@ -116,26 +139,25 @@ def main():
         != f"brc {VERSION}"
     ):
         raise ValueError(f"Rebuild {exe} for Cargo version {VERSION}")
-    files = contents(exe)
+    files = windows_contents() if windows else contents()
+    files[exe.name] = exe.read_bytes()
+    if windows:
+        arch = windows_arch(io.BytesIO(files[exe.name]))
     out = target / "dist"
     out.mkdir(exist_ok=True, parents=True)
     kit = out / (f"brc-{VERSION}-{os_name}-{arch}" + (".zip" if windows else ".tar.gz"))
     if windows:
-        with zipfile.ZipFile(kit, "w", zipfile.ZIP_DEFLATED) as archive:
-            for name, path in files.items():
-                if isinstance(path, bytes):
-                    archive.writestr(name, path)
-                else:
-                    archive.write(path, name)
+        with zipfile.ZipFile(kit, "w") as archive:
+            for name, data in sorted(files.items()):
+                # Exclude timestamps and local file metadata from the ZIP.
+                archive.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED)
     else:
         with tarfile.open(kit, "w:gz") as archive:
-            for name, path in files.items():
-                if isinstance(path, bytes):
-                    info = tarfile.TarInfo(name)
-                    info.size = len(path)
-                    archive.addfile(info, io.BytesIO(path))
-                else:
-                    archive.add(path, name, recursive=False)
+            for name, data in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                info.mode = 0o755 if name == exe.name else 0o644
+                archive.addfile(info, io.BytesIO(data))
     sha = hashlib.sha256(kit.read_bytes()).hexdigest()
     Path(str(kit) + ".sha256").write_text(
         f"{sha}  {kit.name}\n", encoding="ascii", newline="\n"

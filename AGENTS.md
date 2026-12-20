@@ -45,7 +45,7 @@ For static scenery, test `freezeStatic = true` in the [runtime](docs/runtime.md)
 
 ## Develop the compiler
 
-This is a standalone Rust tool and benchmark. Work in this Git repository. The adjacent games, assets, running game sessions and template are unrelated. Keep checkouts, evidence and temporary files under C:/rouglike. No publishing or asset uploads.
+This is a standalone Rust tool and benchmark. Work in this Git repository. The adjacent games, assets, running game sessions and template are unrelated. Keep checkouts, evidence and temporary files within the workspace. No publishing or asset uploads.
 
 ## One iteration
 
@@ -64,7 +64,7 @@ This is a standalone Rust tool and benchmark. Work in this Git repository. The a
 
 ## Parallel work
 
-Use one owner per file and one Studio operator. See docs/workflow.md for the queue. Do not start delegates without authorization. When authorized, use T3 Code delegate_task for durable tasks. Check capabilities and supported worktree placement first. Use a worktree only if the orchestrator guarantees a path under C:/rouglike, preferably .worktrees/blender-roblox-compiler/<branch>. Otherwise use disjoint scoped shared work if safe, or report the limitation. Never create a child's checkout through a shell or its prompt. Use the same committed local base. No nested delegation. Keep target/ and runs/ local to each checkout.
+Use one owner per file and one Studio operator. See docs/workflow.md for the queue. Do not start delegates without authorization. When authorized, use T3 Code delegate_task for durable tasks. Check capabilities and supported worktree placement first. Use a worktree only if the orchestrator guarantees a path inside the workspace. Otherwise use disjoint scoped shared work if safe, or report the limitation. Never create a child's checkout through a shell or its prompt. Use the same committed local base. No nested delegation. Keep target/ and runs/ local to each checkout.
 
 ## Communication between agents
 

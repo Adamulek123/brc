@@ -5,8 +5,8 @@ Run from the compiler repository root with Rust, a C++ toolchain for meshoptimiz
 ```powershell
 cargo build --release --locked
 $env:BLENDER = (Get-ChildItem "$env:LOCALAPPDATA/Programs/Blender Foundation/*4.5*/blender.exe" | Select-Object -First 1).FullName
-target/release/brc --input C:/models/chair.glb --name chair --budget 18000 --atlas-size 512 --lods 3
-target/release/brc --input C:/models/drape.blend --frames 1:48:2 --name motion
+target/release/brc --input models/chair.glb --name chair --budget 18000 --atlas-size 512 --lods 3
+target/release/brc --input models/drape.blend --frames 1:48:2 --name motion
 python scripts/test_scene.py target/release/brc.exe
 ```
 

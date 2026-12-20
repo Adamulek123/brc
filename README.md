@@ -27,7 +27,7 @@ This example explicitly checks geometric coverage for dark surfaces. The default
 
 ## Try your own model
 
-The alpha is available from source. Build with stable Rust, Cargo and a C++ toolchain using `cargo build --release --locked --bin brc`. Put `target/release` on PATH or use the executable's full path. The [native kit](docs/distribution.md) includes the bridge, licenses and offline guides. Static GLBs need no Blender or network. A trusted saved Blender scene needs Blender 4.5.
+The first alpha targets **Windows x64**. Use the [unsigned Windows kit](docs/distribution.md) if supplied, or build from source with stable Rust, Cargo and a C++ toolchain using `cargo build --release --locked --bin brc`. Put `target/release` on PATH or use the executable's full path. The kit includes the bridge, licenses and offline guides. Static GLBs need no Blender or network. A trusted saved Blender scene needs Blender 4.5.
 
 ```sh
 brc doctor --json

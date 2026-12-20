@@ -1,0 +1,316 @@
+{
+  "studio": "0.751.0.7511598",
+  "scope": "Windows Studio Play, default viewport, frozen static meshes, one fresh place per run. Timings in milliseconds exclude the explicit wait. Module hashes identify the original files before instrumentation.",
+  "modules": {
+    "brass_diya_lantern": "fe5146ccc5776c8efdcd67551e7747e5b275b5f00d5a27dd3ac35e8d42ee554c",
+    "circuit_board": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+    "filmstrip_projector_8mm": "37451bc5810d1e1a81944066e9de8d8f884ea50f41f9bf5630fc8089e8ffd671",
+    "khronos-flighthelmet": "5c4d43000168cd091c064615276f3e224bccb523ea5a3dd761ddea649f995860",
+    "khronos-stainedglasslamp": "d208b5211f951aa75ca449f0f88e87f40be9f359795cdfedff172b2fe5725d20",
+    "korean_fire_extinguisher_01": "8c327c58475a98789fa45ddd017eb818a46b80b2d4e8407f888cf0ca6e593cac",
+    "ph-drill-press-01": "c1b716ad2084447c8d3aca2e272dd6c6c78e5e4781f7d3b921f9b90dfdef9aa9",
+    "vintage_suitcase": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+    "wheelchair_01": "13e264d315a12cbe189aefdd427cda777382f98a6c442e2805fda40f9d8e3c78"
+  },
+  "uninstrumented": {
+    "filmstrip_projector_8mm": 115.397,
+    "brass_diya_lantern": 2275.103,
+    "circuit_board": 131.418,
+    "korean_fire_extinguisher_01": 148.756,
+    "khronos-stainedglasslamp": 280.972,
+    "vintage_suitcase": 115.116,
+    "khronos-flighthelmet": 213.859,
+    "ph-drill-press-01": 97.767,
+    "wheelchair_01": 82.231
+  },
+  "experiments": [
+    {
+      "settle_seconds": 0,
+      "ms": {
+        "ph-drill-press-01": {
+          "packet": 24.508,
+          "image": 0.495,
+          "surface": 0.127,
+          "mesh": 0.037,
+          "freeze": 1346.299,
+          "part": 1372.977,
+          "total": 2786.575,
+          "repeat": 0.123
+        },
+        "vintage_suitcase": {
+          "packet": 19.984,
+          "image": 0.698,
+          "surface": 0.201,
+          "mesh": 0.062,
+          "freeze": 43.845,
+          "part": 34.196,
+          "total": 131.815,
+          "repeat": 0.247
+        },
+        "wheelchair_01": {
+          "packet": 17.748,
+          "image": 0.41,
+          "surface": 0.109,
+          "mesh": 0.022,
+          "freeze": 28.856,
+          "part": 16.454,
+          "total": 98.952,
+          "repeat": 0.32
+        },
+        "brass_diya_lantern": {
+          "packet": 21.844,
+          "image": 0.379,
+          "surface": 0.094,
+          "mesh": 0.117,
+          "freeze": 90.995,
+          "part": 86.415,
+          "total": 228.435,
+          "repeat": 0.337
+        },
+        "circuit_board": {
+          "packet": 17.973,
+          "image": 0.618,
+          "surface": 0.085,
+          "mesh": 0.043,
+          "freeze": 30.671,
+          "part": 32.503,
+          "total": 116.998,
+          "repeat": 0.283
+        },
+        "filmstrip_projector_8mm": {
+          "packet": 24.245,
+          "image": 0.273,
+          "surface": 0.077,
+          "mesh": 0.034,
+          "freeze": 47.204,
+          "part": 33.334,
+          "total": 132.426,
+          "repeat": 0.166
+        },
+        "khronos-flighthelmet": {
+          "packet": 12.639,
+          "image": 0.421,
+          "surface": 0.104,
+          "mesh": 0.13,
+          "freeze": 81.154,
+          "part": 103.096,
+          "total": 225.683,
+          "repeat": 0.37
+        },
+        "khronos-stainedglasslamp": {
+          "packet": 19.085,
+          "image": 0.421,
+          "surface": 0.084,
+          "mesh": 0.236,
+          "freeze": 120.393,
+          "part": 122.797,
+          "total": 298.573,
+          "repeat": 0.758
+        },
+        "korean_fire_extinguisher_01": {
+          "packet": 16.396,
+          "image": 0.571,
+          "surface": 0.125,
+          "mesh": 0.087,
+          "freeze": 65.016,
+          "part": 49.119,
+          "total": 165.335,
+          "repeat": 0.387
+        }
+      },
+      "place_sha256": "d499304328c54f6852aac451faf73359ca926e1a227237c6ac3f15c38ca136c6"
+    },
+    {
+      "settle_seconds": 4,
+      "ms": {
+        "khronos-flighthelmet": {
+          "packet": 41.378,
+          "image": 0.705,
+          "surface": 0.179,
+          "mesh": 0.178,
+          "freeze": 74.783,
+          "part": 125.184,
+          "total": 323.109,
+          "repeat": 0.594
+        },
+        "khronos-stainedglasslamp": {
+          "packet": 24.399,
+          "image": 0.479,
+          "surface": 0.144,
+          "mesh": 0.213,
+          "freeze": 116.525,
+          "part": 148.544,
+          "total": 331.233,
+          "repeat": 0.758
+        },
+        "korean_fire_extinguisher_01": {
+          "packet": 17.087,
+          "image": 0.646,
+          "surface": 0.24,
+          "mesh": 0.092,
+          "freeze": 64.249,
+          "part": 49.462,
+          "total": 180.154,
+          "repeat": 0.276
+        },
+        "ph-drill-press-01": {
+          "packet": 27.166,
+          "image": 0.308,
+          "surface": 0.091,
+          "mesh": 0.02,
+          "freeze": 22.148,
+          "part": 15.94,
+          "total": 97.989,
+          "repeat": 0.176
+        },
+        "vintage_suitcase": {
+          "packet": 24.41,
+          "image": 0.331,
+          "surface": 0.116,
+          "mesh": 0.068,
+          "freeze": 42.096,
+          "part": 31.308,
+          "total": 131.17,
+          "repeat": 0.229
+        },
+        "wheelchair_01": {
+          "packet": 12.667,
+          "image": 0.384,
+          "surface": 0.175,
+          "mesh": 0.043,
+          "freeze": 25.145,
+          "part": 16.915,
+          "total": 82.543,
+          "repeat": 0.17
+        },
+        "brass_diya_lantern": {
+          "packet": 19.126,
+          "image": 0.523,
+          "surface": 0.111,
+          "mesh": 0.123,
+          "freeze": 71.354,
+          "part": 80.75,
+          "total": 198.804,
+          "repeat": 0.412
+        },
+        "circuit_board": {
+          "packet": 17.299,
+          "image": 0.351,
+          "surface": 0.089,
+          "mesh": 0.043,
+          "freeze": 31.314,
+          "part": 33.154,
+          "total": 115.671,
+          "repeat": 0.311
+        },
+        "filmstrip_projector_8mm": {
+          "packet": 24.029,
+          "image": 0.365,
+          "surface": 0.113,
+          "mesh": 0.045,
+          "freeze": 46.092,
+          "part": 32.664,
+          "total": 132.749,
+          "repeat": 0.271
+        }
+      },
+      "place_sha256": "aebd04dfc58645bb169e1cbc0ffb4200e1f944867fb5cc6a0609d5b771e99692"
+    },
+    {
+      "settle_seconds": 4,
+      "ms": {
+        "ph-drill-press-01": {
+          "packet": 21.496,
+          "image": 0.497,
+          "surface": 0.199,
+          "mesh": 0.033,
+          "freeze": 35.627,
+          "part": 16.397,
+          "total": 111.077,
+          "repeat": 0.236
+        },
+        "vintage_suitcase": {
+          "packet": 16.039,
+          "image": 0.427,
+          "surface": 0.113,
+          "mesh": 0.049,
+          "freeze": 39.651,
+          "part": 32.499,
+          "total": 115.185,
+          "repeat": 0.234
+        },
+        "wheelchair_01": {
+          "packet": 18.826,
+          "image": 0.51,
+          "surface": 0.136,
+          "mesh": 0.026,
+          "freeze": 32.945,
+          "part": 16.631,
+          "total": 98.676,
+          "repeat": 0.168
+        },
+        "brass_diya_lantern": {
+          "packet": 25.517,
+          "image": 0.561,
+          "surface": 0.135,
+          "mesh": 0.161,
+          "freeze": 83.5,
+          "part": 83.056,
+          "total": 230.874,
+          "repeat": 0.531
+        },
+        "circuit_board": {
+          "packet": 22.765,
+          "image": 0.464,
+          "surface": 0.207,
+          "mesh": 0.058,
+          "freeze": 27.406,
+          "part": 33.786,
+          "total": 126.655,
+          "repeat": 0.181
+        },
+        "filmstrip_projector_8mm": {
+          "packet": 24.062,
+          "image": 0.468,
+          "surface": 0.117,
+          "mesh": 0.042,
+          "freeze": 40.135,
+          "part": 33.778,
+          "total": 132.468,
+          "repeat": 0.249
+        },
+        "khronos-flighthelmet": {
+          "packet": 15.92,
+          "image": 0.374,
+          "surface": 0.101,
+          "mesh": 0.164,
+          "freeze": 74.019,
+          "part": 91.149,
+          "total": 214.644,
+          "repeat": 0.623
+        },
+        "khronos-stainedglasslamp": {
+          "packet": 20.007,
+          "image": 0.521,
+          "surface": 0.122,
+          "mesh": 0.202,
+          "freeze": 99.21,
+          "part": 141.706,
+          "total": 297.817,
+          "repeat": 0.688
+        },
+        "korean_fire_extinguisher_01": {
+          "packet": 16.793,
+          "image": 0.515,
+          "surface": 0.126,
+          "mesh": 0.078,
+          "freeze": 67.963,
+          "part": 64.024,
+          "total": 179.09,
+          "repeat": 0.311
+        }
+      },
+      "place_sha256": "a4e72a9b8bffa2f881ef77cbc49c1a282337c349f0a562e004de278b4f068702"
+    }
+  ]
+}

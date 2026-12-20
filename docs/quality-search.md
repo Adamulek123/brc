@@ -38,6 +38,10 @@ Read the final JSON line. Exit 0 selects a module. Exit 1 leaves `selected` null
 
 ## Check a critical region
 
+Adaptive fits may report `protected_label_tiles`. Up to two small, bright, low-chroma UV islands with high contrast in both directions get dedicated atlas space. This can improve instrument plates at the cost of fewer pixels for other surfaces. Check the neighboring trim as well as the lettering. On a featured panel layout, normal-mapped metal gets a larger share of spare trim space.
+
+`coated_panel_proxy` reports an approximation for coated, backlit transmitting panels. The compiler adjusts roughness, reflected light and the existing glow mask without increasing coverage. Compare bright and dim views separately. A gain under dim lighting can coincide with a loss under bright lighting.
+
 For lettering, grooves and engravings, enable [local edge checks](detail-scoring.md). The drill's side plate passes the original coverage and color gates while its lettering loses most of the source contrast.
 
 Use `scripts/edge_render.py` from Blender to render a directory with matching `NAME.glb` and `NAME.rbxmx` files in the checkout. Choose a view that exposes the feature. Run a second view from behind or below.
