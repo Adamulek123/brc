@@ -51,6 +51,14 @@ def check_mobile_target(exe, work):
     assert not config.exists() and not (work / "runs").exists()
     built = run(*args)
     assert built["gate_passed"] and built["policy"] == plan["policy"]
+    assert built["optimization"] == plan["optimization"]
+    assert built["visual"] == "coverage_control"
+    assert plan["plan"]["jobs"][2]["when"] == "previous_transfer_rejected"
+    assert not built["selected"]["decisions"]["normal_transfer"]
+    assert not built["selected"]["decisions"]["retried_without_transfer"]
+    fixture(work / "black.glb", black=True)
+    dark = run("optimize", "black.glb", "--target", mobile)
+    assert dark["gate_passed"] and dark["selected"]["coverage"]["iou"] == 1
     run("verify", built["selected"]["module"])
     # A bad target must leave the worker usable for a scored reference build.
     jobs = [

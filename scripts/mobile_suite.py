@@ -79,10 +79,27 @@ def packet_cost(module):
     }, hashlib.sha256(raw).hexdigest()
 
 
-def trial(exe, model, tier, work, module, measure=invoke):
+def trial(exe, model, tier, work, module, measure=invoke, automatic=False):
     policy = POLICIES[tier]
     spec = {"input": str(ROOT / model["path"]), **policy}
-    code, result, sample = measure(exe, work, {"fit": spec, "brief": True})
+    request = {"fit": spec, "brief": True}
+    if automatic:
+        (work / "brc.json").write_text(
+            json.dumps({"version": 1, "profiles": POLICIES}), encoding="utf-8"
+        )
+        request = {
+            "op": "optimize",
+            "input": spec["input"],
+            "profile": tier,
+            "brief": True,
+        }
+    code, result, sample = measure(exe, work, request)
+    if automatic:
+        require(
+            result["policy"]["profile"] == tier
+            and result["visual"] == "coverage_control",
+            "wrong optimization profile",
+        )
     row = verify_fit(model, tier, work, module, code, result)
     require(len(list(work.rglob("Scene.rbxmx"))) == int(code == 0), "extra module")
     return row, sample
@@ -298,7 +315,13 @@ def run(args, models, workspace):
                 for _ in range(args.trials):
                     with tempfile.TemporaryDirectory(dir=workspace) as work:
                         row, sample = trial(
-                            args.exe, model, tier, Path(work), module, args.measure
+                            args.exe,
+                            model,
+                            tier,
+                            Path(work),
+                            module,
+                            args.measure,
+                            args.automatic,
                         )
                     require(
                         not samples or rows[key] == row, "unstable output across trials"
@@ -377,8 +400,15 @@ def main():
         help="Time one request per worker after a capabilities handshake",
     )
     parser.add_argument("--compile-only", action="store_true")
+    parser.add_argument(
+        "--automatic",
+        action="store_true",
+        help="Exercise optimize with all three project profiles",
+    )
     parser.add_argument("--blender", default=os.getenv("BLENDER") or "blender")
     args = parser.parse_args()
+    if args.automatic and args.pack_size:
+        parser.error("automatic strategy requires individual jobs")
     if not 0 <= args.pack_size <= 64:
         parser.error("pack size must be 0..64")
     args.packs = []
@@ -430,6 +460,8 @@ def main():
         "summary": summary,
         "rows": rows,
     }
+    if args.automatic:
+        report["automatic"] = True
     if args.pack_size:
         report["pack_size"] = args.pack_size
         report["packs"] = args.packs

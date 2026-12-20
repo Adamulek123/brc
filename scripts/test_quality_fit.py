@@ -10,6 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import check_visual_release as release
 import quality_fit as fit
 
 
@@ -109,7 +110,7 @@ class QualitySearch(unittest.TestCase):
                 "3000",
                 "--sha256",
                 fit.sha(self.src),
-                *(["--bake-normals"] if "baked" in scores else []),
+                *([] if "baked" in scores else ["--no-bake-normals"]),
             )
 
     def test_bake_must_beat_both_other_candidates(self):
@@ -173,6 +174,30 @@ class QualitySearch(unittest.TestCase):
         rows["standard"]["status"] = "invalid"
         with self.assertRaises(ValueError):
             fit.choose(rows)
+
+
+class ReleaseGate(unittest.TestCase):
+    def test_incomplete_or_false_pass(self):
+        def original():
+            return json.loads(release.PIN.read_bytes())
+
+        with redirect_stdout(io.StringIO()):
+            release.check(original())
+            for mutate in (
+                lambda d: d["verified"].clear(),
+                lambda d: d["standard_retry"].clear(),
+                lambda d: d["rows"]["ph-drill-press-01"]["views"].pop(),
+                lambda d: d["rows"]["ph-drill-press-01"]["base_color"].update(
+                    colors=[0.1] * 5
+                ),
+                lambda d: d["verified"].update(
+                    {"khronos-stainedglasslamp": "automatic"}
+                ),
+            ):
+                report = original()
+                mutate(report)
+                with self.assertRaises(ValueError):
+                    release.check(report)
 
 
 if __name__ == "__main__":

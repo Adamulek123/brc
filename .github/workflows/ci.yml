@@ -1,11 +1,13 @@
 name: Build and verify the agent kit
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
     inputs:
       upload_kit:
-        description: Save both unsigned test kits as workflow artifacts on main
+        description: Run full validation and save unsigned kits on main
         type: boolean
         default: false
       benchmark:
@@ -13,6 +15,7 @@ on:
         type: boolean
         default: false
 env:
+  FULL: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.benchmark || inputs.upload_kit }}
   PYTHONUTF8: "1"
   RUSTUP_TOOLCHAIN: "1.97.1"
 permissions:
@@ -39,7 +42,7 @@ jobs:
             blender: blender-4.5.17-linux-x64.tar.xz
             digest: b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -47,6 +50,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
+      - name: Shorten smoke builds without changing release binaries
+        if: env.FULL != 'true'
+        shell: bash
+        run: |
+          echo 'CARGO_PROFILE_RELEASE_LTO=off' >> "$GITHUB_ENV"
+          echo 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> "$GITHUB_ENV"
+      - name: Validate release tag against Cargo version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python -c "import os, sys; sys.path.insert(0, 'scripts'); from release import TAG; sys.exit(0 if TAG == os.environ['GITHUB_REF_NAME'] else 'Expected ' + TAG)"
       - run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --component rustfmt,clippy
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
@@ -77,18 +89,28 @@ jobs:
       - name: Test installed CLI, JSON Lines, MCP, visual checks and scene packs
         shell: bash
         run: |
-          for test in kit normal_fit project automation pack worker focus glb_materials snapshot_profiles; do
+          tests=(kit normal_fit project glb_materials)
+          if [[ "$FULL" == true ]]; then
+            tests+=(automation pack worker focus snapshot_profiles)
+          fi
+          for test in "${tests[@]}"; do
             echo "Testing $test"
             python "scripts/test_$test.py" "${{ matrix.exe }}"
           done
       - name: Pinned preview gate from installed kit
-        run: ./${{ matrix.exe }} --json --all --brief --scores-only --against baselines/preview.json --name ci
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$FULL" == true ]]; then flags+=(--all); fi
+          ./${{ matrix.exe }} --json "${flags[@]}" --brief --scores-only --against baselines/preview.json --name ci
       - name: Check distribution contents and installer safeguards
-        run: python scripts/test_distribution.py brc-kit
+        shell: bash
+        run: python scripts/test_distribution.py brc-kit target/dist/brc-*-${{ matrix.platform }}-x86_64.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
       - name: Audit the Windows x64 alpha and generate draft notes
         if: runner.os == 'Windows'
         run: python scripts/release.py target/dist > release-notes.md
       - name: Install checksum-pinned Blender 4.5 for headless tests
+        if: env.FULL == 'true'
         shell: bash
         env:
           ARCHIVE: ${{ matrix.blender }}
@@ -106,8 +128,10 @@ jobs:
           fi
           echo "BLENDER=$blender" >> "$GITHUB_ENV"
       - name: Check installed bridge and native import against Blender
+        if: env.FULL == 'true'
         run: python scripts/test_blend.py ${{ matrix.exe }} --stress
       - name: Exercise the Rust retention limit with a real Blender file
+        if: env.FULL == 'true'
         shell: bash
         run: |
           files=(runs/blend-*/flat.blend)
@@ -115,15 +139,25 @@ jobs:
           test -f "${files[0]}"
           BRC_TEST_BLEND="${files[0]}" cargo test --release --locked retention_limit -- --ignored
       - name: Measure pinned mobile GLBs
-        if: inputs.benchmark
+        if: env.FULL == 'true'
         shell: bash
         run: |
           python scripts/bench_mobile.py ${{ matrix.exe }} --fetch > target/library.json
           python scripts/mobile_assets.py --fetch
           python scripts/test_pack_mobile.py ${{ matrix.exe }} --out target/packs.json
           python scripts/mobile_suite.py ${{ matrix.exe }} target/mobile.json
+          python scripts/mobile_suite.py ${{ matrix.exe }} target/automatic.json --automatic
+      - name: Independent geometry, color and lighting on production assets
+        if: env.FULL == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/edge_assets.py --fetch
+          python scripts/production_khronos.py --fetch
+          python scripts/production_polyhaven.py --fetch
+          python scripts/edge_suite.py ${{ matrix.exe }} target/production --automatic --production > target/production.log || { tail -50 target/production.log; exit 1; }
+          python scripts/check_visual_release.py target/production/report.json
       - name: Save benchmark reports including measured failures
-        if: always() && inputs.benchmark
+        if: always() && env.FULL == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: benchmarks-${{ matrix.platform }}-x86_64
@@ -131,11 +165,13 @@ jobs:
             target/library.json
             target/packs.json
             target/mobile.json
+            target/automatic.json
+            target/production/report.json
           if-no-files-found: warn
           retention-days: 7
       - name: Save unsigned test kit
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.ref == 'refs/heads/main' && inputs.upload_kit
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.upload_kit)
         with:
           name: brc-${{ matrix.platform }}-x86_64
           path: |

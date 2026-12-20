@@ -33,7 +33,11 @@ For a one-off GLB or Blender scene, use `brc optimize prop.glb --target roblox-m
 
 The first limit is the total near triangles, from 16 to 6,000. Texture bytes count decoded RGBA maps. Packet bytes count the serialized payload inside the Roblox module. Parts count runtime mesh chunks. The estimate shows how many full maps would fit by themselves at each atlas size. Uniform channels can use one texel. The actual build measures every limit and reports the SHA-256 of the policy file. Device memory, frame time, peak build memory and the enclosing XML file have separate costs.
 
-`optimize` delegates to [fit](fit-glb.md). Use a static GLB or the saved frame of a trusted Blender scene. Pass `--reference ref.png` for an independent first lit comparison. With automatic control, `coverage` reports a second overlap and color diagnostic using actual covered sample counts. This helps identify dark objects that disappear from the brightness mask. Existing brightness-based checks still govern publication. Exit 1 means measured rejection. Exit 2 means invalid input or an execution error. An absent score or null gate is unmeasured.
+`optimize` delegates to [fit](fit-glb.md). Use a static GLB or the saved frame of a trusted Blender scene. Pass `--reference ref.png` for an independent first lit comparison. Without a reference, `optimize` compares covered samples and lit color against a 512px compiler control. This keeps dark objects measurable. Brightness is an additional diagnostic that can be unavailable for an entirely dark control. Supplied references retain their own brightness and validity checks.
+
+For GLBs, BRC tries adaptive texture allocation, attachment protection and normal transfer where eligible. A failed transfer candidate gets one retry with source normals at the same size and triangle limit before the search moves on. Plans label these conditional jobs. The `optimization` object records the strategy. Read `selected.decisions` for operations actually used and review flags for fine detail, transparency or borderline first views. These flags are prompts for inspection. A clear flag cannot guarantee fidelity. Run the [independent search](quality-search.md) before approving a prop. The manual `fit` defaults are unchanged.
+
+Exit 1 means measured rejection. Exit 2 means invalid input or an execution error. An absent score or null gate is unmeasured.
 
 ## Wire requests
 

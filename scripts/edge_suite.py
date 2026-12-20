@@ -9,6 +9,7 @@ from pathlib import Path
 from edge_assets import verify
 from mobile_suite import packet_cost, require, sha, verify_fit
 from production_suite import verify_geometry
+from quality_fit import STANDARD, compile_fit, score
 from showcase_render import CASES, ROOT
 
 OPTIONS = [
@@ -26,11 +27,22 @@ OPTIONS = [
 ]
 
 
-def run(exe, work, blender, adaptive=False, bake_normals=False):
+def run(
+    exe,
+    work,
+    blender,
+    adaptive=False,
+    bake_normals=False,
+    automatic=False,
+    production=False,
+):
     require(not bake_normals or adaptive, "normal transfer requires adaptive fitting")
     options = OPTIONS + (["--adaptive"] if adaptive else [])
     if bake_normals:
         options.append("--bake-normals")
+    if automatic:
+        require(not adaptive, "automatic mode selects its own strategies")
+        options = ["--target", "roblox-mobile", "--brief", "--json"]
     sources = {
         "edge": "assets/edge/sources.json",
         **{k: f"assets/production/{k}.json" for k in ("khronos", "polyhaven")},
@@ -41,9 +53,9 @@ def run(exe, work, blender, adaptive=False, bake_normals=False):
         models.extend(
             m
             for m in json.loads((ROOT / sources[name]).read_bytes())["models"]
-            if m["id"] in wanted
+            if production or m["id"] in wanted
         )
-    require(len(models) == 9, "incomplete collection")
+    require(len(models) == (30 if production else 9), "incomplete collection")
     rows = {}
     jobs = []
     work.mkdir(parents=True)
@@ -54,15 +66,19 @@ def run(exe, work, blender, adaptive=False, bake_normals=False):
         folder = work / key
         folder.mkdir()
         proc = subprocess.run(
-            [exe, "fit", src, *options], cwd=folder, stdout=subprocess.PIPE, check=False
+            [exe, "optimize" if automatic else "fit", src, *options],
+            cwd=folder,
+            stdout=subprocess.PIPE,
+            check=False,
         )
         (folder / "reply.json").write_bytes(proc.stdout)
         reply = json.loads(proc.stdout)
         require(proc.returncode == reply["exit"], "inconsistent exit")
         require(proc.returncode in (0, 1), reply.get("error", "invalid fit"))
         require(
-            reply["result"].get("adaptive", False) is adaptive
-            and reply["result"].get("bake_normals", False) is bake_normals,
+            reply["result"].get("adaptive", False) is (adaptive or automatic)
+            and reply["result"].get("bake_normals", False)
+            is (bake_normals or automatic),
             "fit strategy mismatch",
         )
         path = folder / "selected.rbxmx"
@@ -70,6 +86,9 @@ def run(exe, work, blender, adaptive=False, bake_normals=False):
             model, "standard", folder, path, proc.returncode, reply["result"]
         )
         rows[key] = row
+        if automatic and not proc.returncode:
+            row["decisions"] = reply["result"]["selected"]["decisions"]
+        print(key, row["status"], flush=True)
         row["source_sha256"] = sha(src)
         if proc.returncode:
             continue
@@ -87,6 +106,58 @@ def run(exe, work, blender, adaptive=False, bake_normals=False):
                 "packet_sha256": row["packet_sha256"],
             }
         )
+    compare_models(blender, work, jobs, rows)
+    # The standard layout can retain a silhouette or a material response lost
+    # to adaptive reduction. Check it independently before suggesting a retry.
+    fallback_rows = {}
+    if automatic:
+        fallback = work / "fallback"
+        fallback.mkdir()
+        retry = []
+        for model in models:
+            key = model["id"]
+            if rows[key]["status"] == "passed":
+                continue
+            row = fallback_rows[key] = {}
+            job = compile_fit(
+                exe,
+                {**model, "path": str(ROOT / model["path"])},
+                fallback / key,
+                "standard",
+                STANDARD,
+                row,
+            )
+            if job:
+                retry.append({**job, "id": key})
+        if retry:
+            compare_models(blender, fallback, retry, fallback_rows)
+    report = {
+        "binary_sha256": sha(exe),
+        "options": options,
+        "manifests": {k: sha(ROOT / p) for k, p in sources.items()},
+        "rows": rows,
+    }
+    if automatic:
+        report["standard_retry"] = fallback_rows
+        report["verified"] = {
+            k: "automatic"
+            if r["status"] == "passed"
+            else "standard"
+            if fallback_rows[k]["status"] == "passed"
+            else None
+            for k, r in rows.items()
+        }
+    (work / "report.json").write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
+    print({k: v["status"] for k, v in rows.items()})
+    if automatic:
+        print("Independent selection", report["verified"])
+        return all(report["verified"].values())
+    return all(r["status"] == "passed" for r in rows.values())
+
+
+def compare_models(blender, work, jobs, rows):
     (work / "lights.json").write_text(json.dumps(jobs), encoding="utf-8")
     subprocess.run(
         [
@@ -110,32 +181,7 @@ def run(exe, work, blender, adaptive=False, bake_normals=False):
         row = rows[key]
         for kind in ["source", "module"]:
             require(sha(Path(job[kind])) == row[kind + "_sha256"], "changed input")
-        row["independent_only"] = row.pop("status")
-        light = json.loads((work / key / "lighting.json").read_bytes())
-        require(
-            light["scope"] == "cycles_agx_straight_alpha"
-            and len(light["views"]) == 6
-            and light["passed"]
-            == all(v["iou"] >= 0.95 and v["color"] <= 0.06 for v in light["views"]),
-            "invalid lighting",
-        )
-        row["cycles"] = light
-        row["status"] = (
-            row["independent_only"]
-            if row["independent_only"] != "passed" or light["passed"]
-            else "lighting"
-        )
-    report = {
-        "binary_sha256": sha(exe),
-        "options": options,
-        "manifests": {k: sha(ROOT / p) for k, p in sources.items()},
-        "rows": rows,
-    }
-    (work / "report.json").write_text(
-        json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
-    )
-    print({k: v["status"] for k, v in rows.items()})
-    return all(r["status"] == "passed" for r in rows.values())
+        score(row, json.loads((work / key / "lighting.json").read_bytes()))
 
 
 if __name__ == "__main__":
@@ -146,6 +192,10 @@ if __name__ == "__main__":
     parser.add_argument("--require-all", action="store_true")
     parser.add_argument("--adaptive", action="store_true")
     parser.add_argument("--bake-normals", action="store_true")
+    parser.add_argument("--automatic", action="store_true")
+    parser.add_argument(
+        "--production", action="store_true", help="Include all 24 production assets"
+    )
     args = parser.parse_args()
     if args.bake_normals and not args.adaptive:
         parser.error("--bake-normals requires --adaptive")
@@ -155,6 +205,8 @@ if __name__ == "__main__":
         args.blender,
         args.adaptive,
         args.bake_normals,
+        args.automatic,
+        args.production,
     )
     if args.require_all and not passed:
         raise SystemExit(1)
