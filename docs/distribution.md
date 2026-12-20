@@ -1,5 +1,7 @@
 # Build and install BRC for Windows
 
+The Windows alpha build and CI use Rust 1.97.1. To reproduce the toolchain, run `rustup toolchain install 1.97.1 --profile minimal --component rustfmt,clippy` and set `$env:RUSTUP_TOOLCHAIN = "1.97.1"` in PowerShell. Newer Clippy versions can introduce additional warnings.
+
 **This alpha targets Windows x64 only and is unsigned.** It runs the CLI, JSON Lines worker and MCP server from one kit. The portable source remains available. No other platform has a verified installer for this release. Review the [known limitations](release-readiness.md) before approving models.
 
 ## Install from a release
