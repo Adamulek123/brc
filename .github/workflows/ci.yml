@@ -98,7 +98,7 @@ jobs:
           curl --fail --location --retry 3 --proto '=https' -o "$ARCHIVE" "https://download.blender.org/release/Blender4.5/$ARCHIVE"
           echo "$SHA256  $ARCHIVE" | sha256sum --check
           if [[ "$RUNNER_OS" == Windows ]]; then
-            unzip -q "$ARCHIVE"
+            python -m zipfile -e "$ARCHIVE" .
             blender="$(cygpath -w "$PWD/${ARCHIVE%.zip}/blender.exe")"
           else
             tar -xf "$ARCHIVE"
