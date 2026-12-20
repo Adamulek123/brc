@@ -1,0 +1,44 @@
+# Diagnose and repair a trusted asset
+
+Start with `brc doctor --json` and `brc inspect prop.glb --json`. A successful inspection can include findings. Read the `issues` list and its `action` strings. If the GLB needs a supported geometry repair, keep a copy of the input, choose an unused output name beside it and run this sequence.
+
+```sh
+brc repair prop.glb --output prop-fixed.glb --json
+brc fit prop-fixed.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --json > fit.json
+brc explain fit.json --json
+```
+
+Choose the game's actual limits. After a successful scored fit, pass the path in `result.selected.module` to `brc verify`. If a trusted build system has recorded the module SHA-256, add `--sha256` with that digest. Verify appearance independently and test mounting in a client. For a fit failure, use the explanations to choose the next source edit. Keep the requested limits.
+
+## Worker and MCP
+
+These requests work as single JSON objects on stdin with `brc --json -`, or as one request per line through `brc --worker`. MCP tools have the same arguments with the `op` field removed, for example `brc_inspect` takes `{"input":"prop.glb"}`. Within MCP, use relative paths inside the trusted root and avoid symlinks. Keep inputs stable throughout a request.
+
+```jsonl
+{"op":"doctor"}
+{"op":"inspect","input":"prop.glb"}
+{"op":"repair","input":"prop.glb","output":"prop-fixed.glb"}
+{"op":"explain","input":"fit.json"}
+{"op":"verify","input":"Scene.rbxmx"}
+{"op":"compare","input":"reference.png","other":"candidate.png"}
+```
+
+Exit 0 means the operation completed and any requested gate passed. Exit 1 indicates a valid comparison miss or a whole-file digest mismatch. Exit 2 indicates invalid data, unsupported repair, a path problem or another execution error. An explanation's `reported_gate` describes its input. The explanation operation itself does not rerun or certify that fit.
+
+## What each operation measures
+
+- **doctor** reports platform, architecture, the state of the runs directory, bridge availability and discovery of a Blender executable. It never starts Blender or probes write access. Check the installed version separately if using the .blend route. Native GLB fitting works without Blender.
+- **inspect** measures stored triangle geometry, counts its instances in the default or first scene, checks indices and reports indexed edge counts. `triangles` counts triangle draws including instancing. `stored_triangles` and `vertices` count each stored triangle primitive once, including inactive meshes. Non-triangle primitives raise findings and contribute no triangles. Boundary edges can be UV seams. Non-manifold counts flag indexed edges shared by more than two faces within one primitive. No watertightness or full importer verdict is implied.
+- **inspect** also scans every image declaration. `textures.rgba_bytes` estimates one full RGBA8 copy per source image excluding mipmaps and runtime overhead. Missing or unsupported headers leave it null. `known_rgba_bytes` counts the readable subset. `duplicate_image` counts byte-identical duplicates. The scan reads PNG and JPEG headers without decoding all pixels. `source_sha256` covers the GLB bytes only. External files can change separately.
+- **repair** edits static triangle primitives with POSITION and optional NORMAL, TANGENT and TEXCOORD_0. It drops exact zero-area faces, removes unreferenced vertices, combines bit-identical vertex tuples, normalizes invalid normals when possible and supplies geometric face normals when missing or unusable. UV, tangent and normal splits remain distinct. Existing tangents require valid authored normals. Welding can alter topology, and flat normals can change shading. Check the output. The original buffer stays intact to preserve unrelated bindings, so the rewritten source can grow. Use the resulting module's costs to judge a fit.
+- **explain** takes a finished fit response, scene manifest or execution-error envelope. It summarizes violation counts across attempted candidates and separates failed silhouette and color checks. Where a geometric coverage measurement is available, a lit IoU miss adds either `lit_mask_difference` for sufficient geometric overlap or `coverage_loss` for low geometric overlap. These hints do not change the visual verdict. A selected candidate can have earlier failed attempts. The command reads only the given report.
+- **verify** accepts a local `Scene.rbxmx` including packed scenes. It checks the current compiler's exact player source and XML framing, chunk order, packet SHA-256, core mesh and map lengths and indices, and reports LOD costs. The optional expected hash covers the complete module file. A successful structural check alone cannot establish provenance, safety of arbitrary files, animation correctness or device compatibility. Only process trusted inputs. No Luau is executed. A re-saved Studio export or a player from a different build may fail the exact-byte check.
+- **compare** scores two aligned, opaque 256 × 256 RGB(A)8 PNGs on black. The first file is the reference. Blank references are invalid. An empty candidate can fail normally. The standard scene criteria are IoU ≥ 0.95 and foreground color error ≤ 0.06. The metric detects foreground by brightness, so inspect dark materials separately. The source checkout includes additional measurements in `docs/production-results.md`.
+
+## Guardrails
+
+`repairable` means at least one supported geometry edit is available with no known structural blocker. Check `after.issues` after repair. Missing textures, missing UV unwraps, invalid transforms and non-manifold surfaces require source work. The tool refuses animated data, morph targets, non-triangle topology, fully degenerate primitives and repairs requiring edits to extra vertex channels or primitive extensions. It returns an error when no repair is needed. It validates the repaired bytes before opening a fresh output file and never overwrites an existing destination.
+
+Inspection and repair currently accept binary glTF 2.0 with one embedded buffer, dense accessors and no trailing data. The file cap is 256 MiB with an 8 MiB JSON chunk, four million vertices and nine million triangle indices. External image files must stay under the GLB directory, up to 64 MiB apiece. The image scan checks up to 2,048 declarations and 512 MiB in total. Module verification accepts up to 128 MiB. Explanation reports are capped at 8 MiB.
+
+From a checkout, run `python -B scripts/test_automation.py target/release/brc` with a current release build. Append `.exe` on Windows. The offline checks exercise CLI, worker and MCP operations, including malformed inputs, XML chunk and digest mismatches, output protection, deterministic repair and recovery.

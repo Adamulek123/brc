@@ -1,0 +1,323 @@
+{
+  "collection": "Poly Haven",
+  "license": "CC0-1.0",
+  "license_url": "https://polyhaven.com/license",
+  "resolution": "2k",
+  "models": [
+    {
+      "id": "brass_diya_lantern",
+      "path": ".local/edge31/fresh/brass_diya_lantern.glb",
+      "name": "Brass Diya Lantern",
+      "authors": {
+        "Bhargav Kubal": "All"
+      },
+      "source": "https://polyhaven.com/a/brass_diya_lantern",
+      "bytes": 7170528,
+      "sha256": "9a46ab386c44e6043f470813f8773cfc9992a447f14bcec2a31fb618de6fdc8c",
+      "triangles": 12742,
+      "materials": 3,
+      "images": 4,
+      "formats": [
+        "image/jpeg"
+      ],
+      "extensions": [],
+      "files": {
+        "model.gltf": {
+          "bytes": 10202,
+          "sha256": "326ca7044f4b2104a40cb345fa2beba3ebe7ce8b9811dee632651caae2951ac7",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/brass_diya_lantern/brass_diya_lantern_2k.gltf"
+        },
+        "brass_diya_lantern.bin": {
+          "bytes": 455708,
+          "sha256": "7060383d23c5ef19eed274ff70ead72001be1c8397c39ba924c35bbeca4795dc",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/brass_diya_lantern/brass_diya_lantern.bin"
+        },
+        "textures/brass_diya_lantern_nor_gl_2k.jpg": {
+          "bytes": 837724,
+          "sha256": "f0ddcbddea35c66e6910101c60afe7468b1842e85e758099d6ac57ea32c4ca06",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/brass_diya_lantern/brass_diya_lantern_nor_gl_2k.jpg"
+        },
+        "textures/brass_diya_lantern_diff_2k.jpg": {
+          "bytes": 1699090,
+          "sha256": "1dd20a5ff6119b0350b2137e88919d60d1a39bb5a67d8eed2f44a1abc71fc87f",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/brass_diya_lantern/brass_diya_lantern_diff_2k.jpg"
+        },
+        "textures/brass_diya_lantern_arm_2k.jpg": {
+          "bytes": 2472763,
+          "sha256": "ca89f9d346486d3c6e76003d643c2057daa98c6e1a32842bbe7d63f78078df41",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/brass_diya_lantern/brass_diya_lantern_arm_2k.jpg"
+        }
+      }
+    },
+    {
+      "id": "circuit_board",
+      "path": ".local/edge31/fresh/circuit_board.glb",
+      "name": "Circuit Board",
+      "authors": {
+        "Benny Weimer": "All"
+      },
+      "source": "https://polyhaven.com/a/circuit_board",
+      "bytes": 12886156,
+      "sha256": "e8e79c6b950a7208a3efcdfc86fde635a42d2d88f46a52416d17ddfe8eeccc09",
+      "triangles": 14430,
+      "materials": 2,
+      "images": 4,
+      "formats": [
+        "image/jpeg"
+      ],
+      "extensions": [],
+      "files": {
+        "model.gltf": {
+          "bytes": 4682,
+          "sha256": "ba5fff9bc75e2c806c21c6ab68d03e3f39a246bdb521a10357378bac33c1fdef",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/circuit_board/circuit_board_2k.gltf"
+        },
+        "circuit_board.bin": {
+          "bytes": 671316,
+          "sha256": "66b45f7311906705cef1625085fa8413818e145773be3560bf8cee26cb5d4108",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/circuit_board/circuit_board.bin"
+        },
+        "textures/circuit_board_nor_gl_2k.jpg": {
+          "bytes": 3243069,
+          "sha256": "986f5336211cebd6cd1fc08d770f41c402ec9e0248555422b43b9299188d43c4",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/circuit_board/circuit_board_nor_gl_2k.jpg"
+        },
+        "textures/circuit_board_diff_2k.jpg": {
+          "bytes": 2991379,
+          "sha256": "7f31614278919fbb42e192d151ebe900119ff6b441439258193bd03323085f43",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/circuit_board/circuit_board_diff_2k.jpg"
+        },
+        "textures/circuit_board_arm_2k.jpg": {
+          "bytes": 2986066,
+          "sha256": "854f3bee2afc89963377e1d6d1cc0f72c508e780084545e54ad670f5af30479a",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/circuit_board/circuit_board_arm_2k.jpg"
+        }
+      }
+    },
+    {
+      "id": "filmstrip_projector_8mm",
+      "path": ".local/edge31/fresh/filmstrip_projector_8mm.glb",
+      "name": "Filmstrip Projector 8mm",
+      "authors": {
+        "PeterM": "All"
+      },
+      "source": "https://polyhaven.com/a/filmstrip_projector_8mm",
+      "bytes": 9282260,
+      "sha256": "bca75fd6506f15f5e2c55a26adb9c2ec09e413927d046fda6afd14d37c8da3d3",
+      "triangles": 32697,
+      "materials": 2,
+      "images": 4,
+      "formats": [
+        "image/jpeg"
+      ],
+      "extensions": [],
+      "files": {
+        "model.gltf": {
+          "bytes": 27195,
+          "sha256": "f25c97eed295caae9707f804b5b06fb5a26825ba2177202ab0eb7ba4ad06b322",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/filmstrip_projector_8mm/filmstrip_projector_8mm_2k.gltf"
+        },
+        "filmstrip_projector_8mm.bin": {
+          "bytes": 1088504,
+          "sha256": "2c41210e7fb412e1484290ef44834b5c99040b31e1b1f48ccee7fdc49e53faba",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/filmstrip_projector_8mm/filmstrip_projector_8mm.bin"
+        },
+        "textures/filmstrip_projector_8mm_nor_gl_2k.jpg": {
+          "bytes": 2151925,
+          "sha256": "63ee204fd7f69d0257b340213e4896fdf9de5347df449a4c72544182378befe0",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/filmstrip_projector_8mm/filmstrip_projector_8mm_nor_gl_2k.jpg"
+        },
+        "textures/filmstrip_projector_8mm_diff_2k.jpg": {
+          "bytes": 1662346,
+          "sha256": "2b2c5333fe8148ce3a47274695a4f109e3ff566fa64139a8f2b0487a9575671d",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/filmstrip_projector_8mm/filmstrip_projector_8mm_diff_2k.jpg"
+        },
+        "textures/filmstrip_projector_8mm_arm_2k.jpg": {
+          "bytes": 2700823,
+          "sha256": "ce8c46c9aa9d15a2be2d9057e6bec692aa374e8d9380b37e8dbb11cee713cf84",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/filmstrip_projector_8mm/filmstrip_projector_8mm_arm_2k.jpg"
+        }
+      }
+    },
+    {
+      "id": "korean_fire_extinguisher_01",
+      "path": ".local/edge31/fresh/korean_fire_extinguisher_01.glb",
+      "name": "Korean Fire Extinguisher 01",
+      "authors": {
+        "UM JOORIN": "All"
+      },
+      "source": "https://polyhaven.com/a/korean_fire_extinguisher_01",
+      "bytes": 5474548,
+      "sha256": "8b1aef4dbfbcd5f0c5164d6320b1e4eeeac8c3dd886340472c0cf62e2b5b2180",
+      "triangles": 9913,
+      "materials": 3,
+      "images": 9,
+      "formats": [
+        "image/jpeg"
+      ],
+      "extensions": [],
+      "files": {
+        "model.gltf": {
+          "bytes": 7450,
+          "sha256": "d12176b2979cd8028f84d4068c8049b5e6a47e4d9379f3cb2908fa615c5c6900",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_2k.gltf"
+        },
+        "korean_fire_extinguisher_01.bin": {
+          "bytes": 279480,
+          "sha256": "a460dd65b63477bb641196d77393258af0c8a6e2a64728156cb45d92658c86bd",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/korean_fire_extinguisher_01/korean_fire_extinguisher_01.bin"
+        },
+        "textures/korean_fire_extinguisher_01_body_nor_gl_2k.jpg": {
+          "bytes": 317767,
+          "sha256": "6fdb28b9bfd83f530f1abaa0ac0e6401a98466d74f20bca0fabf47ba2d2b75f4",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_body_nor_gl_2k.jpg"
+        },
+        "textures/korean_fire_extinguisher_01_body_diff_2k.jpg": {
+          "bytes": 404041,
+          "sha256": "7e06bcb002addaa30c8fea0e4432f3855d77a5348d7cc41791bd10b44cd511f4",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_body_diff_2k.jpg"
+        },
+        "textures/korean_fire_extinguisher_01_body_arm_2k.jpg": {
+          "bytes": 720892,
+          "sha256": "2f5387154f4985ae8103825f05acd1a9c43e3307642f3b74b26db8932346e34c",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_body_arm_2k.jpg"
+        },
+        "textures/korean_fire_extinguisher_01_glass_nor_gl_2k.jpg": {
+          "bytes": 113323,
+          "sha256": "cfd8ebf3c668f0db5f37baa4b3abe8678f088b18c5eb493e8ccef2e4c78de45e",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_glass_nor_gl_2k.jpg"
+        },
+        "textures/korean_fire_extinguisher_01_glass_diff_2k.jpg": {
+          "bytes": 509469,
+          "sha256": "a9b4a14d19b38947eee3a868e2453053b09804b2addc82f5603b40ec11917ca7",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_glass_diff_2k.jpg"
+        },
+        "textures/korean_fire_extinguisher_01_glass_arm_2k.jpg": {
+          "bytes": 211879,
+          "sha256": "d618f13b5c84957ae3e3b79f189465f52f9d409e17a0e110ded95adf39dcda62",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_glass_arm_2k.jpg"
+        },
+        "textures/korean_fire_extinguisher_01_paper_nor_gl_2k.jpg": {
+          "bytes": 1454217,
+          "sha256": "2446b9fa2516a5b86ec31227630fb46d297a79c365f00d5f93d010d254bb3794",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_paper_nor_gl_2k.jpg"
+        },
+        "textures/korean_fire_extinguisher_01_paper_diff_2k.jpg": {
+          "bytes": 594598,
+          "sha256": "7b257c41705c1188017712889e40d5ec4f1a60a065c7c16f54dea4c0b56d9936",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_paper_diff_2k.jpg"
+        },
+        "textures/korean_fire_extinguisher_01_paper_arm_2k.jpg": {
+          "bytes": 864091,
+          "sha256": "b4ea1553ae5a841cc837f92cced525868f0f67d02d72914adba553d3154ce6c5",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/korean_fire_extinguisher_01/korean_fire_extinguisher_01_paper_arm_2k.jpg"
+        }
+      }
+    },
+    {
+      "id": "vintage_suitcase",
+      "path": ".local/edge31/fresh/vintage_suitcase.glb",
+      "name": "Vintage Suitcase",
+      "authors": {
+        "Maximilian Schuster": "All"
+      },
+      "source": "https://polyhaven.com/a/vintage_suitcase",
+      "bytes": 15740268,
+      "sha256": "bb3456c71e4df6d60cbf33a58f5886b51a2f4592a8ca2bda9c071a90be6613fc",
+      "triangles": 16474,
+      "materials": 2,
+      "images": 6,
+      "formats": [
+        "image/jpeg"
+      ],
+      "extensions": [],
+      "files": {
+        "model.gltf": {
+          "bytes": 15481,
+          "sha256": "fded41843f1d426aebadfea80d2a0b9268049b996ce7364278ddf9b6e18ad745",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/vintage_suitcase/vintage_suitcase_2k.gltf"
+        },
+        "vintage_suitcase.bin": {
+          "bytes": 467856,
+          "sha256": "8a29ec4465a213c8d81b2d472358eae295da3221b54bebeae699f0d2cb7a32eb",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/vintage_suitcase/vintage_suitcase.bin"
+        },
+        "textures/vintage_suitcase_01_nor_gl_2k.jpg": {
+          "bytes": 3329048,
+          "sha256": "ce79ebf2f20eefbf3c265af3c7fb08d4375fdecd1402d3b4dcec0b509fc25ef8",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/vintage_suitcase/vintage_suitcase_01_nor_gl_2k.jpg"
+        },
+        "textures/vintage_suitcase_01_diff_2k.jpg": {
+          "bytes": 1630101,
+          "sha256": "f3d17fb4023cb59f0cdbc74027163d2336455d268b4517a48b1ead084b32aca4",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/vintage_suitcase/vintage_suitcase_01_diff_2k.jpg"
+        },
+        "textures/vintage_suitcase_01_arm_2k.jpg": {
+          "bytes": 2614773,
+          "sha256": "5a696cdd9ac9e583a7d775d7b317994bd39aab4f4f07e61d7ec68f5c154b0672",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/vintage_suitcase/vintage_suitcase_01_arm_2k.jpg"
+        },
+        "textures/vintage_suitcase_02_nor_gl_2k.jpg": {
+          "bytes": 3330492,
+          "sha256": "eed991c879b18e5f8bb67ceb4f3c54d86ca852814e235b041b8d324401403507",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/vintage_suitcase/vintage_suitcase_02_nor_gl_2k.jpg"
+        },
+        "textures/vintage_suitcase_02_diff_2k.jpg": {
+          "bytes": 1748997,
+          "sha256": "c04e1e4f801e2a602658a7039f50c9426c42efb019237e34f841faaaf44f5fb9",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/vintage_suitcase/vintage_suitcase_02_diff_2k.jpg"
+        },
+        "textures/vintage_suitcase_02_arm_2k.jpg": {
+          "bytes": 2609666,
+          "sha256": "0c53ba2096048d93640a944882b156e204335523595c15cf00fe3ec73037ce29",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/vintage_suitcase/vintage_suitcase_02_arm_2k.jpg"
+        }
+      }
+    },
+    {
+      "id": "wheelchair_01",
+      "path": ".local/edge31/fresh/wheelchair_01.glb",
+      "name": "Wheelchair 01",
+      "authors": {
+        "Garreth Dean": "All"
+      },
+      "source": "https://polyhaven.com/a/wheelchair_01",
+      "bytes": 2935536,
+      "sha256": "df10b44e3c5ccea3a3ea8451e6ae23251631c027d1e012a7d56331da34345a61",
+      "triangles": 40252,
+      "materials": 1,
+      "images": 3,
+      "formats": [
+        "image/jpeg"
+      ],
+      "extensions": [],
+      "files": {
+        "model.gltf": {
+          "bytes": 2702,
+          "sha256": "c4b498d1f9a9eb546f74ead39897512ccc94fbb3764e80e50f02951460e8b4d8",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/wheelchair_01/wheelchair_01_2k.gltf"
+        },
+        "wheelchair_01.bin": {
+          "bytes": 1183752,
+          "sha256": "66c7c1779171228f1a4691ec572a0346a258f65a88ca71ecc72b81b3bc765996",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/wheelchair_01/wheelchair_01.bin"
+        },
+        "textures/wheelchair_01_nor_gl_2k.jpg": {
+          "bytes": 622579,
+          "sha256": "0dad8104df77c6aa20dc59b4e0587009a5539c66e6e31b4df1b31af6be07f373",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wheelchair_01/wheelchair_01_nor_gl_2k.jpg"
+        },
+        "textures/wheelchair_01_diff_2k.jpg": {
+          "bytes": 394165,
+          "sha256": "4c53c7534576f59b4d8e803c14f966053b493b90605de58f29737115804a2a43",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wheelchair_01/wheelchair_01_diff_2k.jpg"
+        },
+        "textures/wheelchair_01_arm_2k.jpg": {
+          "bytes": 733301,
+          "sha256": "c612534f3c93e1f4bfa4ae1ca1e48eb2e88e03499013ecfd26668cd7b07af4ec",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/wheelchair_01/wheelchair_01_arm_2k.jpg"
+        }
+      }
+    }
+  ]
+}

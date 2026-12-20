@@ -1,0 +1,394 @@
+{
+  "id": "khronos-stainedglasslamp",
+  "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+  "module_sha256": "32c3f4ff46241ba2a1501d6144396df66465d465d867cfca35af6c253be337c2",
+  "reference_seed": 7,
+  "diagnostic": true,
+  "results": {
+    "16-source-7": {
+      "scope": "source_repeat",
+      "samples": 16,
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 1.0,
+          "color": 0.0,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 1.0,
+          "color": 0.0,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 1.0,
+          "color": 0.0,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 1.0,
+          "color": 0.0,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 1.0,
+          "color": 0.0,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 1.0,
+          "color": 0.0,
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    "16-source-13": {
+      "scope": "source_repeat",
+      "samples": 16,
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9851867716412405,
+          "color": 0.04671014616099326,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9851867716412405,
+          "color": 0.06247509435284744,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9871813949518035,
+          "color": 0.04498958966557104,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9871813949518035,
+          "color": 0.05677692596396116,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9937775218835284,
+          "color": 0.045100128168760835,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9937775218835284,
+          "color": 0.059094781564314136,
+          "passed": true
+        }
+      ],
+      "passed": false
+    },
+    "16-source-29": {
+      "scope": "source_repeat",
+      "samples": 16,
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9848178189285557,
+          "color": 0.04611004746606807,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9848178189285557,
+          "color": 0.06130243525601098,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9873971900051083,
+          "color": 0.04538522381860272,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9873971900051083,
+          "color": 0.0574332076121351,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.99414334304807,
+          "color": 0.04452971637626522,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.99414334304807,
+          "color": 0.05821267222042815,
+          "passed": true
+        }
+      ],
+      "passed": false
+    },
+    "16-source-53": {
+      "scope": "source_repeat",
+      "samples": 16,
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9844829382007895,
+          "color": 0.047739750255068804,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9844829382007895,
+          "color": 0.0632015124423714,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9870661194065828,
+          "color": 0.04455245675060753,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9870661194065828,
+          "color": 0.05607411759807005,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9932466400825669,
+          "color": 0.045427747024478264,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9932466400825669,
+          "color": 0.05965214481757688,
+          "passed": true
+        }
+      ],
+      "passed": false
+    },
+    "16-module": {
+      "scope": "cycles_agx_straight_alpha",
+      "samples": 16,
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9605002232772243,
+          "color": 0.07138444161085213,
+          "passed": false
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9605002232772243,
+          "color": 0.09349772320908906,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9669828752862246,
+          "color": 0.05755523924976903,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9669828752862246,
+          "color": 0.07885131646234013,
+          "passed": false
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9860523876229844,
+          "color": 0.05896900921381341,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9860523876229844,
+          "color": 0.07636687859304145,
+          "passed": false
+        }
+      ],
+      "passed": false
+    },
+    "256-source-13": {
+      "scope": "source_repeat",
+      "samples": 256,
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9976358462953394,
+          "color": 0.011907772770073858,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9976358462953394,
+          "color": 0.01867914305362839,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9980216914705965,
+          "color": 0.010379511448848109,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9980216914705965,
+          "color": 0.01438646755250514,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9989801970067823,
+          "color": 0.010465089305867835,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9989801970067823,
+          "color": 0.01526685561595692,
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    "256-module": {
+      "scope": "cycles_agx_straight_alpha",
+      "samples": 256,
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9611342860794,
+          "color": 0.062158137576060916,
+          "passed": false
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9611342860794,
+          "color": 0.080443680687478,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9679834804398313,
+          "color": 0.047332650556582874,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9679834804398313,
+          "color": 0.06380684692843697,
+          "passed": false
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9862907323074847,
+          "color": 0.04825774083717726,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9862907323074847,
+          "color": 0.059662208615254606,
+          "passed": true
+        }
+      ],
+      "passed": false
+    }
+  }
+}

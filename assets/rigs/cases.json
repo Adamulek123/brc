@@ -1,0 +1,5 @@
+[
+ {"id":"rig_run","group":"rigs","frames":[0,5,10,15,20,25],"generator":"rigs","samples":32},
+ {"id":"rig_survey","group":"rigs","frames":[0,14,28,42,56,70],"generator":"rigs","samples":32},
+ {"id":"rig_figure","group":"rigs","frames":[0,6,12,18,24,30],"generator":"rigs","samples":32}
+]

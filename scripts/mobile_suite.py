@@ -1,0 +1,456 @@
+"""Run the pinned mobile budget matrix, verify packet bytes, then compare five independent views."""
+
+import argparse
+import base64
+import collections
+import hashlib
+import json
+import math
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from bench_mobile import ROOT, invoke, invoke_ready
+
+MANIFEST = ROOT / "assets/mobile/sources.json"
+SCRATCH = ROOT / ".local/mobile"
+POLICIES = {
+    "compact": {
+        "triangles": 1500,
+        "parts": 12,
+        "texture_bytes": 98304,
+        "packet_bytes": 800000,
+    },
+    "tight": {
+        "triangles": 3000,
+        "parts": 12,
+        "texture_bytes": 524288,
+        "packet_bytes": 1600000,
+    },
+    "standard": {
+        "triangles": 6000,
+        "parts": 24,
+        "texture_bytes": 1310720,
+        "packet_bytes": 3200000,
+    },
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def packet_cost(module):
+    xml = ET.parse(module)
+    raw = "".join(
+        v.text for v in xml.iter("string") if v.get("name") == "Value"
+    ).encode()
+    packet = json.loads(raw)
+    require(packet["parts"] and packet["maps"], "empty module")
+    triangles = parts = maps = 0
+    for part in packet["parts"]:
+        (indices,) = part["levels"]
+        require(indices and len(indices) % 3 == 0, "invalid triangle data")
+        triangles += len(indices) // 3
+        parts += (len(indices) + 47999) // 48000
+    for item in packet["maps"].values():
+        size = item["size"]
+        require(0 < size <= 256, "bad map dimensions")
+        payload = base64.b64decode(item["rgba"], validate=True)
+        require(len(payload) == size * size * 4, "bad map size")
+        maps += len(payload)
+    return {
+        "triangles": triangles,
+        "mesh_parts": parts,
+        "packet_bytes": len(raw),
+        "texture_rgba_bytes": maps,
+    }, hashlib.sha256(raw).hexdigest()
+
+
+def trial(exe, model, tier, work, module, measure=invoke):
+    policy = POLICIES[tier]
+    spec = {"input": str(ROOT / model["path"]), **policy}
+    code, result, sample = measure(exe, work, {"fit": spec, "brief": True})
+    row = verify_fit(model, tier, work, module, code, result)
+    require(len(list(work.rglob("Scene.rbxmx"))) == int(code == 0), "extra module")
+    return row, sample
+
+
+def verify_fit(model, tier, work, module, code, result):
+    policy = POLICIES[tier]
+    selected = result["selected"]
+    require(code in (0, 1) and (code == 0) == (selected is not None), "bad selection")
+    require(result["input"] == str(ROOT / model["path"]), "incorrect source")
+    control = result["control"]
+    row = {
+        "source_triangles": control["source_triangles"],
+        "control_map_bytes": control["texture_rgba_bytes"],
+        "control_rgb": control["rgb_sha256"],
+        "attempts": len(result["candidates"]) + int(code == 0),
+    }
+    if code:
+        require(
+            result["gate_passed"] is False or result["resource_passed"] is False,
+            "missing refusal",
+        )
+        row.update(
+            status="refused",
+            misses=[
+                {
+                    k: c.get(k)
+                    for k in (
+                        "budget",
+                        "atlas_size",
+                        "violations",
+                        "actual",
+                        "metrics",
+                        "coverage",
+                    )
+                }
+                for c in result["candidates"]
+            ],
+        )
+        return row
+    src = work / selected["module"]
+    require(src.resolve().is_relative_to(work.resolve()), "unexpected output path")
+    manifest = json.loads(src.with_name("manifest.json").read_bytes())
+    actual, key = packet_cost(src)
+    require(
+        key == manifest["studio_key"].removeprefix("model/1-")
+        and manifest["source_sha256"] == model["sha256"],
+        "source or packet hash mismatch",
+    )
+    require(
+        actual == manifest["resources"]["actual"] == selected["actual"],
+        "resource accounting mismatch",
+    )
+    for field, limit in zip(
+        ("triangles", "mesh_parts", "texture_rgba_bytes", "packet_bytes"),
+        ("triangles", "parts", "texture_bytes", "packet_bytes"),
+        strict=True,
+    ):
+        require(0 < actual[field] <= policy[limit], f"over {field}")
+    score = selected["metrics"]
+    coverage = selected.get("coverage")
+    require(
+        coverage == manifest["comparison"].get("coverage")
+        and (
+            coverage is None
+            or (
+                0 <= coverage["iou"] <= 1
+                and 0 <= coverage["color"] <= 1
+                and 0 < coverage["union_samples"] <= 4 * 256**2
+            )
+        ),
+        "invalid sample coverage",
+    )
+    require(
+        manifest["gate_passed"]
+        and result["gate_passed"]
+        and result["resource_passed"]
+        and selected["visual_passed"]
+        and not selected["violations"],
+        "unverified selection",
+    )
+    require(
+        score == manifest["comparison"]["metrics"]
+        and 0.95 <= score["iou"] <= 1
+        and 0 <= score["color"] <= 0.06,
+        "bad metrics",
+    )
+    row.update(
+        status="compiled",
+        atlas=selected["atlas_size"],
+        actual=actual,
+        iou=score["iou"],
+        color=score["color"],
+        coverage=coverage,
+        issues=selected["issue_counts"],
+        module_sha256=sha(src),
+    )
+    if not module.exists():
+        shutil.copyfile(src, module)
+    return row
+
+
+def verify_views(blender, workspace, jobs, *, script="mobile_views.py"):
+    src = workspace / "jobs.json"
+    dest = workspace / "views.json"
+    src.write_text(json.dumps(jobs), encoding="utf-8")
+    cmd = [
+        blender,
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "--python",
+        str(ROOT / "scripts" / script),
+        "--",
+        str(src),
+        str(dest),
+    ]
+    proc = subprocess.run(
+        cmd, cwd=workspace, capture_output=True, check=False, timeout=1200
+    )
+    if proc.returncode:
+        raise RuntimeError((proc.stdout + proc.stderr)[-1800:])
+    scores = json.loads(dest.read_bytes())
+    require(
+        [r["id"] for r in scores] == [r["id"] for r in jobs],
+        "missing or reordered comparisons",
+    )
+    return scores
+
+
+def apply_views(rows, scores):
+    for score in scores:
+        row = rows[score["id"]]
+        values = score["ious"]
+        if "error" in score:
+            row.update(status="invalid", error=score["error"])
+            continue
+        require(
+            len(values) == 5 and all(0 <= x <= 1 for x in values),
+            "invalid silhouette data",
+        )
+        passed = min(values) >= 0.95
+        require(passed == score["passed"], "silhouette gate mismatch")
+        row.update(
+            status="passed" if passed else "silhouette",
+            views=values,
+            directions=score["directions"],
+        )
+
+
+def run_packs(args, tasks, workspace):
+    rows, jobs = {}, []
+    for start in range(0, len(tasks), args.pack_size):
+        group = tasks[start : start + args.pack_size]
+        specs = [
+            {"input": str(ROOT / model["path"]), **POLICIES[tier]}
+            for model, tier in group
+        ]
+        keys = [m["id"] + "/" + t for m, t in group]
+        print(f"Fitting pack {start + 1}/{len(tasks)}", file=sys.stderr, flush=True)
+        for n in range(args.trials):
+            with tempfile.TemporaryDirectory(dir=workspace) as tmp:
+                work = Path(tmp)
+                code, result, sample = args.measure(args.exe, work, specs)
+                replies = result["fits"]
+                require(max(r["exit"] for r in replies) == code, "bad pack exit")
+                published = set()
+                for i, (key, (model, tier), reply) in enumerate(
+                    zip(keys, group, replies, strict=True)
+                ):
+                    module = workspace / f"{start + i}.rbxmx"
+                    fit = reply["result"]
+                    row = verify_fit(model, tier, work, module, reply["exit"], fit)
+                    require(not n or rows[key] == row, "unstable packed fit")
+                    rows[key] = row
+                    if reply["exit"] == 0:
+                        src = work / fit["selected"]["module"]
+                        require(src not in published, "shared output path")
+                        published.add(src)
+                        if not n:
+                            jobs.append(
+                                {
+                                    "id": key,
+                                    "source": fit["input"],
+                                    "module": str(module),
+                                }
+                            )
+                require(
+                    set(work.rglob("Scene.rbxmx")) == published, "unexpected modules"
+                )
+                args.packs.append(dict(keys=keys, trial=n, **sample))
+    return rows, jobs
+
+
+def run(args, models, workspace):
+    rows = {}
+    jobs = []
+    tasks = []
+    for i, model in enumerate(models):
+        if not args.pack_size and i % 20 == 0:
+            print(f"Fitting {i + 1}/{len(models)}", file=sys.stderr, flush=True)
+        tiers = list(POLICIES)
+        for tier in tiers[i % len(tiers) :] + tiers[: i % len(tiers)]:
+            if args.pack_size:
+                tasks.append((model, tier))
+                continue
+            key = model["id"] + "/" + tier
+            module = workspace / f"{len(rows)}.rbxmx"
+            samples = []
+            try:
+                for _ in range(args.trials):
+                    with tempfile.TemporaryDirectory(dir=workspace) as work:
+                        row, sample = trial(
+                            args.exe, model, tier, Path(work), module, args.measure
+                        )
+                    require(
+                        not samples or rows[key] == row, "unstable output across trials"
+                    )
+                    rows[key] = row
+                    samples.append(sample)
+                row["samples"] = samples
+                if row["status"] == "compiled":
+                    jobs.append(
+                        {
+                            "id": key,
+                            "source": str(ROOT / model["path"]),
+                            "module": str(module),
+                        }
+                    )
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                OSError,
+                ET.ParseError,
+                subprocess.TimeoutExpired,
+            ) as e:
+                rows[key] = {
+                    "status": "invalid",
+                    "error": str(e).replace(str(ROOT), "<root>")[:500],
+                }
+    if args.pack_size:
+        rows, jobs = run_packs(args, tasks, workspace)
+    if jobs and not args.compile_only:
+        print(
+            f"Comparing {len(jobs)} modules against Blender imports",
+            file=sys.stderr,
+            flush=True,
+        )
+        apply_views(rows, verify_views(args.blender, workspace, jobs))
+    return rows
+
+
+def summarize(rows):
+    out = {}
+    for tier in POLICIES:
+        group = [v for k, v in rows.items() if k.endswith("/" + tier)]
+        times = [s for r in group for s in r.get("samples", [])]
+        report = {"status": dict(collections.Counter(r["status"] for r in group))}
+        if times:
+            walls = sorted(s["wall_ms"] for s in times)
+            report.update(
+                median_ms=statistics.median(walls),
+                p95_ms=walls[math.ceil(0.95 * len(walls)) - 1],
+                peak_bytes=max(s["peak_bytes"] for s in times),
+            )
+        out[tier] = report
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--trials", type=int, choices=range(1, 11), default=1)
+    parser.add_argument(
+        "--split", choices=["all", "development", "holdout"], default="all"
+    )
+    parser.add_argument("--limit", type=int)
+    parser.add_argument(
+        "--pack-size",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Measure one process per N fits (1..64), default separate invocations",
+    )
+    parser.add_argument(
+        "--ready-worker",
+        action="store_true",
+        help="Time one request per worker after a capabilities handshake",
+    )
+    parser.add_argument("--compile-only", action="store_true")
+    parser.add_argument("--blender", default=os.getenv("BLENDER") or "blender")
+    args = parser.parse_args()
+    if not 0 <= args.pack_size <= 64:
+        parser.error("pack size must be 0..64")
+    args.packs = []
+    args.measure = invoke_ready if args.ready_worker else invoke
+    args.exe = args.exe.resolve(strict=True)
+    if args.output.exists():
+        parser.error("choose a fresh report path")
+    if not args.compile_only and not shutil.which(args.blender):
+        parser.error("set BLENDER or --blender")
+    if not args.compile_only:
+        args.blender = str(Path(shutil.which(args.blender)).resolve())
+    subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)
+    models = json.loads(MANIFEST.read_bytes())["models"]
+    if args.split != "all":
+        models = [
+            m
+            for m in models
+            if (int(m["sha256"][:8], 16) % 5 == 0) == (args.split == "holdout")
+        ]
+    if args.limit is not None:
+        if args.limit < 1:
+            parser.error("--limit must be positive")
+        models = models[: args.limit]
+    require(models, "no inputs")
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    exe_digest = sha(args.exe)
+    with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+        rows = run(args, models, Path(tmp))
+    require(
+        sha(args.exe) == exe_digest and len(rows) == len(models) * len(POLICIES),
+        "incomplete or changed run",
+    )
+    subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)
+    summary = summarize(rows)
+    report = {
+        "system": platform.platform(),
+        "transport": "ready-worker" if args.ready_worker else "fresh-process",
+        "binary_sha256": exe_digest,
+        "blender_sha256": None if args.compile_only else sha(Path(args.blender)),
+        "coverage": "compiler-only"
+        if args.compile_only
+        else "compiler-and-blender-geometry",
+        "manifest_sha256": sha(MANIFEST),
+        "views_sha256": sha(ROOT / "scripts/mobile_views.py"),
+        "split": args.split,
+        "models": len(models),
+        "trials": args.trials,
+        "policies": POLICIES,
+        "summary": summary,
+        "rows": rows,
+    }
+    if args.pack_size:
+        report["pack_size"] = args.pack_size
+        report["packs"] = args.packs
+        report["pack_totals"] = {
+            "wall_ms": sum(p["wall_ms"] for p in args.packs),
+            "peak_bytes": max(p["peak_bytes"] for p in args.packs),
+        }
+        print(json.dumps(report["pack_totals"]))
+    with args.output.open("x", encoding="utf-8") as f:
+        json.dump(report, f, allow_nan=False, separators=(",", ":"))
+        f.write("\n")
+    print(json.dumps(summary, indent=2))
+    if any(r["status"] == "invalid" for r in rows.values()):
+        return 2
+    return int(
+        any(
+            r["status"] != ("compiled" if args.compile_only else "passed")
+            for r in rows.values()
+        )
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

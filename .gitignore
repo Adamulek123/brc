@@ -1,0 +1,8 @@
+/target
+/.local/
+/runs/
+/assets/*.glb
+__pycache__/
+.ruff_cache/
+/.brc-install.*
+/brc-kit/

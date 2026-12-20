@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blender to Roblox · Frame comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:4vw;max-width:1220px;background:#101316;color:#e3e7ec;font:15px/1.5 system-ui}
+header,.controls,.labels,main{display:flex;gap:14px;align-items:center}header{justify-content:space-between;margin-bottom:24px}
+h1{font-size:25px;letter-spacing:-.7px;margin:6px 0}small,.labels{font-size:12px;color:#b1bfcc;letter-spacing:.07em;text-transform:uppercase}
+main{align-items:flex-start;gap:28px}nav{width:218px;flex-shrink:0}section{flex:1;min-width:0}
+button,a{color:inherit}button{border:1px solid #39424a;border-radius:6px;padding:9px 13px;background:#1a2026;cursor:pointer}
+nav button{display:flex;align-items:center;justify-content:space-between;width:100%;margin-bottom:5px;font:inherit}
+button:hover,button[aria-pressed=true]{background:#263743;border-color:#76adc8}b{color:#ffac82;font:600 11px monospace}b.ok{color:#71dfbd}
+.labels span{flex:1;text-align:center}img{margin:10px 0;display:block;width:100%;border:1px solid #333}input{flex:1;min-width:0;accent-color:#72d9c0}
+#metrics{display:flex;flex-wrap:wrap;gap:18px;margin:22px 0;border-top:1px solid #46515b;padding:15px 0}
+#metrics div{flex:1;font-variant-numeric:tabular-nums}strong{font-size:23px;display:block}em{color:#ffac82;font-style:normal}
+footer{color:#a7bac8;font-size:13px}a{margin-right:12px}button:disabled{opacity:.5;cursor:default}
+@media(max-width:750px){main{flex-direction:column}nav{width:100%;display:flex;overflow:auto}nav button{gap:9px;margin-right:5px}section{width:100%}header{flex-wrap:wrap}}
+</style>
+<header><div><small id="backend"></small><h1>Frame comparison</h1><span id="summary"></span></div><div><a href="report.json">Results</a><a href="scores.json">Scores</a></div></header>
+<main><nav aria-label="Cases"></nav><section><div class="labels"><span>Blender</span><span id="target"></span><span>Difference ×4</span></div>
+<a id="full"><img id="image" alt="Reference, candidate and amplified absolute difference"></a>
+<div class="controls"><button id="play">Play samples</button><input id="frame" aria-label="Sample" type="range" min="0"><output id="number"></output></div>
+<div id="metrics"></div><footer>Playback steps through the sampled frames at a fixed interval. It does not show real-time animation speed.</footer></section></main>
+<script>
+const report=/*REPORT*/, frames=/*FRAMES*/;
+const el=id=>document.getElementById(id);
+const backend=report.backend==='studio'?'Roblox Studio':'CPU preview';
+el('backend').textContent='Blender → '+backend;
+el('target').textContent=backend;
+const failed=report.cases.filter(c=>c.status!=='PASS');
+el('summary').textContent=report.completed+' of '+report.selected+' cases run · '+failed.length+' outside target or regressed · '+report.ms+' ms scoring run';
+let keys=[],timer;
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play samples'}
+function show(){
+  const key=keys[+el('frame').value],m=frames[key].metrics;
+  el('image').src=el('full').href=key+'-compare.png';
+  el('number').textContent='Frame '+key.split('/')[1];
+  el('metrics').innerHTML='';
+  for(const [id,title] of [['iou','Shape overlap'],['color','Color error'],['motion','Motion error']]){
+    const limit=report.limits[id],higher=id==='iou',bad=higher?m[id]<limit:m[id]>limit;
+    const div=document.createElement('div');
+    div.innerHTML='<small>'+title+'</small><strong>'+ (bad?'<em>':'')+m[id].toFixed(4)+(bad?'</em>':'')+'</strong>Target '+(higher?'≥ ':'≤ ')+limit;
+    el('metrics').append(div);
+  }
+}
+function select(c){
+  stop();
+  for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',String(b.id===c.case+'-tab'));
+  keys=Object.keys(frames).filter(k=>k.startsWith(c.case+'/')).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+  el('play').disabled=keys.length<2;
+  el('frame').max=keys.length-1;
+  el('frame').value=Math.max(0,keys.indexOf(c.case+'/'+(c.regressions[0]??c.first_failure)));
+  show();
+}
+for(const c of report.cases){
+  const btn=document.createElement('button');btn.id=c.case+'-tab';
+  btn.textContent=c.case;const badge=document.createElement('b');
+  badge.textContent=c.status;badge.className=c.status==='PASS'?'ok':'';
+  btn.append(badge);btn.onclick=()=>select(c);document.querySelector('nav').append(btn);
+}
+el('frame').oninput=()=>{stop();show()};
+el('play').onclick=()=>{if(timer)return stop();el('play').textContent='Pause';timer=setInterval(()=>{el('frame').value=(+el('frame').value+1)%keys.length;show()},450)};
+select(failed[0]??report.cases[0]);
+</script></html>

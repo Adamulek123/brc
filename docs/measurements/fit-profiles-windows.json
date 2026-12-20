@@ -1,0 +1,507 @@
+{
+  "system": "Windows-11-10.0.26300-SP0",
+  "manifest_sha256": "f326b746da401c1118205066dbeb1e77a251854a67e0a44b128622882351b529",
+  "blender_sha256": "069aa91b6ecd38a3ff3c817ffb342f75dace53c757634c659e05b0349469c2d1",
+  "views_sha256": "a4e46fdefd4daed723c16d301b1433e8f9e09bffdb1896a56dd1b0e1ca24ed9b",
+  "base": "6095125fd4e85595e8714f8d90e096072b70ebe3",
+  "executable_sha256": [
+    "a327f7f0d72c9f44202c31f057da6c99fc333018ab2db256574d8e59f63902b6",
+    "2dc7f686f0f154d0d2190de60b6c5aa74de1f991bca5ab5526ecf4e2bed0f457"
+  ],
+  "order": [
+    "previous",
+    "optimized"
+  ],
+  "units": {
+    "ms": "medians per request except 600-fit totals (ten packs of 60)",
+    "peak_mib": "maximum process working set, sampled sum with Blender",
+    "speedup": "previous / optimized wall time",
+    "wins": "pairs with lower optimized wall time",
+    "reply_bytes": "median response length, sum for 600-fit totals"
+  },
+  "matrix": {
+    "fits": 600,
+    "views": 3000,
+    "same_rows": true,
+    "models": 200
+  },
+  "results": {
+    "fresh_process_historical": {
+      "packs": 10,
+      "ms": [
+        13275.95,
+        6332.919
+      ],
+      "peak_mib": [
+        18.79,
+        20.96
+      ],
+      "speedup": 2.096,
+      "reply_bytes": [
+        714858,
+        713983
+      ]
+    },
+    "ready_packs_total": {
+      "pairs": 10,
+      "ms": [
+        10445.59,
+        5343.556
+      ],
+      "speedup": 1.955,
+      "peak_mib": [
+        19.35,
+        21.07
+      ],
+      "wins": 10,
+      "reply_bytes": [
+        714448,
+        714372
+      ]
+    },
+    "ship_cars_cold": {
+      "pairs": 7,
+      "ms": [
+        201.711,
+        177.475
+      ],
+      "speedup": 1.137,
+      "peak_mib": [
+        16.38,
+        17.62
+      ],
+      "wins": 6,
+      "reply_bytes": [
+        7972,
+        7971
+      ]
+    },
+    "ship_cars_warm": {
+      "pairs": 7,
+      "ms": [
+        123.635,
+        97.649
+      ],
+      "speedup": 1.266,
+      "peak_mib": [
+        16.78,
+        18.15
+      ],
+      "wins": 7,
+      "reply_bytes": [
+        7972,
+        7971
+      ]
+    },
+    "ship_matrix_cold": {
+      "pairs": 7,
+      "ms": [
+        380.885,
+        216.63
+      ],
+      "speedup": 1.758,
+      "peak_mib": [
+        17.3,
+        18.82
+      ],
+      "wins": 7,
+      "reply_bytes": [
+        21381,
+        21373
+      ]
+    },
+    "ship_matrix_warm": {
+      "pairs": 7,
+      "ms": [
+        289.744,
+        128.885
+      ],
+      "speedup": 2.248,
+      "peak_mib": [
+        17.21,
+        19.4
+      ],
+      "wins": 7,
+      "reply_bytes": [
+        21381,
+        21374
+      ]
+    },
+    "ship_pbr_cold": {
+      "pairs": 7,
+      "ms": [
+        413.642,
+        395.732
+      ],
+      "speedup": 1.045,
+      "peak_mib": [
+        66.54,
+        66.17
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        12289,
+        12289
+      ]
+    },
+    "ship_pbr_warm": {
+      "pairs": 7,
+      "ms": [
+        328.623,
+        316.494
+      ],
+      "speedup": 1.038,
+      "peak_mib": [
+        66.56,
+        66.9
+      ],
+      "wins": 7,
+      "reply_bytes": [
+        12259,
+        12289
+      ]
+    },
+    "ship_single_cold": {
+      "pairs": 7,
+      "ms": [
+        219.928,
+        164.262
+      ],
+      "speedup": 1.339,
+      "peak_mib": [
+        16.39,
+        18.43
+      ],
+      "wins": 7,
+      "reply_bytes": [
+        8491,
+        8490
+      ]
+    },
+    "ship_single_warm": {
+      "pairs": 7,
+      "ms": [
+        142.976,
+        86.081
+      ],
+      "speedup": 1.661,
+      "peak_mib": [
+        16.7,
+        18.74
+      ],
+      "wins": 7,
+      "reply_bytes": [
+        8491,
+        8490
+      ]
+    },
+    "shipreverse_cars_cold": {
+      "pairs": 5,
+      "ms": [
+        202.859,
+        175.377
+      ],
+      "speedup": 1.157,
+      "peak_mib": [
+        16.29,
+        17.7
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        7972,
+        7971
+      ]
+    },
+    "shipreverse_cars_warm": {
+      "pairs": 5,
+      "ms": [
+        124.951,
+        100.331
+      ],
+      "speedup": 1.245,
+      "peak_mib": [
+        16.64,
+        18.04
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        7972,
+        7971
+      ]
+    },
+    "shipreverse_matrix_cold": {
+      "pairs": 5,
+      "ms": [
+        407.788,
+        213.931
+      ],
+      "speedup": 1.906,
+      "peak_mib": [
+        17.25,
+        18.67
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        21381,
+        21373
+      ]
+    },
+    "shipreverse_matrix_warm": {
+      "pairs": 5,
+      "ms": [
+        297.119,
+        129.157
+      ],
+      "speedup": 2.3,
+      "peak_mib": [
+        17.49,
+        19.21
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        21381,
+        21372
+      ]
+    },
+    "oneFinal_boom_cold": {
+      "pairs": 7,
+      "ms": [
+        215.517,
+        216.006
+      ],
+      "speedup": 0.998,
+      "peak_mib": [
+        64.79,
+        65.21
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        5402,
+        5402
+      ]
+    },
+    "oneFinal_boom_warm": {
+      "pairs": 7,
+      "ms": [
+        137.086,
+        135.736
+      ],
+      "speedup": 1.01,
+      "peak_mib": [
+        65.2,
+        65.17
+      ],
+      "wins": 7,
+      "reply_bytes": [
+        5402,
+        5402
+      ]
+    },
+    "oneFinal_bottle_cold": {
+      "pairs": 7,
+      "ms": [
+        151.736,
+        149.226
+      ],
+      "speedup": 1.017,
+      "peak_mib": [
+        63.67,
+        63.41
+      ],
+      "wins": 7,
+      "reply_bytes": [
+        1443,
+        1443
+      ]
+    },
+    "oneFinal_bottle_warm": {
+      "pairs": 7,
+      "ms": [
+        73.511,
+        74.07
+      ],
+      "speedup": 0.992,
+      "peak_mib": [
+        64.03,
+        63.74
+      ],
+      "wins": 4,
+      "reply_bytes": [
+        1443,
+        1443
+      ]
+    },
+    "oneFinal_limit_cold": {
+      "pairs": 7,
+      "ms": [
+        141.453,
+        133.471
+      ],
+      "speedup": 1.06,
+      "peak_mib": [
+        14.59,
+        14.59
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        5061,
+        5061
+      ]
+    },
+    "oneFinal_limit_warm": {
+      "pairs": 7,
+      "ms": [
+        61.019,
+        54.312
+      ],
+      "speedup": 1.123,
+      "peak_mib": [
+        14.98,
+        14.99
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        5061,
+        5061
+      ]
+    },
+    "oneFinal_small_cold": {
+      "pairs": 7,
+      "ms": [
+        105.675,
+        105.391
+      ],
+      "speedup": 1.003,
+      "peak_mib": [
+        15.49,
+        15.29
+      ],
+      "wins": 4,
+      "reply_bytes": [
+        1382,
+        1382
+      ]
+    },
+    "oneFinal_small_warm": {
+      "pairs": 7,
+      "ms": [
+        28.348,
+        27.14
+      ],
+      "speedup": 1.045,
+      "peak_mib": [
+        15.84,
+        15.62
+      ],
+      "wins": 5,
+      "reply_bytes": [
+        1382,
+        1382
+      ]
+    },
+    "finalblend": {
+      "pairs": 12,
+      "ms": [
+        805.6,
+        525.375
+      ],
+      "speedup": 1.533,
+      "peak_mib": [
+        338.88,
+        344.36
+      ],
+      "wins": 12
+    },
+    "finalblend_BarramundiFish": {
+      "pairs": 3,
+      "ms": [
+        658.82,
+        474.46
+      ],
+      "speedup": 1.389,
+      "peak_mib": [
+        316.82,
+        323.66
+      ],
+      "wins": 3
+    },
+    "finalblend_BoomBox": {
+      "pairs": 3,
+      "ms": [
+        839.66,
+        580.67
+      ],
+      "speedup": 1.446,
+      "peak_mib": [
+        338.19,
+        344.36
+      ],
+      "wins": 3
+    },
+    "finalblend_Bottle": {
+      "pairs": 3,
+      "ms": [
+        778.99,
+        463.56
+      ],
+      "speedup": 1.68,
+      "peak_mib": [
+        337.8,
+        343.13
+      ],
+      "wins": 3
+    },
+    "finalblend_Lantern": {
+      "pairs": 3,
+      "ms": [
+        807.57,
+        566.23
+      ],
+      "speedup": 1.426,
+      "peak_mib": [
+        338.88,
+        344.04
+      ],
+      "wins": 3
+    },
+    "finalblend_flat": {
+      "pairs": 12,
+      "ms": [
+        844.15,
+        836.32
+      ],
+      "speedup": 1.009,
+      "peak_mib": [
+        196.05,
+        194.38
+      ],
+      "wins": 7
+    },
+    "finalrev": {
+      "pairs": 4,
+      "ms": [
+        844.75,
+        530.32
+      ],
+      "speedup": 1.593,
+      "peak_mib": [
+        338.75,
+        343.01
+      ],
+      "wins": 4
+    },
+    "finalcold": {
+      "pairs": 8,
+      "ms": [
+        1626.245,
+        1441.455
+      ],
+      "speedup": 1.128,
+      "peak_mib": [
+        334.41,
+        339.24
+      ],
+      "wins": 8
+    }
+  }
+}

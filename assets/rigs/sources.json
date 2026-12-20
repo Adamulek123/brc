@@ -1,0 +1,14 @@
+{
+  "revision": "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
+  "models": {
+    "CesiumMan": "b7001eaeea8254bd44773bcd247e78696d94169388fbb2a1800fc69434e777d9",
+    "RiggedSimple": "3a79dabb67bb0cd598a18d08b954d9d357c27c30672f82ef5d3f4e7fe6ca3401",
+    "Fox": "d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7",
+    "RiggedFigure": "d6be85417d3e256861ee733eea6916093a7af7c79c16366181fd8abcaeb38cf5"
+  },
+  "clips": {
+    "rig_run": {"model":"Fox", "action":"Run", "yaw":74, "pitch":9},
+    "rig_survey": {"model":"Fox", "action":"Survey", "yaw":-30, "pitch":12},
+    "rig_figure": {"model":"RiggedFigure", "action":"Anim_0", "yaw":16, "pitch":6}
+  }
+}

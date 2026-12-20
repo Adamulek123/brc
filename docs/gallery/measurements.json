@@ -1,0 +1,1947 @@
+{
+  "system": "Windows-11-10.0.26300-SP0",
+  "binary_sha256": {
+    "brc": "17c8b52be7d4387114752635db81954cd7121d603aaeb704f6427a14c3b49572",
+    "blender": "069aa91b6ecd38a3ff3c817ffb342f75dace53c757634c659e05b0349469c2d1",
+    "gltfpack": "a082a0db2332908133100332caeeddaa304afcf5e8094adc755ebdea8c720984"
+  },
+  "source_revision": "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
+  "gltfpack_zip_sha256": "f6e9c09d66af23da3da71b86f0652d2413e81c734e0aecd1cd3d0e6e6e8645c0",
+  "target": 3000,
+  "views_sha256": "a4e46fdefd4daed723c16d301b1433e8f9e09bffdb1896a56dd1b0e1ca24ed9b",
+  "trials": 3,
+  "results": {
+    "WaterBottle_brc": {
+      "source_triangles": 4510,
+      "samples": [
+        {
+          "module": {
+            "wall_ms": 285.434,
+            "peak_bytes": 66818048,
+            "exit": 0
+          }
+        },
+        {
+          "module": {
+            "wall_ms": 150.191,
+            "peak_bytes": 66326528,
+            "exit": 0
+          }
+        },
+        {
+          "module": {
+            "wall_ms": 146.173,
+            "peak_bytes": 66347008,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "imported_triangles": 4510,
+        "module_triangles": 3000,
+        "over_target": false,
+        "module_sha256": "9bcda3ecb99de0ece355e34c4314d1aa0451fadf37814399f2df944bea295560",
+        "packet_bytes": 544030,
+        "texture_rgba_bytes": 327680,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture",
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 2
+        }
+      },
+      "module": {
+        "median_ms": 150.191,
+        "max_peak_bytes": 66818048
+      },
+      "silhouettes": {
+        "id": "WaterBottle_brc",
+        "ious": [
+          0.9992469564489813,
+          0.9994920542776287,
+          0.9999589254908404,
+          0.999367827270959,
+          0.9997860138663015
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "b337e526fd6a162013c2984aeec163f5fbb4f717252724dfc3f3458bd51df94b",
+        "module_sha256": "9bcda3ecb99de0ece355e34c4314d1aa0451fadf37814399f2df944bea295560",
+        "packet_sha256": "74e203dbd5378c7eeacd693a3db75948dfc83bd3ce7b15af176824aca6a4b59b",
+        "source_triangles": 4510,
+        "module_triangles": 3000,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission",
+          "occlusion"
+        ],
+        "colors": [
+          0.013020625287762707,
+          0.009804095947645025,
+          0.012780731391846958,
+          0.012692208030450633,
+          0.01064112052598799
+        ],
+        "ious": [
+          0.9992469564489813,
+          0.9994920542776287,
+          0.9999589254908404,
+          0.999367827270959,
+          0.9997860138663015
+        ],
+        "passed": true
+      },
+      "passed": true,
+      "median_pipeline_ms": 150.191
+    },
+    "WaterBottle_blender": {
+      "source_triangles": 4510,
+      "samples": [
+        {
+          "reduce": {
+            "wall_ms": 1638.098,
+            "peak_bytes": 302080000,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 166.298,
+            "peak_bytes": 66072576,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 1273.186,
+            "peak_bytes": 302600192,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 164.948,
+            "peak_bytes": 66076672,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 1598.535,
+            "peak_bytes": 302313472,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 153.426,
+            "peak_bytes": 66150400,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "glb_triangles": 2999,
+        "glb_over_target": false,
+        "glb_sha256": "4e20e7b03edcf9fcd182dc20572b8f58074dabb368598496310d35ee4b5a0d8c",
+        "reducer_warnings": 1,
+        "imported_triangles": 2999,
+        "module_triangles": 2999,
+        "over_target": false,
+        "module_sha256": "fe17bcd39555ef54cd71220d9e0af65ffdbd36b17fc98b4fdefc82c5d46f6623",
+        "packet_bytes": 544588,
+        "texture_rgba_bytes": 327680,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture",
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 2
+        },
+        "residual_delta": 0
+      },
+      "reduce": {
+        "median_ms": 1598.535,
+        "max_peak_bytes": 302600192
+      },
+      "module": {
+        "median_ms": 164.948,
+        "max_peak_bytes": 66150400
+      },
+      "silhouettes": {
+        "id": "WaterBottle_blender",
+        "ious": [
+          0.9992886731662413,
+          0.9996372605919908,
+          0.999794635889432,
+          0.999416484318016,
+          0.9995293110825845
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "b337e526fd6a162013c2984aeec163f5fbb4f717252724dfc3f3458bd51df94b",
+        "module_sha256": "fe17bcd39555ef54cd71220d9e0af65ffdbd36b17fc98b4fdefc82c5d46f6623",
+        "packet_sha256": "2d04ddca7e40a83d05380c7e39b2c62120bb4af60e71b7714b3e1591badb25ca",
+        "source_triangles": 4510,
+        "module_triangles": 2999,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission",
+          "occlusion"
+        ],
+        "colors": [
+          0.012937221827990921,
+          0.010395770678646126,
+          0.01266058547017194,
+          0.01254209994744867,
+          0.010619509736434057
+        ],
+        "ious": [
+          0.9992886731662413,
+          0.9996372605919908,
+          0.999794635889432,
+          0.999416484318016,
+          0.9995293110825845
+        ],
+        "passed": true
+      },
+      "passed": true,
+      "median_pipeline_ms": 1751.961
+    },
+    "WaterBottle_gltfpack": {
+      "source_triangles": 4510,
+      "samples": [
+        {
+          "reduce": {
+            "wall_ms": 177.299,
+            "peak_bytes": 40267776,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 158.357,
+            "peak_bytes": 66215936,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 122.354,
+            "peak_bytes": 39849984,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 141.77,
+            "peak_bytes": 66150400,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 123.682,
+            "peak_bytes": 39804928,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 142.304,
+            "peak_bytes": 66228224,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "glb_triangles": 3000,
+        "glb_over_target": false,
+        "glb_sha256": "2a251c26fb36b399956b950e7dc793f016a23f980e20ef112a407a3c40baf572",
+        "reducer_warnings": 0,
+        "imported_triangles": 3000,
+        "module_triangles": 3000,
+        "over_target": false,
+        "module_sha256": "99ab22d0371ee0e294f547fc6ef83e31a05476c4c3f482daaed43d32f7a48376",
+        "packet_bytes": 544668,
+        "texture_rgba_bytes": 327680,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture",
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 2
+        },
+        "residual_delta": 0
+      },
+      "reduce": {
+        "median_ms": 123.682,
+        "max_peak_bytes": 40267776
+      },
+      "module": {
+        "median_ms": 142.304,
+        "max_peak_bytes": 66228224
+      },
+      "silhouettes": {
+        "id": "WaterBottle_gltfpack",
+        "ious": [
+          0.9987453473296809,
+          0.9987671332221336,
+          0.9996714174230912,
+          0.9997082563454245,
+          0.9994866090527937
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "b337e526fd6a162013c2984aeec163f5fbb4f717252724dfc3f3458bd51df94b",
+        "module_sha256": "99ab22d0371ee0e294f547fc6ef83e31a05476c4c3f482daaed43d32f7a48376",
+        "packet_sha256": "866531f4b5ef5a210aa9f0ed984f9c44404e7e71681f3b8b444d40a9dd03ff36",
+        "source_triangles": 4510,
+        "module_triangles": 3000,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission",
+          "occlusion"
+        ],
+        "colors": [
+          0.012765213036512044,
+          0.01036299252264964,
+          0.012744238742428214,
+          0.012383802952854888,
+          0.010582017329512786
+        ],
+        "ious": [
+          0.9987453473296809,
+          0.9987671332221336,
+          0.9996714174230912,
+          0.9997082563454245,
+          0.9994866090527937
+        ],
+        "passed": true
+      },
+      "passed": true,
+      "median_pipeline_ms": 265.986
+    },
+    "BoomBox_blender": {
+      "source_triangles": 6036,
+      "samples": [
+        {
+          "reduce": {
+            "wall_ms": 1466.225,
+            "peak_bytes": 303501312,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 195.61,
+            "peak_bytes": 67715072,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 1368.189,
+            "peak_bytes": 303497216,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 144.693,
+            "peak_bytes": 68173824,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 1262.134,
+            "peak_bytes": 304664576,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 145.869,
+            "peak_bytes": 67780608,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "glb_triangles": 3000,
+        "glb_over_target": false,
+        "glb_sha256": "5cf8b16a97e280817ab2cd9ec4fde745fb7d3fc4ffba150d8909420e9ec246fc",
+        "reducer_warnings": 1,
+        "imported_triangles": 3000,
+        "module_triangles": 3000,
+        "over_target": false,
+        "module_sha256": "7942e24619de27b506154bdb25a7e971d144ba7a6d8b15c3b653174eb12e74b2",
+        "packet_bytes": 550911,
+        "texture_rgba_bytes": 327680,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture",
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 2
+        },
+        "residual_delta": 0
+      },
+      "reduce": {
+        "median_ms": 1368.189,
+        "max_peak_bytes": 304664576
+      },
+      "module": {
+        "median_ms": 145.869,
+        "max_peak_bytes": 68173824
+      },
+      "silhouettes": {
+        "id": "BoomBox_blender",
+        "ious": [
+          0.9981643677558084,
+          0.9984211659450278,
+          0.9975102175036408,
+          0.9990146396396397,
+          0.9968816126517429
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "f8b918445ebdd006768232205a62f5182d2208ca57f84c6ccc084943c0bc8f15",
+        "module_sha256": "7942e24619de27b506154bdb25a7e971d144ba7a6d8b15c3b653174eb12e74b2",
+        "packet_sha256": "9f3e5984631fdcf639f3c1842c841fd79bcd4c5d0c1b1796a7dadb7975b6b091",
+        "source_triangles": 6036,
+        "module_triangles": 3000,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission",
+          "occlusion"
+        ],
+        "colors": [
+          0.11588154171849994,
+          0.03095510130998933,
+          0.10276266320037851,
+          0.0773666443492392,
+          0.09380842172421569
+        ],
+        "ious": [
+          0.9981643677558084,
+          0.9984211659450278,
+          0.9975102175036408,
+          0.9990146396396397,
+          0.9968816126517429
+        ],
+        "passed": false
+      },
+      "passed": false,
+      "median_pipeline_ms": 1512.882
+    },
+    "BoomBox_gltfpack": {
+      "source_triangles": 6036,
+      "samples": [
+        {
+          "reduce": {
+            "wall_ms": 146.382,
+            "peak_bytes": 41103360,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 199.349,
+            "peak_bytes": 67678208,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 132.92,
+            "peak_bytes": 41086976,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 161.904,
+            "peak_bytes": 67751936,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 123.898,
+            "peak_bytes": 41111552,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 152.219,
+            "peak_bytes": 67739648,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "glb_triangles": 2999,
+        "glb_over_target": false,
+        "glb_sha256": "818e73efe074bebbe8b086a1389f7b4264d0b74d7370a485f141f7b6a2aa3c47",
+        "reducer_warnings": 0,
+        "imported_triangles": 2999,
+        "module_triangles": 2999,
+        "over_target": false,
+        "module_sha256": "6a7f859a60d3473cc0d3de7661c42041b7093962cf9dd0069edb4bbb9cad260f",
+        "packet_bytes": 548619,
+        "texture_rgba_bytes": 327680,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture",
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 2
+        },
+        "residual_delta": 0
+      },
+      "reduce": {
+        "median_ms": 132.92,
+        "max_peak_bytes": 41111552
+      },
+      "module": {
+        "median_ms": 161.904,
+        "max_peak_bytes": 67751936
+      },
+      "silhouettes": {
+        "id": "BoomBox_gltfpack",
+        "ious": [
+          0.9964151140883399,
+          0.9970153530240443,
+          0.9954523078365644,
+          0.9973755740931671,
+          0.995999199839968
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "f8b918445ebdd006768232205a62f5182d2208ca57f84c6ccc084943c0bc8f15",
+        "module_sha256": "6a7f859a60d3473cc0d3de7661c42041b7093962cf9dd0069edb4bbb9cad260f",
+        "packet_sha256": "921ceeb7ce624b9715f2a39c47153a5c50ad8d5f37cfde8396f9911fb355230e",
+        "source_triangles": 6036,
+        "module_triangles": 2999,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission",
+          "occlusion"
+        ],
+        "colors": [
+          0.11615800840671535,
+          0.0308849020316591,
+          0.10283558963765783,
+          0.07720803274553549,
+          0.09416617677016521
+        ],
+        "ious": [
+          0.9964151140883399,
+          0.9970153530240443,
+          0.9954523078365644,
+          0.9973755740931671,
+          0.995999199839968
+        ],
+        "passed": false
+      },
+      "passed": false,
+      "median_pipeline_ms": 294.824
+    },
+    "BoomBox_brc": {
+      "source_triangles": 6036,
+      "samples": [
+        {
+          "module": {
+            "wall_ms": 204.475,
+            "peak_bytes": 68026368,
+            "exit": 0
+          }
+        },
+        {
+          "module": {
+            "wall_ms": 184.395,
+            "peak_bytes": 68034560,
+            "exit": 0
+          }
+        },
+        {
+          "module": {
+            "wall_ms": 144.177,
+            "peak_bytes": 68038656,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "imported_triangles": 6036,
+        "module_triangles": 3000,
+        "over_target": false,
+        "module_sha256": "f49b9f3586f6101494fcfb6d0f4302296e710fca6d9861b61153959bbef8f76f",
+        "packet_bytes": 545870,
+        "texture_rgba_bytes": 327680,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture",
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 2
+        }
+      },
+      "module": {
+        "median_ms": 184.395,
+        "max_peak_bytes": 68038656
+      },
+      "silhouettes": {
+        "id": "BoomBox_brc",
+        "ious": [
+          0.9990031218027755,
+          0.999425631207371,
+          0.9989425946377799,
+          0.9993193446932357,
+          0.9963673642218805
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "f8b918445ebdd006768232205a62f5182d2208ca57f84c6ccc084943c0bc8f15",
+        "module_sha256": "f49b9f3586f6101494fcfb6d0f4302296e710fca6d9861b61153959bbef8f76f",
+        "packet_sha256": "9667d74debbb54ca9c74fbfae246efd4a313a119a47e96ca7943e5a980835120",
+        "source_triangles": 6036,
+        "module_triangles": 3000,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission",
+          "occlusion"
+        ],
+        "colors": [
+          0.11564222969549284,
+          0.030561382480881652,
+          0.10292956944204133,
+          0.0768236756860695,
+          0.09363656943938352
+        ],
+        "ious": [
+          0.9990031218027755,
+          0.999425631207371,
+          0.9989425946377799,
+          0.9993193446932357,
+          0.9963673642218805
+        ],
+        "passed": false
+      },
+      "passed": false,
+      "median_pipeline_ms": 184.395
+    },
+    "Lantern_gltfpack": {
+      "source_triangles": 5394,
+      "samples": [
+        {
+          "reduce": {
+            "wall_ms": 188.076,
+            "peak_bytes": 39223296,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 179.173,
+            "peak_bytes": 67108864,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 132.1,
+            "peak_bytes": 39264256,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 146.234,
+            "peak_bytes": 67076096,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 125.344,
+            "peak_bytes": 39260160,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 147.272,
+            "peak_bytes": 67022848,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "glb_triangles": 2999,
+        "glb_over_target": false,
+        "glb_sha256": "0c5e9af41966b4b175f47a13b3431cf0a753a09b773793cbb67ddd0a77ce44d3",
+        "reducer_warnings": 0,
+        "imported_triangles": 2999,
+        "module_triangles": 2999,
+        "over_target": false,
+        "module_sha256": "37e2422d0492d35c34a03e60283ac5903579b5ba88fb67af5ff8d1cecaffbfe7",
+        "packet_bytes": 581960,
+        "texture_rgba_bytes": 327680,
+        "parts": 1,
+        "material_blockers": [
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 1
+        },
+        "residual_delta": 0
+      },
+      "reduce": {
+        "median_ms": 132.1,
+        "max_peak_bytes": 39264256
+      },
+      "module": {
+        "median_ms": 147.272,
+        "max_peak_bytes": 67108864
+      },
+      "silhouettes": {
+        "id": "Lantern_gltfpack",
+        "ious": [
+          0.9962085308056872,
+          0.9980964467005076,
+          0.9965539722455062,
+          0.9994943536153716,
+          0.9963905775075987
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "a79458c4b02d695187a952f23a63b8bf278e7bc3d316a3c2a314f2d6974181f1",
+        "module_sha256": "37e2422d0492d35c34a03e60283ac5903579b5ba88fb67af5ff8d1cecaffbfe7",
+        "packet_sha256": "ba2a82fecb789f9ced663d799a5325da17c6947f95b204c02264c03c7b44e9a6",
+        "source_triangles": 5394,
+        "module_triangles": 2999,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission"
+        ],
+        "colors": [
+          0.06462286454672524,
+          0.05084244968516831,
+          0.062254870262147856,
+          0.06778657170051333,
+          0.06164653150357062
+        ],
+        "ious": [
+          0.9962085308056872,
+          0.9980964467005076,
+          0.9965539722455062,
+          0.9994943536153716,
+          0.9963905775075987
+        ],
+        "passed": false
+      },
+      "passed": false,
+      "median_pipeline_ms": 278.334
+    },
+    "Lantern_brc": {
+      "source_triangles": 5394,
+      "samples": [
+        {
+          "module": {
+            "wall_ms": 185.152,
+            "peak_bytes": 67244032,
+            "exit": 0
+          }
+        },
+        {
+          "module": {
+            "wall_ms": 149.16,
+            "peak_bytes": 67194880,
+            "exit": 0
+          }
+        },
+        {
+          "module": {
+            "wall_ms": 149.031,
+            "peak_bytes": 67182592,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "imported_triangles": 5394,
+        "module_triangles": 2997,
+        "over_target": false,
+        "module_sha256": "6b82f616ef705e7694aefc879c87704352480657ff1d38fe7ca0ab355f27eb89",
+        "packet_bytes": 574866,
+        "texture_rgba_bytes": 327680,
+        "parts": 3,
+        "material_blockers": [
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 1,
+          "degenerate": 2
+        }
+      },
+      "module": {
+        "median_ms": 149.16,
+        "max_peak_bytes": 67244032
+      },
+      "silhouettes": {
+        "id": "Lantern_brc",
+        "ious": [
+          0.9993670886075949,
+          0.9996823379923762,
+          0.9995333208885571,
+          0.9994940978077572,
+          0.997809940963626
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "a79458c4b02d695187a952f23a63b8bf278e7bc3d316a3c2a314f2d6974181f1",
+        "module_sha256": "6b82f616ef705e7694aefc879c87704352480657ff1d38fe7ca0ab355f27eb89",
+        "packet_sha256": "dd4ae33026fa77a0c58fefe190a87e11846388c03aa08bc62fa7cd7c3f0a9d44",
+        "source_triangles": 5394,
+        "module_triangles": 2997,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission"
+        ],
+        "colors": [
+          0.06462806528331266,
+          0.0510796743529244,
+          0.0620609944158176,
+          0.06733693154100814,
+          0.06131181927763953
+        ],
+        "ious": [
+          0.9993670886075949,
+          0.9996823379923762,
+          0.9995333208885571,
+          0.9994940978077572,
+          0.997809940963626
+        ],
+        "passed": false
+      },
+      "passed": false,
+      "median_pipeline_ms": 149.16
+    },
+    "Lantern_blender": {
+      "source_triangles": 5394,
+      "samples": [
+        {
+          "reduce": {
+            "wall_ms": 1348.855,
+            "peak_bytes": 305623040,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 152.786,
+            "peak_bytes": 67575808,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 1682.465,
+            "peak_bytes": 304996352,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 156.062,
+            "peak_bytes": 66695168,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 1266.83,
+            "peak_bytes": 305106944,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 150.706,
+            "peak_bytes": 66961408,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "glb_triangles": 2998,
+        "glb_over_target": false,
+        "glb_sha256": "d4fbb3dc4bca673952eb9970c5eaf54efc76a8141f9044eb3925b09a11d9c8de",
+        "reducer_warnings": 1,
+        "imported_triangles": 2998,
+        "module_triangles": 2998,
+        "over_target": false,
+        "module_sha256": "553e0a72c371a2be36e5764f5a27fb9c73490fc0c997f07b5fa7849b563a4c55",
+        "packet_bytes": 577791,
+        "texture_rgba_bytes": 327680,
+        "parts": 3,
+        "material_blockers": [
+          "approximate_lobe Emission Strength"
+        ],
+        "issues": {
+          "approximate_lobe": 1
+        },
+        "residual_delta": 0
+      },
+      "reduce": {
+        "median_ms": 1348.855,
+        "max_peak_bytes": 305623040
+      },
+      "module": {
+        "median_ms": 152.786,
+        "max_peak_bytes": 67575808
+      },
+      "silhouettes": {
+        "id": "Lantern_blender",
+        "ious": [
+          0.9986289812275891,
+          0.9985707479752263,
+          0.9992533831077928,
+          0.9984822934232715,
+          0.9984772056724088
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "a79458c4b02d695187a952f23a63b8bf278e7bc3d316a3c2a314f2d6974181f1",
+        "module_sha256": "553e0a72c371a2be36e5764f5a27fb9c73490fc0c997f07b5fa7849b563a4c55",
+        "packet_sha256": "e4be66785d42968019a77ba05f30cb0cfb59b57ca02045134e695ee50e44a15a",
+        "source_triangles": 5394,
+        "module_triangles": 2998,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "emission"
+        ],
+        "colors": [
+          0.06457812432543959,
+          0.05101285548485733,
+          0.06193427280635815,
+          0.06730410278016286,
+          0.06146751482927307
+        ],
+        "ious": [
+          0.9986289812275891,
+          0.9985707479752263,
+          0.9992533831077928,
+          0.9984822934232715,
+          0.9984772056724088
+        ],
+        "passed": false
+      },
+      "passed": false,
+      "median_pipeline_ms": 1501.641
+    },
+    "BarramundiFish_brc": {
+      "source_triangles": 3864,
+      "samples": [
+        {
+          "module": {
+            "wall_ms": 182.046,
+            "peak_bytes": 57417728,
+            "exit": 0
+          }
+        },
+        {
+          "module": {
+            "wall_ms": 143.516,
+            "peak_bytes": 57339904,
+            "exit": 0
+          }
+        },
+        {
+          "module": {
+            "wall_ms": 146.109,
+            "peak_bytes": 57323520,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "imported_triangles": 3864,
+        "module_triangles": 3000,
+        "over_target": false,
+        "module_sha256": "ae23c340bf4fe5bc5924f9df6e0d67281485ea1ff394fdbbeede2f87c22ae86f",
+        "packet_bytes": 453242,
+        "texture_rgba_bytes": 262144,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture"
+        ],
+        "issues": {
+          "approximate_lobe": 1
+        }
+      },
+      "module": {
+        "median_ms": 146.109,
+        "max_peak_bytes": 57417728
+      },
+      "silhouettes": {
+        "id": "BarramundiFish_brc",
+        "ious": [
+          0.9996185390043868,
+          0.9998131015792917,
+          0.9987026466009341,
+          0.9990919409761635,
+          0.9989533590632563
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "ecc3bafb6b00f2c8b810863c388e3768a7b7ea0d0335e8cb8c574c266e571f4a",
+        "module_sha256": "ae23c340bf4fe5bc5924f9df6e0d67281485ea1ff394fdbbeede2f87c22ae86f",
+        "packet_sha256": "470f7d284e60a60eb79fa159774403b11e0755c9b8a23c9b4d839057b60fc57c",
+        "source_triangles": 3864,
+        "module_triangles": 3000,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "occlusion"
+        ],
+        "colors": [
+          0.04262281860676437,
+          0.03786885500129247,
+          0.03773032596657919,
+          0.03940390320324067,
+          0.03817460084933674
+        ],
+        "ious": [
+          0.9996185390043868,
+          0.9998131015792917,
+          0.9987026466009341,
+          0.9990919409761635,
+          0.9989533590632563
+        ],
+        "passed": true
+      },
+      "passed": true,
+      "median_pipeline_ms": 146.109
+    },
+    "BarramundiFish_blender": {
+      "source_triangles": 3864,
+      "samples": [
+        {
+          "reduce": {
+            "wall_ms": 1340.113,
+            "peak_bytes": 298815488,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 171.542,
+            "peak_bytes": 57257984,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 1291.943,
+            "peak_bytes": 299515904,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 153.018,
+            "peak_bytes": 57278464,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 1271.87,
+            "peak_bytes": 302268416,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 175.431,
+            "peak_bytes": 57298944,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "glb_triangles": 2999,
+        "glb_over_target": false,
+        "glb_sha256": "056327944e363337bd124a8e8e1ca2d57e152be02df77730954f93f430e920f3",
+        "reducer_warnings": 1,
+        "imported_triangles": 2999,
+        "module_triangles": 2999,
+        "over_target": false,
+        "module_sha256": "4edb8f613171a4f2e5b05cf65af61290681f5751beb103b922588fdd8151ec5d",
+        "packet_bytes": 455206,
+        "texture_rgba_bytes": 262144,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture"
+        ],
+        "issues": {
+          "approximate_lobe": 1
+        },
+        "residual_delta": 0
+      },
+      "reduce": {
+        "median_ms": 1291.943,
+        "max_peak_bytes": 302268416
+      },
+      "module": {
+        "median_ms": 171.542,
+        "max_peak_bytes": 57298944
+      },
+      "silhouettes": {
+        "id": "BarramundiFish_blender",
+        "ious": [
+          0.999094246079039,
+          0.9991591928251121,
+          0.9993083174822757,
+          0.9994892747701737,
+          0.9992803402028132
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "ecc3bafb6b00f2c8b810863c388e3768a7b7ea0d0335e8cb8c574c266e571f4a",
+        "module_sha256": "4edb8f613171a4f2e5b05cf65af61290681f5751beb103b922588fdd8151ec5d",
+        "packet_sha256": "4f33cae2978d517f7d5957a5c83399883a016155c55ef2311a8fa095c7278710",
+        "source_triangles": 3864,
+        "module_triangles": 2999,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "occlusion"
+        ],
+        "colors": [
+          0.042459462037976035,
+          0.03794137563940166,
+          0.037706848719018846,
+          0.03926151168159658,
+          0.03810521587723357
+        ],
+        "ious": [
+          0.999094246079039,
+          0.9991591928251121,
+          0.9993083174822757,
+          0.9994892747701737,
+          0.9992803402028132
+        ],
+        "passed": true
+      },
+      "passed": true,
+      "median_pipeline_ms": 1447.301
+    },
+    "BarramundiFish_gltfpack": {
+      "source_triangles": 3864,
+      "samples": [
+        {
+          "reduce": {
+            "wall_ms": 127.37,
+            "peak_bytes": 50925568,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 144.598,
+            "peak_bytes": 57282560,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 126.725,
+            "peak_bytes": 50974720,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 143.688,
+            "peak_bytes": 57282560,
+            "exit": 0
+          }
+        },
+        {
+          "reduce": {
+            "wall_ms": 126.724,
+            "peak_bytes": 50954240,
+            "exit": 0
+          },
+          "module": {
+            "wall_ms": 149.463,
+            "peak_bytes": 57290752,
+            "exit": 0
+          }
+        }
+      ],
+      "status": "ok",
+      "evidence": {
+        "glb_triangles": 3000,
+        "glb_over_target": false,
+        "glb_sha256": "d3ca2b553a70d0e6e85a571a0721f54a5c7c99a72e03de3eb049fff54949dcae",
+        "reducer_warnings": 0,
+        "imported_triangles": 3000,
+        "module_triangles": 3000,
+        "over_target": false,
+        "module_sha256": "8b7c183ece77a459351cd6e0c87984a89d0288f2d244358e38c7b22b35af8e67",
+        "packet_bytes": 454583,
+        "texture_rgba_bytes": 262144,
+        "parts": 1,
+        "material_blockers": [
+          "occlusionTexture"
+        ],
+        "issues": {
+          "approximate_lobe": 1
+        },
+        "residual_delta": 0
+      },
+      "reduce": {
+        "median_ms": 126.725,
+        "max_peak_bytes": 50974720
+      },
+      "module": {
+        "median_ms": 144.598,
+        "max_peak_bytes": 57290752
+      },
+      "silhouettes": {
+        "id": "BarramundiFish_gltfpack",
+        "ious": [
+          0.9997138906108436,
+          0.9988789237668162,
+          0.9995676610462603,
+          0.9994324308984619,
+          0.9992801989268421
+        ],
+        "passed": true,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ]
+      },
+      "geometry_passed": true,
+      "color": {
+        "source_sha256": "ecc3bafb6b00f2c8b810863c388e3768a7b7ea0d0335e8cb8c574c266e571f4a",
+        "module_sha256": "8b7c183ece77a459351cd6e0c87984a89d0288f2d244358e38c7b22b35af8e67",
+        "packet_sha256": "aa73ff8412fa1db445399dbda9261b74df3dece815a8a47ed7197e3b89813a75",
+        "source_triangles": 3864,
+        "module_triangles": 3000,
+        "directions": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            -2,
+            1,
+            1
+          ]
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "occlusion"
+        ],
+        "colors": [
+          0.04247932797930859,
+          0.037834513866963834,
+          0.03767026453617329,
+          0.03927830562064191,
+          0.03801788921989942
+        ],
+        "ious": [
+          0.9997138906108436,
+          0.9988789237668162,
+          0.9995676610462603,
+          0.9994324308984619,
+          0.9992801989268421
+        ],
+        "passed": true
+      },
+      "passed": true,
+      "median_pipeline_ms": 271.968
+    }
+  },
+  "blender": "4.5.17 LTS",
+  "source_rgba_bytes": {
+    "BoomBox": 67108864,
+    "WaterBottle": 67108864,
+    "BarramundiFish": 50331648,
+    "Lantern": 67108864
+  },
+  "scripts_sha256": {
+    "gallery": "ab0c19ced19c010118f14872d97d78676d0860fd67ae576f30e590c64de2e552",
+    "gallery_render": "51993a35977764a31e88b8faaa73c74e18b229cb3384ee1b90bb2ddba8ceff5f",
+    "gallery_page": "cac75bbaba748e7088749663c081ea7d8a1d83aa6137caa00792fe8cfca60f64",
+    "production_colors": "07f6ef970c95b118d46efc7581b65898ed4ad5736b62494a3ffb1f6ee94c5d80",
+    "production_views": "06c89c6731aaa637a6f0e535ec68ba2c907f3170fd253d59490e3ca944ad28fe",
+    "mobile_views": "a4e46fdefd4daed723c16d301b1433e8f9e09bffdb1896a56dd1b0e1ca24ed9b",
+    "mobile_compare": "23d981a1bc6580129bc55caf57216d3e0dec0f8fa26c16dc23ed2f3fbac0e6d4"
+  },
+  "image_sha256": {
+    "BarramundiFish_blender.png": "869e6b1a196bdeb5998699c678d5895ad39e2ffc6e5cf3035a6d5011649b97df",
+    "BarramundiFish_blender_raw.png": "df5102312c6c7ba08446badc71e690da148fd6e8fee8b2940057185eb5187b27",
+    "BarramundiFish_brc.png": "72f6274695c8ddf474cd2b57e5919ab6e0c0f21b4d2e80145fde641903131b39",
+    "BarramundiFish_error.png": "8354ced08d447fc216b5e441074d4039d791e7e4fe9d51114f99829e730bc693",
+    "BarramundiFish_gltfpack.png": "a90476058b3d76aa913777bbf8541e96c05d8da4ecf4033c4e4e99223ff4122a",
+    "BarramundiFish_gltfpack_raw.png": "8e4be1adfc5cbc81576a995170bf23c9d98070296cd77dab1865e2bc8caf5977",
+    "BarramundiFish_original.png": "e8a6e783a4fb8d9f7e07abc0940f5fd327f6eb5d3a47eaad8823f914f36e5348",
+    "BoomBox_blender.png": "90c51f671e509bccd16f1a0280612354b1b2a4945e1ef54de5d1b30ba01863a9",
+    "BoomBox_blender_raw.png": "5060d4e30f8aab5504a609ee8ae9473655599d79abd53c894b7fcade6020a6c8",
+    "BoomBox_brc.png": "6fadc6bf1acaccb64fa4bbbb453d4b58b6806916ddc8cfe9f41bfd7ad01afabd",
+    "BoomBox_error.png": "82493b9ec0e25fb7935f1c14d2a368c7294c5c0f1c16b98b23d1c96728dcd035",
+    "BoomBox_gltfpack.png": "4ecb4dcb50f2a6342d2620e42940ce00e7c3e1a0ec13cdfd2fc7c1fd0de6f77f",
+    "BoomBox_gltfpack_raw.png": "dbdc83a490c93b56e7637564f9b269532a3d3034d72c9991e1f258b5edccf310",
+    "BoomBox_original.png": "55c57e2c502583f4decd5cb755441dd344c56fb8d20f3e474d8cf9560a65eb4a",
+    "Lantern_blender.png": "9876b7aef06824873f1460a4b5f9616ed52292aa4fa33e3ccfa2c2a705010b18",
+    "Lantern_blender_raw.png": "1c78ac56fba85ecafcbb24745839c0c5bf7d4a1fafe984d0e98408dbbfb09f41",
+    "Lantern_brc.png": "a8336dc399279f41900af78d3cbbdf97d3d33c5221a11a2ece68d9b0ff359bd2",
+    "Lantern_error.png": "643d3ea0e111df4cc217accc0258ae301459ea0807d0eb042381c869b111520c",
+    "Lantern_gltfpack.png": "f05f3f640f14f33b017d434aec38e8cb986d6ef740e4e49033622fd92f3e296a",
+    "Lantern_gltfpack_raw.png": "d6a418a06967b3152af021920a889eb01c057ac2ae9567e7a647820e92386143",
+    "Lantern_original.png": "40601fc4cc682d678cf34325249667cc558cc1644f810b8c0a1a6114a725bb85",
+    "WaterBottle_blender.png": "ad951f84e2b63458dcaf3005161627491de7f694811153b5d9dec910d698f7f6",
+    "WaterBottle_blender_raw.png": "653a85a45285f3a995e3e8635d5b7eb30c4f4a5298dcb7ef95d71b74580076a3",
+    "WaterBottle_brc.png": "1718d60a6ba19c8c0614a09ea4ff87e4c5e4df8a2bf7fe0a1ea9054d7a335f52",
+    "WaterBottle_error.png": "dbf41b97a09e8531ade6b94bd8bab075e9d83e7b4ce1474edcd5f0d44a51bfe8",
+    "WaterBottle_gltfpack.png": "ff50d2f8c37fda471f79a9dfe399b38ada063c271be81c3c4e7a36e239dcfc13",
+    "WaterBottle_gltfpack_raw.png": "44b0fee314d358ba0c432dfc3d3106bc2e4dc3062d9d20acaad7b757996d8702",
+    "WaterBottle_original.png": "425d665efb01c3de746acc4692ad36a7970297da6d57b55dcc2f1f385a15357f"
+  },
+  "overview_sha256": "c24279c4df6a815ae333208121f1fb2555e448d09929a35e526dd903d188ac01"
+}

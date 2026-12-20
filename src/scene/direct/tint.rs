@@ -1,0 +1,353 @@
+//! COLOR_0 is a linear multiplier, applied before AO, emission and sRGB encoding.
+use super::{Context, Object, Result, ensure};
+use glam::{Vec2, Vec3, Vec4};
+
+#[derive(Default)]
+pub(super) struct Budget(usize);
+
+impl Budget {
+    pub(super) fn read(
+        &mut self,
+        primitive: &gltf::Primitive<'_>,
+        bytes: &[u8],
+        count: usize,
+    ) -> Result<(Vec4, Vec<Vec3>)> {
+        use gltf::accessor::{DataType as T, Dimensions as D};
+        let Some(a) = primitive.get(&gltf::Semantic::Colors(0)) else {
+            return Ok((Vec4::ONE, vec![]));
+        };
+        ensure!(
+            matches!(a.dimensions(), D::Vec3 | D::Vec4)
+                && matches!(
+                    (a.data_type(), a.normalized()),
+                    (T::U8 | T::U16, true) | (T::F32, false)
+                )
+                && a.count() == count,
+            "invalid COLOR_0 accessor"
+        );
+        ensure!(
+            count <= 1_000_000 - self.0,
+            "COLOR_0 vertex budget exceeded"
+        );
+        self.0 += count;
+        let reader = primitive.reader(|_| Some(bytes));
+        let input = reader
+            .read_colors(0)
+            .context("invalid COLOR_0")?
+            .into_rgba_f32();
+        let opaque = primitive.material().alpha_mode() == gltf::material::AlphaMode::Opaque;
+        let mut values = Vec::with_capacity(count);
+        let mut alpha = 1.;
+        for c in input {
+            ensure!(
+                c.iter().all(|v| (0.0..=1.0).contains(v)),
+                "invalid COLOR_0 value"
+            );
+            if !opaque {
+                ensure!(
+                    values.is_empty() || alpha == c[3],
+                    "varying COLOR_0 opacity requires Blender"
+                );
+                alpha = c[3];
+            }
+            values.push(Vec3::from_slice(&c));
+        }
+        ensure!(values.len() == count && count > 0, "COLOR_0 count mismatch");
+        let first = values[0];
+        if values.iter().all(|&v| v == first) {
+            Ok((first.extend(alpha), vec![]))
+        } else {
+            if primitive.get(&gltf::Semantic::TexCoords(0)).is_none() {
+                // The generated unwrap expands indexed corners. Charge
+                // that geometry across instances, not just per primitive.
+                let corners = primitive.indices().map_or(count, |idx| idx.count());
+                let extra = corners.saturating_sub(count);
+                ensure!(
+                    extra <= 1_000_000 - self.0,
+                    "COLOR_0 unwrap budget exceeded"
+                );
+                self.0 += extra;
+            }
+            Ok((Vec3::ONE.extend(alpha), values))
+        }
+    }
+}
+
+// Without UVs or textures, allocate a separate island per triangle. Keep
+// corners away from cell boundaries so bilinear filtering stays in the cell.
+pub(super) fn unwrap(
+    positions: &mut Vec<[f32; 6]>,
+    uv: &mut Vec<[f32; 2]>,
+    colors: &mut Vec<Vec3>,
+    indices: &mut [u32],
+) -> Result<()> {
+    ensure!(
+        indices.len() <= 3 * 1024,
+        "dense vertex colors require a UV unwrap"
+    );
+    let grid = ((indices.len() / 3) as f32).sqrt().ceil() as usize;
+    let mut expanded = Vec::with_capacity(indices.len());
+    let mut rgb = Vec::with_capacity(indices.len());
+    uv.clear();
+    for (j, id) in indices.iter_mut().enumerate() {
+        let cell = j / 3;
+        let origin = Vec2::new((cell % grid) as f32, (cell / grid) as f32);
+        let corner = [Vec2::ZERO, Vec2::X, Vec2::Y][j % 3];
+        uv.push(((origin + corner * 0.6 + Vec2::splat(0.2)) / grid as f32).to_array());
+        expanded.push(positions[*id as usize]);
+        rgb.push(colors[*id as usize]);
+        *id = j as u32;
+    }
+    *positions = expanded;
+    *colors = rgb;
+    Ok(())
+}
+
+pub(super) struct Field {
+    pub object: usize,
+    pub colors: Vec<Vec3>,
+}
+
+impl Field {
+    pub(super) fn raster(
+        &self,
+        object: &Object,
+        width: usize,
+        height: usize,
+        budget: &mut usize,
+    ) -> Result<Vec<Vec3>> {
+        bake(
+            &self.colors,
+            &object.uv,
+            &object.groups[0].indices,
+            width,
+            height,
+            budget,
+        )
+    }
+}
+
+fn bake(
+    colors: &[Vec3],
+    tex: &[[f32; 2]],
+    faces: &[u32],
+    width: usize,
+    height: usize,
+    budget: &mut usize,
+) -> Result<Vec<Vec3>> {
+    let size = Vec2::new((width - 4) as f32, (height - 4) as f32);
+    let mut result = vec![Vec3::ONE; width * height];
+    let mut distances = vec![f32::INFINITY; result.len()];
+    for tri in faces.chunks_exact(3) {
+        let ids = [tri[0], tri[1], tri[2]].map(|i| i as usize);
+        let [a, b, c] = ids.map(|i| Vec2::from_array(tex[i]) * size + Vec2::splat(1.5));
+        let rgb = ids.map(|i| colors[i]);
+        let ab = b - a;
+        let ac = c - a;
+        let det = ab.perp_dot(ac);
+        if det.abs() <= 1e-10 {
+            ensure!(
+                rgb[0] == rgb[1] && rgb[0] == rgb[2],
+                "varying COLOR_0 on degenerate UVs"
+            );
+        }
+        let lo = (a.min(b).min(c) - Vec2::splat(2.))
+            .ceil()
+            .max(Vec2::ZERO)
+            .as_uvec2();
+        let hi = (a.max(b).max(c) + Vec2::splat(2.))
+            .floor()
+            .min(size + Vec2::splat(3.))
+            .as_uvec2();
+        let work = ((hi.x + 1 - lo.x) * (hi.y + 1 - lo.y)) as usize;
+        *budget = budget
+            .checked_sub(work)
+            .context("COLOR_0 raster budget exceeded")?;
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let p = Vec2::new(x as f32, y as f32);
+                let j = y as usize * width + x as usize;
+                let bary = if det.abs() > 1e-10 {
+                    let b1 = (p - a).perp_dot(ac) / det;
+                    let b2 = ab.perp_dot(p - a) / det;
+                    [1. - b1 - b2, b1, b2]
+                } else {
+                    [-1.; 3]
+                };
+                if bary.into_iter().all(|w| w >= 0.) {
+                    let [b0, b1, b2] = bary;
+                    let color = rgb[0] * b0 + rgb[1] * b1 + rgb[2] * b2;
+                    ensure!(
+                        distances[j] != 0. || (result[j] - color).abs().max_element() <= 0.001,
+                        "conflicting COLOR_0 on overlapping UVs"
+                    );
+                    distances[j] = 0.;
+                    result[j] = color;
+                } else if distances[j] > 0. {
+                    // Bleed the closest edge through the bilinear footprint.
+                    for (l, r, s, t) in [(a, b, 0, 1), (b, c, 1, 2), (c, a, 2, 0)] {
+                        let e = r - l;
+                        let k = ((p - l).dot(e) / e.length_squared().max(f32::MIN_POSITIVE))
+                            .clamp(0., 1.);
+                        let d = (p - l - e * k).length_squared();
+                        if d < distances[j] {
+                            distances[j] = d;
+                            result[j] = rgb[s].lerp(rgb[t], k);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::direct::read_scene;
+    use serde_json::json;
+    use std::path::Path;
+
+    // Two primitives reference one material, only the second has COLOR_0.
+    fn triangle(normalized: bool, colors: [[u8; 4]; 3]) -> Vec<u8> {
+        example(normalized, colors, false)
+    }
+
+    fn example(normalized: bool, colors: [[u8; 4]; 3], mirrored: bool) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for value in [
+            0_f32, 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 1., 0., 0., 1., 0., 0., 1.,
+            0., 0., 1.,
+        ] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(colors.into_iter().flatten());
+        let mut raw = json!({
+            "asset":{"version":"2.0"},
+            "buffers":[{"byteLength":bytes.len()}],
+            "bufferViews":[{"buffer":0,"byteLength":bytes.len()}],
+            "accessors":[
+                {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+                {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","byteOffset":36},
+                {"bufferView":0,"componentType":5126,"count":3,"type":"VEC2","byteOffset":72},
+                {"bufferView":0,"componentType":5121,"count":3,"type":"VEC4","byteOffset":96,"normalized":normalized}
+            ],
+            "materials":[{"alphaMode":"BLEND"}],
+            "meshes":[{"primitives":[
+                {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"material":0},
+                {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":3},"material":0}
+            ]}],
+            "nodes":[{"mesh":0}],
+            "scenes":[{"nodes":[0]}],
+            "scene":0
+        });
+        if mirrored {
+            raw["nodes"] = json!([{"mesh":0},{"mesh":0,"scale":[-1,1,1]}]);
+            raw["scenes"][0]["nodes"] = json!([0, 1]);
+            raw["meshes"][0]["primitives"][1]["attributes"]
+                .as_object_mut()
+                .unwrap()
+                .remove("TEXCOORD_0");
+        }
+        let mut doc = serde_json::to_vec(&raw).unwrap();
+        doc.resize(doc.len().next_multiple_of(4), b' ');
+        let mut out = b"glTF\x02\0\0\0".to_vec();
+        out.extend(((28 + bytes.len() + doc.len()) as u32).to_le_bytes());
+        out.extend((doc.len() as u32).to_le_bytes());
+        out.extend(b"JSON");
+        out.extend(doc);
+        out.extend((bytes.len() as u32).to_le_bytes());
+        out.extend(b"BIN\0");
+        out.extend(bytes);
+        out
+    }
+
+    #[test]
+    fn mirrored_instances_share_the_same_vertex_color_uvs() {
+        let bytes = example(
+            true,
+            [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]],
+            true,
+        );
+        let scene = read_scene(Path::new("."), &bytes, 16).unwrap().0;
+        let (a, b) = (&scene.objects[1], &scene.objects[3]);
+        assert_eq!(a.uv, b.uv);
+        assert_eq!(a.groups[0].material, b.groups[0].material);
+        assert!(
+            a.groups[0]
+                .indices
+                .iter()
+                .eq(b.groups[0].indices.iter().rev())
+        );
+        let inverse = scene.basis.inverse();
+        for (u, v) in scene.samples[1].iter().zip(&scene.samples[3]) {
+            let undo = |p: &[f32; 6]| inverse.transform_point3(glam::Vec3::from_slice(p));
+            let original = undo(u);
+            assert!((original * glam::Vec3::new(-1., 1., 1.) - undo(v)).length() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn per_primitive_linear_color_and_alpha() {
+        let rgb = [[255, 0, 0, 128], [0, 255, 0, 128], [0, 0, 255, 128]];
+        let load = |colors| {
+            read_scene(Path::new("."), &triangle(true, colors), 16)
+                .unwrap()
+                .0
+        };
+        let painted = load(rgb).paint(16, false, None, false).unwrap();
+        let sample = |i: usize| &painted.atlas[i * 10..i * 10 + 4];
+        assert_eq!(sample(2 * 16 + 2), [255; 4]);
+        // The first texel center is one eighth of each unit UV axis.
+        // Linear barycentric weights (.75,.125,.125) then sRGB transfer.
+        assert_eq!(sample(2 * 16 + 10), [225, 99, 99, 128]);
+        assert!(!painted.stage.tiles[1].constant);
+        assert!(
+            painted
+                .stage
+                .material_audit
+                .unwrap()
+                .contains(&"baked_vertex_colors".to_owned())
+        );
+        let uniform = load([[128, 255, 0, 128]; 3])
+            .paint(16, false, None, false)
+            .unwrap();
+        assert_eq!(&uniform.atlas[100..104], [188, 255, 0, 128]);
+        assert!(uniform.stage.tiles[1].constant);
+        let white = load([[255; 4]; 3]).paint(16, false, None, false).unwrap();
+        assert_eq!(white.stage.tiles.len(), 1);
+        assert!(read_scene(Path::new("."), &triangle(false, rgb), 16).is_err());
+        let mut mixed = rgb;
+        mixed[0][3] = 0;
+        assert!(read_scene(Path::new("."), &triangle(true, mixed), 16).is_err());
+    }
+
+    #[test]
+    fn reject_overlap_degeneracy_and_excess_work() {
+        let uv = [[0., 0.], [1., 0.], [0., 1.], [0., 0.]];
+        let colors = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE];
+        assert!(bake(&colors, &uv, &[0, 1, 2, 3, 1, 2], 16, 8, &mut 1000).is_err());
+        assert!(bake(&colors, &uv, &[0, 3, 1], 16, 8, &mut 1000).is_err());
+        assert!(bake(&colors, &uv, &[0, 1, 2], 16, 8, &mut 1).is_err());
+        let a = bake(&colors, &uv, &[0, 1, 2], 16, 8, &mut 128).unwrap();
+        let b = bake(&colors, &uv, &[0, 2, 1], 16, 8, &mut 128).unwrap();
+        for (u, v) in a.iter().zip(b) {
+            assert!((*u - v).abs().max_element() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn generated_unwrap_preserves_corner_colors() {
+        let mut pos = vec![[0.; 6]; 4];
+        let mut colors = vec![Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE];
+        let mut uv = vec![];
+        let mut idx = [0, 1, 2, 1, 2, 3];
+        unwrap(&mut pos, &mut uv, &mut colors, &mut idx).unwrap();
+        assert_eq!(idx, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(colors[3], colors[1]);
+        assert_eq!(colors[4], colors[2]);
+        assert_ne!(uv[3], uv[1]);
+        assert!(bake(&colors, &uv, &idx, 32, 32, &mut 5000).is_ok());
+    }
+}

@@ -1,0 +1,752 @@
+//! Bounded simplification of disconnected, textured mechanical details.
+//! Keep original vertex IDs for the downstream normal and UV repair passes.
+use glam::Vec3;
+use meshopt::SimplifyVertex;
+use std::collections::HashMap;
+
+fn root(parents: &mut [usize], mut i: usize) -> usize {
+    while i != parents[i] {
+        parents[i] = parents[parents[i]];
+        i = parents[i];
+    }
+    i
+}
+
+fn islands(source: &[u32], pos: &[[f32; 3]]) -> (Vec<Vec<usize>>, Vec<usize>) {
+    // Match positions, not vertex IDs. Normals and UVs are routinely split at
+    // seams. Exact comparison keeps nearby spokes and overlapping plates apart.
+    let mut weld = HashMap::with_capacity(pos.len());
+    let mut parents: Vec<_> = (0..pos.len()).collect();
+    let mut unique = Vec::new();
+    for &v in source {
+        let i = v as usize;
+        let key = pos[i].map(|x| if x == 0. { 0 } else { x.to_bits() });
+        parents[i] = *weld.entry(key).or_insert_with(|| {
+            unique.push(i);
+            i
+        });
+    }
+    drop(weld);
+    for t in source.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|v| root(&mut parents, v as usize));
+        parents[b] = a;
+        parents[c] = a;
+    }
+    for i in 0..parents.len() {
+        parents[i] = root(&mut parents, i)
+    }
+    let mut lookup = vec![usize::MAX; pos.len()];
+    let mut groups = Vec::new();
+    for i in unique {
+        let id = parents[i];
+        if lookup[id] == usize::MAX {
+            lookup[id] = groups.len();
+            groups.push(Vec::new());
+        }
+        groups[lookup[id]].push(i);
+    }
+    (groups, parents)
+}
+
+// Protect each end in multiple directions. Merely keeping the longest axis
+// leaves an almost invisible two-triangle ribbon when viewed from the side.
+fn supports(group: &[usize], pos: &[[f32; 3]], out: &mut Vec<usize>) {
+    if group.len() < 6 {
+        return;
+    }
+    let p = |i: usize| Vec3::from_array(pos[i]);
+    let extreme = |score: &dyn Fn(Vec3) -> f32| {
+        let mut best = (f32::NEG_INFINITY, group[0]);
+        for &i in group {
+            let value = score(p(i));
+            if value > best.0 {
+                best = (value, i)
+            }
+        }
+        best.1
+    };
+    let far = |v: Vec3| extreme(&|q| (q - v).length_squared());
+    let a = p(far(p(group[0])));
+    let b = p(far(a));
+    let length = a.distance(b);
+    // At the normalized 3.65-unit scale, ignore fittings under 5% of the scene.
+    if length < 0.18 {
+        return;
+    }
+    let axis = (b - a) / length;
+    let across = |q: Vec3| (q - a) - axis * (q - a).dot(axis);
+    let extent = across(p(extreme(&|q| across(q).length_squared())));
+    let radius = extent.length();
+    if radius < 4. / 16383. {
+        return;
+    }
+    let side = extent / radius;
+    let up = axis.cross(side).normalize_or_zero();
+    if radius * 10. < length {
+        // Cap the axial contribution locally so that radial support wins over
+        // a single tip. This works for tilted struts and open-ended cables.
+        for (start, dir) in [(a, axis), (b, -axis)] {
+            for normal in [up, -up, side, -side] {
+                out.push(extreme(&|q| {
+                    let distance = (q - start).dot(dir);
+                    if distance > 2. * radius {
+                        return f32::NEG_INFINITY;
+                    }
+                    (q - start).dot(normal) - 0.125 * distance
+                }));
+            }
+        }
+    } else if length > 0.3
+        && (p(extreme(&|q| q.dot(up))) - p(extreme(&|q| -q.dot(up)))).dot(up) < radius * 0.2
+    {
+        // A thin sign can have just eight corners. Its front and mounting
+        // planes have the same silhouette. Collapsing one onto the other
+        // sinks a corner into the supporting wall even with a perfect outline.
+        if group.len() <= 12 {
+            out.extend_from_slice(group);
+            return;
+        }
+        // Planar signs or thin rings. Their silhouette is sensitive to drift
+        // along either broad axis even when their thickness is negligible.
+        for v in [axis, side, axis + side, axis - side] {
+            out.push(extreme(&|q| q.dot(v)));
+            out.push(extreme(&|q| -q.dot(v)));
+        }
+    }
+}
+
+// A raised rectangular plate may sit less than one simplification error
+// above the casing. Pin the large, parallel support faces inside its slab
+// as well. This keeps the casing behind the label without moving the label.
+fn backing(group: &[usize], pos: &[[f32; 3]], source: &[u32], out: &mut Vec<usize>) {
+    let p = |i: usize| Vec3::from_array(pos[i]);
+    let a = p(group[0]);
+    let mut ds = group[1..].iter().map(|&i| p(i) - a).collect::<Vec<_>>();
+    ds.sort_by(|x, y| x.length_squared().total_cmp(&y.length_squared()));
+    let depth = ds[0].length();
+    let span = ds[6].length();
+    if span < 0.3 || depth < 4. / 16383. || depth > ds[1].length() * 0.05 {
+        return;
+    }
+    let normal = ds[0] / depth;
+    let mut near = 1;
+    for d in &ds {
+        let z = d.dot(normal);
+        if z.abs() < depth * 0.05 {
+            near += 1;
+        } else if (z - depth).abs() > depth * 0.05 {
+            return;
+        }
+    }
+    if near != 4 {
+        return;
+    }
+    let center = a + ds[6] * 0.5;
+    for t in source.chunks_exact(3) {
+        let tri = [t[0], t[1], t[2]].map(|i| p(i as usize));
+        if tri
+            .iter()
+            .any(|v| (*v - center).dot(normal).abs() >= depth * 0.45)
+        {
+            continue;
+        }
+        let [u, v, w] = tri;
+        if ((u + v + w) / 3.).distance_squared(center) <= span * span * 0.25
+            && (v - u).cross(w - u).dot(normal).abs() > span * span * 0.02
+        {
+            out.extend(t.iter().map(|&i| i as usize));
+        }
+    }
+}
+
+// A repeated fitting on a panel often has an open mounting face and an
+// otherwise complete shell. Collapse one edge only if both incident triangles
+// exist, the vertex links intersect exactly there, and every split UV corner
+// has a corresponding source edge. Closed components are left alone.
+fn contract(faces: &[u32], pos: &[[f32; 3]], uv: &[[f32; 2]]) -> Option<Vec<u32>> {
+    let mut keys = Vec::new();
+    let mut links = [0u32; 16];
+    let mut rim = [0u32; 16];
+    let local: Vec<_> = faces
+        .iter()
+        .map(|&i| {
+            let p = pos[i as usize];
+            keys.iter().position(|&q| q == p).unwrap_or_else(|| {
+                keys.push(p);
+                keys.len() - 1
+            })
+        })
+        .collect();
+    if keys.len() > 16 {
+        return None;
+    }
+    for t in local.chunks_exact(3) {
+        for i in 0..3 {
+            let (a, b) = (t[i], t[(i + 1) % 3]);
+            if a == b || links[a] & (1 << b) != 0 {
+                return None;
+            }
+            links[a] |= 1 << b;
+            rim[a] ^= 1 << b;
+            rim[b] ^= 1 << a;
+        }
+    }
+    if rim.iter().filter(|&&m| m != 0).count() != 4
+        || rim.iter().any(|m| m.count_ones() > 2)
+        || keys.len() * 2 != faces.len() / 3 + 6
+    {
+        return None;
+    }
+    let mut best = None;
+    let mut cost = f32::INFINITY;
+    for a in 0..keys.len() {
+        'pair: for b in 0..keys.len() {
+            if links[a] & (1 << b) == 0
+                || rim[a] & (1 << b) != 0
+                || rim[a] != 0 && rim[b] != 0
+                || ((links[a] | rim[a]) & (links[b] | rim[b])).count_ones() != 2
+            {
+                continue;
+            }
+            let distance = Vec3::from_array(keys[a]).distance_squared(Vec3::from_array(keys[b]));
+            // Compare lost surface area and the change in oriented area on
+            // surviving faces. Shorter edges break near ties.
+            let mut loss = distance * 0.0001;
+            let mut out = Vec::with_capacity(faces.len() - 6);
+            for (t, ids) in local.chunks_exact(3).zip(faces.chunks_exact(3)) {
+                let Some(i) = t.iter().position(|&k| k == a) else {
+                    out.extend_from_slice(ids);
+                    continue;
+                };
+                if t.contains(&b) {
+                    let [p, q, r] = [t[0], t[1], t[2]].map(|j| Vec3::from_array(keys[j]));
+                    loss += (q - p).cross(r - p).length();
+                    continue;
+                }
+                let old = ids[i] as usize;
+                let Some(next) =
+                    local
+                        .chunks_exact(3)
+                        .zip(faces.chunks_exact(3))
+                        .find_map(|(edge, c)| {
+                            let j = edge.iter().position(|&k| k == a)?;
+                            if uv[c[j] as usize] != uv[old] {
+                                return None;
+                            }
+                            Some(c[edge.iter().position(|&k| k == b)?])
+                        })
+                else {
+                    continue 'pair;
+                };
+                let normal = |p: usize| {
+                    let p = Vec3::from_array(pos[p]);
+                    let q = Vec3::from_array(pos[ids[(i + 1) % 3] as usize]);
+                    let r = Vec3::from_array(pos[ids[(i + 2) % 3] as usize]);
+                    (q - p).cross(r - p)
+                };
+                let winding = |p: usize| {
+                    let p = glam::Vec2::from_array(uv[p]);
+                    let q = glam::Vec2::from_array(uv[ids[(i + 1) % 3] as usize]);
+                    let r = glam::Vec2::from_array(uv[ids[(i + 2) % 3] as usize]);
+                    (q - p).perp_dot(r - p)
+                };
+                let n = normal(old);
+                let m = normal(next as usize);
+                loss += (n - m).length();
+                if n.dot(m) <= 0.75 * n.length() * m.length()
+                    || winding(old) * winding(next as usize) <= 0.
+                {
+                    continue 'pair;
+                }
+                out.extend_from_slice(ids);
+                let k = out.len() - 3 + i;
+                out[k] = next;
+            }
+            if out.len() + 6 == faces.len() && loss < cost {
+                cost = loss;
+                best = Some(out)
+            }
+        }
+    }
+    best
+}
+
+// Reclaim one edge from each of the smallest intact fittings and use the
+// proceeds to restore all flattened siblings to at least eight triangles.
+// Skip heterogeneous assemblies and retain the original total triangle cap.
+fn balance(
+    source: &[u32],
+    pos: &[[f32; 3]],
+    uv: &[[f32; 2]],
+    baseline: &[u32],
+    component: &[usize],
+    strips: Option<&[bool]>,
+) -> Option<Vec<u32>> {
+    let mut shells = std::collections::BTreeMap::<usize, Vec<u32>>::new();
+    let mut sizes = vec![0; pos.len()];
+    let mut counts = vec![0; pos.len()];
+    for t in source.chunks_exact(3) {
+        sizes[component[t[0] as usize]] += 1
+    }
+    for t in baseline.chunks_exact(3) {
+        counts[component[t[0] as usize]] += 1
+    }
+    let mut repetitions = [0; 17];
+    for &n in &sizes {
+        if (10..=16).contains(&n) {
+            repetitions[n] += 1;
+        }
+    }
+    for t in source.chunks_exact(3) {
+        let c = component[t[0] as usize];
+        let n = sizes[c];
+        if (10..=16).contains(&n) && repetitions[n] >= 16 && (counts[c] <= 4 || counts[c] == n) {
+            shells.entry(c).or_default().extend_from_slice(t);
+            if shells.len() > 1024 {
+                return None;
+            }
+        }
+    }
+    if shells.len() < 64 {
+        return None;
+    }
+    let mut changes = std::collections::BTreeMap::new();
+    let mut donors = Vec::new();
+    let mut need = 0;
+    for (c, mut faces) in shells {
+        let points = || faces.iter().map(|&i| Vec3::from_array(pos[i as usize]));
+        let span = points().fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max)
+            - points().fold(Vec3::splat(f32::INFINITY), Vec3::min);
+        if span.length() > 0.25 {
+            continue;
+        }
+        let Some(next) = contract(&faces, pos, uv) else {
+            continue;
+        };
+        if counts[c] == sizes[c] {
+            donors.push((span.length_squared(), c, next));
+        } else {
+            faces = next;
+            while faces.len() > 3 * 8 {
+                let Some(next) = contract(&faces, pos, uv) else {
+                    break;
+                };
+                faces = next;
+            }
+            need += faces.len() / 3 - counts[c];
+            changes.insert(c, faces);
+        }
+    }
+    if changes.len() < 16 || need > 2 * donors.len() {
+        return None;
+    }
+    // Keep ridged panels intact. Lock the actual source vertices so the
+    // high-frequency pattern does not slide when a curved edge is reduced.
+    if let Some(locked) = strips
+        && locked.iter().any(|&v| v)
+    {
+        let flags: Vec<_> = locked
+            .iter()
+            .map(|&v| {
+                if v {
+                    SimplifyVertex::Lock
+                } else {
+                    SimplifyVertex::None
+                }
+            })
+            .collect();
+        let mut affected = std::collections::BTreeMap::<usize, Vec<u32>>::new();
+        for (i, &v) in locked.iter().enumerate() {
+            if v && component[i] < sizes.len() {
+                affected.entry(component[i]).or_default();
+            }
+        }
+        for t in source.chunks_exact(3) {
+            if let Some(f) = affected.get_mut(&component[t[0] as usize]) {
+                f.extend_from_slice(t);
+            }
+        }
+        for (c, f) in affected {
+            if f.len() > 3072 || changes.contains_key(&c) || sizes[c] <= 16 || counts[c] >= sizes[c]
+            {
+                continue;
+            }
+            let target = (counts[c] + (2 * donors.len() - need).min(256)).min(sizes[c]);
+            let candidate = meshopt::simplify_with_attributes_and_locks_decoder(
+                &f,
+                pos,
+                uv.as_flattened(),
+                &[0.25, 0.25],
+                8,
+                &flags,
+                target * 3,
+                0.04,
+                meshopt::SimplifyOptions::Permissive | meshopt::SimplifyOptions::PreserveFolds,
+                None,
+            );
+            if candidate.len() / 3 <= target
+                && candidate.len() / 3 >= counts[c]
+                && !super::loses_extent(pos, &f, &candidate)
+            {
+                need += candidate.len() / 3 - counts[c];
+                changes.insert(c, candidate);
+            }
+        }
+    }
+    donors.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, c, next) in donors.into_iter().take(need.div_ceil(2)) {
+        changes.insert(c, next);
+    }
+    let mut result = Vec::with_capacity(baseline.len());
+    for t in baseline.chunks_exact(3) {
+        if !changes.contains_key(&component[t[0] as usize]) {
+            result.extend_from_slice(t)
+        }
+    }
+    for faces in changes.values() {
+        result.extend_from_slice(faces)
+    }
+    if result.len() > baseline.len() || super::loses_extent(pos, baseline, &result) {
+        return None;
+    }
+    Some(meshopt::optimize_vertex_cache(&result, pos.len()))
+}
+
+pub(super) fn refine(
+    source: &[u32],
+    verts: &[[f32; 6]],
+    uv: &[[f32; 2]],
+    baseline: &[u32],
+    budget: usize,
+    redistribute: bool,
+    strips: Option<&[bool]>,
+) -> Option<Vec<u32>> {
+    let count = baseline.len() / 3;
+    if !(128..=6000).contains(&count)
+        || count > budget
+        || source.len() < 2 * baseline.len()
+        || source.len() > 3 * 128_000
+        || verts.len() > 128_000
+    {
+        return None;
+    }
+    let pos: Vec<_> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
+    let (groups, component) = islands(source, &pos);
+    if groups.len() >= 64
+        && let Some(v) = balance(source, &pos, uv, baseline, &component, strips)
+    {
+        return Some(v);
+    }
+    if groups.len() < 2 {
+        return None;
+    }
+    let mut anchors = Vec::new();
+    let mut checks = 0;
+    for group in groups {
+        supports(&group, &pos, &mut anchors);
+        if group.len() == 8 && checks < 8 {
+            backing(&group, &pos, source, &mut anchors);
+            checks += 1;
+        }
+    }
+    anchors.sort_unstable();
+    anchors.dedup();
+    if anchors.is_empty() || anchors.len() > count / 8 {
+        return None;
+    }
+
+    let mut retained = vec![false; pos.len()];
+    let mut score = |indices: &[u32]| {
+        retained.fill(false);
+        for &i in indices {
+            retained[i as usize] = true
+        }
+        anchors.iter().filter(|&&i| retained[i]).count()
+    };
+    let before = score(baseline);
+    if before == anchors.len() {
+        return None;
+    }
+    let mut flags = super::seam_flags(&pos, uv);
+    for &i in &anchors {
+        flags[i] = SimplifyVertex::Lock
+    }
+    let attr: Vec<f32> = verts
+        .iter()
+        .zip(uv)
+        .flat_map(|(v, t)| [v[3], v[4], v[5], t[0], t[1]])
+        .collect();
+    let mut candidate = meshopt::simplify_with_attributes_and_locks_decoder(
+        source,
+        &pos,
+        &attr,
+        &[0.02, 0.02, 0.02, 0.15, 0.15],
+        20,
+        &flags,
+        baseline.len(),
+        0.02,
+        meshopt::SimplifyOptions::RegularizeLight,
+        None,
+    );
+
+    if candidate.len() > baseline.len() {
+        // Match the existing fit policy. Relax seams only in redistribution mode.
+        let (weights, tolerance, options) = if redistribute {
+            for flag in &mut flags {
+                if *flag == SimplifyVertex::Protect {
+                    *flag = SimplifyVertex::Priority
+                }
+            }
+            (
+                [0.015, 0.015, 0.015, 0.15, 0.15],
+                0.075,
+                meshopt::SimplifyOptions::Permissive
+                    | meshopt::SimplifyOptions::ErrorClamped
+                    | meshopt::SimplifyOptions::PreserveFolds,
+            )
+        } else {
+            (
+                [0.02, 0.02, 0.02, 0.15, 0.15],
+                0.06,
+                meshopt::SimplifyOptions::Permissive | meshopt::SimplifyOptions::RegularizeLight,
+            )
+        };
+        candidate = meshopt::simplify_with_attributes_and_locks_decoder(
+            source,
+            &pos,
+            &attr,
+            &weights,
+            20,
+            &flags,
+            baseline.len(),
+            tolerance,
+            options,
+            None,
+        );
+    }
+    if candidate.len() > baseline.len() || candidate.is_empty() {
+        return None;
+    }
+    // Avoid sacrificing an entire screw or label to pay for a cable. Retain
+    // the original reduced triangles for any missing islands if they fit.
+    let mut present = vec![false; pos.len()];
+    for &i in &candidate {
+        present[component[i as usize]] = true;
+    }
+    for t in baseline.chunks_exact(3) {
+        if !present[component[t[0] as usize]] {
+            if candidate.len() + 3 > baseline.len() {
+                return None;
+            }
+            candidate.extend_from_slice(t);
+        }
+    }
+    if score(&candidate) <= before || super::loses_extent(&pos, baseline, &candidate) {
+        return None;
+    }
+    Some(meshopt::optimize_vertex_cache(&candidate, verts.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_seams_connect_but_close_plates_remain_separate() {
+        let p = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [-0., 1., 0.],
+            [2., 1., 0.],
+            [2., 0., 0.],
+            [0., 1., 0.0001],
+            [2., 1., 0.0001],
+            [2., 0., 0.0001],
+        ];
+        let (groups, labels) = islands(&[0, 1, 2, 3, 4, 5, 6, 7, 8], &p);
+        assert_eq!(groups, vec![vec![0, 1, 2, 4, 5], vec![6, 7, 8]]);
+        assert_eq!(labels[0], labels[5]);
+        assert_ne!(labels[5], labels[8]);
+    }
+
+    #[test]
+    fn oblique_rod_keeps_transverse_support_at_both_ends() {
+        let mut p = Vec::new();
+        for t in [0., 0.5, 1.] {
+            for x in [-0.01, 0.01] {
+                for y in [-0.01, 0.01] {
+                    p.push([t + x, t - x, y]);
+                }
+            }
+        }
+        let mut anchors = Vec::new();
+        supports(&(0..p.len()).collect::<Vec<_>>(), &p, &mut anchors);
+        anchors.sort_unstable();
+        anchors.dedup();
+        for start in [0, 8] {
+            let at_end = anchors
+                .iter()
+                .filter(|&&i| (start..start + 4).contains(&i))
+                .count();
+            assert!(at_end >= 3);
+        }
+    }
+
+    #[test]
+    fn refinement_restores_tube_cross_sections_inside_the_original_budget() {
+        let mut v = vec![];
+        let mut uv = vec![];
+        let mut source = vec![];
+        let mut strips = vec![];
+        for offset in [0., 1.] {
+            let start = v.len() as u32;
+            for step in 0..=20 {
+                for j in 0..8 {
+                    let (y, z) = (std::f32::consts::TAU * j as f32 / 8.).sin_cos();
+                    let t = step as f32 / 20.;
+                    v.push([t, offset + y * 0.01, z * 0.01, 0., y, z]);
+                    uv.push([t, j as f32 / 8.]);
+                    if step < 20 {
+                        let a = start + step * 8 + j;
+                        let b = start + step * 8 + (j + 1) % 8;
+                        let face = [a, b, b + 8, a, b + 8, a + 8];
+                        source.extend(face);
+                        if j < 2 {
+                            strips.extend(face)
+                        }
+                    }
+                }
+            }
+        }
+        let out = refine(&source, &v, &uv, &strips, 160, false, None).unwrap();
+        assert!(out.len() <= strips.len());
+        assert_eq!(
+            out,
+            refine(&source, &v, &uv, &strips, 160, false, None).unwrap()
+        );
+        for start in [0, 168] {
+            for end in [0, 160] {
+                let base = start + end;
+                assert!((base..base + 8).filter(|i| out.contains(i)).count() >= 3);
+            }
+        }
+        assert!(refine(&source, &v, &uv, &strips, 159, false, None).is_none());
+    }
+
+    #[test]
+    fn backing_only_locks_the_support_inside_the_plate() {
+        let mut points = Vec::new();
+        for z in [0., 0.006, 0.003, -0.02] {
+            points.extend([[0., 0., z], [0.4, 0., z], [0.4, 0.3, z], [0., 0.3, z]]);
+        }
+        let mut anchors = Vec::new();
+        backing(
+            &[0, 1, 2, 3, 4, 5, 6, 7],
+            &points,
+            &[0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14],
+            &mut anchors,
+        );
+        assert_eq!(anchors, vec![8, 9, 10]);
+    }
+
+    #[test]
+    fn shallow_box_keeps_both_planes() {
+        let points = std::array::from_fn::<_, 8, _>(|i| {
+            [
+                (i & 1) as f32 * 0.4,
+                (i >> 1 & 1) as f32 * 0.28,
+                (i >> 2) as f32 * 0.005,
+            ]
+        });
+        let mut anchors = Vec::new();
+        supports(&[0, 1, 2, 3, 4, 5, 6, 7], &points, &mut anchors);
+        assert_eq!(anchors, (0..8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn planar_plate_keeps_corners_and_skips_tiny_fittings() {
+        let mut plate = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [1., 1., 0.],
+            [0., 1., 0.],
+            [0.2, 0.3, 0.],
+            [0.6, 0.2, 0.],
+        ];
+        let mut anchors = Vec::new();
+        supports(&[0, 1, 2, 3, 4, 5], &plate, &mut anchors);
+        for i in 0..4 {
+            assert!(anchors.contains(&i))
+        }
+        for p in &mut plate {
+            *p = p.map(|x| x * 0.01)
+        }
+        anchors.clear();
+        supports(&[0, 1, 2, 3, 4, 5], &plate, &mut anchors);
+        assert!(anchors.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod balance_tests {
+    use super::*;
+    const OPEN: [u32; 30] = [
+        0, 1, 3, 0, 3, 2, 2, 3, 7, 2, 7, 6, 6, 7, 5, 6, 5, 4, 4, 5, 1, 4, 1, 0, 7, 3, 1, 7, 1, 5,
+    ];
+    fn fitting(offset: f32) -> ([[f32; 3]; 8], [[f32; 2]; 8]) {
+        let v = std::array::from_fn(|i| {
+            [
+                offset + (i / 4) as f32 * 0.06,
+                ((i / 2) % 2) as f32 * 0.04,
+                (i % 2) as f32 * 0.01,
+            ]
+        });
+        let uv = v.map(|[x, y, z]| [x + z * 0.4, y + z * 0.3]);
+        (v, uv)
+    }
+
+    #[test]
+    fn closed_mesh_and_bad_uvs_are_untouched() {
+        let (p, u) = fitting(0.);
+        let mut closed = OPEN.to_vec();
+        closed.extend([0, 2, 6, 0, 6, 4]);
+        assert!(contract(&closed, &p, &u).is_none());
+        assert!(contract(&OPEN, &p, &[[0., 0.]; 8]).is_none());
+        let next = contract(&OPEN, &p, &u).unwrap();
+        assert_eq!(next.len(), 24);
+        let mut edges = std::collections::BTreeSet::new();
+        for t in next.chunks_exact(3) {
+            for i in 0..3 {
+                let edge = (t[i], t[(i + 1) % 3]);
+                if !edges.remove(&(edge.1, edge.0)) {
+                    assert!(edges.insert(edge))
+                }
+            }
+        }
+        assert_eq!(edges.len(), 4);
+    }
+
+    #[test]
+    fn restores_repeated_fittings_without_spending_extra_triangles() {
+        let (mut p, mut u, mut source, mut reduced) = (vec![], vec![], vec![], vec![]);
+        for i in 0..64 {
+            let (v, t) = fitting(i as f32 * 0.15);
+            p.extend(v);
+            u.extend(t);
+            let faces = OPEN.map(|id| id + i * 8);
+            source.extend(faces);
+            reduced.extend_from_slice(&faces[if i < 16 { 24 } else { 0 }..]);
+        }
+        let (_, groups) = islands(&source, &p);
+        assert!(balance(&source, &p, &u, &source, &groups, None).is_none());
+        let fixed = balance(&source, &p, &u, &reduced, &groups, None).unwrap();
+        assert_eq!(fixed.len(), reduced.len());
+        let mut counts = [0; 64];
+        for t in fixed.chunks_exact(3) {
+            assert!(t.iter().all(|i| i / 8 == t[0] / 8));
+            counts[(t[0] / 8) as usize] += 1;
+        }
+        assert_eq!(counts, [8; 64]);
+    }
+}

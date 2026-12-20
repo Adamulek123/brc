@@ -1,0 +1,337 @@
+"""Offline agent smoke test. Python standard library only, no checkout assets required."""
+
+import json
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def fixture(path, alpha=False):
+    vertices = [0, 0, 0, 1, 0, 0, 0, 1, 0]
+    binary = struct.pack("<18f", *vertices, *([0, 0, 1] * 3))
+    scene = {
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}}]}],
+        "buffers": [{"byteLength": 72}],
+        "bufferViews": [
+            {"buffer": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 36},
+        ],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0, 0, 0],
+                "max": [1, 1, 0],
+            },
+            {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+        ],
+    }
+    if alpha:
+        scene["materials"] = [
+            {
+                "alphaMode": "BLEND",
+                "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.7]},
+            }
+        ]
+        scene["meshes"][0]["primitives"][0]["material"] = 0
+    raw = json.dumps(scene).encode()
+    raw += b" " * (-len(raw) % 4)
+    path.write_bytes(
+        struct.pack(
+            "<4sIII4s", b"glTF", 2, 28 + len(raw) + len(binary), len(raw), b"JSON"
+        )
+        + raw
+        + struct.pack("<I4s", len(binary), b"BIN\0")
+        + binary
+    )
+
+
+def check(exe, work):
+    def run(*args, code=0, request=None):
+        data = json.dumps(request).encode() if request is not None else None
+        p = subprocess.run(
+            [exe, "--json", *args],
+            input=data,
+            check=False,
+            capture_output=True,
+            cwd=work,
+            timeout=60,
+        )
+        assert p.returncode == code and len(p.stdout.splitlines()) == 1, (
+            p.stdout,
+            p.stderr,
+        )
+        reply = json.loads(p.stdout)
+        assert reply["exit"] == code
+        return reply.get("result", reply)
+
+    spec = {
+        "input": "small asset.glb",
+        "triangles": 3000,
+        "texture_bytes": 524288,
+        "packet_bytes": 1600000,
+        "parts": 12,
+    }
+    opts = [
+        "fit",
+        spec["input"],
+        "--triangles",
+        "3000",
+        "--texture-bytes",
+        "524288",
+        "--packet-bytes",
+        "1600000",
+        "--parts",
+        "12",
+    ]
+    fixture(work / spec["input"])
+    caps = run("--capabilities")
+    assert caps["fit"]["inputs"] == ["glb", "blend"] and caps["benchmark_suites"]
+    assert caps["fit"]["array"]["max_jobs"] == 64
+    assert caps["fit"]["keep_blender_jsonl"]
+    assert caps["fit"]["schema"]["properties"]["bake_normals"]["default"] is False
+    assert run("-", request={"capabilities": True}) == caps
+    assert run("--list")["cases"]
+    assert "error" in run("fit", code=2)
+    assert "error" in run(*opts, "--unknown", code=2)
+    for invalid in [
+        {"fit": None},
+        {"fit": []},
+        {"fit": spec, "input": spec["input"]},
+        {"fit": dict(spec, parts=-1)},
+        {"fit": dict(spec, parts=None)},
+        {"fit": dict(spec, reference=None)},
+        {"fit": dict(spec, extra=True)},
+        {"fit": dict(spec, reference="missing.png")},
+        {"fit": dict(spec, triangles=6001)},
+        {"fit": dict(spec, bake_normals=True)},
+        {"fit": dict(spec, adaptive=True, bake_normals="yes")},
+        [],
+        [spec] * 65,
+        [spec, []],
+        [spec, {"fit": spec}],
+        [spec, dict(spec, triangles=0)],
+        [spec, dict(spec, plan=True)],
+        [spec, dict(spec, input="bad.blend")],
+        {"fit": dict(spec, input="bad.blend"), "keep_blender": True},
+    ]:
+        assert "error" in run("-", request=invalid, code=2)
+    plan = run(*opts, "--plan")
+    assert run(*opts, "--adaptive", "--bake-normals", "--plan")["bake_normals"]
+    assert run("-", request={"fit": dict(spec, adaptive=True, bake_normals=True, plan=True)})["bake_normals"]
+    assert plan["plan"]["control"] and plan["gate_passed"] is None
+    jobs = plan["plan"]["jobs"]
+    assert len(jobs) == 13
+    assert {row["source_bytes"] for row in jobs} == {
+        (work / spec["input"]).stat().st_size
+    }
+    assert len({row["evidence"] for row in jobs}) == len(jobs)
+    assert not (work / "runs").exists()
+    full = run(*opts)
+    chosen = full["selected"]
+    assert chosen["visual_passed"] and chosen["actual"]["triangles"] == 1
+    module = (work / chosen["module"]).read_bytes()
+    assert b"CompiledScene" in module
+    rows = run("-", request=[spec, dict(spec, parts=0), spec], code=1)["fits"]
+    assert [r["exit"] for r in rows] == [0, 1, 0]
+    assert rows[1]["result"]["selected"] is None
+    paths = [work / r["result"]["control"]["reference"] for r in rows]
+    assert len(set(paths)) == 3 and len({p.read_bytes() for p in paths}) == 1
+    for r in (rows[0], rows[2]):
+        result = r["result"]
+        selected = result["selected"]
+        assert (work / selected["module"]).read_bytes() == module
+        evidence = work / selected["evidence"] / "manifest.json"
+        comparison = json.loads(evidence.read_bytes())["comparison"]
+        assert comparison["reference"] == result["control"]["reference"]
+        assert comparison["metrics"] == chosen["metrics"]
+    # Different paths allow overlap. Independent publication is required
+    # even with identical content, repeated pairs and an unpaired tail.
+    twin = dict(spec, input="second.glb")
+    fixture(work / twin["input"])
+    batch = [spec, twin] * 4 + [spec]
+    paired = run("-", request=batch)["fits"]
+    assert [r["result"]["input"] for r in paired] == [j["input"] for j in batch]
+    modules = [work / r["result"]["selected"]["module"] for r in paired]
+    assert len(set(modules)) == len(batch)
+    assert all(p.read_bytes() == module for p in modules)
+    assert all(r["result"]["selected"]["metrics"] == chosen["metrics"] for r in paired)
+    refusal = run("-", request=[spec, dict(twin, parts=0), spec], code=1)["fits"]
+    assert [r["exit"] for r in refusal] == [0, 1, 0]
+    assert refusal[1]["result"]["selected"] is None
+    # A small file with a translucent material must use the ordinary renderer.
+    fixture(work / twin["input"], alpha=True)
+    solo = run("-", request=[twin])["fits"][0]["result"]["selected"]
+    same = run("-", request=[spec, twin])["fits"][1]["result"]["selected"]
+    assert solo["metrics"] == same["metrics"]
+    assert (work / solo["module"]).read_bytes() == (work / same["module"]).read_bytes()
+    mixed = run("-", request=[spec, dict(spec, input="absent.glb"), spec], code=2)
+    assert [r["exit"] for r in mixed["fits"]] == [0, 2, 0]
+    assert "absent.glb" in mixed["fits"][1]["error"]
+    independent = run(
+        "--input",
+        spec["input"],
+        "--mobile",
+        "--direct-glb",
+        "--atlas-size",
+        "256",
+        "--module-only",
+        "--budget",
+        "3000",
+        "--name",
+        "independent",
+    )
+    assert (work / independent["game_module"]).read_bytes() == module
+    assert run(
+        "-", request={"fit": dict(spec, reference=full["control"]["reference"])}
+    )["gate_passed"]
+    assert run(*opts, "--budget-only")["gate_passed"] is None
+    import zlib
+
+    def chunk(tag, payload):
+        return (
+            struct.pack(">I", len(payload))
+            + tag
+            + payload
+            + struct.pack(">I", zlib.crc32(tag + payload))
+        )
+
+    white = work / "white.png"
+    white.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress((b"\x00" + b"\xff" * 768) * 256))
+        + chunk(b"IEND", b"")
+    )
+    missed = run(*opts, "--reference", white.name, code=1)
+    assert missed["resource_passed"] and missed["gate_passed"] is False
+    assert missed["selected"] is None and all(
+        c["visual_passed"] is False
+        and not (work / c["evidence"] / "Scene.rbxmx").exists()
+        for c in missed["candidates"]
+    )
+    rejected = run("-", code=1, request={"fit": dict(spec, texture_bytes=0)})
+    assert rejected["selected"] is None and rejected["resource_passed"] is False
+    assert all(
+        not (work / c["evidence"] / "Scene.rbxmx").exists()
+        for c in rejected["candidates"]
+    )
+    with subprocess.Popen(
+        [exe, "--worker"],
+        cwd=work,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as worker:
+        for obj, expected in [
+            ([spec, dict(spec, reference=white.name), spec], 1),
+            ([spec, dict(spec, input="absent.glb")], 2),
+            ({"fit": spec, "keep_blender": True}, 2),
+            ({"fit": dict(spec, parts=0)}, 1),
+            ({"fit": {}}, 2),
+            ({"fit": spec, "brief": True}, 0),
+        ]:
+            print(json.dumps(obj), file=worker.stdin, flush=True)
+            reply = json.loads(worker.stdout.readline())
+            assert reply["exit"] == expected, reply
+            if isinstance(obj, list):
+                rows = reply["result"]["fits"]
+                assert rows[0]["exit"] == 0 and rows[1]["exit"] == expected
+                if expected == 1:
+                    assert rows[1]["result"]["gate_passed"] is False
+                    assert rows[2]["result"]["gate_passed"] is True
+        assert reply["result"]["selected"]["actual"] == chosen["actual"]
+        worker.stdin.close()
+    assert worker.returncode == 0
+    with subprocess.Popen(
+        [exe, "mcp", "--root", work],
+        cwd=work.parent,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as server:
+
+        def rpc(method, params=None, notify=False):
+            req = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+            if not notify:
+                req["id"] = 7
+            print(json.dumps(req), file=server.stdin, flush=True)
+            if not notify:
+                reply = json.loads(server.stdout.readline())
+                assert reply["id"] == 7, reply
+                return reply
+
+        assert "error" in rpc("tools/list")
+        version = "2025-11-25"
+        assert (
+            rpc(
+                "initialize",
+                {
+                    "protocolVersion": version,
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "1"},
+                },
+            )["result"]["protocolVersion"]
+            == version
+        )
+        rpc("notifications/initialized", notify=True)
+        tools = rpc("tools/list")["result"]["tools"]
+        assert tools[0]["name"] == "brc_fit" and len(tools) == 10
+        assert not rpc("tools/call", {"name": "brc_doctor"})["result"]["isError"]
+        for ref in ["../other.png", str(white)]:
+            assert rpc(
+                "tools/call",
+                {
+                    "name": "brc_fit_batch",
+                    "arguments": {"jobs": [spec, dict(spec, reference=ref)]},
+                },
+            )["result"]["isError"]
+        assert rpc("tools/call", {"name": "brc_fit_blend", "arguments": spec})[
+            "result"
+        ]["isError"]
+        for text, code in [("{", -32700), ("a" * 66000, -32600)]:
+            print(text, file=server.stdin, flush=True)
+            assert json.loads(server.stdout.readline())["error"]["code"] == code
+        before = set((work / "runs").iterdir())
+        for data in [
+            dict(spec, input="../a.glb"),
+            dict(spec, input=str(work / spec["input"])),
+            dict(spec, input="x.blend"),
+        ]:
+            assert rpc("tools/call", {"name": "brc_fit", "arguments": data})["result"][
+                "isError"
+            ]
+        assert not rpc(
+            "tools/call", {"name": "brc_fit", "arguments": dict(spec, plan=True)}
+        )["result"]["isError"]
+        assert set((work / "runs").iterdir()) == before
+        batch = rpc(
+            "tools/call", {"name": "brc_fit_batch", "arguments": {"jobs": [spec, spec]}}
+        )["result"]
+        assert (
+            not batch["isError"]
+            and len(batch["structuredContent"]["result"]["fits"]) == 2
+        )
+        result = rpc("tools/call", {"name": "brc_fit", "arguments": spec})["result"]
+        assert (
+            not result["isError"]
+            and json.loads(result["content"][0]["text"]) == result["structuredContent"]
+        ), result
+        assert (
+            work / result["structuredContent"]["result"]["selected"]["module"]
+        ).read_bytes() == module
+        server.stdin.close()
+    assert server.returncode == 0
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+        check(Path(sys.argv[1]).resolve(strict=True), Path(temp))
+    print("Agent kit, standalone parity, rejection, JSON Lines and MCP passed")

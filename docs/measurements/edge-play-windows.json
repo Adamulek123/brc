@@ -1,0 +1,1288 @@
+{
+  "studio": "0.751.0.7511587",
+  "scope": "Windows Studio Play, Realistic lighting, landscape, graphics follow device, memory simulation disabled",
+  "probe": {
+    "freezeStatic": true,
+    "modules": {
+      "brass_diya_lantern": "fbf34a5b1e1fcf11c1d560a89ada8932e1e8ed8ef2fac247aca9478e8bf9af8d",
+      "circuit_board": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+      "filmstrip_projector_8mm": "8b298058daadadf689ab89875b7b143948aa65d81d3e7978645cbe9aac58743e",
+      "khronos-flighthelmet": "2955af1718280a928bb13cd0298ce1cea352d7217ef668733139c9d93ca71487",
+      "khronos-stainedglasslamp": "32c3f4ff46241ba2a1501d6144396df66465d465d867cfca35af6c253be337c2",
+      "korean_fire_extinguisher_01": "a381bae750c89becb99ef1c2ef3a6ce236ead09e6c97e4864734bb16d2cebea6",
+      "ph-drill-press-01": "c1b716ad2084447c8d3aca2e272dd6c6c78e5e4781f7d3b921f9b90dfdef9aa9",
+      "vintage_suitcase": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+      "wheelchair_01": "1bc2b24cc3ab49ff8d7a20a959d5cae76ca351dd1436c21798cd303a466d5635"
+    },
+    "visual_misses": [
+      "khronos-stainedglasslamp"
+    ],
+    "place_sha256": "4612ddf3f7546f09af7f70cd44308de441d434a3d8ba19fff2b0afb5e0c501fb"
+  },
+  "trials": {
+    "samsung_galaxy_a06": [
+      {
+        "ok": true,
+        "scene": "brass_diya_lantern",
+        "result": {
+          "totalMountedMB": 2729.1484375,
+          "frameBudget30": true,
+          "opaqueMeshes": 5,
+          "totalBeforeMB": 2239.19140625,
+          "repeatLoadMs": 0.368200009688735,
+          "totalAfterMB": 2727.59375,
+          "running": true,
+          "frameMs": {
+            "p50": 16.79310016334057,
+            "p95": 17.708899453282356,
+            "max": 20.52370086312294
+          },
+          "stepMs": {
+            "p50": 0.013399985618889332,
+            "p95": 0.015500001609325409,
+            "max": 0.02080004196614027
+          },
+          "touch": true,
+          "totalTwoMB": 2710.140625,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 5,
+          "loadMs": 1723.0485000181943
+        }
+      },
+      {
+        "ok": true,
+        "scene": "circuit_board",
+        "result": {
+          "totalMountedMB": 2745.2890625,
+          "frameBudget30": true,
+          "opaqueMeshes": 2,
+          "totalBeforeMB": 2727.59375,
+          "repeatLoadMs": 0.18049997743219137,
+          "totalAfterMB": 2744.0390625,
+          "running": true,
+          "frameMs": {
+            "p50": 16.831599175930023,
+            "p95": 18.240200355648994,
+            "max": 18.724199384450912
+          },
+          "stepMs": {
+            "p50": 0.026399968191981316,
+            "p95": 0.03579992335289717,
+            "max": 0.036800047382712364
+          },
+          "touch": true,
+          "totalTwoMB": 2737.65625,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 2,
+          "loadMs": 116.97660002391785
+        }
+      },
+      {
+        "ok": true,
+        "scene": "filmstrip_projector_8mm",
+        "result": {
+          "totalMountedMB": 2755.9375,
+          "frameBudget30": true,
+          "opaqueMeshes": 2,
+          "totalBeforeMB": 2744.0390625,
+          "repeatLoadMs": 0.29740005265921354,
+          "totalAfterMB": 2754.7265625,
+          "running": true,
+          "frameMs": {
+            "p50": 16.904499381780624,
+            "p95": 17.83980056643486,
+            "max": 21.305400878190994
+          },
+          "stepMs": {
+            "p50": 0.028699985705316067,
+            "p95": 0.036800047382712364,
+            "max": 0.04039995837956667
+          },
+          "touch": true,
+          "totalTwoMB": 2749.44140625,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 2,
+          "loadMs": 115.55809993296862
+        }
+      },
+      {
+        "ok": true,
+        "scene": "khronos-flighthelmet",
+        "result": {
+          "totalMountedMB": 2737.9921875,
+          "frameBudget30": true,
+          "opaqueMeshes": 6,
+          "totalBeforeMB": 2754.79296875,
+          "repeatLoadMs": 0.4208000609651208,
+          "totalAfterMB": 2736.7421875,
+          "running": true,
+          "frameMs": {
+            "p50": 16.79079979658127,
+            "p95": 17.63240061700344,
+            "max": 20.014699548482895
+          },
+          "stepMs": {
+            "p50": 0.027499976567924023,
+            "p95": 0.03460003063082695,
+            "max": 0.05550007335841656
+          },
+          "touch": true,
+          "totalTwoMB": 2758.94140625,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 6,
+          "loadMs": 243.42529999557883
+        }
+      },
+      {
+        "ok": true,
+        "scene": "khronos-stainedglasslamp",
+        "result": {
+          "totalMountedMB": 2744.8984375,
+          "frameBudget30": true,
+          "opaqueMeshes": 8,
+          "totalBeforeMB": 2736.7421875,
+          "repeatLoadMs": 0.5067000165581703,
+          "totalAfterMB": 2743.3359375,
+          "running": true,
+          "frameMs": {
+            "p50": 16.874199733138084,
+            "p95": 17.476899549365044,
+            "max": 18.58449913561344
+          },
+          "stepMs": {
+            "p50": 0.031100003980100155,
+            "p95": 0.039400067180395126,
+            "max": 0.06500002928078175
+          },
+          "touch": true,
+          "totalTwoMB": 2743.921875,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 8,
+          "loadMs": 301.08899995684624
+        }
+      },
+      {
+        "ok": true,
+        "scene": "korean_fire_extinguisher_01",
+        "result": {
+          "totalMountedMB": 2750.3515625,
+          "frameBudget30": true,
+          "opaqueMeshes": 3,
+          "totalBeforeMB": 2743.33984375,
+          "repeatLoadMs": 0.2919000107795,
+          "totalAfterMB": 2749.1015625,
+          "running": true,
+          "frameMs": {
+            "p50": 16.798900440335274,
+            "p95": 17.918599769473076,
+            "max": 22.64929935336113
+          },
+          "stepMs": {
+            "p50": 0.028000096790492535,
+            "p95": 0.03260001540184021,
+            "max": 0.03670004662126303
+          },
+          "touch": true,
+          "totalTwoMB": 2745.16796875,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 3,
+          "loadMs": 132.19969999045134
+        }
+      },
+      {
+        "ok": true,
+        "scene": "ph-drill-press-01",
+        "result": {
+          "totalMountedMB": 2744.08203125,
+          "frameBudget30": true,
+          "opaqueMeshes": 1,
+          "totalBeforeMB": 2749.09375,
+          "repeatLoadMs": 0.10930001735687256,
+          "totalAfterMB": 2742.83203125,
+          "running": true,
+          "frameMs": {
+            "p50": 16.853200271725655,
+            "p95": 17.55009964108467,
+            "max": 18.62799935042858
+          },
+          "stepMs": {
+            "p50": 0.02489995677024126,
+            "p95": 0.0315000070258975,
+            "max": 0.03829994238913059
+          },
+          "touch": true,
+          "totalTwoMB": 2750.6796875,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 1,
+          "loadMs": 66.74809998366982
+        }
+      },
+      {
+        "ok": true,
+        "scene": "vintage_suitcase",
+        "result": {
+          "totalMountedMB": 2744.859375,
+          "frameBudget30": true,
+          "opaqueMeshes": 2,
+          "totalBeforeMB": 2742.83203125,
+          "repeatLoadMs": 0.20290003158152103,
+          "totalAfterMB": 2743.609375,
+          "running": true,
+          "frameMs": {
+            "p50": 16.850000247359276,
+            "p95": 17.71490089595318,
+            "max": 18.913600593805313
+          },
+          "stepMs": {
+            "p50": 0.025699962861835957,
+            "p95": 0.03160000778734684,
+            "max": 0.038199941627681255
+          },
+          "touch": true,
+          "totalTwoMB": 2744.2734375,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 2,
+          "loadMs": 117.5954999634996
+        }
+      },
+      {
+        "ok": true,
+        "scene": "wheelchair_01",
+        "result": {
+          "totalMountedMB": 2750.703125,
+          "frameBudget30": true,
+          "opaqueMeshes": 1,
+          "totalBeforeMB": 2743.6171875,
+          "repeatLoadMs": 0.16280007548630238,
+          "totalAfterMB": 2749.453125,
+          "running": true,
+          "frameMs": {
+            "p50": 16.80530048906803,
+            "p95": 17.58280023932457,
+            "max": 22.381499409675598
+          },
+          "stepMs": {
+            "p50": 0.029199989512562752,
+            "p95": 0.03799994010478258,
+            "max": 0.05150004290044308
+          },
+          "touch": true,
+          "totalTwoMB": 2745.3203125,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            705,
+            338
+          ],
+          "lamps": 0,
+          "meshes": 1,
+          "loadMs": 66.89449993427843
+        }
+      }
+    ],
+    "iphone_17_pro": [
+      {
+        "ok": true,
+        "scene": "brass_diya_lantern",
+        "result": {
+          "totalMountedMB": 2869.31640625,
+          "frameBudget30": true,
+          "opaqueMeshes": 5,
+          "totalBeforeMB": 2438.34765625,
+          "repeatLoadMs": 0.485299970023334,
+          "totalAfterMB": 2867.75390625,
+          "running": true,
+          "frameMs": {
+            "p50": 16.74010045826435,
+            "p95": 17.81740039587021,
+            "max": 19.939500838518143
+          },
+          "stepMs": {
+            "p50": 0.013999990187585354,
+            "p95": 0.020200037397444248,
+            "max": 0.025099958293139935
+          },
+          "touch": true,
+          "totalTwoMB": 2859.28125,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 5,
+          "loadMs": 1566.1300000501797
+        }
+      },
+      {
+        "ok": true,
+        "scene": "circuit_board",
+        "result": {
+          "totalMountedMB": 2875.23828125,
+          "frameBudget30": true,
+          "opaqueMeshes": 2,
+          "totalBeforeMB": 2867.75390625,
+          "repeatLoadMs": 0.18319999799132347,
+          "totalAfterMB": 2873.98828125,
+          "running": true,
+          "frameMs": {
+            "p50": 16.78610034286976,
+            "p95": 17.704199999570847,
+            "max": 18.02629977464676
+          },
+          "stepMs": {
+            "p50": 0.02589996438473463,
+            "p95": 0.03370002377778292,
+            "max": 0.042599975131452084
+          },
+          "touch": true,
+          "totalTwoMB": 2874.79296875,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 2,
+          "loadMs": 97.8728000773117
+        }
+      },
+      {
+        "ok": true,
+        "scene": "filmstrip_projector_8mm",
+        "result": {
+          "totalMountedMB": 2880.515625,
+          "frameBudget30": true,
+          "opaqueMeshes": 2,
+          "totalBeforeMB": 2873.98828125,
+          "repeatLoadMs": 0.21079997532069683,
+          "totalAfterMB": 2879.265625,
+          "running": true,
+          "frameMs": {
+            "p50": 16.77200011909008,
+            "p95": 17.615599557757378,
+            "max": 18.479999154806137
+          },
+          "stepMs": {
+            "p50": 0.027399975806474686,
+            "p95": 0.03430002834647894,
+            "max": 0.041199964471161366
+          },
+          "touch": true,
+          "totalTwoMB": 2879.68359375,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 2,
+          "loadMs": 98.95430004689842
+        }
+      },
+      {
+        "ok": true,
+        "scene": "khronos-flighthelmet",
+        "result": {
+          "totalMountedMB": 2883.875,
+          "frameBudget30": true,
+          "opaqueMeshes": 6,
+          "totalBeforeMB": 2879.26953125,
+          "repeatLoadMs": 0.41229999624192715,
+          "totalAfterMB": 2882.69921875,
+          "running": true,
+          "frameMs": {
+            "p50": 16.72849990427494,
+            "p95": 17.842700704932213,
+            "max": 20.204799249768257
+          },
+          "stepMs": {
+            "p50": 0.027999980375170708,
+            "p95": 0.03430002834647894,
+            "max": 0.042899977415800095
+          },
+          "touch": true,
+          "totalTwoMB": 2884.7421875,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 6,
+          "loadMs": 215.61579999979585
+        }
+      },
+      {
+        "ok": true,
+        "scene": "khronos-stainedglasslamp",
+        "result": {
+          "totalMountedMB": 2890.5859375,
+          "frameBudget30": true,
+          "opaqueMeshes": 8,
+          "totalBeforeMB": 2882.69921875,
+          "repeatLoadMs": 0.46399992424994707,
+          "totalAfterMB": 2889.0234375,
+          "running": true,
+          "frameMs": {
+            "p50": 16.598200425505638,
+            "p95": 17.87170022726059,
+            "max": 20.37530019879341
+          },
+          "stepMs": {
+            "p50": 0.03170000854879618,
+            "p95": 0.03869994543492794,
+            "max": 0.05359994247555733
+          },
+          "touch": true,
+          "totalTwoMB": 2889.734375,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 8,
+          "loadMs": 281.99140005744994
+        }
+      },
+      {
+        "ok": true,
+        "scene": "korean_fire_extinguisher_01",
+        "result": {
+          "totalMountedMB": 2894.8359375,
+          "frameBudget30": true,
+          "opaqueMeshes": 3,
+          "totalBeforeMB": 2889.02734375,
+          "repeatLoadMs": 0.20949996542185545,
+          "totalAfterMB": 2893.5859375,
+          "running": true,
+          "frameMs": {
+            "p50": 16.701700165867805,
+            "p95": 17.78559945523739,
+            "max": 22.420000284910202
+          },
+          "stepMs": {
+            "p50": 0.028099981136620045,
+            "p95": 0.031400006264448166,
+            "max": 0.03860006108880043
+          },
+          "touch": true,
+          "totalTwoMB": 2890.8203125,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 3,
+          "loadMs": 132.6270999852568
+        }
+      },
+      {
+        "ok": true,
+        "scene": "ph-drill-press-01",
+        "result": {
+          "totalMountedMB": 2892.38671875,
+          "frameBudget30": true,
+          "opaqueMeshes": 1,
+          "totalBeforeMB": 2893.5859375,
+          "repeatLoadMs": 0.12199999764561653,
+          "totalAfterMB": 2891.13671875,
+          "running": true,
+          "frameMs": {
+            "p50": 16.705600544810295,
+            "p95": 17.899399623274803,
+            "max": 19.393499940633774
+          },
+          "stepMs": {
+            "p50": 0.026699970476329327,
+            "p95": 0.034800032153725624,
+            "max": 0.05510007031261921
+          },
+          "touch": true,
+          "totalTwoMB": 2895.24609375,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 1,
+          "loadMs": 65.98610000219196
+        }
+      },
+      {
+        "ok": true,
+        "scene": "vintage_suitcase",
+        "result": {
+          "totalMountedMB": 2893.01171875,
+          "frameBudget30": true,
+          "opaqueMeshes": 2,
+          "totalBeforeMB": 2891.13671875,
+          "repeatLoadMs": 0.15970005188137293,
+          "totalAfterMB": 2891.76171875,
+          "running": true,
+          "frameMs": {
+            "p50": 16.568100079894066,
+            "p95": 17.85239949822426,
+            "max": 18.238600343465805
+          },
+          "stepMs": {
+            "p50": 0.027499976567924023,
+            "p95": 0.0320998951792717,
+            "max": 0.03969995304942131
+          },
+          "touch": true,
+          "totalTwoMB": 2892.625,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 2,
+          "loadMs": 115.20409991499037
+        }
+      },
+      {
+        "ok": true,
+        "scene": "wheelchair_01",
+        "result": {
+          "totalMountedMB": 2893.6953125,
+          "frameBudget30": true,
+          "opaqueMeshes": 1,
+          "totalBeforeMB": 2891.76171875,
+          "repeatLoadMs": 0.10750000365078449,
+          "totalAfterMB": 2892.4453125,
+          "running": true,
+          "frameMs": {
+            "p50": 16.602899879217148,
+            "p95": 18.237100914120674,
+            "max": 24.167900905013084
+          },
+          "stepMs": {
+            "p50": 0.026699970476329327,
+            "p95": 0.03339990507811308,
+            "max": 0.04109996370971203
+          },
+          "touch": true,
+          "totalTwoMB": 2893.08984375,
+          "studio": true,
+          "freezeStatic": true,
+          "shadows": 0,
+          "samples": 120,
+          "viewport": [
+            750,
+            381
+          ],
+          "lamps": 0,
+          "meshes": 1,
+          "loadMs": 65.59139990713447
+        }
+      }
+    ]
+  },
+  "prior_build_editable_control": {
+    "modules": {
+      "brass_diya_lantern": "fbf34a5b1e1fcf11c1d560a89ada8932e1e8ed8ef2fac247aca9478e8bf9af8d",
+      "circuit_board": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+      "filmstrip_projector_8mm": "8b298058daadadf689ab89875b7b143948aa65d81d3e7978645cbe9aac58743e",
+      "korean_fire_extinguisher_01": "a381bae750c89becb99ef1c2ef3a6ce236ead09e6c97e4864734bb16d2cebea6",
+      "vintage_suitcase": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+      "wheelchair_01": "1bc2b24cc3ab49ff8d7a20a959d5cae76ca351dd1436c21798cd303a466d5635",
+      "khronos-flighthelmet": "2955af1718280a928bb13cd0298ce1cea352d7217ef668733139c9d93ca71487",
+      "khronos-stainedglasslamp": "32c3f4ff46241ba2a1501d6144396df66465d465d867cfca35af6c253be337c2",
+      "ph-drill-press-01": "e073f9a5e483732146fb598711420a1f4ebf9908b4194ee9ccd42bf1e1d3553c"
+    },
+    "trials": {
+      "iphone_17_pro": [
+        {
+          "ok": true,
+          "scene": "brass_diya_lantern",
+          "result": {
+            "totalMountedMB": 2981.46875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2536.01953125,
+            "repeatLoadMs": 0.2256000880151987,
+            "totalAfterMB": 2978.16015625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.62690006196499,
+              "p95": 17.680300399661064,
+              "max": 25.959599763154984
+            },
+            "stepMs": {
+              "p50": 0.013199984095990658,
+              "p95": 0.016200006939470768,
+              "max": 0.02889998722821474
+            },
+            "touch": true,
+            "totalTwoMB": 2552.0625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 5,
+            "loadMs": 29.498099931515753
+          }
+        },
+        {
+          "ok": true,
+          "scene": "circuit_board",
+          "result": {
+            "totalMountedMB": 2980.80859375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2978.16015625,
+            "repeatLoadMs": 0.2071999479085207,
+            "totalAfterMB": 2975.79296875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.647599637508392,
+              "p95": 17.515599727630615,
+              "max": 17.95629970729351
+            },
+            "stepMs": {
+              "p50": 0.027099973522126675,
+              "p95": 0.03460003063082695,
+              "max": 0.05980010610073805
+            },
+            "touch": true,
+            "totalTwoMB": 2990.109375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 37.52190002705902
+          }
+        },
+        {
+          "ok": true,
+          "scene": "filmstrip_projector_8mm",
+          "result": {
+            "totalMountedMB": 2983.7734375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2975.79296875,
+            "repeatLoadMs": 0.17180002760142088,
+            "totalAfterMB": 2979.97265625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.6229996830225,
+              "p95": 17.347799614071846,
+              "max": 17.820000648498535
+            },
+            "stepMs": {
+              "p50": 0.030499999411404133,
+              "p95": 0.0467000063508749,
+              "max": 0.08139992132782936
+            },
+            "touch": true,
+            "totalTwoMB": 2983.4453125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 31.415599980391562
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-flighthelmet",
+          "result": {
+            "totalMountedMB": 2989.59375,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2979.97265625,
+            "repeatLoadMs": 0.6240999791771173,
+            "totalAfterMB": 2986.84765625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.62289910018444,
+              "p95": 17.350299283862114,
+              "max": 17.795100808143616
+            },
+            "stepMs": {
+              "p50": 0.029099988751113415,
+              "p95": 0.03969995304942131,
+              "max": 0.06780005060136318
+            },
+            "touch": true,
+            "totalTwoMB": 2983.0703125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 6,
+            "loadMs": 28.858200064860284
+          }
+        },
+        {
+          "ok": false,
+          "scene": "khronos-stainedglasslamp",
+          "result": "ReplicatedStorage.Profile:80: ReplicatedStorage.brass_diya_lantern:1199: ReplicatedStorage.brass_diya_lantern:826: EditableMesh stainedglass allocation failed"
+        },
+        {
+          "ok": true,
+          "scene": "korean_fire_extinguisher_01",
+          "result": {
+            "totalMountedMB": 2992.66796875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2991.70703125,
+            "repeatLoadMs": 0.28149993158876896,
+            "totalAfterMB": 2989.1328125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.631200909614563,
+              "p95": 17.506400123238564,
+              "max": 17.953699454665184
+            },
+            "stepMs": {
+              "p50": 0.028799986466765404,
+              "p95": 0.04170008469372988,
+              "max": 0.06440002471208572
+            },
+            "touch": true,
+            "totalTwoMB": 2995.078125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 3,
+            "loadMs": 30.617000069469213
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-drill-press-01",
+          "result": {
+            "totalMountedMB": 2992.875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2989.1328125,
+            "repeatLoadMs": 0.11190003715455532,
+            "totalAfterMB": 2989.08984375,
+            "running": true,
+            "frameMs": {
+              "p50": 16.583900898694992,
+              "p95": 17.771199345588684,
+              "max": 22.84570038318634
+            },
+            "stepMs": {
+              "p50": 0.02829998265951872,
+              "p95": 0.03679993096739054,
+              "max": 0.06649992428719997
+            },
+            "touch": true,
+            "totalTwoMB": 2993.203125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 40.08219996467233
+          }
+        },
+        {
+          "ok": true,
+          "scene": "vintage_suitcase",
+          "result": {
+            "totalMountedMB": 2997.70703125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2989.08984375,
+            "repeatLoadMs": 0.1666999887675047,
+            "totalAfterMB": 2994.28125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.620099544525146,
+              "p95": 17.80880056321621,
+              "max": 20.579500123858452
+            },
+            "stepMs": {
+              "p50": 0.02759997732937336,
+              "p95": 0.03670004662126303,
+              "max": 0.06400002166628838
+            },
+            "touch": true,
+            "totalTwoMB": 2992.546875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 31.561999931000173
+          }
+        },
+        {
+          "ok": true,
+          "scene": "wheelchair_01",
+          "result": {
+            "totalMountedMB": 2995.73828125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2994.34375,
+            "repeatLoadMs": 0.11360005009919405,
+            "totalAfterMB": 2992.125,
+            "running": true,
+            "frameMs": {
+              "p50": 16.710499301552773,
+              "p95": 17.835700884461403,
+              "max": 19.958699122071266
+            },
+            "stepMs": {
+              "p50": 0.028399983420968056,
+              "p95": 0.03739993553608656,
+              "max": 0.04650000482797623
+            },
+            "touch": true,
+            "totalTwoMB": 2997.98046875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              750,
+              381
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 29.693200020119548
+          }
+        }
+      ],
+      "isolated-samsung_galaxy_a06": [
+        {
+          "ok": false,
+          "scene": "khronos-stainedglasslamp",
+          "result": "ReplicatedStorage.Profile:80: ReplicatedStorage.khronos-stainedglasslamp:1199: ReplicatedStorage.khronos-stainedglasslamp:826: EditableMesh stainedglass allocation failed"
+        }
+      ],
+      "samsung_galaxy_a06": [
+        {
+          "ok": true,
+          "scene": "brass_diya_lantern",
+          "result": {
+            "totalMountedMB": 2843.953125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2319.203125,
+            "repeatLoadMs": 0.2370000584051013,
+            "totalAfterMB": 2840.640625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.728000715374947,
+              "p95": 17.908699810504913,
+              "max": 23.75439926981926
+            },
+            "stepMs": {
+              "p50": 0.013999990187585354,
+              "p95": 0.022600055672228336,
+              "max": 0.2541000721976161
+            },
+            "touch": true,
+            "totalTwoMB": 2336.23046875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 5,
+            "loadMs": 32.68459998071194
+          }
+        },
+        {
+          "ok": true,
+          "scene": "circuit_board",
+          "result": {
+            "totalMountedMB": 2858.30078125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2840.640625,
+            "repeatLoadMs": 0.19059993792325258,
+            "totalAfterMB": 2853.40625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.71699993312359,
+              "p95": 17.761899158358574,
+              "max": 18.17380078136921
+            },
+            "stepMs": {
+              "p50": 0.030399998649954796,
+              "p95": 0.044199987314641476,
+              "max": 0.05600007716566324
+            },
+            "touch": true,
+            "totalTwoMB": 2852.859375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 40.75490008108318
+          }
+        },
+        {
+          "ok": true,
+          "scene": "filmstrip_projector_8mm",
+          "result": {
+            "totalMountedMB": 2862.1953125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2853.40625,
+            "repeatLoadMs": 0.23720005992799997,
+            "totalAfterMB": 2858.34765625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.66630059480667,
+              "p95": 17.513399943709373,
+              "max": 17.952999100089073
+            },
+            "stepMs": {
+              "p50": 0.030399998649954796,
+              "p95": 0.04640000406652689,
+              "max": 0.06120000034570694
+            },
+            "touch": true,
+            "totalTwoMB": 2859.2109375,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 42.35089989379048
+          }
+        },
+        {
+          "ok": true,
+          "scene": "khronos-flighthelmet",
+          "result": {
+            "totalMountedMB": 2876.28125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2858.34765625,
+            "repeatLoadMs": 0.36399997770786285,
+            "totalAfterMB": 2873.37890625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.593700274825096,
+              "p95": 17.59600080549717,
+              "max": 31.939398497343063
+            },
+            "stepMs": {
+              "p50": 0.029300106689333916,
+              "p95": 0.03730005118995905,
+              "max": 0.05340005736798048
+            },
+            "touch": true,
+            "totalTwoMB": 2864.1953125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 6,
+            "loadMs": 31.264399993233383
+          }
+        },
+        {
+          "ok": false,
+          "scene": "khronos-stainedglasslamp",
+          "result": "ReplicatedStorage.Profile:80: ReplicatedStorage.brass_diya_lantern:1199: ReplicatedStorage.brass_diya_lantern:826: EditableMesh stainedglass allocation failed"
+        },
+        {
+          "ok": true,
+          "scene": "korean_fire_extinguisher_01",
+          "result": {
+            "totalMountedMB": 2881.8828125,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2878.52734375,
+            "repeatLoadMs": 0.2136999974027276,
+            "totalAfterMB": 2878.41015625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.56630076467991,
+              "p95": 17.542699351906776,
+              "max": 17.720799893140793
+            },
+            "stepMs": {
+              "p50": 0.029699993319809437,
+              "p95": 0.03639992792159319,
+              "max": 0.044899992644786835
+            },
+            "touch": true,
+            "totalTwoMB": 2881.83203125,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 3,
+            "loadMs": 27.96840004157275
+          }
+        },
+        {
+          "ok": true,
+          "scene": "ph-drill-press-01",
+          "result": {
+            "totalMountedMB": 2884.9296875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2878.4140625,
+            "repeatLoadMs": 0.11139991693198681,
+            "totalAfterMB": 2881.16796875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.59110002219677,
+              "p95": 17.346300184726715,
+              "max": 17.896199598908424
+            },
+            "stepMs": {
+              "p50": 0.028799986466765404,
+              "p95": 0.04100007936358452,
+              "max": 0.04930002614855766
+            },
+            "touch": true,
+            "totalTwoMB": 2882.76171875,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 47.98460006713867
+          }
+        },
+        {
+          "ok": true,
+          "scene": "vintage_suitcase",
+          "result": {
+            "totalMountedMB": 2890.13671875,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2881.16796875,
+            "repeatLoadMs": 0.1943999668583274,
+            "totalAfterMB": 2886.97265625,
+            "running": true,
+            "frameMs": {
+              "p50": 16.667800024151802,
+              "p95": 17.76519976556301,
+              "max": 21.900199353694916
+            },
+            "stepMs": {
+              "p50": 0.027400092221796513,
+              "p95": 0.03370002377778292,
+              "max": 0.06839993875473738
+            },
+            "touch": true,
+            "totalTwoMB": 2884.47265625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 2,
+            "loadMs": 32.94780000578612
+          }
+        },
+        {
+          "ok": true,
+          "scene": "wheelchair_01",
+          "result": {
+            "totalMountedMB": 2886.5,
+            "frameBudget30": true,
+            "opaqueMeshes": 0,
+            "totalBeforeMB": 2886.97265625,
+            "repeatLoadMs": 0.11230004020035267,
+            "totalAfterMB": 2882.875,
+            "running": true,
+            "frameMs": {
+              "p50": 16.75489917397499,
+              "p95": 17.758600413799286,
+              "max": 19.238099455833435
+            },
+            "stepMs": {
+              "p50": 0.02829998265951872,
+              "p95": 0.038499943912029266,
+              "max": 0.05559995770454407
+            },
+            "touch": true,
+            "totalTwoMB": 2890.59765625,
+            "studio": true,
+            "freezeStatic": false,
+            "shadows": 0,
+            "samples": 120,
+            "viewport": [
+              705,
+              338
+            ],
+            "lamps": 0,
+            "meshes": 1,
+            "loadMs": 29.17570003774017
+          }
+        }
+      ]
+    }
+  }
+}

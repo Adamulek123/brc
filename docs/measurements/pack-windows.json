@@ -1,0 +1,86 @@
+{
+  "budget": {
+    "triangles": 150000,
+    "texture_bytes": 4194304,
+    "packet_bytes": 16777216,
+    "parts": 512
+  },
+  "families": {
+    "car-kit": {
+      "sources": 36,
+      "placements": 108,
+      "near": 125559,
+      "far": 120144,
+      "parts": 126,
+      "packet_bytes": 3478063,
+      "distinct_input_rgba": 9437616,
+      "shared_rgba": 262156,
+      "packet_sha256": "11640a497106126f1f10406fccdb1c002822dce40694440a7a27c04a5e4f3c9d"
+    },
+    "city-kit-industrial": {
+      "sources": 37,
+      "placements": 111,
+      "near": 106164,
+      "far": 75168,
+      "parts": 219,
+      "packet_bytes": 3603691,
+      "distinct_input_rgba": 9699772,
+      "shared_rgba": 524300,
+      "packet_sha256": "f4ffe2ae58c68303c8a45c2fb863f801be8210a4b1bbfd2ec93ff39d67ed61cd"
+    },
+    "factory-kit": {
+      "sources": 36,
+      "placements": 108,
+      "near": 22950,
+      "far": 20352,
+      "parts": 138,
+      "packet_bytes": 2013839,
+      "distinct_input_rgba": 10486176,
+      "shared_rgba": 1048588,
+      "packet_sha256": "a6fad8fc51482a2a414e30f7e034379f512ad835c33c44b10ff7eb2ef3e2555d"
+    },
+    "fantasy-town-kit": {
+      "sources": 36,
+      "placements": 108,
+      "near": 21693,
+      "far": 20427,
+      "parts": 117,
+      "packet_bytes": 1256810,
+      "distinct_input_rgba": 9437616,
+      "shared_rgba": 524300,
+      "packet_sha256": "a7618fa600919f819df1bf1fa882c27411db148408982e1150d6e48e21801d24"
+    },
+    "food-kit": {
+      "sources": 36,
+      "placements": 108,
+      "near": 18573,
+      "far": 18297,
+      "parts": 246,
+      "packet_bytes": 2196453,
+      "distinct_input_rgba": 11010464,
+      "shared_rgba": 1310732,
+      "packet_sha256": "3f680aefe203cf8b764ba6b9fc0d11c8a0b93f3736a1b1c48f565ae0f8cfcabd"
+    },
+    "mini-forest": {
+      "sources": 19,
+      "placements": 57,
+      "near": 17709,
+      "far": 12501,
+      "parts": 63,
+      "packet_bytes": 866362,
+      "distinct_input_rgba": 4980964,
+      "shared_rgba": 262156,
+      "packet_sha256": "98348051e052654dc3e542143f703f8dfe476add5c0751da9b9d27a4ab075fb3"
+    }
+  },
+  "total": {
+    "sources": 200,
+    "placements": 600,
+    "near": 312648,
+    "far": 266889,
+    "parts": 909,
+    "packet_bytes": 13415218,
+    "distinct_input_rgba": 55052608,
+    "shared_rgba": 3932232
+  }
+}

@@ -1,0 +1,81 @@
+name: Build and verify the agent kit
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      upload_kit:
+        description: Save the Windows alpha as a workflow artifact on main
+        type: boolean
+        default: false
+      benchmark:
+        description: Download and compile the pinned public GLBs
+        type: boolean
+        default: false
+env:
+  PYTHONUTF8: "1"
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --check
+      - run: cargo +stable clippy --release --all-targets --locked -- -D warnings
+      - run: cargo +stable test --release --locked
+      - run: python scripts/test_mobile_suite.py
+      - run: python scripts/test_production.py
+      - run: python scripts/test_quality_fit.py
+      - run: python scripts/test_edge_client.py
+      - run: python scripts/test_phone_probe.py
+      - name: Test local visual detail scoring
+        run: |
+          python -m pip install numpy pillow
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/test_detail_review.py
+      - run: python scripts/showcase_page.py --check
+      - run: cargo +stable build --release --locked --bin brc
+      - name: Pinned preview gate
+        run: ./target/release/brc --json --all --brief --scores-only --against baselines/preview.json --name ci
+      - run: python scripts/package.py
+      - name: Verify the installed archive on Windows
+        run: |
+          $kit = (Get-ChildItem target/dist/*.zip).FullName
+          $hash = (Get-Content "$kit.sha256").Split(' ')[0]
+          ./scripts/install.ps1 $kit $hash
+          foreach ($script in 'test_kit', 'test_normal_fit', 'test_project', 'test_automation', 'test_pack') {
+            python "scripts/$script.py" brc-kit/brc.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Check distribution contents, installers and release validation
+        run: python scripts/test_distribution.py brc-kit
+      - name: Audit the Windows x64 alpha and generate draft notes
+        run: python scripts/release.py target/dist > release-notes.md
+      - name: Measure pinned mobile GLBs
+        if: github.event_name == 'workflow_dispatch' && inputs.benchmark
+        run: |
+          python scripts/bench_mobile.py brc-kit/brc.exe --fetch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/mobile_assets.py --fetch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/test_pack_mobile.py brc-kit/brc.exe --out target/packs.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/mobile_suite.py brc-kit/brc.exe target/mobile-compiler.json --compile-only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload_kit
+        with:
+          name: brc-windows-x86_64
+          path: |
+            target/dist/*.zip
+            target/dist/*.zip.sha256
+            scripts/install.ps1
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,42 @@
+{
+  "render": {
+    "blender": "4.5.17 LTS",
+    "engine": "Cycles",
+    "device": "GPU",
+    "samples": 48,
+    "size": 768,
+    "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module routes ColorMap alpha separately into Principled Alpha. These showcase views are separate from the historical opaque tests."
+  },
+  "cases": [
+    {
+      "id": "ph-drill-press-01",
+      "pitch": 18,
+      "yaw": -32,
+      "source": {
+        "image": "ph-drill-press-01-source.png",
+        "sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+        "png_sha256": "0fdb7f5b50cd45cf84fff565101ded210b4709d92eae60d15eff326aaf0b304d"
+      },
+      "module": {
+        "image": "ph-drill-press-01-module.png",
+        "sha256": "c1b716ad2084447c8d3aca2e272dd6c6c78e5e4781f7d3b921f9b90dfdef9aa9",
+        "png_sha256": "bca88012d5edd6d2487b393a4f3082a2704dfc9e3f96833b3d709ed3580e08b9"
+      }
+    },
+    {
+      "id": "khronos-stainedglasslamp",
+      "pitch": 18,
+      "yaw": -32,
+      "source": {
+        "image": "khronos-stainedglasslamp-source.png",
+        "sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+        "png_sha256": "7571df43a4cccda572f8b525fabc4eae494a71ce86b02f7e9df534b056f1abf0"
+      },
+      "module": {
+        "image": "optics-module.png",
+        "sha256": "2a7ebbc02f4d4fa069a9bf448a12088b22e45df350a101a5a7aa3ee4af50162a",
+        "png_sha256": "75e967b1df44e45bd19995a7001149a577b4134f518c99d61a0a4ccff0846294"
+      }
+    }
+  ]
+}

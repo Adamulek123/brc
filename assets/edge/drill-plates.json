@@ -1,0 +1,1 @@
+{"ph-drill-press-01": {"source_png": "0fdb7f5b50cd45cf84fff565101ded210b4709d92eae60d15eff326aaf0b304d", "regions": {"side-plate": {"xywh": [414, 233, 34, 81], "min_iou": 0.95, "max_color": 0.06}, "front-plate": {"xywh": [313, 257, 45, 87], "min_iou": 0.95, "max_color": 0.06}}}}

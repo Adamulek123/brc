@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mobile asset comparison · BRC</title><style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--dim:#b3c5d8;--accent:#60dfc2;--line:#2c3b4e;--pad:clamp(16px,4vw,60px)}
+body{margin:0;background:#0e151f;color:#f3f5fc;font:16px/1.53 system-ui,sans-serif}
+main{max-width:1310px;margin:auto;padding:0 var(--pad) 80px}
+header{padding-top:48px}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(32px,5vw,67px);line-height:1.04;letter-spacing:-.05em;margin:28px 0 16px}
+h2{font-size:clamp(26px,3vw,38px);letter-spacing:-.03em}
+h3{font-size:18px;margin-top:24px}
+p{color:var(--dim);max-width:86ch;margin:10px 0}
+a,summary,.pass{color:var(--accent)}
+a{text-underline-offset:4px}
+a:hover,summary:hover{color:white}
+nav,.heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{justify-content:space-between;margin:26px 0}
+nav a,.caps,small,b{font-size:13px;font-weight:650;letter-spacing:.045em}
+.caps,small,b{color:var(--accent);text-transform:uppercase}
+.miss{color:#ffae85}
+nav a{padding:9px 13px;border:1px solid var(--line);border-radius:8px;text-decoration:none}
+nav a:hover{background:#263647}
+section,footer{margin-top:42px;border-top:1px solid var(--line);padding-top:26px}
+.heading b{margin-left:auto}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:22px 0 8px}
+.grid.raw{grid-template-columns:repeat(3,minmax(0,1fr));max-width:860px}
+img{display:block;width:100%;height:auto;border-radius:8px;background:#171f2b}
+figcaption{font-size:14px;text-align:center;padding:8px 0;color:var(--dim)}
+.table{overflow:auto}
+table{width:100%;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums;border-collapse:collapse}
+th,td{text-align:right;font-weight:500;padding:12px 10px;border-bottom:1px solid var(--line)}
+thead th{color:var(--dim);font-size:13px}
+th:first-child{text-align:left;padding-left:0}
+td:last-child{padding-right:0}
+details{margin-top:18px;background:#171f2b;padding:12px 18px;border-radius:8px}
+summary{cursor:pointer;font-size:15px}
+pre{overflow:auto;padding:16px;background:#171f2b;border-radius:8px;font-size:14px}
+.legend{display:inline-block;width:90px;height:10px;background:linear-gradient(90deg,#171f2b,#5946b0,#ce4381,#fb8d45,#fff38b);border-radius:4px}
+@media(max-width:820px){
+.grid,.grid.raw{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid figure:first-child{grid-column:span 2;width:60%;justify-self:center}
+nav{justify-content:start;gap:6px}
+nav a{padding:8px}
+}
+</style></head>
+<body><main id="top"><header><span class="caps">BRC &nbsp; / &nbsp; Mobile asset comparison &nbsp; / &nbsp; 128 px maps</span>
+<h1>Where does the detail go?</h1>
+<p>Four textured models, three reducers and a ceiling of 3,000 triangles. <strong>12 of 12 modules passed geometry. 6 passed both geometry and base color.</strong> Look closely at the lettering and grille on the boom box.</p>
+<p>The images are Blender Cycles renders of the original and the decoded modules. The scores come from five separate views. These results cover offline conversion only. Roblox Studio and phone rendering remain untested here.</p>
+<nav><a href="#BoomBox">Boom box</a><a href="#WaterBottle">Water bottle</a><a href="#BarramundiFish">Barramundi</a><a href="#Lantern">Lantern</a><a href="#method">Method &amp; commands</a><a href="measurements.json">Raw JSON ↗</a></nav>
+<p><span class="legend"></span> &nbsp; Dark pixels match the source. Yellow marks a mean RGB difference of at least 25%. Open any image for full resolution.</p>
+</header>
+    <section id="BoomBox">
+      <div class="heading"><h2>Boom box</h2><b class="miss">BRC · Miss</b></div>
+      <p>Direct BRC &nbsp; 6,036 → 3,000 triangles
+      &nbsp; · &nbsp; 64 MiB → 320 KiB in RGBA maps
+      (204.8× smaller)</p>
+      <div class="grid">
+         <figure><a href="images/BoomBox_original.png"><img width="448" height="448" src="images/BoomBox_original.png"
+    alt="BoomBox · Original GLB" loading="lazy"></a><figcaption>Original GLB</figcaption></figure>
+         <figure><a href="images/BoomBox_blender.png"><img width="448" height="448" src="images/BoomBox_blender.png"
+    alt="BoomBox · Decimate + BRC" loading="lazy"></a><figcaption>Decimate + BRC</figcaption></figure>
+         <figure><a href="images/BoomBox_gltfpack.png"><img width="448" height="448" src="images/BoomBox_gltfpack.png"
+    alt="BoomBox · gltfpack + BRC" loading="lazy"></a><figcaption>gltfpack + BRC</figcaption></figure>
+         <figure><a href="images/BoomBox_brc.png"><img width="448" height="448" src="images/BoomBox_brc.png"
+    alt="BoomBox · Direct BRC" loading="lazy"></a><figcaption>Direct BRC</figcaption></figure>
+         <figure><a href="images/BoomBox_error.png"><img width="448" height="448" src="images/BoomBox_error.png"
+    alt="BoomBox · Direct BRC error ×4" loading="lazy"></a><figcaption>Direct BRC error ×4</figcaption></figure>
+      </div>
+      <div class="table" tabindex="0" role="region" aria-label="Boom box benchmark results">
+      <table><thead><tr><th scope="col">Reducer</th><th scope="col">Tris</th><th scope="col">Maps KiB</th><th scope="col">Min IoU</th><th scope="col">Max error</th><th scope="col">Reduce ms</th><th scope="col">BRC ms</th><th scope="col">Total ms</th><th scope="col">Peak MiB¹</th><th scope="col">Result</th></tr></thead><tbody><tr><th scope="row">Blender Decimate</th>
+      <td>3,000</td><td>320</td>
+      <td>0.99688</td><td>0.11588</td>
+      <td>1,368</td><td>146</td>
+      <td>1,513</td>
+      <td>290.6 / 65.0</td>
+      <td class="miss">Miss</td></tr><tr><th scope="row">gltfpack</th>
+      <td>2,999</td><td>320</td>
+      <td>0.99545</td><td>0.11616</td>
+      <td>133</td><td>162</td>
+      <td>295</td>
+      <td>39.2 / 64.6</td>
+      <td class="miss">Miss</td></tr><tr><th scope="row">BRC</th>
+      <td>3,000</td><td>320</td>
+      <td>0.99637</td><td>0.11564</td>
+      <td>—</td><td>184</td>
+      <td>184</td>
+      <td>— / 64.9</td>
+      <td class="miss">Miss</td></tr></tbody></table>
+      </div>
+      <details>
+      <summary>Inspect the reduced GLBs before BRC packs their textures</summary>
+      <div class="grid raw">
+         <figure><a href="images/BoomBox_original.png"><img width="448" height="448" src="images/BoomBox_original.png"
+    alt="BoomBox · Original GLB" loading="lazy"></a><figcaption>Original GLB</figcaption></figure>
+         <figure><a href="images/BoomBox_blender_raw.png"><img width="448" height="448" src="images/BoomBox_blender_raw.png"
+    alt="BoomBox · Blender Decimate" loading="lazy"></a><figcaption>Blender Decimate</figcaption></figure>
+         <figure><a href="images/BoomBox_gltfpack_raw.png"><img width="448" height="448" src="images/BoomBox_gltfpack_raw.png"
+    alt="BoomBox · gltfpack" loading="lazy"></a><figcaption>gltfpack</figcaption></figure>
+      </div>
+      <p>Both GLBs keep the source texture resolution. The comparison above measures the final mobile modules after all three routes go through the same map packing step. BRC reduces the original directly, without writing an intermediate GLB.</p>
+      <a href="https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/BoomBox/README.md">Source and credits</a> · <a href="#method">Reproduce this row</a>
+      </details>
+    </section>
+
+    <section id="WaterBottle">
+      <div class="heading"><h2>Water bottle</h2><b class="pass">BRC · Pass</b></div>
+      <p>Direct BRC &nbsp; 4,510 → 3,000 triangles
+      &nbsp; · &nbsp; 64 MiB → 320 KiB in RGBA maps
+      (204.8× smaller)</p>
+      <div class="grid">
+         <figure><a href="images/WaterBottle_original.png"><img width="448" height="448" src="images/WaterBottle_original.png"
+    alt="WaterBottle · Original GLB" loading="lazy"></a><figcaption>Original GLB</figcaption></figure>
+         <figure><a href="images/WaterBottle_blender.png"><img width="448" height="448" src="images/WaterBottle_blender.png"
+    alt="WaterBottle · Decimate + BRC" loading="lazy"></a><figcaption>Decimate + BRC</figcaption></figure>
+         <figure><a href="images/WaterBottle_gltfpack.png"><img width="448" height="448" src="images/WaterBottle_gltfpack.png"
+    alt="WaterBottle · gltfpack + BRC" loading="lazy"></a><figcaption>gltfpack + BRC</figcaption></figure>
+         <figure><a href="images/WaterBottle_brc.png"><img width="448" height="448" src="images/WaterBottle_brc.png"
+    alt="WaterBottle · Direct BRC" loading="lazy"></a><figcaption>Direct BRC</figcaption></figure>
+         <figure><a href="images/WaterBottle_error.png"><img width="448" height="448" src="images/WaterBottle_error.png"
+    alt="WaterBottle · Direct BRC error ×4" loading="lazy"></a><figcaption>Direct BRC error ×4</figcaption></figure>
+      </div>
+      <div class="table" tabindex="0" role="region" aria-label="Water bottle benchmark results">
+      <table><thead><tr><th scope="col">Reducer</th><th scope="col">Tris</th><th scope="col">Maps KiB</th><th scope="col">Min IoU</th><th scope="col">Max error</th><th scope="col">Reduce ms</th><th scope="col">BRC ms</th><th scope="col">Total ms</th><th scope="col">Peak MiB¹</th><th scope="col">Result</th></tr></thead><tbody><tr><th scope="row">Blender Decimate</th>
+      <td>2,999</td><td>320</td>
+      <td>0.99929</td><td>0.01294</td>
+      <td>1,599</td><td>165</td>
+      <td>1,752</td>
+      <td>288.6 / 63.1</td>
+      <td class="pass">Pass</td></tr><tr><th scope="row">gltfpack</th>
+      <td>3,000</td><td>320</td>
+      <td>0.99875</td><td>0.01277</td>
+      <td>124</td><td>142</td>
+      <td>266</td>
+      <td>38.4 / 63.2</td>
+      <td class="pass">Pass</td></tr><tr><th scope="row">BRC</th>
+      <td>3,000</td><td>320</td>
+      <td>0.99925</td><td>0.01302</td>
+      <td>—</td><td>150</td>
+      <td>150</td>
+      <td>— / 63.7</td>
+      <td class="pass">Pass</td></tr></tbody></table>
+      </div>
+      <details>
+      <summary>Inspect the reduced GLBs before BRC packs their textures</summary>
+      <div class="grid raw">
+         <figure><a href="images/WaterBottle_original.png"><img width="448" height="448" src="images/WaterBottle_original.png"
+    alt="WaterBottle · Original GLB" loading="lazy"></a><figcaption>Original GLB</figcaption></figure>
+         <figure><a href="images/WaterBottle_blender_raw.png"><img width="448" height="448" src="images/WaterBottle_blender_raw.png"
+    alt="WaterBottle · Blender Decimate" loading="lazy"></a><figcaption>Blender Decimate</figcaption></figure>
+         <figure><a href="images/WaterBottle_gltfpack_raw.png"><img width="448" height="448" src="images/WaterBottle_gltfpack_raw.png"
+    alt="WaterBottle · gltfpack" loading="lazy"></a><figcaption>gltfpack</figcaption></figure>
+      </div>
+      <p>Both GLBs keep the source texture resolution. The comparison above measures the final mobile modules after all three routes go through the same map packing step. BRC reduces the original directly, without writing an intermediate GLB.</p>
+      <a href="https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/WaterBottle/README.md">Source and credits</a> · <a href="#method">Reproduce this row</a>
+      </details>
+    </section>
+
+    <section id="BarramundiFish">
+      <div class="heading"><h2>Barramundi</h2><b class="pass">BRC · Pass</b></div>
+      <p>Direct BRC &nbsp; 3,864 → 3,000 triangles
+      &nbsp; · &nbsp; 48 MiB → 256 KiB in RGBA maps
+      (192.0× smaller)</p>
+      <div class="grid">
+         <figure><a href="images/BarramundiFish_original.png"><img width="448" height="448" src="images/BarramundiFish_original.png"
+    alt="BarramundiFish · Original GLB" loading="lazy"></a><figcaption>Original GLB</figcaption></figure>
+         <figure><a href="images/BarramundiFish_blender.png"><img width="448" height="448" src="images/BarramundiFish_blender.png"
+    alt="BarramundiFish · Decimate + BRC" loading="lazy"></a><figcaption>Decimate + BRC</figcaption></figure>
+         <figure><a href="images/BarramundiFish_gltfpack.png"><img width="448" height="448" src="images/BarramundiFish_gltfpack.png"
+    alt="BarramundiFish · gltfpack + BRC" loading="lazy"></a><figcaption>gltfpack + BRC</figcaption></figure>
+         <figure><a href="images/BarramundiFish_brc.png"><img width="448" height="448" src="images/BarramundiFish_brc.png"
+    alt="BarramundiFish · Direct BRC" loading="lazy"></a><figcaption>Direct BRC</figcaption></figure>
+         <figure><a href="images/BarramundiFish_error.png"><img width="448" height="448" src="images/BarramundiFish_error.png"
+    alt="BarramundiFish · Direct BRC error ×4" loading="lazy"></a><figcaption>Direct BRC error ×4</figcaption></figure>
+      </div>
+      <div class="table" tabindex="0" role="region" aria-label="Barramundi benchmark results">
+      <table><thead><tr><th scope="col">Reducer</th><th scope="col">Tris</th><th scope="col">Maps KiB</th><th scope="col">Min IoU</th><th scope="col">Max error</th><th scope="col">Reduce ms</th><th scope="col">BRC ms</th><th scope="col">Total ms</th><th scope="col">Peak MiB¹</th><th scope="col">Result</th></tr></thead><tbody><tr><th scope="row">Blender Decimate</th>
+      <td>2,999</td><td>256</td>
+      <td>0.99909</td><td>0.04246</td>
+      <td>1,292</td><td>172</td>
+      <td>1,447</td>
+      <td>288.3 / 54.6</td>
+      <td class="pass">Pass</td></tr><tr><th scope="row">gltfpack</th>
+      <td>3,000</td><td>256</td>
+      <td>0.99888</td><td>0.04248</td>
+      <td>127</td><td>145</td>
+      <td>272</td>
+      <td>48.6 / 54.6</td>
+      <td class="pass">Pass</td></tr><tr><th scope="row">BRC</th>
+      <td>3,000</td><td>256</td>
+      <td>0.99870</td><td>0.04262</td>
+      <td>—</td><td>146</td>
+      <td>146</td>
+      <td>— / 54.8</td>
+      <td class="pass">Pass</td></tr></tbody></table>
+      </div>
+      <details>
+      <summary>Inspect the reduced GLBs before BRC packs their textures</summary>
+      <div class="grid raw">
+         <figure><a href="images/BarramundiFish_original.png"><img width="448" height="448" src="images/BarramundiFish_original.png"
+    alt="BarramundiFish · Original GLB" loading="lazy"></a><figcaption>Original GLB</figcaption></figure>
+         <figure><a href="images/BarramundiFish_blender_raw.png"><img width="448" height="448" src="images/BarramundiFish_blender_raw.png"
+    alt="BarramundiFish · Blender Decimate" loading="lazy"></a><figcaption>Blender Decimate</figcaption></figure>
+         <figure><a href="images/BarramundiFish_gltfpack_raw.png"><img width="448" height="448" src="images/BarramundiFish_gltfpack_raw.png"
+    alt="BarramundiFish · gltfpack" loading="lazy"></a><figcaption>gltfpack</figcaption></figure>
+      </div>
+      <p>Both GLBs keep the source texture resolution. The comparison above measures the final mobile modules after all three routes go through the same map packing step. BRC reduces the original directly, without writing an intermediate GLB.</p>
+      <a href="https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/BarramundiFish/README.md">Source and credits</a> · <a href="#method">Reproduce this row</a>
+      </details>
+    </section>
+
+    <section id="Lantern">
+      <div class="heading"><h2>Lantern</h2><b class="miss">BRC · Miss</b></div>
+      <p>Direct BRC &nbsp; 5,394 → 2,997 triangles
+      &nbsp; · &nbsp; 64 MiB → 320 KiB in RGBA maps
+      (204.8× smaller)</p>
+      <div class="grid">
+         <figure><a href="images/Lantern_original.png"><img width="448" height="448" src="images/Lantern_original.png"
+    alt="Lantern · Original GLB" loading="lazy"></a><figcaption>Original GLB</figcaption></figure>
+         <figure><a href="images/Lantern_blender.png"><img width="448" height="448" src="images/Lantern_blender.png"
+    alt="Lantern · Decimate + BRC" loading="lazy"></a><figcaption>Decimate + BRC</figcaption></figure>
+         <figure><a href="images/Lantern_gltfpack.png"><img width="448" height="448" src="images/Lantern_gltfpack.png"
+    alt="Lantern · gltfpack + BRC" loading="lazy"></a><figcaption>gltfpack + BRC</figcaption></figure>
+         <figure><a href="images/Lantern_brc.png"><img width="448" height="448" src="images/Lantern_brc.png"
+    alt="Lantern · Direct BRC" loading="lazy"></a><figcaption>Direct BRC</figcaption></figure>
+         <figure><a href="images/Lantern_error.png"><img width="448" height="448" src="images/Lantern_error.png"
+    alt="Lantern · Direct BRC error ×4" loading="lazy"></a><figcaption>Direct BRC error ×4</figcaption></figure>
+      </div>
+      <div class="table" tabindex="0" role="region" aria-label="Lantern benchmark results">
+      <table><thead><tr><th scope="col">Reducer</th><th scope="col">Tris</th><th scope="col">Maps KiB</th><th scope="col">Min IoU</th><th scope="col">Max error</th><th scope="col">Reduce ms</th><th scope="col">BRC ms</th><th scope="col">Total ms</th><th scope="col">Peak MiB¹</th><th scope="col">Result</th></tr></thead><tbody><tr><th scope="row">Blender Decimate</th>
+      <td>2,998</td><td>320</td>
+      <td>0.99848</td><td>0.06730</td>
+      <td>1,349</td><td>153</td>
+      <td>1,502</td>
+      <td>291.5 / 64.4</td>
+      <td class="miss">Miss</td></tr><tr><th scope="row">gltfpack</th>
+      <td>2,999</td><td>320</td>
+      <td>0.99621</td><td>0.06779</td>
+      <td>132</td><td>147</td>
+      <td>278</td>
+      <td>37.4 / 64.0</td>
+      <td class="miss">Miss</td></tr><tr><th scope="row">BRC</th>
+      <td>2,997</td><td>320</td>
+      <td>0.99781</td><td>0.06734</td>
+      <td>—</td><td>149</td>
+      <td>149</td>
+      <td>— / 64.1</td>
+      <td class="miss">Miss</td></tr></tbody></table>
+      </div>
+      <details>
+      <summary>Inspect the reduced GLBs before BRC packs their textures</summary>
+      <div class="grid raw">
+         <figure><a href="images/Lantern_original.png"><img width="448" height="448" src="images/Lantern_original.png"
+    alt="Lantern · Original GLB" loading="lazy"></a><figcaption>Original GLB</figcaption></figure>
+         <figure><a href="images/Lantern_blender_raw.png"><img width="448" height="448" src="images/Lantern_blender_raw.png"
+    alt="Lantern · Blender Decimate" loading="lazy"></a><figcaption>Blender Decimate</figcaption></figure>
+         <figure><a href="images/Lantern_gltfpack_raw.png"><img width="448" height="448" src="images/Lantern_gltfpack_raw.png"
+    alt="Lantern · gltfpack" loading="lazy"></a><figcaption>gltfpack</figcaption></figure>
+      </div>
+      <p>Both GLBs keep the source texture resolution. The comparison above measures the final mobile modules after all three routes go through the same map packing step. BRC reduces the original directly, without writing an intermediate GLB.</p>
+      <a href="https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Lantern/README.md">Source and credits</a> · <a href="#method">Reproduce this row</a>
+      </details>
+    </section>
+
+<footer id="method">
+<h2>How to read the comparison</h2>
+<p>Blender Decimate and gltfpack 1.3 reduce geometry first. Each reduced GLB then passes through BRC with a 6,000-triangle allowance. The geometry check rejects any further change in count, any reduction above 3,000 triangles or any of five silhouette overlaps below 0.95. Direct BRC reduces the original to the 3,000-triangle target during module creation.</p>
+<h3>What passes</h3>
+<p>All five independent views must also reach 0.95 silhouette overlap in the color check, with mean absolute base-color error no greater than 0.060 across pixels visible in both images. This check compares the original GLB with the module’s ColorMap. It excludes lighting, reflections and emission. Failure examples remain visible. These builds used a fixed atlas, outside the automatic fitter.</p>
+<h3>What the images show</h3>
+<p>Blender imports each GLB and uses the same camera and three area lights as the reconstructed module. The reconstruction uses packed geometry, normals, UVs and material maps on a Principled shader. The heatmap uses mean absolute display RGB difference from the original, multiplied by four and clipped. It includes lighting and sampling differences and does not determine the verdict.</p>
+<h3>Timing and memory</h3>
+<p>¹ Peak MiB gives separate maximum process working sets for reduction / BRC on Windows across three cold launches per route. Each timing column shows its own median in milliseconds. Total uses each trial’s sum, including process startup and I/O. Rendering and quality checks are separate. Treat these as local observations. Background load and filesystem caches were uncontrolled.</p>
+<p>Texture sizes count each distinct source image used by a material as four bytes per texel and compare that with packed RGBA maps, including one-pixel constants. These are storage estimates. They exclude mipmaps, GPU formats, object overhead and all other client allocations.</p>
+<h3>Rebuild all images and scores</h3>
+<p>From the checkout on Windows, use Python 3.11+, Pillow, NumPy, Blender 4.5 and a release toolchain. Set BLENDER to the executable if needed. Choose a fresh gallery directory.</p>
+<pre>cargo build --release --locked --bin brc
+python -B scripts/mobile_compare.py --fetch --trials 3 --keep
+python -B scripts/gallery.py .local/mobile/compare .local/my-gallery</pre>
+<p>Original GLBs from Khronos glTF Sample Assets. WaterBottle, BoomBox and BarramundiFish © 2017 Public, Microsoft. Lantern © 2017 Microsoft, sbtron.
+<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>. Individual notices are linked beneath each comparison.</p>
+<a href="measurements.json">Scores, hashes and raw samples</a> · <a href="#top">Back to top ↑</a>
+</footer></main></body></html>

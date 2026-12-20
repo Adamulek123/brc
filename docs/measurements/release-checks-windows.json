@@ -1,0 +1,856 @@
+{
+  "scope": "Windows, Blender 4.5.17 Cycles. Six lighting and five geometry views per module. Historical adaptive control from optics-windows.json. New candidate includes glass proxy and optional normal transfer.",
+  "binary_sha256": "4bf7bf1a0661f468de19c0bc2e8bfaea40c2c919cac92cdb5bb8af833be7c777",
+  "options": [
+    "--triangles",
+    "6000",
+    "--parts",
+    "24",
+    "--texture-bytes",
+    "1310720",
+    "--packet-bytes",
+    "3200000",
+    "--coverage-control",
+    "--brief",
+    "--json",
+    "--adaptive",
+    "--bake-normals"
+  ],
+  "edge": {
+    "brass_diya_lantern": {
+      "source_sha256": "9a46ab386c44e6043f470813f8773cfc9992a447f14bcec2a31fb618de6fdc8c",
+      "control": {
+        "sha256": "fbf34a5b1e1fcf11c1d560a89ada8932e1e8ed8ef2fac247aca9478e8bf9af8d",
+        "worst_lighting_rgb": 0.03936008459105606,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5530,
+          "mesh_parts": 5,
+          "packet_bytes": 2022798,
+          "texture_rgba_bytes": 1310720
+        }
+      },
+      "candidate": {
+        "sha256": "fe5146ccc5776c8efdcd67551e7747e5b275b5f00d5a27dd3ac35e8d42ee554c",
+        "worst_lighting_rgb": 0.036784162299424765,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5530,
+          "mesh_parts": 5,
+          "packet_bytes": 2022798,
+          "texture_rgba_bytes": 1310720
+        }
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 1,
+        "attachment_anchors": 1,
+        "baked_detail_normals": 1,
+        "baked_vertex_colors": 2
+      },
+      "status": "passed"
+    },
+    "circuit_board": {
+      "source_sha256": "e8e79c6b950a7208a3efcdfc86fde635a42d2d88f46a52416d17ddfe8eeccc09",
+      "control": {
+        "sha256": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+        "worst_lighting_rgb": 0.03744282268104897,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5992,
+          "mesh_parts": 2,
+          "packet_bytes": 1901335,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "candidate": {
+        "sha256": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+        "worst_lighting_rgb": 0.037443052268262056,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5992,
+          "mesh_parts": 2,
+          "packet_bytes": 1901335,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "attachment_anchors": 1,
+        "directional_texture_strips": 1
+      },
+      "status": "passed"
+    },
+    "filmstrip_projector_8mm": {
+      "source_sha256": "bca75fd6506f15f5e2c55a26adb9c2ec09e413927d046fda6afd14d37c8da3d3",
+      "control": {
+        "sha256": "8b298058daadadf689ab89875b7b143948aa65d81d3e7978645cbe9aac58743e",
+        "worst_lighting_rgb": 0.03933688152543178,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5862,
+          "mesh_parts": 2,
+          "packet_bytes": 1778202,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "candidate": {
+        "sha256": "37451bc5810d1e1a81944066e9de8d8f884ea50f41f9bf5630fc8089e8ffd671",
+        "worst_lighting_rgb": 0.03933164790539671,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5862,
+          "mesh_parts": 2,
+          "packet_bytes": 1778202,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "attachment_anchors": 3,
+        "baked_detail_normals": 1,
+        "degenerate": 28,
+        "merged_static_parts": 1,
+        "redistributed_budget": 1,
+        "reprojected_uv": 1
+      },
+      "status": "passed"
+    },
+    "korean_fire_extinguisher_01": {
+      "source_sha256": "8b1aef4dbfbcd5f0c5164d6320b1e4eeeac8c3dd886340472c0cf62e2b5b2180",
+      "control": {
+        "sha256": "a381bae750c89becb99ef1c2ef3a6ce236ead09e6c97e4864734bb16d2cebea6",
+        "worst_lighting_rgb": 0.021332813528601943,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5994,
+          "mesh_parts": 3,
+          "packet_bytes": 1651686,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "candidate": {
+        "sha256": "8c327c58475a98789fa45ddd017eb818a46b80b2d4e8407f888cf0ca6e593cac",
+        "worst_lighting_rgb": 0.019984982768660994,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5994,
+          "mesh_parts": 3,
+          "packet_bytes": 1651686,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "baked_detail_normals": 1,
+        "source_texture_reduction": 1
+      },
+      "status": "passed"
+    },
+    "vintage_suitcase": {
+      "source_sha256": "bb3456c71e4df6d60cbf33a58f5886b51a2f4592a8ca2bda9c071a90be6613fc",
+      "control": {
+        "sha256": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+        "worst_lighting_rgb": 0.04027281946995411,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5978,
+          "mesh_parts": 2,
+          "packet_bytes": 1700227,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "candidate": {
+        "sha256": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+        "worst_lighting_rgb": 0.04027281946995411,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5978,
+          "mesh_parts": 2,
+          "packet_bytes": 1700227,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "merged_static_parts": 1
+      },
+      "status": "passed"
+    },
+    "wheelchair_01": {
+      "source_sha256": "df10b44e3c5ccea3a3ea8451e6ae23251631c027d1e012a7d56331da34345a61",
+      "control": {
+        "sha256": "1bc2b24cc3ab49ff8d7a20a959d5cae76ca351dd1436c21798cd303a466d5635",
+        "worst_lighting_rgb": 0.0577631114399057,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5970,
+          "mesh_parts": 1,
+          "packet_bytes": 1710474,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "candidate": {
+        "sha256": "13e264d315a12cbe189aefdd427cda777382f98a6c442e2805fda40f9d8e3c78",
+        "worst_lighting_rgb": 0.0529436597639915,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5970,
+          "mesh_parts": 1,
+          "packet_bytes": 1710474,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "issues": {
+        "attachment_anchors": 1,
+        "baked_detail_normals": 1
+      },
+      "status": "passed"
+    },
+    "khronos-flighthelmet": {
+      "source_sha256": "431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb",
+      "control": {
+        "sha256": "2955af1718280a928bb13cd0298ce1cea352d7217ef668733139c9d93ca71487",
+        "worst_lighting_rgb": 0.05449363966688613,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5993,
+          "mesh_parts": 6,
+          "packet_bytes": 1652112,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "candidate": {
+        "sha256": "5c4d43000168cd091c064615276f3e224bccb523ea5a3dd761ddea649f995860",
+        "worst_lighting_rgb": 0.050130456838844165,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5993,
+          "mesh_parts": 6,
+          "packet_bytes": 1652112,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 6,
+        "baked_detail_normals": 5,
+        "glass_specular_proxy": 1,
+        "ignored_occlusion": 1,
+        "source_texture_reduction": 1
+      },
+      "status": "passed"
+    },
+    "khronos-stainedglasslamp": {
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "control": {
+        "sha256": "2a7ebbc02f4d4fa069a9bf448a12088b22e45df350a101a5a7aa3ee4af50162a",
+        "worst_lighting_rgb": 0.08797163231220793,
+        "lighting_passes": 2,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5936,
+          "mesh_parts": 8,
+          "packet_bytes": 2111443,
+          "texture_rgba_bytes": 1310720
+        }
+      },
+      "candidate": {
+        "sha256": "d208b5211f951aa75ca449f0f88e87f40be9f359795cdfedff172b2fe5725d20",
+        "worst_lighting_rgb": 0.08764459333932159,
+        "lighting_passes": 2,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5936,
+          "mesh_parts": 8,
+          "packet_bytes": 2111443,
+          "texture_rgba_bytes": 1310720
+        }
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 16,
+        "baked_detail_normals": 3,
+        "component_proxies": 1,
+        "default_variant_only": 1,
+        "ignored_occlusion": 6,
+        "paired_uv_panels": 1,
+        "source_texture_reduction": 1
+      },
+      "status": "lighting"
+    },
+    "ph-drill-press-01": {
+      "source_sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+      "control": {
+        "sha256": "c1b716ad2084447c8d3aca2e272dd6c6c78e5e4781f7d3b921f9b90dfdef9aa9",
+        "worst_lighting_rgb": 0.029984410596218636,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5978,
+          "mesh_parts": 1,
+          "packet_bytes": 1766468,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "candidate": {
+        "sha256": "c1b716ad2084447c8d3aca2e272dd6c6c78e5e4781f7d3b921f9b90dfdef9aa9",
+        "worst_lighting_rgb": 0.029984410596218636,
+        "lighting_passes": 6,
+        "mesh_and_color": "passed",
+        "actual": {
+          "triangles": 5978,
+          "mesh_parts": 1,
+          "packet_bytes": 1766468,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "issues": {
+        "attachment_anchors": 1,
+        "degenerate": 15,
+        "merged_static_parts": 1,
+        "redistributed_budget": 1,
+        "reprojected_uv": 4
+      },
+      "status": "passed"
+    }
+  },
+  "closeups": {
+    "ph-drill-press-01": {
+      "front-plate": {
+        "xywh": [
+          313,
+          257,
+          45,
+          87
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 1.0,
+        "color": 0.02465796876434695,
+        "edge_recall": 0.2675067083802199,
+        "edge_precision": 0.6899524786579209,
+        "edge_f1": 0.38553479668518137,
+        "failed_checks": [
+          "edge_f1"
+        ],
+        "passed": false
+      },
+      "side-plate": {
+        "xywh": [
+          414,
+          233,
+          34,
+          81
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9979358472156049,
+        "color": 0.022895325615251153,
+        "edge_recall": 0.4739446962442555,
+        "edge_precision": 0.6105564081931636,
+        "edge_f1": 0.5336462457015241,
+        "failed_checks": [],
+        "passed": true
+      },
+      "side-label": {
+        "xywh": [
+          422,
+          250,
+          22,
+          32
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 1.0,
+        "color": 0.02229463755199049,
+        "edge_recall": 0.03895587030317217,
+        "edge_precision": 0.6156122826489084,
+        "edge_f1": 0.07327491303007615,
+        "failed_checks": [
+          "edge_f1"
+        ],
+        "passed": false
+      },
+      "table-slots": {
+        "xywh": [
+          273,
+          540,
+          154,
+          51
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9954923805586776,
+        "color": 0.014834946765867002,
+        "edge_recall": 0.7590443863340419,
+        "edge_precision": 0.7770911263078255,
+        "edge_f1": 0.7679617484782008,
+        "failed_checks": [],
+        "passed": true
+      }
+    },
+    "khronos-stainedglasslamp": {
+      "foot-engraving": {
+        "xywh": [
+          313,
+          651,
+          142,
+          38
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9944597893699397,
+        "color": 0.16311363210705862,
+        "edge_recall": 0.10462929291660666,
+        "edge_precision": 0.29001101426427517,
+        "edge_f1": 0.1537787540115164,
+        "failed_checks": [
+          "color",
+          "edge_f1"
+        ],
+        "passed": false
+      },
+      "lattice": {
+        "xywh": [
+          336,
+          161,
+          96,
+          23
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9999609263995454,
+        "color": 0.11663448376414125,
+        "edge_recall": 0.5884232378450932,
+        "edge_precision": 0.5281026241864061,
+        "edge_f1": 0.5566335122284677,
+        "failed_checks": [
+          "color"
+        ],
+        "passed": false
+      },
+      "pendants": {
+        "xywh": [
+          193,
+          314,
+          114,
+          80
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.7249733562662896,
+        "color": 0.15088402206111956,
+        "edge_recall": 0.41261748295303735,
+        "edge_precision": 0.5340912857401654,
+        "edge_f1": 0.46556112983606457,
+        "failed_checks": [
+          "iou",
+          "color",
+          "edge_f1"
+        ],
+        "passed": false
+      },
+      "glass-pattern": {
+        "xywh": [
+          279,
+          203,
+          196,
+          74
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9990544866595287,
+        "color": 0.0783716210384525,
+        "edge_recall": 0.7219845404715056,
+        "edge_precision": 0.6807605795489912,
+        "edge_f1": 0.7007668138451446,
+        "failed_checks": [
+          "color"
+        ],
+        "passed": false
+      }
+    }
+  },
+  "adaptive_glass_only": {
+    "mosquitoinamber": {
+      "old": {
+        "worst_rgb": 0.16163820486895392,
+        "worst_iou": 0.9572185504732355,
+        "passes": 0,
+        "module_sha256": "9d2e72277fddca6d761317e8e050b3bdef9558d09079eb689c796340fe6857dd",
+        "source_sha256": "1c0b49000650e8a8c00d69bc8d64e46d33527871a47d74e4f2278887325cc35f"
+      },
+      "new": {
+        "worst_rgb": 0.09991494278468677,
+        "worst_iou": 0.9572288226457765,
+        "passes": 0,
+        "module_sha256": "f4b5c594f9fbcac128d81e9d7b9190f62a5f119c8b26fecb12a61dcf4db57672",
+        "source_sha256": "1c0b49000650e8a8c00d69bc8d64e46d33527871a47d74e4f2278887325cc35f"
+      }
+    },
+    "carconcept": {
+      "old": {
+        "worst_rgb": 0.1944784734396936,
+        "worst_iou": 0.9912168886891235,
+        "passes": 1,
+        "module_sha256": "066ff094efd50960e1d24acf7f7a9c56b5d0b3a2461a67c6a64a8c2d71ea3cbf",
+        "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b"
+      },
+      "new": {
+        "worst_rgb": 0.13632421088254246,
+        "worst_iou": 0.9912168886891235,
+        "passes": 1,
+        "module_sha256": "a1fc373bda4a829086b358801ddc33e0f7ad2c25ad9964c65befc1bd4e5c2836",
+        "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b"
+      }
+    },
+    "glassvaseflowers": {
+      "old": {
+        "worst_rgb": 0.13394243913398518,
+        "worst_iou": 0.7413035387991714,
+        "passes": 0,
+        "module_sha256": "cec84c86b706dc52eaf2b1422f9c098ee89cf0edf5e9ee0e34470bdd84b5510b",
+        "source_sha256": "faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761"
+      },
+      "new": {
+        "worst_rgb": 0.12002686511683788,
+        "worst_iou": 0.7413035387991714,
+        "passes": 0,
+        "module_sha256": "7dac6cc79cbafb841dd30ec22a982353f53dcbab6be67e6cfa598dd73a99993a",
+        "source_sha256": "faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761"
+      }
+    },
+    "flighthelmet": {
+      "old": {
+        "worst_rgb": 0.05449363966688613,
+        "worst_iou": 0.986851667012206,
+        "passes": 6,
+        "module_sha256": "2955af1718280a928bb13cd0298ce1cea352d7217ef668733139c9d93ca71487",
+        "source_sha256": "431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb"
+      },
+      "new": {
+        "worst_rgb": 0.05366553088330915,
+        "worst_iou": 0.986851667012206,
+        "passes": 6,
+        "module_sha256": "5dc7f6fa072b3581e6b90c42867d46f57dd19c47324f15d10fb5931cb6dc0e79",
+        "source_sha256": "431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb"
+      }
+    }
+  },
+  "search": {
+    "FlightHelmet": {
+      "strategies": {
+        "standard": {
+          "sha256": "cd05b2ad15a85d17c793b4f50e4a58762c2c632c874bfcf44b07b018683974e9",
+          "worst_lighting_rgb": 0.05538541340175211,
+          "lighting_passes": 6,
+          "mesh_and_color": "passed",
+          "actual": {
+            "triangles": 5993,
+            "mesh_parts": 6,
+            "packet_bytes": 1652048,
+            "texture_rgba_bytes": 1048576
+          }
+        },
+        "adaptive": {
+          "sha256": "5dc7f6fa072b3581e6b90c42867d46f57dd19c47324f15d10fb5931cb6dc0e79",
+          "worst_lighting_rgb": 0.05366553088330915,
+          "lighting_passes": 6,
+          "mesh_and_color": "passed",
+          "actual": {
+            "triangles": 5993,
+            "mesh_parts": 6,
+            "packet_bytes": 1652112,
+            "texture_rgba_bytes": 1048576
+          }
+        },
+        "baked": {
+          "sha256": "5c4d43000168cd091c064615276f3e224bccb523ea5a3dd761ddea649f995860",
+          "worst_lighting_rgb": 0.050130456838844165,
+          "lighting_passes": 6,
+          "mesh_and_color": "passed",
+          "actual": {
+            "triangles": 5993,
+            "mesh_parts": 6,
+            "packet_bytes": 1652112,
+            "texture_rgba_bytes": 1048576
+          }
+        }
+      },
+      "selected": "baked"
+    },
+    "StainedGlassLamp": {
+      "strategies": {
+        "standard": {
+          "sha256": "e5cf8820527b31f9f726ab00b341a0438f498b969dd2a8a33c3b6a605f2f8ded",
+          "worst_lighting_rgb": 0.18056462852869953,
+          "lighting_passes": 0,
+          "mesh_and_color": "passed",
+          "actual": {
+            "triangles": 5936,
+            "mesh_parts": 8,
+            "packet_bytes": 2110553,
+            "texture_rgba_bytes": 1310720
+          }
+        },
+        "adaptive": {
+          "sha256": "2a7ebbc02f4d4fa069a9bf448a12088b22e45df350a101a5a7aa3ee4af50162a",
+          "worst_lighting_rgb": 0.08797163231220793,
+          "lighting_passes": 2,
+          "mesh_and_color": "passed",
+          "actual": {
+            "triangles": 5936,
+            "mesh_parts": 8,
+            "packet_bytes": 2111443,
+            "texture_rgba_bytes": 1310720
+          }
+        },
+        "baked": {
+          "sha256": "d208b5211f951aa75ca449f0f88e87f40be9f359795cdfedff172b2fe5725d20",
+          "worst_lighting_rgb": 0.08764459333932159,
+          "lighting_passes": 2,
+          "mesh_and_color": "passed",
+          "actual": {
+            "triangles": 5936,
+            "mesh_parts": 8,
+            "packet_bytes": 2111443,
+            "texture_rgba_bytes": 1310720
+          }
+        }
+      },
+      "selected": null
+    }
+  },
+  "studio": {
+    "samsung_galaxy_a06": {
+      "runtime_passed": true,
+      "failures": [],
+      "metrics": {
+        "brass_diya_lantern": {
+          "p95_ms": 17.620500177145004,
+          "first_ms": 2216.0673000616953,
+          "repeat_ms": 0.6161999190226197,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": 496.66796875
+        },
+        "circuit_board": {
+          "p95_ms": 17.302799969911575,
+          "first_ms": 115.06139999255538,
+          "repeat_ms": 0.24349999148398638,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": 12.67578125
+        },
+        "filmstrip_projector_8mm": {
+          "p95_ms": 17.56340079009533,
+          "first_ms": 148.34140008315444,
+          "repeat_ms": 0.35530002787709236,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": 3.04296875
+        },
+        "khronos-flighthelmet": {
+          "p95_ms": 17.523599788546562,
+          "first_ms": 218.43340003397316,
+          "repeat_ms": 0.47919992357492447,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": -2.0
+        },
+        "khronos-stainedglasslamp": {
+          "p95_ms": 17.149800434708595,
+          "first_ms": 282.98949997406453,
+          "repeat_ms": 0.5734999431297183,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": 9.9375
+        },
+        "korean_fire_extinguisher_01": {
+          "p95_ms": 17.48429983854294,
+          "first_ms": 148.61909998580813,
+          "repeat_ms": 0.20499993115663528,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": 10.8828125
+        },
+        "ph-drill-press-01": {
+          "p95_ms": 17.345700412988663,
+          "first_ms": 82.15509995352477,
+          "repeat_ms": 0.14020001981407404,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": 0.296875
+        },
+        "vintage_suitcase": {
+          "p95_ms": 17.142299562692642,
+          "first_ms": 116.81879998650402,
+          "repeat_ms": 0.16380008310079575,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": 3.00390625
+        },
+        "wheelchair_01": {
+          "p95_ms": 17.44130067527294,
+          "first_ms": 82.47829996980727,
+          "repeat_ms": 0.12720003724098206,
+          "viewport": [
+            705,
+            338
+          ],
+          "client_delta_mb": 5.875
+        }
+      },
+      "environment": "studio",
+      "device": "samsung_galaxy_a06",
+      "hardware_verified": false,
+      "visual_misses": [
+        "khronos-stainedglasslamp"
+      ],
+      "place_sha256": "78015a74edd5823fdc8006e1f0e585748684bd70a7d53138447bd0566921e8b9"
+    },
+    "iphone_17_pro": {
+      "runtime_passed": true,
+      "failures": [],
+      "metrics": {
+        "brass_diya_lantern": {
+          "p95_ms": 17.68369972705841,
+          "first_ms": 2264.8763000033796,
+          "repeat_ms": 0.461899908259511,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": 446.45703125
+        },
+        "circuit_board": {
+          "p95_ms": 17.846299335360527,
+          "first_ms": 165.4532999964431,
+          "repeat_ms": 0.24369999300688505,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": 6.9453125
+        },
+        "filmstrip_projector_8mm": {
+          "p95_ms": 17.6876001060009,
+          "first_ms": 112.61349997948855,
+          "repeat_ms": 0.1984999980777502,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": 6.45703125
+        },
+        "khronos-flighthelmet": {
+          "p95_ms": 17.430899664759636,
+          "first_ms": 215.23830003570765,
+          "repeat_ms": 0.6625000387430191,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": 1.546875
+        },
+        "khronos-stainedglasslamp": {
+          "p95_ms": 17.196999862790108,
+          "first_ms": 297.5906999781728,
+          "repeat_ms": 0.6417999975383282,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": 9.9921875
+        },
+        "korean_fire_extinguisher_01": {
+          "p95_ms": 17.766399309039116,
+          "first_ms": 148.26440007891506,
+          "repeat_ms": 0.26659993454813957,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": 5.68359375
+        },
+        "ph-drill-press-01": {
+          "p95_ms": 17.88320019841194,
+          "first_ms": 98.85389998089522,
+          "repeat_ms": 0.17579994164407253,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": -1.08984375
+        },
+        "vintage_suitcase": {
+          "p95_ms": 17.878999933600426,
+          "first_ms": 114.21500006690621,
+          "repeat_ms": 0.19079993944615126,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": 1.40625
+        },
+        "wheelchair_01": {
+          "p95_ms": 18.074899911880493,
+          "first_ms": 82.09140005055815,
+          "repeat_ms": 0.10990002192556858,
+          "viewport": [
+            750,
+            381
+          ],
+          "client_delta_mb": 2.984375
+        }
+      },
+      "environment": "studio",
+      "device": "iphone_17_pro",
+      "hardware_verified": false,
+      "visual_misses": [
+        "khronos-stainedglasslamp"
+      ],
+      "place_sha256": "78015a74edd5823fdc8006e1f0e585748684bd70a7d53138447bd0566921e8b9"
+    }
+  },
+  "studio_scope": "Studio 0.751.0.7511598, desktop Windows Play, freezeStatic, one 120-frame orbit per scene after warmup. Operator-selected viewport presets. No physical devices."
+}

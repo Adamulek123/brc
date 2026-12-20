@@ -1,0 +1,253 @@
+"""Exercise direct import, sampled deformation, LODs, material maps, repro and diagnostics."""
+
+import base64
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import uuid
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from PIL import Image
+from test_worker import ask
+
+
+def verify(result):
+    root = Path(result["evidence"])
+    data = (root / "model/1.json").read_bytes()
+    assert result["studio_key"] == "model/1-" + hashlib.sha256(data).hexdigest()
+    packet = json.loads(data)
+    assert packet["version"] == 1 and packet["parts"]
+    place = ET.parse(root / "Benchmark.rbxlx")
+    chunks = [v.text for v in place.iter("string") if v.get("name") == "Value"]
+    assert "".join(chunks).encode() == data
+    game = ET.parse(result["game_module"])
+    assert game.find("Item").get("class") == "ModuleScript"
+    assert game.find(".//ProtectedString").text.startswith("local runtimeOnly=true")
+    assert (
+        "".join(
+            v.text for v in game.iter("string") if v.get("name") == "Value"
+        ).encode()
+        == data
+    )
+    assert all(v.get("class") == "StringValue" for v in list(game.iter("Item"))[1:])
+    for part in packet["parts"]:
+        for level in part["levels"]:
+            assert len(level) % 3 == 0 and 0 <= min(level) <= max(level) < len(
+                part["uv"]
+            )
+        assert len(part["keys"]) == len(packet["times"])
+        assert all(
+            len(base64.b64decode(v)) == 12 * len(part["uv"]) for v in part["poses"]
+        )
+    for name, tex in packet["maps"].items():
+        assert len(base64.b64decode(tex["rgba"])) == 4 * tex["size"] ** 2
+        assert (root / "model" / f"{name}.png").is_file()
+    return root, packet
+
+
+def check(worker, dest):
+    prefix = "probe-" + uuid.uuid4().hex[:8]
+    req = {
+        "input": str(dest / "motion.blend"),
+        "frames": "1:24:2",
+        "name": prefix,
+        "atlas_size": 256,
+        "budget": 1000,
+    }
+    ask(worker, dict(req, frames="0:900", name=prefix + "-invalid"), 2)
+    result = ask(worker, req)
+    root, packet = verify(result)
+    assert any(v["code"] == "cycles_bake" for v in result["issues"])
+    assert len(set(result["particles"])) > 5
+    assert (
+        len(result["frames"]) == 12
+        and result["triangles"][-1] < result["source_triangles"]
+    )
+    silk = next(p for p in packet["parts"] if "Silk" in p["name"])
+    assert result["cloth_parts"] == result["colliders"] == 1
+    assert len(silk["cloth"]) == len(silk["uv"])
+    assert {weight for _, weight in silk["cloth"]} == {0, 1}
+    assert packet["colliders"][0][-1] > 0
+    assert len(silk["poses"]) > 6 and "]]>" in silk["name"]
+    assert any(len(p["poses"]) == 1 for p in packet["parts"])
+    assert (root / "model/1.png").read_bytes() != (root / "model/12.png").read_bytes()
+    assert Image.open(root / "model/ColorMap.png").getextrema()[3][0] < 160
+    assert Image.open(root / "model/MetalnessMap.png").getextrema()[0][1] > 170
+    assert Image.open(root / "model/RoughnessMap.png").getextrema()[0][0] < 60
+    assert len(Image.open(root / "model/ColorMap.png").getcolors(65536)) >= 4
+    request = {"input": str(root / "stage/scene.brcstage"), "budget": 1000}
+    good = ask(
+        worker,
+        dict(request, name=prefix + "-equal", reference=str(root / "model/unlit.png")),
+    )
+    assert good["gate_passed"] and good["studio_key"] == result["studio_key"]
+    r, g, b = Image.open(root / "model/unlit.png").split()
+    Image.merge("RGB", (g, b, r)).save(dest / "negative.png")
+    bad = ask(
+        worker,
+        dict(request, name=prefix + "-miss", reference=str(dest / "negative.png")),
+        1,
+    )
+    assert bad["studio_key"] == result["studio_key"] and bad["comparison"]["regions"]
+    assert any(cell["target"] for cell in bad["comparison"]["regions"])
+    gltf = ask(
+        worker,
+        {
+            "input": str(dest / "motion.gltf"),
+            "name": prefix + "-external",
+            "atlas_size": 64,
+        },
+    )
+    verify(gltf)
+    fox = Path(".local/rigs/glb/Fox.glb")
+    if fox.exists():
+        rig = ask(
+            worker,
+            {
+                "input": str(fox),
+                "name": prefix + "-rig",
+                "clip": "Walk",
+                "frames": "0:12:2",
+                "atlas_size": 128,
+            },
+        )
+        _, bundle = verify(rig)
+        assert rig["bones"] > 0 and len(bundle["parts"][0]["poses"]) == 7
+        verify_skin(bundle)
+        # A corrupt stage must fail before any invalid joint reaches EditableMesh.
+        original = Path(rig["evidence"]) / "stage/scene.brcstage"
+        stage = json.loads(original.read_text())
+        stage["objects"][0]["skin"]["weights"][0][0][0] = 0
+        bad_skin = original.with_name("bad-skin.brcstage")
+        bad_skin.write_text(json.dumps(stage))
+        ask(worker, {"input": str(bad_skin), "name": prefix + "-bad-skin"}, 2)
+        for model in ["CesiumMan", "RiggedSimple", "RiggedFigure"]:
+            file = fox.with_name(model + ".glb")
+            if not file.exists():
+                print("Missing optional model", model)
+                continue
+            record = ask(
+                worker,
+                {
+                    "input": str(file),
+                    "frames": "1:24:3",
+                    "name": prefix + "-" + model,
+                    "atlas_size": 128,
+                },
+            )
+            _, data = verify(record)
+            verify_skin(data)
+    lighting(worker, dest, prefix)
+    print("Scene tests passed in", root)
+
+
+def verify_skin(bundle):
+    p = bundle["parts"][0]
+    skin = p["skin"]
+    assert len(p["poses"]) > 1 and skin["max_error"] <= 0.001
+    assert len(skin["rest"]) == len(skin["names"]) == len(bundle["bones"])
+    raw = base64.b64decode(skin["bind"])
+    assert len(raw) == 30 * len(p["uv"])
+    for offset in range(18, len(raw), 30):
+        links = list(struct.iter_unpack("<BH", raw[offset : offset + 12]))
+        assert abs(sum(w for _, w in links) - 65535) <= 2
+        assert all((1 <= i <= len(skin["names"])) or (i, w) == (0, 0) for i, w in links)
+
+
+def lighting(worker, dest, prefix):
+    cmd = [
+        os.environ.get("BLENDER", "blender"),
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "--python",
+        "blender/lighting_probe.py",
+        "--",
+        str(dest),
+    ]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+    req = {
+        "input": str(dest / "lit.blend"),
+        "name": prefix + "-layers",
+        "atlas_size": 512,
+    }
+    layered = ask(worker, req)
+    rejected = prefix + "-fresnel"
+    ask(
+        worker,
+        dict(
+            req,
+            input=str(dest / "fresnel.blend"),
+            name=rejected,
+            native_materials_only=True,
+        ),
+        2,
+    )
+    failed_stage = Path("runs") / rejected / "stage"
+    assert "FRESNEL" in (failed_stage / "material-blockers.json").read_text()
+    assert not (failed_stage / "atlas.bin").exists()
+    verify(layered)
+    issues = {i["code"] for i in layered["issues"]}
+    assert {
+        "flattened_mix",
+        "approximate_lobe",
+        "cycles_bake",
+    } <= issues and "fallback_surface" not in issues
+    req.update(name=prefix + "-baked", bake_lighting=True)
+    baked = ask(worker, req)
+    root, packet = verify(baked)
+    assert "EmissiveMask" in packet["maps"]
+    ask(worker, dict(req, name=prefix + "-conflict", native_materials_only=True), 2)
+    stage = str((root / "stage/scene.brcstage").resolve())
+    subprocess.run([*cmd, stage], check=True, stdout=subprocess.DEVNULL)
+    scored = ask(
+        worker,
+        {
+            "input": stage,
+            "reference": str(dest / "lit-reference.png"),
+            "name": prefix + "-scored",
+        },
+    )
+    assert scored["gate_passed"] and baked["studio_key"] == scored["studio_key"]
+    print(
+        "Combined lighting vs original Cycles render", scored["comparison"]["metrics"]
+    )
+    ask(worker, dict(req, name=prefix + "-multi", frames="1:2"), 2)
+
+
+if __name__ == "__main__":
+    Path(".local").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
+        subprocess.run(
+            [
+                os.environ.get("BLENDER", "blender"),
+                "-b",
+                "--factory-startup",
+                "--disable-autoexec",
+                "--python-exit-code",
+                "1",
+                "--python",
+                "blender/scene_probe.py",
+                "--",
+                temp,
+            ],
+            check=True,
+        )
+        with subprocess.Popen(
+            [Path(sys.argv[1]).resolve(), "--worker"],
+            text=True,
+            encoding="utf8",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as worker:
+            try:
+                check(worker, Path(temp))
+            finally:
+                worker.stdin.close()

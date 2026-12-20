@@ -1,0 +1,47 @@
+# Backlit glass at the mobile budget
+
+**The stained-glass lamp still fails independent lighting.** Its shade keeps more color under changing light, but the underside remains too dark and the base loses engraving. The [quality search](quality-search.md) returned exit 1 and selected no module. The model stays in the test set.
+
+[New measurements](measurements/optics-windows.json) · [Previous adaptive fit](measurements/edge-adaptive-windows.json) · [Previous noise controls](measurements/edge-lighting-noise.json)
+
+## What changed
+
+- For constant-thickness solids, the importer estimates the fraction of light passing through two parallel interfaces at normal incidence. It computes the [glTF reflectance](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior) from the index of refraction and combines transmission with tint and attenuation. For thin sheets and varying thickness it keeps the earlier estimate. This cannot reproduce background distortion, angle-dependent reflection or internal light transport.
+- For an adaptive atlas with a featured backlit panel, BRC fits the glow mask to the source emission in linear RGB. For each channel the tint keeps the brighter of the surface and emitted values. The mask minimizes squared error between the requested glow and the shared tint times the mask. Differently colored light and reflected color still compete for one tint.
+- In this layout BRC leaves indirect occlusion out of the color map and reports `ignored_occlusion`. Materials with only occlusion maps can share the narrow column of constant tiles. The lamp's grill, hardware and base each get 77 or 78 × 96 pixels instead of 49 or 50 × 80, including borders. The shade gives up 16 rows. Triangle allocation stays the same. Trials that moved more triangles to the base lost too much silhouette accuracy.
+
+## Results
+
+The lamp used 5,936 triangles, eight mesh parts, 1,310,720 decoded texture bytes and 2,111,443 packet bytes. Minimum overlap stayed at 0.95036. Worst opaque color error fell from 0.05942 to 0.05796. All six 16-sample lighting errors decreased.
+
+| Lamp check | Previous worst RGB error | Updated | Passing views |
+|---|---:|---:|---:|
+| Standard screening, 16 samples | 0.09350 | 0.08797 | 2/6 → 2/6 |
+| Diagnostic, 256 samples | 0.08044 | 0.07494 | 3/6 → 5/6 |
+
+The same thresholds apply throughout. Each view needs overlap of at least 0.95 and RGB error at most 0.06. The worst lighting view is at yaw 20°, pitch −15° and full brightness. The original rendered against itself with an independent seed scored 0.01868 worst error at 256 samples. The remaining gap exceeds ordinary sampling noise.
+
+The nine-model suite still passes eight of nine. The eight passing modules are byte-identical to the previous adaptive build. For a supplemental check, six of seven other GLBs also produced identical modules, including GlassVaseFlowers and PotOfCoals. The first prototype had worsened the vase's coverage and the coals' color. Restricting the slab estimate to uniform thickness and the glow fit to backlit assemblies removed both regressions. MosquitoInAmber changed slightly and still fails lighting. Worst error went from 0.16174 to 0.16164 and minimum overlap went from 0.95734 to 0.95722. Byte identity alone establishes no new visual passes.
+
+## Studio Play
+
+With `freezeStatic = true`, all nine modules mounted twice and passed the 30 FPS frame budget in Windows Studio 0.751.0.7511598. The worst per-model p95 over 120 frames was 18.05 ms on the Galaxy A06 preset and 18.24 ms on the iPhone 17 Pro preset. These are local Play timings on desktop hardware with device graphics and no memory simulation. They establish neither on-device performance nor lighting accuracy.
+
+## Reproduce
+
+Use the [pinned sources](edge-sources.md) and Blender 4.5.17 with Cycles. Set `BLENDER` to the executable. Use fresh evidence paths. The first command deliberately reports the remaining lighting failure with exit 1. The next two commands use its verified source and module hashes.
+
+```sh
+python scripts/edge_suite.py target/release/brc .local/optics --adaptive --require-all
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_noise.py -- .local/optics khronos-stainedglasslamp .local/optics-noise
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/edge_render.py -- .local/optics .local/optics-below --samples 48 --yaw 142 --pitch -31 --only khronos-stainedglasslamp
+```
+
+The illustrations below are 48-sample Cycles renders of the source and reconstructed module. They are separate from the scored views.
+
+| Original | Adaptive BRC |
+|---|---|
+| ![Original stained glass and metal base](edge/khronos-stainedglasslamp-source.png) | ![Updated glass and simplified base](edge/optics-module.png) |
+| ![Original shade viewed from below](edge/optics-below-source.png) | ![Darker interior and angular pendants](edge/optics-below-module.png) |
+
+[StainedGlassLamp](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/StainedGlassLamp) by Eric Chadwick © Wayfair 2021, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Simplified, retextured and rendered for comparison.

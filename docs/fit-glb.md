@@ -1,0 +1,76 @@
+# Fit a GLB or Blender scene to a mobile budget
+
+For static GLBs with rounded trim, shallow ridges or stamped details, try `--adaptive --bake-normals` with the original budget. JSON and MCP fit requests use `"adaptive": true, "bake_normals": true`. The top-level flag records the request. Look for `baked_detail_normals` in the selected issue counts to confirm that pixels actually changed.
+
+The compiler transfers shading from the original mesh to eligible opaque texels of the reduced surface. It skips ambiguous UV overlaps, distant samples and unsupported layouts. The existing normal texture is rotated into the corrected orientation. A uniform map may grow to a full tile and hit a byte limit. A normal map cannot restore a silhouette, fill holes or recover unreadable text. Use [quality search](quality-search.md) to compare all three strategies and [local detail checks](detail-scoring.md) for individual features.
+
+Adaptive glass can report `glass_specular_proxy`. For eligible transmitting surfaces this uses the metalness channel to approximate the share of light reflected instead of diffusely scattered. The generated value is a rendering approximation. Do not interpret it as the source metalness or accurate refraction.
+
+Static GLBs also support [adaptive fitting and independent quality search](quality-search.md). Use these when preserving small features matters more than a single fast conversion.
+
+Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The deliverable is an insertable Roblox module. Use a glTF optimizer if you need a smaller GLB. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.
+
+```sh
+brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json
+brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --brief --json
+```
+
+These example limits apply to the emitted module. Get the policy from the game. Keep source files and adjacent images stable during a request. Use a writable work directory. There is no publishing step.
+
+1. Preflight checks options, paths and any provided reference. It makes no writes and cannot guarantee source compatibility, Blender availability or quality.
+2. The native GLB importer decodes once per fit. Blender runs headless once and shares evaluation across the requested atlas sizes. It leaves extraction stages under `runs`. A fit can stop early during compilation even though Blender already painted the atlases.
+3. The default control is a 512px atlas, one level and a high triangle target of two million. This checks loss from reduction within the compiler. It can share importer errors with every candidate. Supply `--reference expected.png` to replace it with an approved opaque 256×256 PNG on black matching the first lit camera. Use `--budget-only` only when a visual verdict is explicitly unnecessary.
+4. Candidates use 256, 128, 64 and 32 pixel atlases in that order. The target starts at the caller's triangle ceiling, then halves and quarters with a floor of 16. The maximum is 6,000. Duplicate targets are removed. Atlas sizes without room for all materials are skipped. The search favors geometry and stops at the first passing variant. This finite search does not establish that no other configuration could fit.
+5. The compiler checks actual triangles and runtime mesh chunks, decoded RGBA map bytes, then serialized packet bytes. Null cost means an earlier check ruled the candidate out. The packet excludes the XML and runtime code. The optional part limit counts runtime chunks including splits at 16,000 triangles per mesh. Resource-eligible candidates must also clear first-view silhouette IoU ≥ 0.95 and foreground color error ≤ 0.06 when scored. A miss emits no module.
+6. Read `result.selected.module` relative to the working directory. Report actual costs, visual status and issue codes. Look in the evidence directory for the complete manifest. Brief responses keep the winner under `selected` and only earlier misses under `candidates`. Full responses include the winner in both. `resource_passed` means at least one candidate met every resource limit. A null visual gate means unscored.
+
+| Exit | Agent action |
+|---|---|
+| 0 | Report the read-only plan or the selected profile, costs and module path. |
+| 1 | No candidate passed. Inspect violations, metrics and the suggested next step. Preserve caller limits. |
+| 2 | Correct paths, malformed options or unsupported input. If static import fails, open the asset in Blender and save a .blend copy for evaluation. |
+
+For several assets or multiple budgets, [group GLB fits](agents.md#fit-an-asset-pack). For repeated saved-frame builds, [keep Blender open](agents.md#repeat-blender-fits) when the host can retain the idle scene.
+
+## Check dark surfaces
+
+The default lit comparison estimates foreground by brightness. On a dark asset a small change in shading can move many pixels across that cutoff. Use `--coverage-control` on `brc fit` or `"coverage_control":true` in a fit request to measure the silhouette from the renderer's four covered samples per pixel. Choose the comparison method before testing. This option requires an automatic control and conflicts with both `reference` and `budget_only`.
+
+The alternative requires IoU ≥ 0.95 and lit RGB error ≤ 0.06 over the coverage union. It uses the smaller covered count for intersection, the larger for union and weights each pixel's absolute color error by the union count. The report names the method in `visual` and retains the original brightness verdict under `brightness` for each scored attempt. A control without visible foreground still fails validation. Partial transparency counts as geometric coverage. Check the [independent views and lighting](verify-asset.md) before relying on a fit, especially for transmissive materials.
+
+## How static fitting handles a tight budget
+
+For multi-object fits the default allocation uses 75% source triangle count and 25% world-space surface area. With eight or more objects and a reduction of at least 64×, fit allocates by area alone, capping each object's weight at 4.5 times the median positive area (upper median for even counts). This protects smaller objects when a single large panel dominates the scene. Small groups retain a floor. A stalled reduction can retry from the original mesh with lower normal weights and higher geometric tolerance while protecting UV seams and checking extent. For overruns up to 25%, fit can redistribute the target up to three times before trying a smaller profile. Look for `redistributed_budget` in the issues.
+
+On the native GLB fit route, shorter columns of the material grid stretch vertically to use spare atlas space. Each tile retains a two-pixel gutter. Fit filters color textures less aggressively to preserve details through the second sampling step on the mesh. The atlas size and byte ceilings stay fixed. For an independent check of a module against its GLB, use the [five-view verifier](verify-asset.md) from a source checkout.
+
+For static fits, collapsed bevels can leave normals pointing away from the simplified face. When area-weighted alignment falls below 0.9 on a reduced part, the compiler recalculates its normals with squared face-area weights and keeps split vertices separate. A native GLB fit also approximates the substrate and clearcoat reflections with a single roughness value. This cannot preserve two distinct highlights.
+
+Two issue codes identify additional approximations on dense assets.
+
+- `component_proxies` identifies clusters of small, closed, untextured solids reduced with double-sided geometry. Inspect the result from multiple directions, especially at close range. Large, flat, open and irregular components fall back to ordinary simplification.
+- `paired_uv_panels` identifies a transmissive, emissive mesh with opposed regular grids and similar sampled color and opacity. The compiler shares paired texture coordinates, simplifies columns together and reserves extra atlas and triangle space for patterned surfaces. It preserves the surface tint and uses the emissive mask for intensity. Subtle inner-face variations, secondary materials and rim detail can lose fidelity. This does not model refraction.
+
+If the part cap is exceeded and the atlas is fully opaque, fit can combine static parts with the same material and sidedness up to 16,000 triangles per combined part. A merged part retains the first name and has coarser culling. Look for `merged_static_parts`. Use a normal direct export when you need separate objects. The [mobile matrix](mobile-matrix.md) checks the selected module against the original GLB from five angles.
+
+## If nothing fits
+
+| Symptom | Next action |
+|---|---|
+| Too many triangles or parts | Inspect hard edges, UV seams, disconnected pieces and material boundaries. Simplify a copy upstream. Merge compatible static pieces only after checking pivots, materials and culling. |
+| Large textures | Reduce atlas dimensions or remove unused channels at the source. Halving each dimension quarters a full-size map's byte count. |
+| Large packet | Inspect vertex duplication, maps and animation samples. The packet excludes the XML wrapper and runtime. |
+| Visual miss | Compare the first failed view with full detail. Preserve thin features or texture detail and rerun. The static thresholds are silhouette IoU ≥ 0.95 and foreground color error ≤ 0.06. |
+| Compiler peak too high | Try a single profile and downsize source images before import. Output budgets do not cap import memory. |
+
+## Fitting several texture sizes
+
+For a saved Blender scene the fit exporter reads eligible, unmodified file textures into a float buffer. While that buffer is live it gathers the pixel centers needed by smaller atlas sizes directly from the original texture. It retains at most 8 MiB of pending tile pixels for the current export. This is separate from the full source image, Blender's own buffers and the current atlas. Dirty and generated images use the ordinary read path. A tile that cannot fit is sampled on demand. No tile survives into another request, including a request using `keep_blender`.
+
+For several mobile budgets on the same static GLB, put them next to each other in [one agent request](agents.md#fit-an-asset-pack). Use the same input path throughout. This shares source decoding and the generated reference and still returns each job's limits, scores and module independently.
+
+## Check a pass and a refusal
+
+The [mobile benchmark](mobile-benchmark.md) records both kinds of result on verified library inputs. Run it before changing the search order or visual thresholds. In a checkout, the older Python helper remains for scripts depending on its original four-profile, optional-scoring contract. New work should use native fit.
+
+For custom scheduling use [the worker API](agents.md#plan-glb-exports) and [resource definitions](generation.md#enforce-module-limits). Decoded texture bytes exclude mesh memory, temporary allocations and runtime overhead. Check [runtime setup](runtime.md) for client integration.

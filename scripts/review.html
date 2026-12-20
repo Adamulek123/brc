@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;color:var(--foreground,#dedede);font:14px/1.4 system-ui,sans-serif}
+body:not(:has(style)){color:inherit}@media(prefers-color-scheme:light){body{color:var(--foreground,#222)}}
+.row{display:grid;grid-template-columns:1.15fr 1.65fr 1fr 1fr .85fr;align-items:center;text-align:right;gap:8px;width:100%;padding:5px 6px}
+.row>*:first-child{text-align:left}.row>*:last-child{text-align:center}.head,header{font-size:12px;color:var(--muted-foreground,#888)}
+button{cursor:pointer;background:transparent;border:0;color:inherit;font:inherit;border-radius:var(--radius,5px);font-variant-numeric:tabular-nums}
+button[aria-pressed=true],button:hover{background:var(--secondary,#80808028)}
+.meter{display:flex;align-items:center;gap:7px}.meter i{height:6px;flex:1;background:var(--border,#80808044);border-radius:4px;overflow:hidden}
+.meter b{display:block;height:100%;background:var(--chart-1,#398bc2)}
+em{color:var(--warning,#c18727);font-style:normal}em.ok{color:var(--success,#2a996b)}
+header{display:flex;align-items:center;justify-content:space-between;margin:9px 0}
+header span{flex:1;text-align:center}img{display:block;width:100%;aspect-ratio:3/1;border-radius:var(--radius,5px)}
+input{min-width:0;flex:1;margin:0 12px}#controls{display:flex;align-items:center;margin-top:8px}#controls button{border:1px solid var(--border,#8888);padding:4px 10px}
+@media(max-width:500px){body{font-size:12px}.row{padding:5px 2px;gap:3px}.head,header{font-size:11px}}
+</style>
+<div class="row head"><span>Case</span><span>Overlap ↑</span><span>Color ↓</span><span>Motion ↓</span><span>Result</span></div>
+<div id="cases" style="max-height:340px;overflow:auto"></div>
+<header><span>Blender</span><span>/*BACKEND*/</span><span>Difference ×4</span></header>
+<img id="panel" alt="Blender reference, compiled frame and difference">
+<div id="controls"><button id="play">Play samples</button><input id="step" aria-label="Sample frame" type="range" min="0"><output id="number"></output></div>
+<details style="margin-top:10px;font-size:12px"><summary>Sampling and asset credits</summary>
+Each row reports the lowest shape overlap and highest errors across its sampled frames. Playback uses a fixed interval.
+The comparison strips show the original Blender render, the candidate and the amplified difference.
+Adapted from <a href="https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models">Khronos glTF Sample Assets</a>.
+Fox by PixelMannen (CC0), animation and rig © 2014 tomkranis, glTF conversion © 2017 @AsoboStudio and @scurest.
+RiggedFigure © 2017 Cesium. The adapted poses, crops and albedos for both rigs are distributed under
+<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Other imported models are CC0. See the repository for individual notices.</details>
+<script>
+const data=/*DATA*/;
+const get=id=>document.getElementById(id);
+let active, timer;
+function update(){const i=+get('step').value;get('panel').src='data:image/png;base64,'+active.images[i];get('number').textContent=active.name+' · '+active.frames[i]}
+function stop(){clearInterval(timer);timer=null;get('play').textContent='Play samples'}
+function pick(d){
+  active=d;stop();
+  for(const [i,b] of Array.from(get('cases').children).entries())b.setAttribute('aria-pressed',String(data[i]===d));
+  get('step').max=d.images.length-1;get('step').value=Math.max(0,d.frames.indexOf(d.first));get('play').disabled=d.images.length===1;update()
+}
+for(const d of data){
+  let b=document.createElement('button');b.className='row';const m=d.worst;
+  b.innerHTML='<span>'+d.name+'</span><span class="meter"><i><b style="width:'+100*m.iou+'%"></b></i>'+m.iou.toFixed(3)+'</span><span>'+m.color.toFixed(3)+'</span><span>'+(d.measured_motion?m.motion.toFixed(3):'—')+'</span><em class="'+(d.ok?'ok':'')+'">'+(d.ok?'Pass':'Fail')+'</em>';
+  b.onclick=()=>pick(d);get('cases').append(b)
+}
+get('step').oninput=()=>{stop();update()};
+get('play').onclick=()=>{if(timer)return stop();get('play').textContent='Pause';timer=setInterval(()=>{get('step').value=(+get('step').value+1)%active.images.length;update()},500)};
+pick(data.find(d=>!d.ok)||data.find(d=>d.name==='plume')||data[0]);
+const selected=document.querySelector('[aria-pressed=true]');
+get('cases').scrollTop=selected.offsetTop-get('cases').offsetTop-130;
+</script>

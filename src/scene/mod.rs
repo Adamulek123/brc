@@ -1,0 +1,2613 @@
+//! Scene compilation, independent of benchmark fixtures and evaluation.
+mod attachments;
+mod blend;
+mod charts;
+mod components;
+mod panels;
+pub(crate) use blend::check_blend_size;
+mod direct;
+mod lighting;
+mod normal_bake;
+mod raster;
+mod search;
+pub(crate) use search::{FitGroup, fit_profiles};
+pub(crate) const FIT_IOU: f64 = raster::IOU;
+pub(crate) const FIT_COLOR: f64 = raster::COLOR;
+mod views;
+pub(crate) use views::Views;
+pub(crate) mod resources;
+use crate::{Args, hash, hex, output_dir, pixels::Image, studio};
+use anyhow::{Context, Result, ensure};
+use base64::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{fs, io::BufWriter, path::Path, process::Command, time::Instant};
+
+#[derive(Deserialize, Serialize)]
+struct Tile {
+    name: String,
+    rect: [usize; 3],
+    #[serde(skip)]
+    fit_height: Option<usize>,
+    #[serde(skip)]
+    strips: Option<std::sync::Arc<direct::strips::Plan>>,
+    #[serde(skip)]
+    constant: bool,
+    #[serde(skip)]
+    panel: Option<panels::Plan>,
+    double_sided: bool,
+}
+#[derive(Deserialize, Serialize)]
+struct Stage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    basis: Option<[[f32; 4]; 4]>,
+    #[serde(default)]
+    lamps: Vec<Lamp>,
+    #[serde(default)]
+    probes: Vec<[f32; 3]>,
+    #[serde(default)]
+    obstacles: Vec<Obstacle>,
+    material_audit: Option<Vec<String>>,
+    #[serde(default)]
+    colliders: Vec<[f32; 4]>,
+    size: usize,
+    tiles: Vec<Tile>,
+    objects: std::sync::Arc<[Object]>,
+    issues: Vec<Value>,
+    center: [f32; 3],
+    scale: f32,
+    times: Vec<i32>,
+    fps: f32,
+    bones: Value,
+    particles: Vec<Vec<Particle>>,
+    clips: Vec<String>,
+}
+#[derive(Clone, Deserialize, Serialize)]
+struct Object {
+    #[serde(default)]
+    mesh_collider: bool,
+    self_distance: Option<f32>,
+    skin: Option<Skin>,
+    cloth: Option<Vec<(u32, f32)>>,
+    name: String,
+    groups: Vec<Group>,
+    uv: Vec<[f32; 2]>,
+    samples: Vec<[usize; 2]>,
+}
+#[derive(Clone, Deserialize, Serialize)]
+struct Skin {
+    names: Vec<String>,
+    weights: Vec<Vec<(usize, f32)>>,
+    vertices: Vec<[f32; 6]>,
+    rest: Vec<[f32; 12]>,
+    max_error: f32,
+}
+#[derive(Clone, Deserialize, Serialize)]
+struct Group {
+    material: usize,
+    indices: Vec<u32>,
+}
+#[derive(Deserialize, Serialize)]
+struct Obstacle {
+    name: String,
+    shape: String,
+    keys: Vec<[f32; 10]>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Lamp {
+    name: String,
+    kind: String,
+    shadows: bool,
+    keys: Vec<LampKey>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct LampKey {
+    frame: [f32; 12],
+    color: [f32; 3],
+    brightness: f32,
+    range: f32,
+    angle: f32,
+    size: [f32; 2],
+}
+
+impl LampKey {
+    fn valid(&self) -> bool {
+        // The player constructs a CFrame from the first two columns.
+        // Reject non-rigid inputs before normalizing those axes in Luau.
+        let m = &self.frame;
+        let column = |i: usize| [m[i], m[i + 4], m[i + 8]];
+        let [a, b, c] = [column(0), column(1), column(2)];
+        let norm = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>();
+        let det = a[0] * (b[1] * c[2] - b[2] * c[1])
+            + a[1] * (b[2] * c[0] - b[0] * c[2])
+            + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        m.iter().all(|x| x.is_finite())
+            && [a, b, c].into_iter().all(|v| (norm(v) - 1.).abs() < 1e-4)
+            && (det - 1.).abs() < 1e-4
+            && self.color.iter().all(|x| (0.0..=1.0).contains(x))
+            && (0.0..=180.).contains(&self.angle)
+            && (0.01..=60.).contains(&self.range)
+            && (0.0..=1000.).contains(&self.brightness)
+            && self.size.iter().all(|x| (0.001..=2048.).contains(x))
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct Part {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mesh_collider: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    self_distance: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skin: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cloth: Option<Vec<(u32, f32)>>,
+    name: String,
+    double_sided: bool,
+    material: usize,
+    // Exclusive end triangle, source material and source part. Static LOD 0 only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ranges: Vec<(usize, usize, String)>,
+    uv: Vec<[f32; 2]>,
+    levels: Vec<Vec<u32>>,
+    poses: Vec<String>,
+    keys: Vec<usize>,
+}
+
+type Particle = (String, f32, f32, f32, f32);
+
+#[derive(Serialize)]
+struct Bundle<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rig: Option<&'a [Lamp]>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mobile: bool,
+    obstacles: &'a [Obstacle],
+    colliders: &'a [[f32; 4]],
+    version: u8,
+    times: &'a [i32],
+    fps: f32,
+    parts: &'a [Part],
+    tiles: &'a [Tile],
+    bones: &'a Value,
+    center: [f32; 3],
+    scale: f32,
+    particles: &'a [Vec<Particle>],
+}
+
+struct MapData {
+    rgba: String,
+    size: usize,
+}
+type Maps = std::collections::BTreeMap<&'static str, MapData>;
+
+// Standard Base64 contains no JSON escapes or CDATA terminator. Keep the
+// large payloads out of both scans. Names and user metadata still use Serde.
+fn finish_packet(mut prefix: String, maps: Maps, lighting: Option<Value>) -> Result<String> {
+    use std::fmt::Write as _;
+    ensure!(prefix.pop() == Some('}'), "invalid scene envelope");
+    let mut out = ascii_json(prefix);
+    out.reserve(maps.values().map(|m| m.rgba.len() + 64).sum::<usize>() + 16);
+    out.push_str(r#","maps":{"#);
+    for (i, (name, map)) in maps.into_iter().enumerate() {
+        if i != 0 {
+            out.push(',');
+        }
+        out.push_str(&ascii_json(serde_json::to_string(name)?));
+        out.push_str(r#":{"rgba":""#);
+        out.push_str(&map.rgba);
+        write!(&mut out, r#"","size":{}}}"#, map.size).unwrap();
+    }
+    out.push('}');
+    if let Some(value) = lighting {
+        out.push_str(r#","lighting":"#);
+        out.push_str(&ascii_json(serde_json::to_string(&value)?));
+    }
+    out.push('}');
+    Ok(out)
+}
+
+#[test]
+fn packet_tail_matches_serde() {
+    #[derive(Serialize)]
+    struct Expected<'a> {
+        name: &'a str,
+        maps: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lighting: Option<Value>,
+    }
+    let name = "Łódź 🦊 ]]> \"\\";
+    for lighting in [None, Some(json!({"custom":name}))] {
+        for n in [0, 1, 2, 3, 135_000] {
+            let maps: Maps = CHANNELS
+                .iter()
+                .map(|&(key, c)| {
+                    (
+                        key,
+                        MapData {
+                            size: if c == 0 { 512 } else { 1 },
+                            rgba: base64_simd::STANDARD.encode_to_string(vec![0xfb; n + c]),
+                        },
+                    )
+                })
+                .collect();
+            let expected = ascii_json(
+                serde_json::to_string(&Expected {
+                    name,
+                    maps: Value::Object(
+                        CHANNELS
+                            .iter()
+                            .map(|&(key, _)| {
+                                let map = &maps[key];
+                                (key.to_owned(), json!({"size":map.size,"rgba":map.rgba}))
+                            })
+                            .collect(),
+                    ),
+                    lighting: lighting.clone(),
+                })
+                .unwrap(),
+            );
+            assert_eq!(
+                finish_packet(json!({"name":name}).to_string(), maps, lighting.clone()).unwrap(),
+                expected
+            );
+        }
+    }
+}
+
+// XML CDATA chunks split at byte boundaries. Keep multi-byte names intact in JSON.
+fn ascii_json(data: String) -> String {
+    if data.is_ascii() && !data.contains('>') {
+        return data;
+    }
+    use std::fmt::Write;
+    let mut out = String::with_capacity(data.len());
+    for c in data.encode_utf16() {
+        if c < 128 && c != 62 {
+            out.push(c as u8 as char)
+        } else {
+            write!(out, "\\u{c:04x}").unwrap();
+        }
+    }
+    out
+}
+
+pub fn check_legacy(a: &Args) -> Result<()> {
+    ensure!(
+        a.frames.is_none()
+            && a.scene_views.is_none()
+            && !a.direct_glb
+            && !a.blender_atlas
+            && !a.direct_blend
+            && !a.module_only
+            && a.resource_limits.is_none()
+            && !a.bake_lighting
+            && !a.relightable
+            && !a.mobile
+            && !a.fit_studio_lighting
+            && !a.native_materials_only
+            && a.clip.is_none()
+            && a.lods.is_none()
+            && !a.conservative_lods
+            && a.budget.is_none()
+            && (a.reference.is_none() || a.preview_only || a.verdict_only)
+            && a.atlas_size.is_none(),
+        "scene options require .blend, .glb or .gltf input"
+    );
+    Ok(())
+}
+
+fn frames(text: Option<&str>) -> Result<Vec<i32>> {
+    let Some(text) = text else { return Ok(vec![]) };
+    let f = text
+        .split(':')
+        .map(str::parse::<i32>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let step = *f.get(2).unwrap_or(&1);
+    ensure!(
+        (2..=3).contains(&f.len())
+            && step > 0
+            && f[0] >= -1048574
+            && f[1] <= 1048574
+            && f[1] >= f[0]
+            && (f[1] - f[0]) / step < 600,
+        "expected START:END[:STEP] with 1..600 samples"
+    );
+    Ok((f[0]..=f[1]).step_by(step as usize).collect())
+}
+
+pub(crate) const PLAYER: &str = concat!(
+    include_str!("../../studio/SurfaceContacts.luau"),
+    "\n",
+    include_str!("../../studio/Contacts.luau"),
+    "\n",
+    include_str!("../../studio/Dynamics.luau"),
+    "\n",
+    include_str!("../../studio/Lamps.luau"),
+    "\n",
+    include_str!("../../studio/Scene.luau")
+);
+
+pub(crate) fn blender_command() -> Result<Command> {
+    let exe = std::env::current_exe()?;
+    let base = exe.parent().context("missing executable directory")?;
+    // Never execute a same-named script from the input working directory.
+    // A DLL host can point to its trusted kit explicitly.
+    let root = std::env::var_os("BRC_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            if base.join("blender/scene_export.py").is_file() {
+                return base.to_owned();
+            }
+            if let Some(target) = base.parent().filter(|p| p.ends_with("target"))
+                && let Some(repo) = target.parent().filter(|p| p.join("Cargo.toml").is_file())
+            {
+                return repo.to_owned();
+            }
+            base.to_owned()
+        });
+    let script = std::path::absolute(root.join("blender/scene_export.py"))?;
+    ensure!(
+        script.is_file(),
+        "missing Blender bridge, install the blender directory next to brc or set BRC_ROOT to a trusted kit"
+    );
+    let bin = std::env::var_os("BLENDER")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            #[cfg(windows)]
+            for root in ["LOCALAPPDATA", "ProgramFiles"] {
+                if let Some(dir) = std::env::var_os(root) {
+                    let mut dir = std::path::PathBuf::from(dir);
+                    if root == "LOCALAPPDATA" {
+                        dir.push("Programs");
+                    }
+                    dir.push("Blender Foundation");
+                    let installed = dir.join("Blender 4.5/blender.exe");
+                    if installed.is_file() {
+                        return installed;
+                    }
+                    // Portable ZIP installs use a versioned directory. Restrict
+                    // discovery to official 4.5 patch names in the install root.
+                    if let Ok(entries) = fs::read_dir(dir)
+                        && let Some((_, exe)) = entries
+                            .flatten()
+                            .filter_map(|entry| {
+                                let name = entry.file_name();
+                                let patch = name
+                                    .to_str()?
+                                    .strip_prefix("blender-4.5.")?
+                                    .strip_suffix("-windows-x64")?
+                                    .parse::<u32>()
+                                    .ok()?;
+                                let exe = entry.path().join("blender.exe");
+                                exe.is_file().then_some((patch, exe))
+                            })
+                            .max_by_key(|(patch, _)| *patch)
+                    {
+                        return exe;
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if Path::new("/Applications/Blender.app/Contents/MacOS/Blender").is_file() {
+                return "/Applications/Blender.app/Contents/MacOS/Blender".into();
+            }
+            "blender".into()
+        });
+    let mut command = Command::new(bin);
+    command
+        .args([
+            "-b",
+            "--factory-startup",
+            "--disable-autoexec",
+            "-t",
+            "4",
+            "--python-exit-code",
+            "1",
+            "--python",
+        ])
+        .arg(script)
+        .arg("--");
+    Ok(command)
+}
+
+fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<Option<String>> {
+    let frames = frames(args.frames.as_deref())?;
+    fs::create_dir(dir)?;
+    if args.direct_blend {
+        return blend::export(input, frames, &[(dir.to_owned(), size)])
+            .map(|(_, digest)| Some(digest))
+            .context(
+                "direct .blend import failed, retry without --direct-blend for Blender evaluation",
+            );
+    }
+    let log = fs::File::create(dir.join("blender.log"))?;
+    let status = blender_command()?
+        .arg(std::path::absolute(input)?)
+        .arg(std::path::absolute(dir)?)
+        .arg(serde_json::to_string(&frames)?)
+        .arg(size.to_string())
+        .arg(args.clip.as_deref().unwrap_or(""))
+        .arg(if args.fit_studio_lighting {
+            "fit"
+        } else if args.bake_lighting {
+            "combined"
+        } else if args.native_materials_only {
+            "strict"
+        } else {
+            "pbr"
+        })
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .status()
+        .context("set BLENDER to the Blender 4.5 executable")?;
+    let errors = dir.join("material-blockers.json");
+    if !status.success() && errors.exists() {
+        let blockers: Vec<String> = serde_json::from_slice(&fs::read(errors)?)?;
+        anyhow::bail!(
+            "native materials required, unsupported: {}",
+            blockers.join(", ")
+        );
+    }
+    ensure!(
+        status.success(),
+        "Blender extraction failed, see {}/blender.log",
+        dir.display()
+    );
+    Ok(None)
+}
+
+const CHANNELS: [(&str, usize); 5] = [
+    ("ColorMap", 0),
+    ("NormalMap", 4),
+    ("MetalnessMap", 7),
+    ("RoughnessMap", 8),
+    ("EmissiveMask", 9),
+];
+// A zero side omits the unused emissive mask. Constant maps occupy one pixel.
+fn map_size(atlas: &[u8], side: usize, fitted: bool, c: usize) -> usize {
+    let uniform = !(fitted && c == 0)
+        && atlas.chunks_exact(10).all(|p| match c {
+            0 => p[..4] == atlas[..4],
+            4 => p[4..7] == atlas[4..7],
+            _ => p[c] == atlas[c],
+        });
+    if !uniform {
+        side
+    } else if c == 9 && atlas[c] == 0 {
+        0
+    } else {
+        1
+    }
+}
+
+fn maps(
+    dir: Option<&Path>,
+    atlas: &[u8],
+    side: usize,
+    fitted: bool,
+    planned: Option<[usize; 5]>,
+) -> Result<Maps> {
+    use rayon::prelude::*;
+    let entries = CHANNELS
+        .par_iter()
+        .enumerate()
+        .map(
+            |(i, &(name, c))| -> Result<Option<(&'static str, MapData)>> {
+                let size =
+                    planned.map_or_else(|| map_size(atlas, side, fitted, c), |sizes| sizes[i]);
+                if size == 0 {
+                    return Ok(None);
+                }
+                let uniform = size == 1;
+                let atlas = if uniform && dir.is_none() {
+                    &atlas[..10]
+                } else {
+                    atlas
+                };
+                let mut data = Vec::with_capacity(atlas.len() / 10 * 4);
+                for texel in atlas.chunks_exact(10) {
+                    let rgba = match c {
+                        0 => [texel[0], texel[1], texel[2], texel[3]],
+                        4 => [texel[4], texel[5], texel[6], 255],
+                        _ => [texel[c], texel[c], texel[c], 255],
+                    };
+                    data.extend(rgba);
+                }
+                if let Some(dir) = dir {
+                    let file = fs::File::create(dir.join(format!("{name}.png")))?;
+                    let mut enc = png::Encoder::new(BufWriter::new(file), side as u32, side as u32);
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.set_depth(png::BitDepth::Eight);
+                    enc.set_compression(png::Compression::Fastest);
+                    let mut writer = enc.write_header()?;
+                    writer.write_image_data(&data)?;
+                    writer.finish()?;
+                }
+                if uniform {
+                    data.truncate(4);
+                }
+                Ok(Some((
+                    name,
+                    MapData {
+                        size,
+                        rgba: base64_simd::STANDARD.encode_to_string(&data),
+                    },
+                )))
+            },
+        )
+        .collect::<Result<Vec<_>>>()?;
+    Ok(entries.into_iter().flatten().collect())
+}
+
+fn sample(
+    root: &Path,
+    key: [usize; 2],
+    count: usize,
+    center: [f32; 3],
+    scale: f32,
+) -> Result<Vec<[f32; 6]>> {
+    let data = fs::read(root.join(format!("{}-{}.bin", key[0], key[1])))?;
+    ensure!(data.len() == 24 * count, "invalid vertex buffer");
+    data.chunks_exact(24)
+        .map(|p| {
+            let v: [f32; 6] = std::array::from_fn(|i| {
+                let x = f32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
+                if i < 3 { (x - center[i]) * scale } else { x }
+            });
+            ensure!(
+                v.iter().all(|x| x.is_finite() && x.abs() <= 2.),
+                "invalid normalized vertex"
+            );
+            Ok(v)
+        })
+        .collect()
+}
+
+fn seam_flags(pos: &[[f32; 3]], uv: &[[f32; 2]]) -> Vec<meshopt::SimplifyVertex> {
+    let mut seen = std::collections::HashMap::with_capacity(pos.len());
+    let mut flags = vec![meshopt::SimplifyVertex::None; pos.len()];
+    for (i, p) in pos.iter().enumerate() {
+        let first = *seen.entry(p.map(f32::to_bits)).or_insert(i);
+        if uv[i] != uv[first] {
+            flags[i] = meshopt::SimplifyVertex::Protect;
+            flags[first] = meshopt::SimplifyVertex::Protect;
+        }
+    }
+    flags
+}
+
+// A collapse across disconnected faces can erase a protrusion even when
+// meshopt reports low error. Check both measures before accepting a pass.
+fn loses_extent(pos: &[[f32; 3]], previous: &[u32], next: &[u32]) -> bool {
+    let bounds = |indices: &[u32]| {
+        let mut lo = glam::Vec3::splat(f32::INFINITY);
+        let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
+        for &i in indices {
+            let p = glam::Vec3::from_array(pos[i as usize]);
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        hi - lo
+    };
+    let extent = bounds(previous);
+    (extent - bounds(next)).max_element() > 0.05 * extent.max_element()
+}
+
+#[test]
+fn collapsed_protrusion() {
+    let pos = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1.25, 1., 0.]];
+    let full = [0, 1, 2, 1, 3, 2];
+    assert!(loses_extent(&pos, &full, &[0, 1, 2]));
+    assert!(!loses_extent(&pos, &full, &[0, 1, 3]));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Reduction {
+    Ordinary,
+    Fit,
+    Redistribute,
+    Adaptive,
+    AdaptiveRedistribute,
+}
+
+pub(crate) fn pack_lod(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Vec<u32> {
+    optimize(idx, verts, uv, idx.len() / 3, 2, true, Reduction::Ordinary)
+        .pop()
+        .unwrap()
+}
+
+fn optimize(
+    idx: &[u32],
+    verts: &[[f32; 6]],
+    uv: &[[f32; 2]],
+    budget: usize,
+    lods: usize,
+    conservative: bool,
+    mode: Reduction,
+) -> Vec<Vec<u32>> {
+    let fit = mode != Reduction::Ordinary;
+    if lods == 1 && budget * 3 >= idx.len() {
+        return vec![meshopt::optimize_vertex_cache(idx, verts.len())];
+    }
+    let mut result: Vec<Vec<u32>> = vec![];
+    let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
+    let attr: Vec<f32> = verts
+        .iter()
+        .zip(uv)
+        .flat_map(|(v, t)| [v[3], v[4], v[5], t[0], t[1]])
+        .collect();
+    // At very high reduction ratios a sequence of full-size regular,
+    // permissive and retry passes spends most of its time on vertices that
+    // cannot survive. Start with one attribute-aware pass. Anchor extrema so
+    // that broad planar sections and long narrow projections retain scale.
+    if fit && lods == 1 && idx.len() / 3 >= 32 * budget {
+        let mut flags = seam_flags(&pos, uv);
+        for flag in &mut flags {
+            if *flag == meshopt::SimplifyVertex::Protect {
+                *flag = meshopt::SimplifyVertex::Priority;
+            }
+        }
+        let mut bounds = [idx[0] as usize; 6];
+        for &v in idx {
+            let i = v as usize;
+            for axis in 0..3 {
+                if pos[i][axis] < pos[bounds[2 * axis]][axis] {
+                    bounds[2 * axis] = i;
+                }
+                if pos[i][axis] > pos[bounds[2 * axis + 1]][axis] {
+                    bounds[2 * axis + 1] = i;
+                }
+            }
+        }
+        for index in bounds {
+            flags[index] = meshopt::SimplifyVertex::Lock;
+        }
+        let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
+            idx,
+            &pos,
+            &attr,
+            &[0.01, 0.01, 0.01, 0.15, 0.15],
+            20,
+            &flags,
+            budget * 3,
+            0.075,
+            meshopt::SimplifyOptions::Permissive
+                | meshopt::SimplifyOptions::ErrorClamped
+                | meshopt::SimplifyOptions::PreserveFolds,
+            None,
+        );
+        if !reduced.is_empty() && !loses_extent(&pos, idx, &reduced) {
+            return vec![meshopt::optimize_vertex_cache(&reduced, verts.len())];
+        }
+    }
+    let locks = vec![false; verts.len()];
+    let mut seams = None;
+    let mut last = idx.to_vec();
+    for level in 0..lods {
+        let target = (budget >> level).max(1) * 3;
+        if target < last.len() {
+            let guard = conservative && level > 0;
+            let safe = |next: &[u32], error: f32| {
+                !guard || (error <= 0.02 && !loses_extent(&pos, &result[level - 1], next))
+            };
+            let mut error = 0.;
+            let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
+                &last,
+                &pos,
+                &attr,
+                &[0.04, 0.04, 0.04, 0.25, 0.25],
+                20,
+                &locks,
+                target,
+                0.02 * (1 << level) as f32,
+                meshopt::SimplifyOptions::RegularizeLight,
+                guard.then_some(&mut error),
+            );
+            if !reduced.is_empty() && !safe(&reduced, error) {
+                result.push(result[level - 1].clone());
+                continue;
+            }
+            if !reduced.is_empty() {
+                last = reduced;
+            }
+            // Flat-shaded exporters often split every corner. Permit collapses
+            // across normal discontinuities only if the regular pass stalls.
+            if last.len() > target + if fit { 0 } else { target / 5 } {
+                let protected = seams.get_or_insert_with(|| seam_flags(&pos, uv));
+                let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
+                    &last,
+                    &pos,
+                    &attr,
+                    &[0.04, 0.04, 0.04, 0.25, 0.25],
+                    20,
+                    protected,
+                    target,
+                    0.02 * (1 << level) as f32,
+                    meshopt::SimplifyOptions::RegularizeLight
+                        | meshopt::SimplifyOptions::Permissive,
+                    guard.then_some(&mut error),
+                );
+                if !reduced.is_empty() && safe(&reduced, error) {
+                    last = reduced;
+                }
+            }
+            // Static fit only. Retry a stalled reduction from the original mesh
+            // with a smaller normal penalty and a larger geometric tolerance.
+            // Retain UV seams and reject collapses that lose an extremity.
+            if fit && last.len() > target {
+                let protected = seams.get_or_insert_with(|| seam_flags(&pos, uv));
+                let retry = meshopt::simplify_with_attributes_and_locks_decoder(
+                    idx,
+                    &pos,
+                    &attr,
+                    &[0.01, 0.01, 0.01, 0.25, 0.25],
+                    20,
+                    protected,
+                    target,
+                    0.06,
+                    meshopt::SimplifyOptions::Permissive
+                        | meshopt::SimplifyOptions::RegularizeLight,
+                    None,
+                );
+                if !retry.is_empty() && retry.len() < last.len() && !loses_extent(&pos, idx, &retry)
+                {
+                    last = retry;
+                }
+            }
+            if matches!(
+                mode,
+                Reduction::Redistribute | Reduction::AdaptiveRedistribute
+            ) && last.len() > target
+            {
+                // A hard lock at every chart junction can strand a large
+                // number of triangles on otherwise planar surfaces. Prefer
+                // those junctions, while allowing a bounded collapse.
+                let mut priority = seam_flags(&pos, uv);
+                for flag in &mut priority {
+                    if *flag == meshopt::SimplifyVertex::Protect {
+                        *flag = meshopt::SimplifyVertex::Priority;
+                    }
+                }
+                let retry = meshopt::simplify_with_attributes_and_locks_decoder(
+                    idx,
+                    &pos,
+                    &attr,
+                    &[0.015, 0.015, 0.015, 0.15, 0.15],
+                    20,
+                    &priority,
+                    target,
+                    0.075,
+                    meshopt::SimplifyOptions::Permissive
+                        | meshopt::SimplifyOptions::ErrorClamped
+                        | meshopt::SimplifyOptions::PreserveFolds,
+                    None,
+                );
+                if !retry.is_empty() && retry.len() < last.len() && !loses_extent(&pos, idx, &retry)
+                {
+                    last = retry;
+                }
+            }
+        }
+        result.push(meshopt::optimize_vertex_cache(&last, verts.len()));
+    }
+    result
+}
+
+// Collapsing a bevel can leave its normals on a much broader panel.
+// Recompute only when retained corners disagree substantially with the
+// reduced geometry. Keep split vertices distinct, including UV seams.
+fn reduced_normals(rows: &mut [[f32; 6]], indices: &[u32]) {
+    use glam::Vec3;
+    let mut sums = vec![(Vec3::ZERO, 0.); rows.len()];
+    let mut area = 0f64;
+    let mut alignment = 0f64;
+    for triangle in indices.chunks_exact(3) {
+        let ids = [triangle[0], triangle[1], triangle[2]].map(|i| i as usize);
+        // Use the surface the client actually receives.
+        let [a, b, c] = ids.map(|i| (Vec3::from_slice(&rows[i]) * 16383.).round() / 16383.);
+        let cross = (b - a).cross(c - a);
+        let weight = cross.length();
+        area += f64::from(weight);
+        for i in ids {
+            alignment += f64::from(cross.dot(Vec3::from_slice(&rows[i][3..])));
+            // Squared face area suppresses the influence of narrow slivers.
+            sums[i].0 += cross * weight;
+            sums[i].1 += weight * weight;
+        }
+    }
+    if alignment >= 0.9 * 3. * area {
+        return;
+    }
+    for (row, (sum, total)) in rows.iter_mut().zip(sums) {
+        if sum.length() > total * 1e-5
+            && let Some(normal) = sum.try_normalize()
+        {
+            row[3..].copy_from_slice(&normal.to_array());
+        }
+    }
+}
+
+#[test]
+fn reduced_normals_respect_splits_and_preserve_aligned_sources() {
+    let a = [0., 0., 0., 1., 0., 0.];
+    let b = [1., 0., 0., 1., 0., 0.];
+    let c = [0., 1., 0., 1., 0., 0.];
+    let mut rows = [a, b, c, a, b, c, a];
+    reduced_normals(&mut rows, &[0, 1, 2, 3, 5, 4, 6, 6, 6]);
+    assert_eq!(&rows[0][3..], &[0., 0., 1.]);
+    assert_eq!(&rows[3][3..], &[0., 0., -1.]);
+    assert_eq!(rows[6], a);
+    rows[0][3..].copy_from_slice(&[0.28, 0., 0.96]);
+    let before = rows;
+    reduced_normals(&mut rows, &[0, 1, 2]);
+    assert_eq!(rows, before);
+    reduced_normals(&mut rows, &[0, 1, 2, 2, 1, 0]);
+    assert_eq!(rows, before);
+}
+
+fn pack(verts: &[[f32; 6]], ids: &[usize]) -> String {
+    let mut bytes = Vec::with_capacity(ids.len() * 12);
+    for &id in ids {
+        for (i, x) in verts[id].iter().enumerate() {
+            let q = (x * if i < 3 { 16383. } else { 32767. }).round() as i16;
+            bytes.extend(q.to_le_bytes());
+        }
+    }
+    BASE64_STANDARD.encode(bytes)
+}
+
+// Rest positions can be far outside the animated bounds. Preserve their range.
+fn pack_skin(s: &Skin, ids: &[usize]) -> Value {
+    let mut bytes = Vec::with_capacity(ids.len() * 30);
+    for &i in ids {
+        let row = s.vertices[i];
+        for x in &row[..3] {
+            bytes.extend(x.to_le_bytes());
+        }
+        for x in &row[3..] {
+            bytes.extend(((x * 32767.).round() as i16).to_le_bytes());
+        }
+        for link in 0..4 {
+            let (idx, w) = s.weights[i].get(link).copied().unwrap_or_default();
+            bytes.push(idx as u8);
+            bytes.extend(((w * 65535.).round() as u16).to_le_bytes());
+        }
+    }
+    json!({"names":s.names,"rest":s.rest,"bind":BASE64_STANDARD.encode(bytes),"max_error":s.max_error})
+}
+
+// Canonical cyclic ordering keeps opposite winding distinct across UV/normal splits.
+fn winding(tri: &[u32], vertices: &[[f32; 6]]) -> [[u32; 3]; 3] {
+    let mut keys = [tri[0], tri[1], tri[2]].map(|i| {
+        let p = vertices[i as usize];
+        [p[0], p[1], p[2]].map(|v| if v == 0. { 0 } else { v.to_bits() })
+    });
+    let start = if keys[1] < keys[0] && keys[1] < keys[2] {
+        1
+    } else if keys[2] < keys[0] {
+        2
+    } else {
+        0
+    };
+    keys.rotate_left(start);
+    keys
+}
+
+fn atlas_uv(uv: [f32; 2], [x, y, w]: [usize; 3], size: usize) -> [f32; 2] {
+    std::array::from_fn(|axis| {
+        let p = [x, y][axis] as f32 + uv[axis] * w as f32;
+        (p / size as f32 * 1e7).round() * 1e-7
+    })
+}
+
+fn geometry(
+    stage: &mut Stage,
+    root: &Path,
+    samples: Option<&[Vec<[f32; 6]>]>,
+    budget: usize,
+    lods: usize,
+    conservative: bool,
+    mode: Reduction,
+) -> Result<(usize, Vec<Part>)> {
+    let fit = mode != Reduction::Ordinary;
+    let total: usize = stage
+        .objects
+        .iter()
+        .flat_map(|o| &o.groups)
+        .map(|g| g.indices.len() / 3)
+        .sum();
+    ensure!(total > 0, "empty scene");
+    // Dense small details can consume most of a proportional budget. For
+    // static requests reserve a quarter by world-space surface area so large
+    // low-density panels can retain their hard edges and material boundaries.
+    // At extreme reductions neither a dense tiny prop nor a broad flat
+    // surface should consume the budget for the whole assembly.
+    let assembly = total / budget.max(1) >= 64 && stage.objects.len() >= 8;
+    let mut areas = samples
+        .filter(|_| fit && budget < total && stage.objects.len() > 1)
+        .map(|samples| {
+            stage
+                .objects
+                .iter()
+                .map(|obj| {
+                    let verts = &samples[obj.samples[0][0]];
+                    let pos = |i: u32| glam::Vec3::from_slice(&verts[i as usize]).as_dvec3();
+                    obj.groups
+                        .iter()
+                        .flat_map(|g| g.indices.chunks_exact(3))
+                        .map(|triangle| {
+                            let a = pos(triangle[0]);
+                            (pos(triangle[1]) - a).cross(pos(triangle[2]) - a).length()
+                        })
+                        .sum::<f64>()
+                })
+                .collect::<Vec<_>>()
+        });
+    if assembly && let Some(sizes) = &mut areas {
+        let mut sorted: Vec<_> = sizes.iter().copied().filter(|v| *v > 0.).collect();
+        sorted.sort_unstable_by(f64::total_cmp);
+        if let Some(&median) = sorted.get(sorted.len() / 2) {
+            for area in sizes {
+                *area = area.min(4.5 * median);
+            }
+        }
+    }
+    let surface = areas.as_ref().map_or(0., |a| a.iter().sum::<f64>());
+    // Transmissive and emissive patterns are especially sensitive to UV
+    // drift. Reserve some surface-area budget for those, while preserving
+    // the density share of assemblies made up of many untextured solids.
+    let detail = |obj: &Object| stage.tiles[obj.groups[0].material].panel.is_some();
+    let plain = |obj: &Object| stage.tiles[obj.groups[0].material].constant;
+    let redistribute =
+        !assembly && stage.tiles.iter().any(|tile| tile.panel.is_some()) && surface > 0.;
+    let weights = if redistribute {
+        let samples = samples.context("missing direct mesh samples")?;
+        let weights: Vec<_> = stage
+            .objects
+            .iter()
+            .zip(areas.as_ref().unwrap())
+            .map(|(obj, a)| {
+                let share = obj.groups[0].indices.len() as f64 / (3. * total as f64);
+                let weight = 0.75 * share + 0.25 * a / surface;
+                let mut min = glam::Vec3::splat(f32::INFINITY);
+                let mut max = -min;
+                for v in &samples[obj.samples[0][0]] {
+                    let p = glam::Vec3::from_slice(v);
+                    min = min.min(p);
+                    max = max.max(p);
+                }
+                if detail(obj) {
+                    weight * 1.5
+                } else if plain(obj) || (max - min).max_element() * stage.scale >= 3. {
+                    weight * 0.9
+                } else {
+                    0.2 * share + 0.6 * a / surface
+                }
+            })
+            .collect();
+        let sum: f64 = weights.iter().sum();
+        Some((weights, sum))
+    } else {
+        None
+    };
+    let mut parts = vec![];
+    for (object_index, obj) in stage.objects.iter().enumerate() {
+        let object_count: usize = obj.groups.iter().map(|g| g.indices.len() / 3).sum();
+        let density = match &areas {
+            Some(values) if surface > 0. && object_count > 0 => {
+                let area = values[object_index] / surface * total as f64 / object_count as f64;
+                if let Some((weights, sum)) = &weights {
+                    weights[object_index] * total as f64 / (sum * object_count as f64)
+                } else if assembly {
+                    area
+                } else {
+                    0.75 + 0.25 * area
+                }
+            }
+            _ => 1.,
+        };
+        ensure!(
+            obj.samples.len() == stage.times.len()
+                && !obj.uv.is_empty()
+                && obj.uv.iter().flatten().all(|v| (0.0..=1.0).contains(v)),
+            "invalid object stream"
+        );
+        let read = |i: usize| {
+            if let Some(samples) = samples {
+                let mut vertices = samples[obj.samples[i][0]].clone();
+                for v in &mut vertices {
+                    for (x, c) in v[..3].iter_mut().zip(stage.center) {
+                        *x = (*x - c) * stage.scale
+                    }
+                    ensure!(
+                        v.iter().all(|x| x.is_finite() && x.abs() <= 2.),
+                        "invalid normalized vertex"
+                    );
+                }
+                return Ok(vertices);
+            }
+            sample(
+                root,
+                obj.samples[i],
+                obj.uv.len(),
+                stage.center,
+                stage.scale,
+            )
+        };
+        let bind = read(0)?;
+        if let Some(s) = &obj.skin {
+            ensure!(
+                !s.names.is_empty()
+                    && s.names.len() <= 200
+                    && s.names.len() == s.rest.len()
+                    && s.names.iter().all(|n| stage
+                        .bones
+                        .get(n)
+                        .and_then(|b| b["poses"].as_array())
+                        .is_some_and(|frames| frames.len() == stage.times.len()
+                            && frames.iter().all(|p| {
+                                p.as_array().is_some_and(|v| {
+                                    v.len() == 12 && v.iter().all(Value::is_number)
+                                })
+                            })))
+                    && s.vertices.len() == bind.len()
+                    && s.weights.len() == bind.len()
+                    && s.weights.iter().all(|row| (1..=4).contains(&row.len())
+                        && row.iter().all(
+                            |(i, w)| (1..=s.names.len()).contains(i) && (0.0..=1.0).contains(w)
+                        )
+                        && (row.iter().map(|p| p.1).sum::<f32>() - 1.).abs() < 1e-4)
+                    && (0.0..=0.001).contains(&s.max_error),
+                "invalid skin on {}",
+                obj.name
+            );
+        }
+        ensure!(
+            !obj.mesh_collider || (obj.cloth.is_none() && obj.skin.is_none()),
+            "invalid mesh collider"
+        );
+        if let Some(c) = &obj.cloth {
+            ensure!(
+                obj.skin.is_none()
+                    && obj.self_distance.is_none_or(|d| d > 0. && d.is_finite())
+                    && c.len() == bind.len()
+                    && c.iter().all(|p| (0.0..=1.0).contains(&p.1)),
+                "invalid cloth"
+            );
+        }
+        let mut sides = std::collections::HashSet::new();
+        let two_sided = obj
+            .groups
+            .iter()
+            .any(|g| stage.tiles.get(g.material).is_some_and(|t| t.double_sided));
+        for g in &obj.groups {
+            ensure!(
+                g.indices.len().is_multiple_of(3)
+                    && g.indices.iter().all(|&x| (x as usize) < bind.len()),
+                "invalid face on {}",
+                obj.name
+            );
+            if two_sided {
+                sides.extend(g.indices.chunks_exact(3).map(|t| winding(t, &bind)));
+            }
+        }
+        let mut tracks = vec![];
+        for group in &obj.groups {
+            let idx = &group.indices;
+            let tile = stage
+                .tiles
+                .get(group.material)
+                .context("invalid material")?;
+            let [x, y, w] = tile.rect;
+            let h = tile.fit_height.unwrap_or(w);
+            ensure!(
+                w > 0
+                    && w <= stage.size
+                    && h > 0
+                    && h <= stage.size
+                    && x <= stage.size - w
+                    && y <= stage.size - h,
+                "invalid atlas rectangle"
+            );
+            let mut batches = [Vec::new(), Vec::new()];
+            for (i, tri) in idx.chunks_exact(3).enumerate() {
+                if raster::degenerate(&bind, tri) {
+                    if stage.issues.len() < 1024 {
+                        stage.issues.push(json!({"code":"degenerate","object":obj.name,"material":tile.name,"source_triangle":i}));
+                    }
+                } else {
+                    let mut double = tile.double_sided;
+                    if double {
+                        let [a, b, c] = winding(tri, &bind);
+                        double = !sides.contains(&[a, c, b]);
+                    }
+                    batches[usize::from(double)].extend_from_slice(tri)
+                }
+            }
+            if tile.double_sided && !batches[0].is_empty() {
+                stage.issues.push(json!({"code":"paired_faces","object":obj.name,"material":tile.name,"faces":batches[0].len()/3}));
+            }
+            for (batch, good) in batches.into_iter().enumerate() {
+                if good.is_empty() {
+                    continue;
+                }
+                // Allocate proportional budgets. Small components keep a minimum silhouette.
+                let goal = ((density * budget as f64 * (good.len() / 3) as f64 / total as f64)
+                    as usize)
+                    .max(16)
+                    .min(good.len() / 3);
+                let simplified = (fit && lods == 1 && tile.constant)
+                    .then(|| components::reduce(&good, &bind, goal))
+                    .flatten();
+                let proxy = simplified.is_some();
+                let (mut levels, adjusted) = match simplified {
+                    Some((indices, vertices)) => {
+                        stage.issues.push(json!({"code":"component_proxies","object":obj.name,"source_triangles":good.len()/3,"triangles":indices.len()/3}));
+                        (vec![indices], Some(vertices))
+                    }
+                    None if let Some(indices) = tile
+                        .panel
+                        .as_ref()
+                        .filter(|_| good.len() == idx.len() && lods == 1)
+                        .and_then(|p| p.reduce(goal)) =>
+                    {
+                        (vec![indices], None)
+                    }
+                    None => (
+                        optimize(&good, &bind, &obj.uv, goal, lods, conservative, mode),
+                        None,
+                    ),
+                };
+                let mut anchored = false;
+                if matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
+                    && !redistribute
+                    && lods == 1
+                    && !proxy
+                    && !tile.constant
+                    && tile.panel.is_none()
+                    && stage.times.len() == 1
+                    && !obj.mesh_collider
+                    && obj.skin.is_none()
+                    && obj.cloth.is_none()
+                    && let Some(improved) = attachments::refine(
+                        &good,
+                        &bind,
+                        &obj.uv,
+                        &levels[0],
+                        goal,
+                        mode == Reduction::AdaptiveRedistribute,
+                        tile.strips
+                            .as_ref()
+                            .map(|plan| plan.retained(object_index, bind.len()))
+                            .as_deref(),
+                    )
+                {
+                    levels[0] = improved;
+                    anchored = true;
+                    stage
+                        .issues
+                        .push(json!({"code":"attachment_anchors","object":obj.name}));
+                }
+                let mut remap = vec![u32::MAX; bind.len()];
+                let mut ids = vec![];
+                for id in levels.iter_mut().flatten() {
+                    let old = *id as usize;
+                    if remap[old] == u32::MAX {
+                        remap[old] = ids.len() as u32;
+                        ids.push(old);
+                    }
+                    *id = remap[old];
+                }
+                // Keep source UVs for a direct fit until its atlas has been chosen.
+                let mut uv = ids
+                    .iter()
+                    .map(|&i| {
+                        if fit {
+                            tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i))
+                        } else {
+                            let point = tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i));
+                            let mut result = atlas_uv(point, tile.rect, stage.size);
+                            if h != w {
+                                result[1] = ((y as f32 + point[1] * h as f32) / stage.size as f32
+                                    * 1e7)
+                                    .round()
+                                    * 1e-7;
+                            }
+                            result
+                        }
+                    })
+                    .collect();
+                let pose = if fit
+                    && !proxy
+                    && lods == 1
+                    && levels[0].len() <= 3 * 6000
+                    && levels[0].len() < good.len()
+                {
+                    let mut rows: Vec<_> = ids.iter().map(|&i| bind[i]).collect();
+                    reduced_normals(&mut rows, &levels[0]);
+                    // Coarse spokes can inherit the normal of a flat cap.
+                    // Retain some authored curvature on anchored meshes while
+                    // keeping the actual reduced surface dominant.
+                    if anchored {
+                        for (row, &id) in rows.iter_mut().zip(&ids) {
+                            let normal = glam::Vec3::from_slice(&row[3..]);
+                            let original = glam::Vec3::from_slice(&bind[id][3..]);
+                            if normal != original
+                                && let Some(n) = normal.lerp(original, 0.375).try_normalize()
+                            {
+                                row[3..].copy_from_slice(&n.to_array());
+                            }
+                        }
+                    }
+                    if !tile.constant
+                        && tile.panel.is_none()
+                        && stage.times.len() == 1
+                        && obj.skin.is_none()
+                        && obj.cloth.is_none()
+                        && !obj.mesh_collider
+                    {
+                        let count = charts::repair(
+                            &mut rows,
+                            &mut levels[0],
+                            &mut uv,
+                            &ids,
+                            &bind,
+                            &good,
+                            &obj.uv,
+                        );
+                        if count > 0 {
+                            stage.issues.push(json!({"code":"reprojected_uv","object":obj.name,"triangles":count}));
+                        }
+                    }
+                    pack(&rows, &(0..rows.len()).collect::<Vec<_>>())
+                } else {
+                    pack(adjusted.as_deref().unwrap_or(&bind), &ids)
+                };
+                if let Some(plan) = &tile.strips {
+                    plan.remap(object_index, &mut uv, &ids, &levels[0]);
+                }
+                let part = Part {
+                    ranges: vec![],
+                    mesh_collider: obj.mesh_collider,
+                    self_distance: obj.self_distance,
+                    skin: obj.skin.as_ref().map(|s| pack_skin(s, &ids)),
+                    cloth: obj
+                        .cloth
+                        .as_ref()
+                        .map(|c| ids.iter().map(|&i| c[i]).collect()),
+                    double_sided: proxy || batch == 1,
+                    name: obj.name.clone(),
+                    material: group.material,
+                    uv,
+                    levels,
+                    poses: vec![pose],
+                    keys: vec![1],
+                };
+                tracks.push((part, ids));
+            }
+        }
+        for i in 1..stage.times.len() {
+            if obj.samples[i] == obj.samples[i - 1] {
+                for (part, _) in &mut tracks {
+                    part.keys.push(part.poses.len());
+                }
+                continue;
+            }
+            let pose = read(i)?;
+            for (part, ids) in &mut tracks {
+                let data = pack(&pose, ids);
+                if part.poses.last() != Some(&data) {
+                    part.poses.push(data);
+                }
+                part.keys.push(part.poses.len());
+            }
+        }
+        parts.extend(tracks.into_iter().map(|p| p.0));
+    }
+    ensure!(!parts.is_empty(), "no usable triangles");
+    Ok((total, parts))
+}
+
+fn digest_file(path: &Path) -> Result<String> {
+    digest_stream(Sha256::new(), fs::File::open(path)?)
+}
+
+fn digest_stream(mut sha: Sha256, mut file: impl std::io::Read) -> Result<String> {
+    let mut buf = vec![0; 128 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buf[..n]);
+    }
+    Ok(hex(&sha.finalize()))
+}
+
+// One serial request stream per JSONL worker. Retain the process only after
+// Blender confirms the entire batch. Never retry a partially written batch.
+#[derive(Default)]
+pub struct Blender(Option<std::process::Child>);
+
+impl Blender {
+    fn export(&mut self, mut command: Command, request: &Path, mut log: fs::File) -> Result<()> {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            process::Stdio,
+        };
+        if self.0.is_none() {
+            self.0 = Some(
+                command
+                    .arg("--stream")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()?,
+            );
+        }
+        let mut session = std::mem::take(self);
+        let child = session.0.as_mut().unwrap();
+        let input = child.stdin.as_mut().unwrap();
+        writeln!(
+            input,
+            "{}",
+            serde_json::to_string(&std::path::absolute(request)?)?
+        )?;
+        input.flush()?;
+        let mut out = BufReader::new(child.stdout.as_mut().unwrap());
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            ensure!(
+                out.read_until(b'\n', &mut line)? != 0,
+                "Blender exited during extraction"
+            );
+            if line.trim_ascii() == b"BRC_BATCH_COMPLETE" {
+                break;
+            }
+            log.write_all(&line)?;
+        }
+        *self = session;
+        Ok(())
+    }
+}
+
+impl Drop for Blender {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            drop(child.stdin.take());
+            if let Some(mut out) = child.stdout.take() {
+                let _ = std::io::copy(&mut out, &mut std::io::sink());
+            }
+            let _ = child.wait();
+        }
+    }
+}
+
+pub struct Extracted {
+    retained: Vec<blend::Snapshot>,
+    digests: Vec<String>,
+    jobs: Vec<(Args, std::path::PathBuf, std::path::PathBuf)>,
+    ms: u128,
+}
+
+// A batch pays for one Blender process. Only explicit profiles share
+// evaluation. Every job writes a new stage in an exclusive directory.
+pub fn extract_batch(
+    jobs: Vec<Args>,
+    start: Instant,
+    blender: Option<&mut Blender>,
+    shared: bool,
+) -> Result<Extracted> {
+    ensure!(
+        jobs.len() <= crate::agent::MAX_BLENDER,
+        "at most eight Blender jobs"
+    );
+    let mut requests = vec![];
+    let mut prepared = vec![];
+    for mut job in jobs {
+        let input = job.input.take().context("missing input")?;
+        let size = job.atlas_size.unwrap_or(if job.mobile { 256 } else { 512 });
+        ensure!(
+            job.albedo.is_none()
+                && !job.bake_lighting
+                && !job.fit_studio_lighting
+                && !job.native_materials_only
+                && size.is_power_of_two()
+                && (32..=1024).contains(&size)
+                && (!job.mobile || size <= 256)
+                && (!job.module_only || job.reference.is_none()),
+            "expected PBR Blender batch"
+        );
+        let dir = output_dir(job.name.clone())?;
+        let stage = dir.join("stage");
+        fs::create_dir(&stage)?;
+        requests.push(json!([
+            std::path::absolute(&input)?,
+            std::path::absolute(&stage)?,
+            frames(job.frames.as_deref())?,
+            size,
+            job.clip
+        ]));
+        prepared.push((job, input, dir));
+    }
+    let root = prepared[0].2.join("stage");
+    let request = root.join("batch.json");
+    let payload = if prepared[0].0.fit_search {
+        json!({"profiles":requests,"fit_search":true})
+    } else if shared {
+        json!({"profiles":requests})
+    } else {
+        Value::Array(requests)
+    };
+    fs::write(&request, serde_json::to_vec(&payload)?)?;
+    if prepared[0].0.direct_blend {
+        let targets = prepared
+            .iter()
+            .map(|(job, _, dir)| {
+                (
+                    dir.join("stage"),
+                    job.atlas_size.unwrap_or(if job.mobile { 256 } else { 512 }),
+                )
+            })
+            .collect::<Vec<_>>();
+        let width = if shared { prepared.len() } else { 1 };
+        let mut retained = vec![];
+        let mut digests = Vec::with_capacity(prepared.len());
+        for (group, outputs) in prepared.chunks(width).zip(targets.chunks(width)) {
+            let (job, input, _) = &group[0];
+            let (snapshots, digest) = blend::export(input, frames(job.frames.as_deref())?, outputs).context(
+                "direct .blend import failed, retry without direct_blend for Blender evaluation",
+            )?;
+            retained.extend(snapshots);
+            digests.extend(std::iter::repeat_n(digest, group.len()));
+        }
+        return Ok(Extracted {
+            retained,
+            digests,
+            jobs: prepared,
+            ms: start.elapsed().as_millis(),
+        });
+    }
+    let log = fs::File::create(root.join("blender.log"))?;
+    let mut command = blender_command()?;
+    if let Some(worker) = blender {
+        worker
+            .export(command, &request, log)
+            .with_context(|| format!("Blender batch failed, see {}/blender.log", root.display()))?;
+    } else {
+        let status = command
+            .arg("--batch")
+            .arg(std::path::absolute(request)?)
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .status()
+            .context("set BLENDER to the Blender 4.5 executable")?;
+        ensure!(
+            status.success(),
+            "Blender batch failed, see {}/blender.log",
+            root.display()
+        );
+    }
+    Ok(Extracted {
+        retained: vec![],
+        digests: vec![],
+        jobs: prepared,
+        ms: start.elapsed().as_millis(),
+    })
+}
+
+pub fn compile_batch(batch: Extracted) -> Result<Vec<Value>> {
+    let Extracted {
+        retained,
+        digests,
+        jobs: prepared,
+        ms: batch_extract_ms,
+    } = batch;
+    // At most two live stages, including on long batches. Preserve request
+    // order and join the sibling even when one conversion fails.
+    let compile = |(job, input, dir): (Args, std::path::PathBuf, std::path::PathBuf),
+                   (snapshot, digest)| {
+        compile_scene(
+            job,
+            &input,
+            Prepared::Blender(dir, batch_extract_ms, snapshot, digest),
+        )
+    };
+    let mut results = Vec::with_capacity(prepared.len());
+    let mut retained = retained.into_iter();
+    let mut digests = digests.into_iter();
+    let mut next = || (retained.next(), digests.next());
+    let mut iter = prepared.into_iter();
+    while let Some(a) = iter.next() {
+        if let Some(b) = iter.next() {
+            let (first, second) = (next(), next());
+            let (left, right) = rayon::join(|| compile(a, first), || compile(b, second));
+            results.push(left?);
+            results.push(right?);
+        } else {
+            results.push(compile(a, next())?);
+        }
+    }
+    Ok(results)
+}
+
+pub fn convert(args: Args, input: &Path) -> Result<Value> {
+    compile_scene(args, input, Prepared::File)
+}
+
+enum Prepared {
+    File,
+    Verdict(Box<direct::Source>),
+    Blender(
+        std::path::PathBuf,
+        u128,
+        Option<blend::Snapshot>,
+        Option<String>,
+    ),
+    Direct(std::path::PathBuf, Box<direct::Source>, Instant),
+}
+
+// Map each explicit direct_glbs job to its source decode. Preserve pair
+// boundaries, including two independent jobs for a mismatched pair.
+pub fn decode_sources(jobs: &[Args]) -> Vec<usize> {
+    let path = |i: usize| jobs[i].input.as_deref().map(Path::as_os_str);
+    let mut sources: Vec<_> = (0..jobs.len()).collect();
+    for i in (0..jobs.len()).step_by(2) {
+        let pair = i + 1 < jobs.len();
+        if pair && path(i) != path(i + 1) {
+            continue;
+        }
+        if i >= 2 && sources[i - 1] == sources[i - 2] && path(i) == path(i - 1) {
+            sources[i] = sources[i - 1];
+        }
+        if pair {
+            sources[i + 1] = sources[i];
+        }
+    }
+    sources
+}
+
+pub struct Decoded {
+    source: Box<direct::Source>,
+    start: Instant,
+}
+fn decode_pair(pair: &[Args], shared: Option<Box<direct::Source>>) -> Result<Decoded> {
+    let start = Instant::now();
+    let input = pair[0].input.as_deref().context("missing GLB input")?;
+    let smallest = options(&pair[0], input)?
+        .size
+        .min(options(&pair[1], input)?.size);
+    let source = if let Some(source) = shared {
+        source.scene.check_size(smallest)?;
+        source
+    } else {
+        Box::new(direct::decode(input, smallest)?)
+    };
+    Ok(Decoded { source, start })
+}
+
+fn prepare_next(pair: &[Args], shared: Option<Box<direct::Source>>) -> Result<Decoded> {
+    for job in pair {
+        let name = job.name.as_ref().context("missing run name")?;
+        ensure!(
+            !Path::new("runs").join(name).try_exists()?,
+            "use a fresh run name"
+        );
+    }
+    decode_pair(pair, shared)
+}
+
+// Only a finished job can start the next decode. The second finisher must
+// never wait for the first, since image decoding can itself use Rayon.
+// No files for the next pair are created until both jobs have succeeded.
+pub fn direct_pair(
+    group: &mut [Args],
+    ready: Option<Decoded>,
+    next: Option<&[Args]>,
+    reuse: bool,
+) -> Result<([Value; 2], Option<Decoded>)> {
+    let left = output_dir(group[0].name.take())?;
+    let right = output_dir(group[1].name.take())?;
+    let Decoded { source, start } = match ready {
+        Some(d) => d,
+        None => decode_pair(group, None)?,
+    };
+    // Keep one immutable source across matching pairs. Texture and geometry
+    // buffers are shared, while each job builds its own atlas and outputs.
+    let retained = reuse.then(|| source.clone());
+    let other = source.clone();
+    let first = std::mem::take(&mut group[0]);
+    let second = std::mem::take(&mut group[1]);
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let claimed = AtomicBool::new(false);
+    let compile = |mut job: Args, dir, source| -> Result<_> {
+        let input = job.input.take().context("missing GLB input")?;
+        let report = compile_scene(job, &input, Prepared::Direct(dir, source, start))?;
+        let next_source = if retained.is_none()
+            && let Some(pair) = next
+            && !claimed.swap(true, Ordering::Relaxed)
+        {
+            Some(prepare_next(pair, None))
+        } else {
+            None
+        };
+        Ok((report, next_source))
+    };
+    // While keeping decoded textures alive for more profiles, avoid
+    // overlapping two full-size raster buffers. Each render still uses
+    // parallel bands. Always finish both jobs, even if the first fails.
+    let (a, b) = if reuse && !first.module_only && !second.module_only {
+        (compile(first, left, source), compile(second, right, other))
+    } else {
+        rayon::join(
+            || compile(first, left, source),
+            || compile(second, right, other),
+        )
+    };
+    let (a, left_next) = a?;
+    let (b, right_next) = b?;
+    // Both current errors take priority over a speculative decode error.
+    let ready = match (retained, next) {
+        (Some(source), Some(pair)) => Some(prepare_next(pair, Some(source))?),
+        (Some(source), None) => Some(Decoded {
+            source,
+            start: Instant::now(),
+        }),
+        (None, _) => left_next.or(right_next).transpose()?,
+    };
+    Ok(([a, b], ready))
+}
+
+// An odd trailing job still claims its name before checking atlas size,
+// just as an independent conversion would.
+pub fn direct_last(mut job: Args, ready: Decoded) -> Result<Value> {
+    let input = job.input.take().context("missing GLB input")?;
+    let dir = output_dir(job.name.take())?;
+    compile_scene(
+        job,
+        &input,
+        Prepared::Direct(dir, ready.source, ready.start),
+    )
+}
+
+struct Options {
+    dynamic: bool,
+    ext: String,
+    size: usize,
+    budget: usize,
+    lods: usize,
+}
+
+fn options(args: &Args, input: &Path) -> Result<Options> {
+    ensure!(
+        args.verdict_only == args.scene_views.is_some(),
+        "scene verdict_only requires scene_views and vice versa"
+    );
+    if let Some(limits) = &args.resource_limits {
+        ensure!(
+            args.module_only && !limits.empty(),
+            "resource_limits requires module_only and at least one limit"
+        );
+    }
+    let dynamic = args.mobile || args.relightable;
+    ensure!(
+        !dynamic || !(args.fit_studio_lighting || args.bake_lighting),
+        "dynamic lighting requires unlit PBR material inputs"
+    );
+    ensure!(
+        !(args.fit_studio_lighting && (args.bake_lighting || args.native_materials_only)),
+        "choose one material mode"
+    );
+    ensure!(
+        !(args.native_materials_only && args.bake_lighting),
+        "native materials cannot use baked lighting"
+    );
+    let ext = input
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    ensure!(
+        matches!(ext.as_str(), "glb" | "gltf" | "blend" | "brcstage") && args.albedo.is_none(),
+        "expected Blender, glTF or GLB input without --albedo"
+    );
+    let size = args
+        .atlas_size
+        .unwrap_or(if args.mobile { 256 } else { 512 });
+    ensure!(
+        !args.fit_studio_lighting || size <= 512,
+        "lighting fit supports up to 512px"
+    );
+    let budget = args
+        .budget
+        .unwrap_or(if args.mobile { 6000 } else { 18000 });
+    let lods = args.lods.unwrap_or(if args.mobile { 1 } else { 3 });
+    ensure!(
+        !args.mobile || (size <= 256 && budget <= 6000 && lods == 1),
+        "mobile requires at most 256px, 6000 target triangles and one level"
+    );
+    ensure!(
+        size.is_power_of_two()
+            && (32..=1024).contains(&size)
+            && (1..=5).contains(&lods)
+            && (16..=2_000_000).contains(&budget),
+        "invalid atlas, LOD count or budget"
+    );
+    ensure!(
+        !args.module_only || args.reference.is_none(),
+        "module-only cannot score references"
+    );
+    ensure!(
+        !args.blender_atlas || args.direct_glb,
+        "blender_atlas requires direct_glb"
+    );
+    ensure!(
+        !args.direct_glb
+            || (ext == "glb"
+                && args.frames.is_none()
+                && args.clip.is_none()
+                && !args.fit_studio_lighting
+                && !args.bake_lighting),
+        "direct import requires a static GLB without baking"
+    );
+    ensure!(
+        !args.direct_blend
+            || (ext == "blend"
+                && !args.direct_glb
+                && args.clip.is_none()
+                && !args.bake_lighting
+                && !args.fit_studio_lighting),
+        "direct .blend import requires a Blender scene without clip selection or baking"
+    );
+    if ext == "brcstage" {
+        ensure!(
+            args.frames.is_none()
+                && args.clip.is_none()
+                && args.atlas_size.is_none()
+                && !args.fit_studio_lighting
+                && !args.bake_lighting,
+            "stage already sampled"
+        );
+    } else if let Some(range) = &args.frames {
+        let times = frames(Some(range))?;
+        ensure!(
+            !(args.bake_lighting || args.fit_studio_lighting) || times.len() == 1,
+            "combined lighting requires one sample"
+        );
+    }
+    if let Some(views) = &args.scene_views {
+        ensure!(
+            (args.direct_blend || args.direct_glb || ext == "brcstage")
+                && !args.module_only
+                && args.reference.is_none(),
+            "scene_views requires direct_glb, direct_blend or a stage, without reference or module_only"
+        );
+        let count = if ext == "brcstage" {
+            None
+        } else {
+            Some(frames(args.frames.as_deref())?.len().max(1))
+        };
+        views.validate(count, lods)?;
+    }
+    Ok(Options {
+        dynamic,
+        ext,
+        size,
+        budget,
+        lods,
+    })
+}
+
+pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
+    let opts = options(args, input)?;
+    let stage = opts.ext == "brcstage";
+    let route = if stage {
+        "stage"
+    } else if args.direct_blend {
+        "direct_blend"
+    } else if args.direct_glb {
+        "direct_glb"
+    } else {
+        "blender"
+    };
+    let mut plan = json!({
+        "route":route,"module_only":args.module_only,"mobile":args.mobile,
+        "dynamic":opts.dynamic,"reference":args.reference.is_some(),
+        "budget":opts.budget,"lods":opts.lods,"atlas_size":(!stage).then_some(opts.size),
+        "requested_frames":args.frames
+    });
+    if args.blender_atlas {
+        plan["blender_atlas"] = true.into();
+    }
+    if args.conservative_lods {
+        plan["conservative_lods"] = true.into();
+    }
+    if let Some(views) = &args.scene_views {
+        plan["scene_views"] = views.preflight()?;
+    }
+    Ok(plan)
+}
+
+// Validate the entire mixed request before either side claims output paths.
+pub fn check_batch_job(args: &Args) -> Result<()> {
+    options(args, args.input.as_deref().context("missing input")?)?;
+    if !args.direct_glb && !args.verdict_only {
+        ensure!(
+            !args.bake_lighting && !args.fit_studio_lighting && !args.native_materials_only,
+            "expected PBR Blender batch"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn verdicts(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Result<Vec<Value>> {
+    let total = jobs.len();
+    let mut completed = Vec::with_capacity(total);
+    let mut jobs = jobs.into_iter().enumerate().peekable();
+    let mut second = None;
+    while let Some((index, mut job)) = jobs.next() {
+        let input = job.input.take().context("missing scene")?;
+        let name = job.name.clone().context("missing scene name")?;
+        let run = || -> Result<_> {
+            // Share only the immutable source of an adjacent pair. Never
+            // decode the next file or check its atlas before its turn.
+            let prepared = if let Some(source) = second.take() {
+                Prepared::Verdict(source)
+            } else if job.direct_glb
+                && jobs.peek().is_some_and(|(_, next)| {
+                    next.direct_glb
+                        && next.input.as_deref().map(Path::as_os_str) == Some(input.as_os_str())
+                })
+            {
+                let source = Box::new(direct::decode(&input, options(&job, &input)?.size)?);
+                second = Some(source.clone());
+                Prepared::Verdict(source)
+            } else {
+                Prepared::File
+            };
+            compile_scene(job, &input, prepared)
+        };
+        match run() {
+            Ok(report) => {
+                let stop = fail_fast && report["gate_passed"] == false;
+                completed.push(report);
+                if stop {
+                    break;
+                }
+            }
+            Err(error) if recover => {
+                return Err(error.context(crate::agent::Interrupted {
+                    index,
+                    input,
+                    name,
+                    total,
+                    completed,
+                }));
+            }
+            Err(error) => return Err(error.context(format!("job {index} ({})", input.display()))),
+        }
+    }
+    Ok(completed)
+}
+
+fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> {
+    compile_profile(args, input, prepared, &mut search::Scratch::default())
+}
+
+fn compile_profile(
+    args: Args,
+    input: &Path,
+    prepared: Prepared,
+    scratch: &mut search::Scratch,
+) -> Result<Value> {
+    let start = Instant::now();
+    let Options {
+        dynamic,
+        ext,
+        size,
+        budget,
+        lods,
+    } = options(&args, input)?;
+    let mut native = None;
+    let mut source_digest = None;
+    let mut external_images = Vec::new();
+    let (output, batch_extract_ms, decoded, start) = match prepared {
+        Prepared::File if args.verdict_only => (None, None, None, start),
+        Prepared::Verdict(source) => (None, None, Some(source), start),
+        Prepared::File => (Some(output_dir(args.name.clone())?), None, None, start),
+        Prepared::Blender(dir, ms, import, digest) => {
+            source_digest = digest;
+            native = import.map(blend::Snapshot::decode).transpose()?;
+            (Some(dir), Some(ms), None, start)
+        }
+        Prepared::Direct(dir, source, started) => (Some(dir), None, Some(source), started),
+    };
+    let extracted = batch_extract_ms.is_some();
+    let path = if ext == "brcstage" {
+        input.to_owned()
+    } else {
+        let d = args
+            .fit_stage
+            .clone()
+            .or_else(|| output.as_ref().map(|dir| dir.join("stage")));
+        if args.direct_glb {
+            let source = match decoded {
+                Some(source) => *source,
+                None => direct::decode(input, size)?,
+            };
+            source_digest = Some(source.sha256);
+            external_images = source.external_images;
+            let import = source.scene.paint_with_layout(
+                size,
+                args.blender_atlas,
+                scratch.atlases.remove(&size),
+                args.fit_search && !args.fit_baseline,
+                args.fit_adaptive,
+            )?;
+            if !args.module_only
+                && let Some(d) = &d
+            {
+                import.save(d)?
+            }
+            native = Some(import);
+        } else if args.verdict_only {
+            let (import, digest) = blend::in_memory(input, frames(args.frames.as_deref())?, size)?;
+            native = Some(import);
+            source_digest = Some(digest);
+        } else if !extracted {
+            source_digest = extract(
+                &args,
+                input,
+                d.as_deref().context("missing stage directory")?,
+                size,
+            )?;
+        }
+        d.map_or_else(|| input.to_owned(), |d| d.join("scene.brcstage"))
+    };
+    let root = path.parent().unwrap();
+    let (mut stage, samples, direct_atlas) = if let Some(d) = native {
+        (d.stage, Some(d.samples), Some(d.atlas))
+    } else {
+        let data = fs::read(&path)?;
+        if ext == "brcstage" {
+            source_digest = Some(hash(&data));
+        }
+        (serde_json::from_slice(&data)?, None, None)
+    };
+    if dynamic {
+        ensure!(
+            stage.probes.is_empty()
+                && !stage
+                    .issues
+                    .iter()
+                    .any(|i| i["code"] == "static_combined" || i["code"] == "studio_light_fit"),
+            "cannot relight baked stages"
+        );
+        ensure!(
+            !stage
+                .issues
+                .iter()
+                .any(|i| i["code"] == "unsupported_object" && i["kind"] == "LIGHT"),
+            "re-extract source to include lights"
+        );
+        ensure!(stage.lamps.len() <= 256, "too many lamps");
+        let mut names = std::collections::HashSet::new();
+        for lamp in &stage.lamps {
+            ensure!(
+                matches!(lamp.kind.as_str(), "SUN" | "POINT" | "SPOT" | "AREA")
+                    && lamp.keys.len() == stage.times.len()
+                    && !lamp.name.is_empty()
+                    && names.insert(&lamp.name)
+                    && lamp.keys.iter().all(LampKey::valid),
+                "invalid light {}",
+                lamp.name
+            );
+        }
+    } else if !stage.lamps.is_empty() {
+        stage
+            .issues
+            .push(json!({"code":"ignored_lights","count":stage.lamps.len()}));
+    }
+    if args.native_materials_only {
+        let audit = stage
+            .material_audit
+            .as_ref()
+            .context("missing material audit, re-extract source")?;
+        ensure!(
+            audit.is_empty() && !args.bake_lighting && stage.probes.is_empty(),
+            "native materials required, unsupported: {}",
+            audit.join(", ")
+        );
+    }
+    for o in &stage.obstacles {
+        ensure!(
+            matches!(o.shape.as_str(), "sphere" | "box")
+                && (o.keys.len() == 1 || o.keys.len() == stage.times.len())
+                && o.keys.iter().all(|k| k[7..].iter().all(|x| *x > 0.)
+                    && (k[3..7].iter().map(|q| q * q).sum::<f32>() - 1.).abs() < 1e-3),
+            "invalid collider {}",
+            o.name
+        );
+    }
+    let size = stage.size;
+    ensure!(
+        !args.mobile || size <= 256,
+        "mobile requires a stage extracted at 256px or smaller"
+    );
+    ensure!(
+        (32..=1024).contains(&size)
+            && !stage.times.is_empty()
+            && stage.times.len() <= 600
+            && stage.times.windows(2).all(|p| p[1] > p[0])
+            && stage.fps > 0.
+            && stage.colliders.iter().all(|sphere| sphere[3] > 0.)
+            && stage.scale > 0.
+            && stage.particles.len() == stage.times.len(),
+        "invalid stage"
+    );
+    let extraction_ms = start.elapsed().as_millis();
+    if !args.module_only
+        && let Some(dir) = &output
+    {
+        fs::create_dir(dir.join("model"))?;
+    }
+    let reusable = &mut scratch.geometry;
+    let static_fit = args.fit_search
+        && !args.fit_baseline
+        && (args.direct_glb
+            || (args.fit_stage.is_some()
+                && stage.times.len() == 1
+                && stage
+                    .objects
+                    .iter()
+                    .all(|obj| obj.skin.is_none() && obj.cloth.is_none() && !obj.mesh_collider)));
+    // Both direct and grouped Blender fit jobs share one geometry evaluation.
+    // Blender export() computes tracks before painting any atlas. The map is
+    // scoped to that single export. Standalone stage replays never enter it.
+    let reusable_geometry = static_fit && !stage.tiles.iter().any(|t| t.strips.is_some());
+    let (source, mut parts) = if reusable_geometry && let Some(saved) = reusable.get(&budget) {
+        stage.issues.extend_from_slice(&saved.issues);
+        (saved.source, saved.parts.clone())
+    } else {
+        let existing_issues = stage.issues.len();
+        let (source, mut parts) = geometry(
+            &mut stage,
+            root,
+            samples.as_deref(),
+            budget,
+            lods,
+            args.conservative_lods,
+            if static_fit && args.fit_adaptive {
+                Reduction::Adaptive
+            } else if static_fit {
+                Reduction::Fit
+            } else {
+                Reduction::Ordinary
+            },
+        )?;
+        // Per-group floors and indivisible edge collapses can leave a small
+        // overshoot. Redistribute it before the planner halves the target.
+        // Always use the original geometry. A stalled part can't force retries
+        // indefinitely, even when its topology makes a collapse impossible.
+        if static_fit {
+            let count = |parts: &[Part]| parts.iter().map(|p| p.levels[0].len() / 3).sum::<usize>();
+            let initial = count(&parts);
+            let mut target = budget;
+            let mut actual = initial;
+            for attempt in 0..4 {
+                if actual <= budget {
+                    break;
+                }
+                let release = attempt == 0 && actual > budget + budget / 50 && source < 32 * budget;
+                let adjusted = if release {
+                    target
+                } else {
+                    (target * budget / actual)
+                        .saturating_sub(parts.len() * 2)
+                        .max(16)
+                };
+                if !release && adjusted >= target {
+                    break;
+                }
+                target = adjusted;
+                drop(parts);
+                stage.issues.truncate(existing_issues);
+                parts = geometry(
+                    &mut stage,
+                    root,
+                    samples.as_deref(),
+                    target,
+                    lods,
+                    false,
+                    if args.fit_adaptive {
+                        Reduction::AdaptiveRedistribute
+                    } else {
+                        Reduction::Redistribute
+                    },
+                )?
+                .1;
+                let next = count(&parts);
+                if next >= actual && !release {
+                    break;
+                }
+                actual = next;
+            }
+            if initial > budget {
+                stage
+                    .issues
+                    .push(json!({"code":"redistributed_budget","initial":initial,"target":target}));
+            }
+        }
+        // Adjacent policies often repeat the same geometric targets.
+        // Avoid retaining unbounded data or duplicating user-provided issue text.
+        if reusable_geometry && search::small(&parts, &stage.issues[existing_issues..]) {
+            if reusable.len() >= 3 {
+                reusable.pop_first();
+            }
+            reusable.insert(
+                budget,
+                search::Geometry {
+                    source,
+                    parts: parts.clone(),
+                    issues: stage.issues[existing_issues..].to_vec(),
+                },
+            );
+        }
+        (source, parts)
+    };
+    // Bake only on the final reduced topology. Never feed an already baked
+    // normal map back into a subsequent fit with another triangle budget.
+    let mut direct_atlas = direct_atlas;
+    let mut baked = false;
+    if static_fit
+        && args.fit_bake_normals
+        && args.direct_glb
+        && lods == 1
+        && let (Some(samples), Some(atlas)) = (samples.as_deref(), direct_atlas.as_mut())
+    {
+        baked = normal_bake::apply(&mut stage, &parts, samples, atlas)?;
+    }
+    if static_fit {
+        for part in &mut parts {
+            let tile = stage.tiles.get(part.material).context("invalid fit tile")?;
+            let rect = tile.rect;
+            let [x, y, w] = rect;
+            let h = tile.fit_height.unwrap_or(w);
+            ensure!(
+                w > 0 && w <= size && h > 0 && h <= size && x <= size - w && y <= size - h,
+                "invalid fit rectangle"
+            );
+            for uv in &mut part.uv {
+                let v = uv[1];
+                *uv = atlas_uv(*uv, rect, size);
+                if h != w {
+                    uv[1] = ((y as f32 + v * h as f32) / size as f32 * 1e7).round() * 1e-7;
+                }
+            }
+        }
+    }
+    drop(samples);
+    let (atlas, lighting) = if let Some(atlas) = direct_atlas {
+        (atlas, None)
+    } else if stage.probes.is_empty() {
+        (fs::read(root.join("atlas.bin"))?, None)
+    } else {
+        lighting::fit(&stage, root)?
+    };
+    ensure!(atlas.len() == size * size * 10, "invalid atlas");
+    // Even ten independent EditableMeshes can exhaust a client's allocation
+    // budget. Combine compatible opaque pieces before measuring the fit.
+    if static_fit && parts.len() > 1 {
+        let before = parts.len();
+        let opaque = stage
+            .tiles
+            .iter()
+            .map(|t| {
+                let [x, y, w] = t.rect;
+                (y..y + t.fit_height.unwrap_or(w)).all(|v| {
+                    atlas[(v * size + x) * 10..(v * size + x + w) * 10]
+                        .chunks_exact(10)
+                        .all(|texel| texel[3] == 255)
+                })
+            })
+            .collect::<Vec<_>>();
+        let pool = args
+            .resource_limits
+            .as_ref()
+            .is_some_and(|limits| limits.exceeds_parts(before));
+        if pool {
+            search::cluster(&mut parts, &opaque)?;
+        }
+        parts = search::merge_static(parts, &opaque, pool);
+        if parts.len() < before {
+            stage
+                .issues
+                .push(json!({"code":"merged_static_parts","before":before,"after":parts.len()}));
+        }
+    }
+    for (id, x, y, z, r) in stage.particles.iter_mut().flatten() {
+        for (i, v) in [x, y, z].into_iter().enumerate() {
+            *v = (*v - stage.center[i]) * stage.scale;
+        }
+        *r *= stage.scale;
+        ensure!(!id.is_empty() && *r >= 0., "invalid particle");
+    }
+    let counts: Vec<usize> = (0..lods)
+        .map(|l| parts.iter().map(|p| p.levels[l].len() / 3).sum())
+        .collect();
+    if counts[0] > budget {
+        stage
+            .issues
+            .push(json!({"code":"budget_limited","requested":budget,"actual":counts[0]}));
+    }
+    let lamps = if dynamic { stage.lamps.len() } else { 0 };
+    let profile = if args.mobile {
+        "mobile"
+    } else if dynamic {
+        "relightable"
+    } else if lighting.is_some() {
+        "studio_fit"
+    } else if stage.issues.iter().any(|i| i["code"] == "static_combined") {
+        "baked"
+    } else {
+        "pbr"
+    };
+    if let Some(views) = &args.scene_views {
+        let (results, passed) = raster::verdict(views, &stage, &parts, &atlas)?;
+        let mut report = json!({"name":args.name,"verdict_only":true,"scored":true,
+            "source_sha256":source_digest.context("missing scene identity")?,
+            "views":results,"gate_passed":passed,"limits":{"iou":raster::IOU,"color":raster::COLOR},
+            "profile":profile,"direct_glb":args.direct_glb,"direct_blend":args.direct_blend,
+            "blender_atlas":args.blender_atlas,"conservative_lods":args.conservative_lods,
+            "triangles":counts,"frames":stage.times,"issues":stage.issues,
+            "material_blockers":stage.material_audit});
+        if !external_images.is_empty() {
+            report["external_images"] = Value::Array(external_images);
+        }
+        return Ok(report);
+    }
+    let dir = output.context("missing scene output")?;
+    let model = dir.join("model");
+    if args.fit_baseline {
+        let (image, mask) = raster::lit(
+            &stage,
+            &parts,
+            &atlas,
+            scratch.camera.get_or_init(raster::camera),
+            scratch.strip,
+        )?;
+        let path = dir.join("first-lit.png");
+        scratch.control_mask = mask;
+        let png = image.encode()?;
+        fs::write(&path, &png)?;
+        let texture: usize = CHANNELS
+            .iter()
+            .map(|(_, c)| map_size(&atlas, size, false, *c).pow(2) * 4)
+            .sum();
+        let report = json!({"reference":path,"source_triangles":source,"triangles":counts[0],
+            "atlas_size":size,"texture_rgba_bytes":texture,"rgb_sha256":hash(image.data.as_flattened())});
+        if args.direct_glb {
+            scratch.control = Some((report.clone(), png));
+        }
+        return Ok(report);
+    }
+    let mut fit_score = Value::Null;
+    let mut resources = args
+        .resource_limits
+        .as_ref()
+        .map(|limits| resources::Report::geometry(limits, &parts, &counts));
+    let write = || -> Result<_> {
+        if resources.as_ref().is_some_and(|r| !r.passed) {
+            return Ok(None);
+        }
+        // Inspect only the five map sizes before allocating RGBA or Base64.
+        // Reuse the scan when the module fits the caller's policy.
+        let planned = resources
+            .as_ref()
+            .map(|_| CHANNELS.map(|(_, c)| map_size(&atlas, size, lighting.is_some(), c)));
+        let mut omitted = 0;
+        if let (Some(r), Some(sizes)) = (&mut resources, planned) {
+            let bytes = sizes.map(|s| s * s * 4);
+            if !r.texture(bytes.iter().sum::<usize>() as u64) {
+                return Ok(None);
+            }
+            // Standard padded Base64 needs no JSON or CDATA escaping.
+            // If the payload alone is too large, serialize only the envelope
+            // and add the exact payload lengths, including per-map padding.
+            let encoded = bytes.iter().map(|n| n.div_ceil(3) * 4).sum();
+            if r.payload_exhausts_limit(encoded) {
+                omitted = encoded;
+            }
+        }
+        let maps = if omitted > 0 {
+            let sizes = planned.unwrap();
+            CHANNELS
+                .into_iter()
+                .zip(sizes)
+                .filter(|(_, s)| *s != 0)
+                .map(|((name, _), size)| {
+                    (
+                        name,
+                        MapData {
+                            size,
+                            rgba: String::new(),
+                        },
+                    )
+                })
+                .collect()
+        } else {
+            maps(
+                (!args.module_only).then_some(model.as_path()),
+                &atlas,
+                size,
+                lighting.is_some(),
+                planned,
+            )?
+        };
+        let texture_bytes: u64 = maps.values().map(|map| (map.size as u64).pow(2) * 4).sum();
+        let data = finish_packet(
+            serde_json::to_string(&Bundle {
+                rig: dynamic.then_some(stage.lamps.as_slice()),
+                mobile: args.mobile,
+                obstacles: &stage.obstacles,
+                colliders: &stage.colliders,
+                version: 1,
+                times: &stage.times,
+                fps: stage.fps,
+                parts: &parts,
+                tiles: &stage.tiles,
+                bones: &stage.bones,
+                center: stage.center,
+                scale: stage.scale,
+                particles: &stage.particles,
+            })?,
+            maps,
+            lighting,
+        )?;
+        if resources
+            .as_mut()
+            .is_some_and(|r| !r.packet(data.len() + omitted))
+        {
+            return Ok(None);
+        }
+        ensure!(omitted == 0, "cannot publish a size-only measurement");
+        // A fit pack can produce identical packets at different budgets. Only
+        // compare against prior passes from this exact GLB and generated control.
+        // Supplied references always run their own render and comparison.
+        let mut packet_digest = None;
+        if let Some(path) = &args.fit_reference {
+            let reuse = static_fit && args.direct_glb && scratch.automatic && !args.fit_coverage;
+            let prior = if reuse && let Some((previous, score)) = scratch.passes.get(&size) {
+                let key = hash(data.as_bytes());
+                let matched = previous == &key;
+                packet_digest = Some(key);
+                matched.then_some(score)
+            } else {
+                None
+            };
+            if let Some(saved) = prior {
+                fit_score = saved.clone();
+                fit_score["reference"] = json!(path);
+            } else {
+                let views = Views([(views::View::Pose(0), path.clone())].into());
+                let (mut results, pass) = raster::score(
+                    &views,
+                    &stage,
+                    &parts,
+                    &atlas,
+                    scratch.camera.get_or_init(raster::camera),
+                    if scratch.automatic {
+                        scratch
+                            .control_image
+                            .as_ref()
+                            .map(|img| (img, scratch.control_mask.as_slice(), args.fit_coverage))
+                    } else {
+                        None
+                    },
+                    scratch.strip,
+                )?;
+                fit_score = results["1"].take();
+                if !pass {
+                    return Ok(None);
+                }
+                if reuse {
+                    let key = packet_digest.get_or_insert_with(|| hash(data.as_bytes()));
+                    scratch
+                        .passes
+                        .insert(size, (key.clone(), fit_score.clone()));
+                }
+            }
+        }
+        if !args.module_only {
+            fs::write(model.join("1.json"), &data)?;
+        }
+        let digest = packet_digest.unwrap_or_else(|| hash(data.as_bytes()));
+        let packet_bytes = data.len();
+        let fixture = source_digest
+            .clone()
+            .map_or_else(|| digest_file(input), Ok)?;
+        let key = format!("model/1-{digest}");
+        let player = PLAYER;
+        if !args.module_only {
+            studio::scene_preview(
+                &dir,
+                &format!("local runtimeOnly=false\n{player}"),
+                &digest,
+                data.as_bytes(),
+            )?;
+            let scores = json!({"backend":"preview","frames":{"model/1":{"packet":digest,"fixture":fixture}}});
+            fs::write(dir.join("scores.json"), serde_json::to_vec(&scores)?)?;
+        }
+        if scratch.packed.is_some() {
+            scratch.packed = Some(data);
+        } else {
+            studio::game_module(
+                &dir,
+                &format!("local runtimeOnly=true\n{player}"),
+                &digest,
+                data.as_bytes(),
+            )?;
+        }
+        Ok(Some((texture_bytes, packet_bytes, key, fixture)))
+    };
+    let inspect = || -> Result<_> {
+        if args.module_only {
+            Ok(Value::Null)
+        } else {
+            raster::inspect(&model, &stage, &parts, &atlas, args.reference.as_deref())
+        }
+    };
+    let (outputs, preview) =
+        if (args.direct_glb || args.direct_blend || extracted) && !args.module_only {
+            rayon::join(write, inspect)
+        } else {
+            (write(), inspect())
+        };
+    let outputs = outputs?;
+    if static_fit && !baked && matches!(size, 32 | 64 | 128 | 256) {
+        scratch.atlases.insert(size, atlas);
+    }
+    let comparison = if fit_score.is_null() {
+        preview?
+    } else {
+        fit_score
+    };
+    let moving_meshes = parts
+        .iter()
+        .filter(|p| p.mesh_collider && p.poses.len() > 1)
+        .map(|p| &p.name)
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    let mut report = json!({"evidence":dir,"source_triangles":source,
+        "module_only":args.module_only,"direct_glb":args.direct_glb,
+        "skinned_parts":parts.iter().filter(|p|p.skin.is_some()).count(),
+        "light_probes":stage.probes.len(),
+        "profile":profile,"lamps":lamps,
+        "material_blockers":stage.material_audit,
+        "mesh_colliders":stage.objects.iter().filter(|o|o.mesh_collider).count(),
+        "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len())+stage.objects.iter().filter(|o|o.mesh_collider).count(),
+        "moving_colliders":stage.obstacles.iter().filter(|o|o.keys.len()>1).count()+moving_meshes,
+        "self_collision_parts":parts.iter().filter(|p|p.self_distance.is_some()).count(),
+        "triangles":counts,"parts":parts.len(),"materials":stage.tiles.len(),"frames":stage.times,"clips":stage.clips,
+        "bones":stage.bones.as_object().map(|b|b.len()),"particles":stage.particles.iter().map(Vec::len).collect::<Vec<_>>(),
+        "batch_extract_ms":batch_extract_ms,
+        "extract_ms":extraction_ms,
+        "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
+    if args.blender_atlas {
+        report["blender_atlas"] = true.into();
+    }
+    if args.conservative_lods {
+        report["conservative_lods"] = true.into();
+    }
+    if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
+        if scratch.packed.is_none() {
+            report["game_module"] = json!(dir.join("Scene.rbxmx"));
+        }
+        report["studio_key"] = key.into();
+        report["source_sha256"] = fixture.into();
+        report["packet_bytes"] = packet_bytes.into();
+        report["texture_rgba_bytes"] = texture_bytes.into();
+    } else {
+        report["source_sha256"] = source_digest.map_or_else(|| digest_file(input), Ok)?.into();
+    }
+    if !external_images.is_empty() {
+        report["external_images"] = Value::Array(external_images);
+    }
+    if let Some(resources) = resources {
+        report["resources"] = json!(resources);
+    }
+    if args.direct_blend {
+        report["direct_blend"] = json!(true);
+    }
+    report["elapsed_ms"] = json!(start.elapsed().as_millis());
+    fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    Ok(report)
+}
+
+#[test]
+fn prepared_glb_keeps_the_decoded_source_identity() -> Result<()> {
+    let dir = Path::new(".local").join(format!("glb-digest-{}", std::process::id()));
+    fs::create_dir_all(".local")?;
+    fs::create_dir(&dir)?;
+    let input = dir.join("scene.glb");
+    let mut json = serde_json::to_vec(&json!({
+        "asset":{"version":"2.0"}, "scenes":[{"nodes":[0]}], "nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],
+        "buffers":[{"byteLength":72}],
+        "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}
+        ]
+    }))?;
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let mut bytes = b"glTF\x02\0\0\0".to_vec();
+    bytes.extend((100 + json.len() as u32).to_le_bytes());
+    bytes.extend((json.len() as u32).to_le_bytes());
+    bytes.extend(b"JSON");
+    bytes.extend(json);
+    bytes.extend(72u32.to_le_bytes());
+    bytes.extend(b"BIN\0");
+    let vertices = [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    bytes.extend(
+        vertices
+            .into_iter()
+            .chain([[0., 0., 1.]; 3])
+            .flatten()
+            .flat_map(f32::to_le_bytes),
+    );
+    fs::write(&input, &bytes)?;
+    let source = Box::new(direct::decode(&input, 32)?);
+    fs::write(&input, b"replaced after decode")?;
+    let args = Args {
+        direct_glb: true,
+        module_only: true,
+        atlas_size: Some(32),
+        ..Args::default()
+    };
+    let row = compile_scene(
+        args,
+        &input,
+        Prepared::Direct(dir.clone(), source, Instant::now()),
+    )?;
+    assert_eq!(row["source_sha256"], hash(&bytes));
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn rejects_bad_ranges() {
+    assert_eq!(frames(Some("0:5:2")).unwrap(), [0, 2, 4]);
+    for s in ["1:0", "0:600", "1:3:0", "-2147483648:2147483647", "0:1:2:3"] {
+        assert!(frames(Some(s)).is_err())
+    }
+}
+
+#[test]
+fn cdata_survives_unicode_and_markup() {
+    let text = "]]> 🧵 łódź";
+    let data = ascii_json(serde_json::to_string(text).unwrap());
+    assert!(data.is_ascii() && !data.contains("]]>"));
+    assert_eq!(serde_json::from_str::<String>(&data).unwrap(), text);
+}
+
+#[test]
+fn opposite_winding_and_uv_seams() {
+    let p = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 0.]];
+    let v = p.map(|[x, y, z]| [x, y, z, 0., 0., 1.]);
+    assert_eq!(winding(&[0, 1, 2], &v), winding(&[1, 2, 3], &v));
+    assert_ne!(winding(&[0, 1, 2], &v), winding(&[3, 2, 1], &v));
+    use meshopt::SimplifyVertex as Flag;
+    let flags = seam_flags(&p, &[[0., 0.], [0., 1.], [1., 0.], [1., 1.]]);
+    assert_eq!(
+        flags,
+        [Flag::Protect, Flag::None, Flag::None, Flag::Protect]
+    );
+}

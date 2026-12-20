@@ -1,0 +1,6 @@
+[
+ {"id":"lib_bottle","group":"library","frames":[1,2,3,4]},
+ {"id":"lib_boombox","group":"library","frames":[1,2,3,4]},
+ {"id":"lib_lantern","group":"library","frames":[1,2,3,4]},
+ {"id":"lib_fish","group":"library","frames":[1,2,3,4]}
+]

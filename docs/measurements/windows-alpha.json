@@ -1,0 +1,856 @@
+{
+  "scope": "Windows x64, Blender Cycles, Studio desktop Play with concurrent builds. Runtime smoke only. See mount-windows.json for startup investigation.",
+  "options": [
+    "--triangles",
+    "6000",
+    "--parts",
+    "24",
+    "--texture-bytes",
+    "1310720",
+    "--packet-bytes",
+    "3200000",
+    "--coverage-control",
+    "--brief",
+    "--json",
+    "--adaptive",
+    "--bake-normals"
+  ],
+  "binary_sha256": "2307680ada73e4968d564aaf9826d97ed2a1b1193927d51a87d598c25c4921e2",
+  "cases": {
+    "brass_diya_lantern": {
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 1,
+        "attachment_anchors": 1,
+        "baked_detail_normals": 1,
+        "baked_vertex_colors": 2
+      },
+      "status": "passed",
+      "actual": {
+        "triangles": 5530,
+        "mesh_parts": 5,
+        "packet_bytes": 2022798,
+        "texture_rgba_bytes": 1310720
+      },
+      "source_sha256": "9a46ab386c44e6043f470813f8773cfc9992a447f14bcec2a31fb618de6fdc8c",
+      "module_sha256": "fe5146ccc5776c8efdcd67551e7747e5b275b5f00d5a27dd3ac35e8d42ee554c",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9905795581208265,
+          "color": 0.031226981276331608,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9905795581208265,
+          "color": 0.036784162299424765,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9948663152547239,
+          "color": 0.02322230836896187,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9948663152547239,
+          "color": 0.02607551268567471,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9977220542051569,
+          "color": 0.03303728551443315,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9977220542051569,
+          "color": 0.0351050987321296,
+          "passed": true
+        }
+      ],
+      "studio": {
+        "frozen_parts": 5,
+        "samples": 120,
+        "p95_ms": 18.43070052564144,
+        "pass_30fps": true
+      }
+    },
+    "circuit_board": {
+      "issues": {
+        "adaptive_atlas": 1,
+        "attachment_anchors": 1,
+        "directional_texture_strips": 1
+      },
+      "status": "passed",
+      "actual": {
+        "triangles": 5992,
+        "mesh_parts": 2,
+        "packet_bytes": 1901335,
+        "texture_rgba_bytes": 1048576
+      },
+      "source_sha256": "e8e79c6b950a7208a3efcdfc86fde635a42d2d88f46a52416d17ddfe8eeccc09",
+      "module_sha256": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9961692884678238,
+          "color": 0.013513934498857572,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9961692884678238,
+          "color": 0.02318640779354645,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9991569557365233,
+          "color": 0.024620132610989547,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9991569557365233,
+          "color": 0.037443052268262056,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9990069951602027,
+          "color": 0.018350861493293565,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9990069951602027,
+          "color": 0.03184481512178539,
+          "passed": true
+        }
+      ],
+      "studio": {
+        "frozen_parts": 2,
+        "samples": 120,
+        "p95_ms": 17.766600474715233,
+        "pass_30fps": true
+      }
+    },
+    "filmstrip_projector_8mm": {
+      "issues": {
+        "adaptive_atlas": 1,
+        "attachment_anchors": 3,
+        "baked_detail_normals": 1,
+        "degenerate": 28,
+        "merged_static_parts": 1,
+        "redistributed_budget": 1,
+        "reprojected_uv": 1
+      },
+      "status": "passed",
+      "actual": {
+        "triangles": 5862,
+        "mesh_parts": 2,
+        "packet_bytes": 1778202,
+        "texture_rgba_bytes": 1048576
+      },
+      "source_sha256": "bca75fd6506f15f5e2c55a26adb9c2ec09e413927d046fda6afd14d37c8da3d3",
+      "module_sha256": "37451bc5810d1e1a81944066e9de8d8f884ea50f41f9bf5630fc8089e8ffd671",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9867013376516701,
+          "color": 0.01840888047265147,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9867013376516701,
+          "color": 0.02849300120421654,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9880320735240498,
+          "color": 0.025894921537193374,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9880320735240498,
+          "color": 0.03933164790539671,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9892364503688048,
+          "color": 0.020597561285473177,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9892364503688048,
+          "color": 0.03521316062879926,
+          "passed": true
+        }
+      ],
+      "studio": {
+        "frozen_parts": 2,
+        "samples": 120,
+        "p95_ms": 18.242299556732178,
+        "pass_30fps": true
+      }
+    },
+    "khronos-flighthelmet": {
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 6,
+        "baked_detail_normals": 5,
+        "glass_specular_proxy": 1,
+        "ignored_occlusion": 1,
+        "source_texture_reduction": 1
+      },
+      "status": "passed",
+      "actual": {
+        "triangles": 5993,
+        "mesh_parts": 6,
+        "packet_bytes": 1652112,
+        "texture_rgba_bytes": 1048576
+      },
+      "source_sha256": "431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb",
+      "module_sha256": "5c4d43000168cd091c064615276f3e224bccb523ea5a3dd761ddea649f995860",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.986851667012206,
+          "color": 0.03348819827326827,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.986851667012206,
+          "color": 0.050130456838844165,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9897392665746207,
+          "color": 0.02196353535914004,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9897392665746207,
+          "color": 0.034257283657307055,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9902038300238184,
+          "color": 0.022406799103264662,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9902038300238184,
+          "color": 0.036686916873614056,
+          "passed": true
+        }
+      ],
+      "studio": {
+        "frozen_parts": 6,
+        "samples": 120,
+        "p95_ms": 17.466500401496887,
+        "pass_30fps": true
+      }
+    },
+    "khronos-stainedglasslamp": {
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 16,
+        "baked_detail_normals": 3,
+        "coated_panel_proxy": 1,
+        "component_proxies": 1,
+        "default_variant_only": 1,
+        "ignored_occlusion": 6,
+        "paired_uv_panels": 1,
+        "source_texture_reduction": 1
+      },
+      "status": "lighting",
+      "actual": {
+        "triangles": 5936,
+        "mesh_parts": 8,
+        "packet_bytes": 2111348,
+        "texture_rgba_bytes": 1310720
+      },
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "module_sha256": "d29cda39a283ecbc5aa1260e2795cdf912b30d21d3932dfbd6509122631ab40c",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.960200371888801,
+          "color": 0.058712324217937754,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.960200371888801,
+          "color": 0.08236139604255766,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9666731799768666,
+          "color": 0.050236710569697585,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9666731799768666,
+          "color": 0.07293771127964066,
+          "passed": false
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9858896263267686,
+          "color": 0.05117559509420764,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9858896263267686,
+          "color": 0.07376912305097443,
+          "passed": false
+        }
+      ],
+      "studio": {
+        "frozen_parts": 8,
+        "samples": 120,
+        "p95_ms": 17.710600048303604,
+        "pass_30fps": true
+      }
+    },
+    "korean_fire_extinguisher_01": {
+      "issues": {
+        "adaptive_atlas": 1,
+        "baked_detail_normals": 1,
+        "source_texture_reduction": 1
+      },
+      "status": "passed",
+      "actual": {
+        "triangles": 5994,
+        "mesh_parts": 3,
+        "packet_bytes": 1651686,
+        "texture_rgba_bytes": 1048576
+      },
+      "source_sha256": "8b1aef4dbfbcd5f0c5164d6320b1e4eeeac8c3dd886340472c0cf62e2b5b2180",
+      "module_sha256": "8c327c58475a98789fa45ddd017eb818a46b80b2d4e8407f888cf0ca6e593cac",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9996830935171321,
+          "color": 0.015624360316779431,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9996830935171321,
+          "color": 0.019984982768660994,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9997002071271716,
+          "color": 0.009224032561327507,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9997002071271716,
+          "color": 0.012181206171109533,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9997359010349575,
+          "color": 0.01088184597918129,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9997359010349575,
+          "color": 0.01726884386769332,
+          "passed": true
+        }
+      ],
+      "studio": {
+        "frozen_parts": 3,
+        "samples": 120,
+        "p95_ms": 18.16510036587715,
+        "pass_30fps": true
+      }
+    },
+    "ph-drill-press-01": {
+      "issues": {
+        "adaptive_atlas": 1,
+        "attachment_anchors": 1,
+        "degenerate": 15,
+        "merged_static_parts": 1,
+        "protected_label_tiles": 1,
+        "redistributed_budget": 1,
+        "reprojected_uv": 4
+      },
+      "status": "passed",
+      "actual": {
+        "triangles": 5978,
+        "mesh_parts": 1,
+        "packet_bytes": 1766488,
+        "texture_rgba_bytes": 1048576
+      },
+      "source_sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+      "module_sha256": "a9e4baa0ca8e89bbde8275d77816d5e79552dfe220eb4fe59c024338cec0c271",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9816656591700282,
+          "color": 0.016190939546100482,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9816656591700282,
+          "color": 0.029467134150930815,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9859695762208308,
+          "color": 0.016405029177817207,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9859695762208308,
+          "color": 0.02876712910910461,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9887568796999314,
+          "color": 0.015921391966643925,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9887568796999314,
+          "color": 0.030082406149609008,
+          "passed": true
+        }
+      ],
+      "studio": {
+        "frozen_parts": 1,
+        "samples": 120,
+        "p95_ms": 17.216499894857407,
+        "pass_30fps": true
+      }
+    },
+    "vintage_suitcase": {
+      "issues": {
+        "adaptive_atlas": 1,
+        "merged_static_parts": 1
+      },
+      "status": "passed",
+      "actual": {
+        "triangles": 5978,
+        "mesh_parts": 2,
+        "packet_bytes": 1700227,
+        "texture_rgba_bytes": 1048576
+      },
+      "source_sha256": "bb3456c71e4df6d60cbf33a58f5886b51a2f4592a8ca2bda9c071a90be6613fc",
+      "module_sha256": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9974452099608523,
+          "color": 0.02033607412452898,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9974452099608523,
+          "color": 0.03231676038760416,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9970095476550466,
+          "color": 0.028193844574431404,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9970095476550466,
+          "color": 0.04027281946995411,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9974845041107387,
+          "color": 0.01579336345413939,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9974845041107387,
+          "color": 0.02778953091356592,
+          "passed": true
+        }
+      ],
+      "studio": {
+        "frozen_parts": 2,
+        "samples": 120,
+        "p95_ms": 17.214100807905197,
+        "pass_30fps": true
+      }
+    },
+    "wheelchair_01": {
+      "issues": {
+        "attachment_anchors": 1,
+        "baked_detail_normals": 1
+      },
+      "status": "passed",
+      "actual": {
+        "triangles": 5970,
+        "mesh_parts": 1,
+        "packet_bytes": 1710474,
+        "texture_rgba_bytes": 1048576
+      },
+      "source_sha256": "df10b44e3c5ccea3a3ea8451e6ae23251631c027d1e012a7d56331da34345a61",
+      "module_sha256": "13e264d315a12cbe189aefdd427cda777382f98a6c442e2805fda40f9d8e3c78",
+      "independent_only": "passed",
+      "lighting": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9703020104772646,
+          "color": 0.034534354947389476,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9703020104772646,
+          "color": 0.051840951454972806,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9624650866404936,
+          "color": 0.03256078598837641,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9624650866404936,
+          "color": 0.0529436597639915,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9705284514071827,
+          "color": 0.0320943334748838,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9705284514071827,
+          "color": 0.05180595469289928,
+          "passed": true
+        }
+      ],
+      "studio": {
+        "frozen_parts": 1,
+        "samples": 120,
+        "p95_ms": 17.467999830842018,
+        "pass_30fps": true
+      }
+    }
+  },
+  "details": {
+    "ph-drill-press-01": {
+      "front-plate": {
+        "xywh": [
+          313,
+          257,
+          45,
+          87
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 1.0,
+        "color": 0.01774872912127814,
+        "edge_recall": 0.7349870366477472,
+        "edge_precision": 0.6324456803172285,
+        "edge_f1": 0.6798716611794132,
+        "failed_checks": [],
+        "passed": true
+      },
+      "side-plate": {
+        "xywh": [
+          414,
+          233,
+          34,
+          81
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9979358472156049,
+        "color": 0.01919501817451326,
+        "edge_recall": 0.8014694918112465,
+        "edge_precision": 0.6589619430389458,
+        "edge_f1": 0.7232628400176153,
+        "failed_checks": [],
+        "passed": true
+      },
+      "side-label": {
+        "xywh": [
+          422,
+          250,
+          22,
+          32
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 1.0,
+        "color": 0.00474227569815805,
+        "edge_recall": 0.9395996722462835,
+        "edge_precision": 0.8850835795880562,
+        "edge_f1": 0.9115272368017623,
+        "failed_checks": [],
+        "passed": true
+      },
+      "table-slots": {
+        "xywh": [
+          273,
+          540,
+          154,
+          51
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9954923805586776,
+        "color": 0.015202626244661028,
+        "edge_recall": 0.7566288536678559,
+        "edge_precision": 0.7744372462154459,
+        "edge_f1": 0.7654294819620734,
+        "failed_checks": [],
+        "passed": true
+      }
+    },
+    "khronos-stainedglasslamp": {
+      "foot-engraving": {
+        "xywh": [
+          313,
+          651,
+          142,
+          38
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9944597893699397,
+        "color": 0.16215640587306734,
+        "edge_recall": 0.10476765710139611,
+        "edge_precision": 0.28248504294064863,
+        "edge_f1": 0.15284746168001315,
+        "failed_checks": [
+          "color",
+          "edge_f1"
+        ],
+        "passed": false
+      },
+      "lattice": {
+        "xywh": [
+          336,
+          161,
+          96,
+          23
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9999627024722934,
+        "color": 0.10780516180138816,
+        "edge_recall": 0.5870365647060686,
+        "edge_precision": 0.5301910987165761,
+        "edge_f1": 0.5571676595884163,
+        "failed_checks": [
+          "color"
+        ],
+        "passed": false
+      },
+      "pendants": {
+        "xywh": [
+          193,
+          314,
+          114,
+          80
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.7249839082400362,
+        "color": 0.15368666307071951,
+        "edge_recall": 0.41318309550531473,
+        "edge_precision": 0.5290405721876968,
+        "edge_f1": 0.4639888144597851,
+        "failed_checks": [
+          "iou",
+          "color",
+          "edge_f1"
+        ],
+        "passed": false
+      },
+      "glass-pattern": {
+        "xywh": [
+          279,
+          203,
+          196,
+          74
+        ],
+        "min_iou": 0.95,
+        "max_color": 0.06,
+        "min_edge_f1": 0.5,
+        "iou": 0.9990625980121779,
+        "color": 0.0723850122985071,
+        "edge_recall": 0.7145202203911925,
+        "edge_precision": 0.6650477847301834,
+        "edge_f1": 0.6888969415817631,
+        "failed_checks": [
+          "color"
+        ],
+        "passed": false
+      }
+    }
+  }
+}

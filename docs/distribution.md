@@ -1,0 +1,47 @@
+# Build and install BRC for Windows
+
+**This alpha targets Windows x64 only and is unsigned.** It runs the CLI, JSON Lines worker and MCP server from one kit. The portable source remains available. No other platform has a verified installer for this release. Review the [known limitations](release-readiness.md) before approving models.
+
+## Install from a release
+
+Once a maintainer shares a release, download the ZIP and review `install.ps1`. For private releases, download both manually while signed in. Verify the SHA-256 against a digest you trust. A checksum distributed with the ZIP detects accidental corruption but does not authenticate the publisher.
+
+From PowerShell in a writable folder with the downloaded files, replace the placeholder with the expected digest. The destination must be new.
+
+```powershell
+./install.ps1 ./brc-0.1.0-windows-x86_64.zip '<64-digit SHA-256>'
+./brc-kit/brc.exe doctor --json
+```
+
+The installer accepts a local file or public HTTPS URL, checks its digest, extracts it into `brc-kit` and runs `brc --version`. Supply a third argument to choose a different directory. Follow local script execution policy. If scripts are restricted, use `Get-FileHash -Algorithm SHA256`, compare with the trusted digest and extract manually.
+
+Open `brc-kit/START.md`. Keep the executable, `blender/` bridge and offline guides together. Use the absolute executable path from your asset workspace or add the kit to PATH yourself. The [agent guide](agents.md#install-the-brc-skill) covers the optional bundled skill.
+
+Supported static GLBs need no other software. For trusted Blender scenes, install Blender 4.5 and set `BLENDER` to its executable if discovery fails. A custom build or DLL host can set `BRC_ROOT` to a trusted kit or checkout containing `blender/scene_export.py`. Avoid pointing it to an input folder. Studio validation is separate.
+
+## Verify a local candidate
+
+Use a Windows x64 machine with stable Rust, Cargo, MSVC C++ build tools, Python 3.11+ and PowerShell 7. Start in the repository root with a fresh `target/dist` directory. The commands below assume the default Cargo target directory. If you set `CARGO_TARGET_DIR`, substitute that directory for `target`.
+
+```powershell
+cargo build --release --locked --bin brc
+python scripts/package.py
+$kit = 'target/dist/brc-0.1.0-windows-x86_64.zip'
+$hash = (Get-Content "$kit.sha256").Split(' ')[0]
+./scripts/install.ps1 $kit $hash
+python scripts/test_kit.py brc-kit/brc.exe
+python scripts/test_distribution.py brc-kit
+python scripts/release.py target/dist --repo Adamulek123/brc
+```
+
+Rebuild after source changes. The packager checks the executable version against Cargo and derives the CPU label from the binary. It writes the ZIP and its checksum and prints JSON with the archive path, SHA-256 and size. Fixed metadata and sorted entries avoid changing the ZIP just because source timestamps differ. This does not guarantee bit-identical compiler builds.
+
+Kits include the MIT [license](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md), the complete `notices/` directory and [portable skill](../skills/brc/SKILL.md). The allowlist excludes fixtures, local assets, caches, captures, benchmark runs, host DLLs and development scripts. Packaged guides label checkout-only references.
+
+## Prepare a draft by hand
+
+The [CI workflow](../.github/workflows/ci.yml) runs only on Windows with read-only repository permissions. Pushes and pull requests run the preview gate, tests, installation and local release audit. They never upload a kit. On a manual run, `benchmark` downloads and compiles pinned public models. Selecting `upload_kit` on `main` saves the ZIP, checksum, installer and draft notes together as a workflow artifact for seven days. Neither option is enabled by default.
+
+`scripts/release.py` checks the exact Windows x64 ZIP and checksum pair, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout. The proposed tag is `v0.1.0-alpha` for Cargo version `0.1.0`. The URLs are placeholders until an owner creates that release. The workflow never creates tags, drafts or releases.
+
+Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm a clean install from the Windows ZIP. Attach that ZIP, its checksum and `scripts/install.ps1` from the tested commit, then review the generated notes and download access. Keep the release marked as a prerelease.

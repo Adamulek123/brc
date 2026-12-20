@@ -1,0 +1,179 @@
+"""Offline tests for quality_fit.py. Run with python scripts/test_quality_fit.py."""
+
+import io
+import json
+import struct
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import quality_fit as fit
+
+
+def lighting(color=0.01):
+    return {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "passed": color <= 0.06,
+        "views": [
+            {
+                "pitch": pitch,
+                "yaw": yaw,
+                "light_scale": scale,
+                "iou": 0.99,
+                "color": color,
+                "passed": color <= 0.06,
+            }
+            for pitch, yaw, scale in sorted(fit.VIEWS)
+        ],
+    }
+
+
+def geometry(row):
+    row.update(
+        status="passed",
+        views=[0.99] * 5,
+        base_color={"ious": [0.99] * 5, "colors": [0.01] * 5, "passed": True},
+    )
+
+
+class QualitySearch(unittest.TestCase):
+    def setUp(self):
+        scratch = fit.ROOT / ".local" / "quality-tests"
+        scratch.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.TemporaryDirectory(dir=scratch)
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.src = self.base / "source model.glb"
+        self.work = self.base / "evidence"
+        self.source({})
+
+    def source(self, doc):
+        raw = json.dumps(doc).encode()
+        self.src.write_bytes(
+            struct.pack("<4sIII4s", b"glTF", 2, 20 + len(raw), len(raw), b"JSON") + raw
+        )
+
+    def invoke(self, code, *extra):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(
+                fit.main([sys.executable, str(self.src), str(self.work), *extra]), code
+            )
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["exit"], code)
+        if code:
+            self.assertIsNone(result["selected"])
+        return result
+
+    def trial(self, code, scores, mutate=False):
+        def compile_fit(exe, model, folder, key, limits, row):
+            folder.mkdir()
+            self.assertEqual(limits["triangles"], 3000)
+            path = folder / "candidate.rbxmx"
+            path.write_bytes(key.encode())
+            row.update(
+                status="compiled",
+                actual={"packet_bytes": 100},
+                module_sha256=fit.sha(path),
+                packet_sha256="b" * 64,
+            )
+            return {"id": key, "module": str(path), "module_sha256": fit.sha(path)}
+
+        def views(blender, workspace, jobs, rows, colors):
+            self.assertTrue(colors)
+            self.assertEqual(len(jobs), len(scores))
+            for row in rows.values():
+                geometry(row)
+
+        def render(args, **kwargs):
+            self.assertIn("--straight-alpha", args)
+            for key, score in scores.items():
+                (self.work / key / "lighting.json").write_text(
+                    json.dumps(lighting(score)), encoding="utf-8"
+                )
+            if mutate:
+                (self.work / "standard" / "candidate.rbxmx").write_bytes(b"edited")
+
+        with (
+            patch.object(fit, "compile_fit", compile_fit),
+            patch.object(fit, "verify_geometry", views),
+            patch.object(fit.subprocess, "run", render),
+        ):
+            return self.invoke(
+                code,
+                "--triangles",
+                "3000",
+                "--sha256",
+                fit.sha(self.src),
+                *(["--bake-normals"] if "baked" in scores else []),
+            )
+
+    def test_bake_must_beat_both_other_candidates(self):
+        result = self.trial(0, {"standard": 0.06, "adaptive": 0.05, "baked": 0.03})
+        self.assertEqual(result["selected"]["strategy"], "baked")
+        with self.assertRaises(ValueError):
+            fit.choose({"standard": {}, "adaptive": {}}, True)
+
+    def test_select_lowest_error_and_stable_tie(self):
+        result = self.trial(0, {"standard": 0.06, "adaptive": 0.03})
+        self.assertEqual(result["selected"]["strategy"], "adaptive")
+        self.assertEqual(
+            fit.sha(Path(result["selected"]["module"])),
+            result["selected"]["module_sha256"],
+        )
+        rows = json.loads((self.work / "report.json").read_bytes())["rows"]
+        rows["standard"] = rows["adaptive"]
+        self.assertEqual(fit.choose(rows), "standard")
+        self.invoke(2)  # Existing evidence cannot be replaced
+
+    def test_no_pass_preserves_every_miss(self):
+        result = self.trial(1, {"standard": 0.061, "adaptive": 0.2})
+        self.assertEqual(
+            [r["status"] for r in result["rows"].values()], ["lighting"] * 2
+        )
+        rows = json.loads((self.work / "report.json").read_bytes())["rows"]
+        for row in rows.values():
+            self.assertEqual(len(row["cycles"]["views"]), 6)
+
+    def test_changed_module_invalidates_search(self):
+        self.trial(2, {"standard": 0.01, "adaptive": 0.02}, mutate=True)
+
+    def test_invalid_source_and_limits(self):
+        self.invoke(2, "--sha256", "0" * 64)
+        self.invoke(2, "--triangles", "6001")
+        self.source({"images": [{"uri": "external.png"}]})
+        self.invoke(2)
+        self.src.write_bytes(b"bad")
+        self.invoke(2)
+        self.assertFalse(self.work.exists())
+
+    def test_false_verdict_and_missing_angle(self):
+        row = {}
+        geometry(row)
+        fake = lighting()
+        fake["views"][1]["iou"] = 0.8
+        with self.assertRaises(ValueError):
+            fit.score(row, fake)
+        fake["views"][1] = fake["views"][0]
+        with self.assertRaises(ValueError):
+            fit.score(row, fake)
+
+    def test_budget_miss_and_color_miss(self):
+        row = {}
+        geometry(row)
+        row["base_color"].update(passed=False, colors=[0.07] * 5)
+        row["status"] = "color"
+        fit.score(row, lighting())
+        rows = {"standard": {"status": "budget"}, "adaptive": row}
+        self.assertIsNone(fit.choose(rows))
+        rows["standard"]["status"] = "invalid"
+        with self.assertRaises(ValueError):
+            fit.choose(rows)
+
+
+if __name__ == "__main__":
+    unittest.main()
