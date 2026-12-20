@@ -132,6 +132,7 @@ impl<'a> Dna<'a> {
             "direct import requires an uncompressed 64-bit little-endian Blender 4.5 file"
         );
         let mut blocks = BTreeMap::new();
+        let mut block_count = 0;
         let mut dna = None;
         loop {
             let code = c.take(4)?;
@@ -148,10 +149,21 @@ impl<'a> Dna<'a> {
                 ensure!(dna.replace(bytes).is_none(), "duplicate schema");
                 continue;
             }
+            block_count += 1;
             ensure!(
-                address != 0 && n > 0 && count > 0 && blocks.len() < 100_000,
+                address != 0 && n > 0 && count > 0 && block_count <= 100_000,
                 "invalid or excessive .blend blocks"
             );
+            // Blender 4.5 writes RenderInfo from a temporary stack variable.
+            // Its address can be reused by GLOB on Linux. REND contains only
+            // two frame numbers and a scene name, never a pointer target.
+            if code == b"REND" {
+                ensure!(
+                    ty == 0 && count == 1 && n == 72,
+                    "invalid .blend RenderInfo"
+                );
+                continue;
+            }
             ensure!(
                 blocks
                     .insert(

@@ -1,6 +1,6 @@
 # BRC release checklist
 
-The first kit targets **Windows x64 only**. See the [startup investigation](mount-probe.md) for controlled desktop timings. Phone testing and additional operating systems are deferred.
+The first public alpha targets **Windows x64**. Continuous integration also tests the Linux x64 kit on Ubuntu 24.04. See the [startup investigation](mount-probe.md) for controlled desktop timings. Physical phone testing is deferred.
 
 ## Windows alpha candidate
 
@@ -24,7 +24,7 @@ All nine frozen static modules mounted twice in Windows desktop Studio. Every me
 Scope the first release to trusted static props, explicit resource limits, local verification and Roblox module generation. Treat adaptive glass and high-to-low normal transfer as experimental. A passing fit means the selected budgets and requested checks passed. It cannot certify readable lettering, exact refraction or successful allocation on a particular phone.
 
 1. Review the clean snapshot before pushing anything. Check tracked files for secrets, machine paths, private references, unexpected large artifacts and third-party rights. Include [license](../LICENSE), [notices](../THIRD_PARTY_NOTICES.md) and a working [security contact](../SECURITY.md). Exclude work logs, private inputs, ignored builds and Studio captures. Obtain owner approval for the snapshot and visibility.
-2. Run the [Windows workflow](../.github/workflows/ci.yml) from the exact candidate. Check fresh Windows x64 installs, CLI and JSON requests, MCP discovery, error recovery and a module mounted in a clean Studio place. Run the manual public asset suite. Record failures alongside successful examples.
+2. Run the [Windows and Linux workflow](../.github/workflows/ci.yml) from the exact candidate with the public asset benchmark enabled. Review both fresh installs, CLI and JSON requests, MCP discovery, error recovery and benchmark reports. Separately mount a module in a clean Studio place. Record failures alongside successful examples.
 3. Reproduce [lighting and silhouette checks](quality-search.md) and [local detail checks](detail-scoring.md). Link failures in the release notes. Do not mark the optional render checks as fully passing while a reference misses its threshold.
 4. Disclose that the alpha is unsigned. Create a version-matched tag only with owner approval. Check the Windows ZIP, published digest, installer, CPU label and example command against the [draft](distribution.md). Verify access from a clean account before announcing a public download.
 
