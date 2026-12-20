@@ -16,9 +16,9 @@ ANGLES = ((-15, 20), (35, 115), (60, 230))
 POWERS = (0.25, 1.0)
 
 
-def geometry(scene, job, original):
+def geometry(scene, job, original, *, transparency=False):
     if not original:
-        module(job["module"], Matrix.Identity(4))
+        module(job["module"], Matrix.Identity(4), transparency=transparency)
         return [
             (obj, obj.matrix_world.copy())
             for obj in scene.objects
@@ -85,7 +85,7 @@ def measure(a, b):
     return float(overlap / union), float(err.sum(dtype=np.float64) / (3 * union))
 
 
-def compare(job, work):
+def compare(job, work, *, transparency=False):
     rows = []
     for label in ("source", "module"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -95,7 +95,7 @@ def compare(job, work):
         scene.camera.data.ortho_scale = 7.2
         lights = [(o.data, o.data.energy) for o in scene.objects if o.type == "LIGHT"]
         fill = scene.world.color.copy()
-        models = geometry(scene, job, label == "source")
+        models = geometry(scene, job, label == "source", transparency=transparency)
         for angle, (pitch, yaw) in enumerate(ANGLES):
             orient = (
                 Matrix.Rotation(radians(pitch), 4, "X")
@@ -128,7 +128,7 @@ def compare(job, work):
                         }
                     )
     return {
-        "scope": "cycles_agx_rgba",
+        "scope": "cycles_agx_straight_alpha" if transparency else "cycles_agx_rgba",
         "samples": 16,
         "views": rows,
         "passed": all(item["passed"] for item in rows),
@@ -139,6 +139,10 @@ if __name__ == "__main__":
     root = Path(sys.argv[sys.argv.index("--") + 1])
     for spec in json.loads((root / "lights.json").read_bytes()):
         destination = root / spec["id"]
-        lighting = compare(spec, destination)
+        lighting = compare(
+            spec,
+            destination,
+            transparency="--straight-alpha" in sys.argv[sys.argv.index("--") + 2 :],
+        )
         with (destination / "lighting.json").open("x", encoding="utf-8") as file:
             json.dump(lighting, file, allow_nan=False)

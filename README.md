@@ -4,11 +4,11 @@
 
 [Quick start](docs/quickstart.md) · [Install](docs/distribution.md) · [Agent skill](skills/brc/SKILL.md) · [JSON and MCP](docs/agents.md) · [Production results](docs/production-results.md)
 
-[![Flight Helmet, original GLB and decoded Roblox module. 94,722 to 5,993 triangles, 204 to 1 MiB of decoded maps, 831 ms median build.](docs/showcase/comparison.png)](docs/showcase/README.md)
+[![Flight Helmet, original GLB and decoded Roblox module. 94,722 to 5,993 triangles, 204 to 1 MiB of decoded maps, 859 ms median build.](docs/showcase/comparison.png)](docs/showcase/README.md)
 
-[Inspect all three models](docs/showcase/README.md) · [Compare Blender Decimate and gltfpack](docs/gallery/README.md) · [Download measurements](docs/showcase/data.json)
+[Inspect the three models](docs/showcase/README.md) · [See the six stress tests](docs/edge-sources.md) · [Compare Blender Decimate and gltfpack](docs/gallery/README.md) · [Download measurements](docs/showcase/data.json)
 
-Both images are Blender Cycles renders. The right side reconstructs the compiled module. The helmet passed five independent shape and base color views and six lighting views. The hose and plaque still lose detail. Map sizes assume RGBA8 without mipmaps and exclude device overhead. Time is the median of three fresh Windows builds. [Flight Helmet by Gary Hsu, CC0](docs/showcase/README.md#credits).
+Both images are Blender Cycles renders. The right side reconstructs the compiled module. The helmet passed five independent shape and base color views and six lighting views. The plaque loses its lettering, the lenses change tint and the hose loses ridges. Map sizes assume RGBA8 without mipmaps and exclude device overhead. Time is the median of three fresh Windows builds. [Flight Helmet by Gary Hsu, CC0](docs/showcase/README.md#credits).
 
 <details>
 <summary>Reproduce the helmet result</summary>
@@ -36,6 +36,23 @@ brc optimize prop.glb --target roblox-mobile --json
 Use a writable asset directory. The mobile target uses the [project's standard profile](docs/project.md), or built-in limits if there is no `brc.json`. To set your own limits, use [brc fit](docs/fit-glb.md). Only use `result.selected.module` from a successful build. Check the warnings and verify the module on the target device. A rejected fit returns the measured costs and reasons so your agent can decide what to change.
 
 [200-model mobile benchmark](docs/mobile-matrix.md) · [Dense production assets](docs/production-results.md) · [Studio integration](docs/runtime.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+## What survives a mobile budget?
+
+The [six stress cases](docs/edge-sources.md) test small parts, printed text, material color and thin geometry. Three passed all the independent views. The circuit board missed base color, the wheelchair missed bright lighting and the lantern needs vertex colors. The extinguisher below passed, but its label is unreadable. Check the smallest feature that matters to your game.
+
+| Source GLB | Fitted module reconstructed in Blender |
+|---|---|
+| ![Fire extinguisher with printed instructions](docs/edge/korean_fire_extinguisher_01-source.png) | ![Fitted extinguisher with blurred label](docs/edge/korean_fire_extinguisher_01-module.png) |
+
+<details>
+<summary>Why can a model pass and still lose a label?</summary>
+
+A small label contributes few pixels to a whole-view average. The [detail report](docs/measurements/edge-detail.json) also measures overlapping patches. On the extinguisher’s front view, the whole-image error was 0.034 and the worst patch reached 0.096. These patches tell you where to inspect. They cannot tell whether the text is readable.
+
+[Inspect the showcase](docs/showcase/README.md) for a drill with attached plates and a lamp with transparent glass. [Reproduce the measurements](docs/edge-sources.md#repeat-the-full-review) to review another build.
+
+</details>
 
 ## Choose a workflow
 

@@ -1,10 +1,40 @@
-# Blender to Roblox compiler
+# BRC · Blender to Roblox
 
-## Convert an asset
+Start with the user's deliverable. A model that fits a byte budget can still lose the lettering on a plate, the teeth on a gear or the color of a glass shade.
 
-For a user asset, start with [the short agent guide](docs/quickstart.md). Ask for missing game budgets only if the project does not define them. Use `brc --capabilities --json`, then `brc fit INPUT --triangles T --texture-bytes B --packet-bytes P --plan --json`. Remove `--plan` to build. Use `--brief` in loops. Report actual costs, visual status, material warnings and only the selected module. An empty selection calls for [diagnosis](docs/fit-glb.md), never silent relaxation. The default comparison checks one CPU view against the compiler's own higher-detail output.
+## Choose a path
 
-Use [the request and effect guide](docs/agents.md) for JSON, MCP, animated inputs and evidence limits. Use the [mobile benchmark](docs/mobile-benchmark.md) for budget work and the pinned fixture suite below for visual regressions. Run one of these before a large benchmark. Keep output under a fresh writable work directory and prefer `--scores-only` for repeated checks.
+| Task | Start here | Check before handing off |
+|---|---|---|
+| Fit a static GLB or trusted Blender prop for mobile | [Quick start](docs/quickstart.md) · [Agent skill](skills/brc/SKILL.md) | Selected module, measured costs, warnings and visual review |
+| Hit specific triangle, part or memory caps | [Fit](docs/fit-glb.md) · [Project policy](docs/project.md) | Actual counts at the requested limits, including package bytes |
+| Automate repeated jobs | [JSON Lines and MCP](docs/agents.md) | Exit code, nullable gates and per-job failures |
+| Keep animation, cloth or effects | [Scene export](docs/scenes.md) · [Snapshots](docs/brcmesh.md) | Inspect motion between samples and identify baked fallbacks |
+| Investigate visual defects | [Edge cases](docs/edge-sources.md) · [Independent verification](docs/verify-asset.md) | Same view at full resolution, then a second angle and independent lighting |
+| Change the compiler | [Benchmark](docs/mobile-benchmark.md) · [Studio](docs/studio.md) | Reproduce one failure before running the family and suite |
+
+## First mobile fit
+
+Run from a writable project directory. Check for an existing `brc.json` before choosing budgets. For a standard mobile request without explicit limits, the target uses that policy or the built-in profile. Use `fit` for caller-specified limits.
+
+```sh
+brc --capabilities --json
+brc optimize prop.glb --target roblox-mobile --plan --json
+brc optimize prop.glb --target roblox-mobile --json
+```
+
+- **Exit 0** · Inspect `result.selected.module`, actual costs and warnings. Verify the selected module with `brc verify PATH --json`. A successful plan has no module.
+- **Exit 1** · Report the missed gate and measured cost. Keep the requested limits. Never pass off a rejected candidate as the deliverable.
+- **Exit 2** · Fix the invocation, input or dependency. Preserve the error. A missing measurement is unknown.
+
+Use `--brief` in loops. Report the selected module, budget versus actual, checks performed and remaining risks. Never pick an output by directory timestamp.
+
+## Inspect before claiming fidelity
+
+1. Read the source and module images side by side at native size. Use the same camera, lights, exposure and background. Include a second view showing the rear or underside.
+2. Zoom into the smallest meaningful detail. Look at plate edges, screws, seam streaks, labels, holes, wires, reflections and glass. Check a transparent asset against light and dark backgrounds. Record a precise region and describe any defect even on a passing frame.
+3. Identify the evidence. The internal fit compares one CPU view against a compiler control. A Cycles reconstruction tests a decoded module. Only Studio captures demonstrate Roblox rendering. Decoded map bytes exclude device overhead.
+4. For a visible failure, retain the input digest, exact command, module, view and a short reproduction. Separate representation loss, simplification, texture filtering and renderer errors. Keep the original result visible when correcting the evaluator.
 
 ## Develop the compiler
 

@@ -27,8 +27,7 @@ CREDITS = {
     "helmet": ["Gary Hsu, Maya conversion 2018"],
     "lamp": ["Eric Chadwick © Wayfair 2021"],
 }
-COVERAGE = "docs/measurements/production-v4-coverage-windows.json"
-DIAGNOSTIC = "docs/measurements/production-v4-diagnostic-windows.json"
+EDGE = "docs/measurements/edge-windows.json"
 
 
 def texture_cost(path):
@@ -47,7 +46,7 @@ def texture_cost(path):
     return sum(4 * w * h for w, h in sizes), len(sizes)
 
 
-def measure(exe, work, key, report, diagnostic):
+def measure(exe, work, key, report):
     from mobile_suite import require, sha, verify_fit
 
     model_id, name, pitch, yaw = CASES[key]
@@ -63,8 +62,8 @@ def measure(exe, work, key, report, diagnostic):
     folder = work / key
     folder.mkdir()
     module = folder / "selected.rbxmx"
-    expected = report["rows"][model_id + "/standard"]
-    strict = diagnostic["rows"][model_id]
+    strict = report["rows"][model_id]
+    require(strict["source_sha256"] == model["sha256"], "wrong input digest")
     options = [
         "--triangles",
         "6000",
@@ -92,9 +91,9 @@ def measure(exe, work, key, report, diagnostic):
         require(fit["visual"] == "coverage_control", "wrong visual gate")
         row = verify_fit(model, "standard", dest, module, 0, fit)
         for field in ("module_sha256", "source_triangles", "actual"):
-            require(row[field] == expected[field] == strict[field], f"changed {field}")
+            require(row[field] == strict[field], f"changed {field}")
         require(row["source_triangles"] == model["triangles"], "wrong input count")
-        require(row["issues"] == expected["issues"], "changed compiler warnings")
+        require(row["issues"] == strict["issues"], "changed compiler warnings")
     require(strict["independent_only"] == "passed", "opaque check failed")
     print(name, times, rgba, flush=True)
     license_id = model.get("license", data.get("license"))
@@ -124,7 +123,7 @@ def measure(exe, work, key, report, diagnostic):
         "module": {
             "image": f"images/{key}-module.png",
             "sha256": row["module_sha256"],
-            "packet_sha256": expected["packet_sha256"],
+            "packet_sha256": strict["packet_sha256"],
             **row["actual"],
         },
         "trials_ms": times,
@@ -132,7 +131,7 @@ def measure(exe, work, key, report, diagnostic):
         "command": " ".join(["brc", "fit", model["path"], *options]),
         "pitch": pitch,
         "yaw": yaw,
-        "v4": {
+        "review": {
             "status": "passed" if cycles["passed"] else "lighting_failed",
             "min_iou": min(strict["views"]),
             "max_color_mae": max(strict["base_color"]["colors"]),
@@ -149,16 +148,15 @@ def measure(exe, work, key, report, diagnostic):
 def build(exe, work):
     from mobile_suite import sha
 
-    report = json.loads((ROOT / COVERAGE).read_bytes())
-    diagnostic = json.loads((ROOT / DIAGNOSTIC).read_bytes())
+    report = json.loads((ROOT / EDGE).read_bytes())
     info = {
         "binary_sha256": sha(exe),
         "texture_basis": "Each embedded GLB image once, including variants, versus every decoded module map. Width × height × 4 bytes, RGBA8 without mipmaps. Not device memory.",
         "triangle_basis": "Default GLB scene triangle instances versus module level 1 triangles.",
         "timing": "Three separate Windows brc fit processes per model. Wall time through process exit, including I/O and selection. Excludes planning, verification and Blender rendering. OS caches may be warm.",
         "changes": "Original GLBs packed and rendered in Blender. Compiled versions simplified, retextured and reconstructed from the selected modules for matching Cycles renders.",
-        "reports": [COVERAGE, DIAGNOSTIC],
-        "cases": [measure(exe, work, k, report, diagnostic) for k in CASES],
+        "reports": [EDGE],
+        "cases": [measure(exe, work, k, report) for k in CASES],
     }
     (work / "data.json").write_text(
         json.dumps(info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -254,7 +252,7 @@ def render(work, side=1024, samples=64):
                 sha(Path(job[label])) == item[label]["sha256"], "changed render input"
             )
             scene = studio(side, samples)
-            models = geometry(scene, job, label == "source")
+            models = geometry(scene, job, label == "source", transparency=True)
             for obj, local in models:
                 obj.matrix_world = orientation @ local
             bpy.context.view_layer.update()
@@ -272,7 +270,7 @@ def render(work, side=1024, samples=64):
         "device": scene.cycles.device,
         "samples": samples,
         "size": side,
-        "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module uses the v4 opaque Cycles reconstruction. These showcase views are separate from the independent tests.",
+        "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module routes ColorMap alpha separately into Principled Alpha. These showcase views are separate from the historical opaque tests.",
     }
     (work / "data.json").write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

@@ -1,0 +1,376 @@
+{
+  "front": {
+    "render": {
+      "blender": "4.5.17 LTS",
+      "engine": "Cycles",
+      "device": "GPU",
+      "samples": 32,
+      "size": 768,
+      "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module routes ColorMap alpha separately into Principled Alpha. These showcase views are separate from the historical opaque tests."
+    },
+    "cases": {
+      "circuit_board": {
+        "source_png": "b640776a8ca9ce78633e9eecd902357eee852ede6311389558c7a86f7301d44f",
+        "module_png": "d91d27277e783b4d9a95d9857f7c525b0d35161a563a86635099d1a9a64dbc0a",
+        "source_sha256": "e8e79c6b950a7208a3efcdfc86fde635a42d2d88f46a52416d17ddfe8eeccc09",
+        "module_sha256": "c05090fcd57994e312a38dbff1019d852005dc149f32c81a1d948ad83f1f8a47",
+        "pitch": 18,
+        "yaw": -32,
+        "frame": {
+          "iou": 0.996011,
+          "color": 0.066831
+        },
+        "worst_color": {
+          "x": 624,
+          "y": 384,
+          "size": 96,
+          "iou": 0.999868,
+          "color": 0.123808
+        },
+        "worst_coverage": {
+          "x": 432,
+          "y": 240,
+          "size": 96,
+          "iou": 0.945137,
+          "color": 0.059259
+        }
+      },
+      "filmstrip_projector_8mm": {
+        "source_png": "8fddede98cc44822bd8449a9dbeab2c99ce2a23225920d7640f408c667d738e0",
+        "module_png": "63907f73569d702855a12963e1053e4eacd534dcbeefca7be7dbf422a0a202cb",
+        "source_sha256": "bca75fd6506f15f5e2c55a26adb9c2ec09e413927d046fda6afd14d37c8da3d3",
+        "module_sha256": "a562881f6d41b8b75ba79c54f7ed813f8c2d7307bbefdc8182afece2f0a42a18",
+        "pitch": 18,
+        "yaw": -32,
+        "frame": {
+          "iou": 0.988998,
+          "color": 0.029153
+        },
+        "worst_color": {
+          "x": 48,
+          "y": 576,
+          "size": 96,
+          "iou": 0.945093,
+          "color": 0.094829
+        },
+        "worst_coverage": {
+          "x": 432,
+          "y": 144,
+          "size": 96,
+          "iou": 0.879911,
+          "color": 0.090191
+        }
+      },
+      "korean_fire_extinguisher_01": {
+        "source_png": "16b9ff639289b4e432fcb0b7957f065a06744b8e9fb4e8fff8c074fb69fb6ab0",
+        "module_png": "049eb616e66d314b7796575c29a8a118b5f50e333e1284ca58fefbd1db7f6e43",
+        "source_sha256": "8b1aef4dbfbcd5f0c5164d6320b1e4eeeac8c3dd886340472c0cf62e2b5b2180",
+        "module_sha256": "308b9e682ac6f99ae045988b9f4bcf8a750ebe13d78cc1e6b05158b1100c8ac6",
+        "pitch": 18,
+        "yaw": -32,
+        "frame": {
+          "iou": 0.999627,
+          "color": 0.033562
+        },
+        "worst_color": {
+          "x": 432,
+          "y": 96,
+          "size": 96,
+          "iou": 0.996088,
+          "color": 0.095668
+        },
+        "worst_coverage": {
+          "x": 336,
+          "y": 0,
+          "size": 96,
+          "iou": 0.994813,
+          "color": 0.045905
+        }
+      },
+      "vintage_suitcase": {
+        "source_png": "ce3218835441fd5e23ee9ed9a405555568f88034af12aacd790aea5c8eab0ab6",
+        "module_png": "7641290f2cfb82e864f9e8f9ab36429ac024e1c0ac52010f674d8ca4e221c58c",
+        "source_sha256": "bb3456c71e4df6d60cbf33a58f5886b51a2f4592a8ca2bda9c071a90be6613fc",
+        "module_sha256": "b96967309a1b01c2e5c9d38688a1ca83d3d7111ac91528f2cd9691d0ec880f0a",
+        "pitch": 18,
+        "yaw": -32,
+        "frame": {
+          "iou": 0.9973,
+          "color": 0.031673
+        },
+        "worst_color": {
+          "x": 624,
+          "y": 240,
+          "size": 96,
+          "iou": 0.991205,
+          "color": 0.118544
+        },
+        "worst_coverage": {
+          "x": 0,
+          "y": 144,
+          "size": 96,
+          "iou": 0.972235,
+          "color": 0.070722
+        }
+      },
+      "wheelchair_01": {
+        "source_png": "fad2a1b000b3ef778fb6cf398749f0cd5c4179f5dbda96a9eeda43f46e3b2c38",
+        "module_png": "6bc341ff0e091b816cb5c1a71008c86cdfe5e7de9bdb6a57ace97d06703608bd",
+        "source_sha256": "df10b44e3c5ccea3a3ea8451e6ae23251631c027d1e012a7d56331da34345a61",
+        "module_sha256": "0d723dc1b72e4fce54a05b061e1383e460697b6dc2853cc8d568cc6a27609e99",
+        "pitch": 18,
+        "yaw": -32,
+        "frame": {
+          "iou": 0.96536,
+          "color": 0.063917
+        },
+        "worst_color": {
+          "x": 528,
+          "y": 384,
+          "size": 96,
+          "iou": 0.761392,
+          "color": 0.22774
+        },
+        "worst_coverage": {
+          "x": 528,
+          "y": 432,
+          "size": 96,
+          "iou": 0.752558,
+          "color": 0.195337
+        }
+      }
+    }
+  },
+  "back": {
+    "render": {
+      "blender": "4.5.17 LTS",
+      "engine": "Cycles",
+      "device": "GPU",
+      "samples": 32,
+      "size": 768,
+      "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module routes ColorMap alpha separately into Principled Alpha. These showcase views are separate from the historical opaque tests."
+    },
+    "cases": {
+      "circuit_board": {
+        "source_png": "2aae7caac8415edbc747fe4b23f74f5984fa8eb122aa78efd2da77230f4f2443",
+        "module_png": "8549d29c3d3b34b23363bf5f03060adf96576f29a8a59549a257b0fb3d8ff753",
+        "source_sha256": "e8e79c6b950a7208a3efcdfc86fde635a42d2d88f46a52416d17ddfe8eeccc09",
+        "module_sha256": "c05090fcd57994e312a38dbff1019d852005dc149f32c81a1d948ad83f1f8a47",
+        "pitch": 44.0,
+        "yaw": 142.0,
+        "frame": {
+          "iou": 0.998372,
+          "color": 0.060718
+        },
+        "worst_color": {
+          "x": 528,
+          "y": 480,
+          "size": 96,
+          "iou": 0.987365,
+          "color": 0.099704
+        },
+        "worst_coverage": {
+          "x": 96,
+          "y": 240,
+          "size": 96,
+          "iou": 0.967189,
+          "color": 0.097482
+        }
+      },
+      "filmstrip_projector_8mm": {
+        "source_png": "e56a7f774390fa9181306980c7edb4c9f58afa315b076ec9dc24e628d6be95b0",
+        "module_png": "ba6bf671c74589d52971467d75406c37c3fa45ccf47b906c2aea87ec8791554f",
+        "source_sha256": "bca75fd6506f15f5e2c55a26adb9c2ec09e413927d046fda6afd14d37c8da3d3",
+        "module_sha256": "a562881f6d41b8b75ba79c54f7ed813f8c2d7307bbefdc8182afece2f0a42a18",
+        "pitch": 44.0,
+        "yaw": 142.0,
+        "frame": {
+          "iou": 0.989689,
+          "color": 0.035716
+        },
+        "worst_color": {
+          "x": 624,
+          "y": 288,
+          "size": 96,
+          "iou": 0.966586,
+          "color": 0.086072
+        },
+        "worst_coverage": {
+          "x": 240,
+          "y": 576,
+          "size": 96,
+          "iou": 0.931725,
+          "color": 0.071275
+        }
+      },
+      "korean_fire_extinguisher_01": {
+        "source_png": "860320e0e5bbd1228812a63a1158abdfd19ed70d9b5035fc3aee14c409003630",
+        "module_png": "8d1636ad213baaf4dfcc667d19091c052c10a98e5c9a1aa2675c103bd51ffe48",
+        "source_sha256": "8b1aef4dbfbcd5f0c5164d6320b1e4eeeac8c3dd886340472c0cf62e2b5b2180",
+        "module_sha256": "308b9e682ac6f99ae045988b9f4bcf8a750ebe13d78cc1e6b05158b1100c8ac6",
+        "pitch": 44.0,
+        "yaw": 142.0,
+        "frame": {
+          "iou": 0.999757,
+          "color": 0.019159
+        },
+        "worst_color": {
+          "x": 240,
+          "y": 48,
+          "size": 96,
+          "iou": 0.995822,
+          "color": 0.065249
+        },
+        "worst_coverage": {
+          "x": 336,
+          "y": 48,
+          "size": 96,
+          "iou": 0.994884,
+          "color": 0.04101
+        }
+      },
+      "vintage_suitcase": {
+        "source_png": "84878cb63c567660adc6db3300f1a4afc7d1f6b29b8d438e861859e31ae45203",
+        "module_png": "69856fa9c04ac6c7efd2320f70011bb38d334928984a3094812d33e7525f153a",
+        "source_sha256": "bb3456c71e4df6d60cbf33a58f5886b51a2f4592a8ca2bda9c071a90be6613fc",
+        "module_sha256": "b96967309a1b01c2e5c9d38688a1ca83d3d7111ac91528f2cd9691d0ec880f0a",
+        "pitch": 44.0,
+        "yaw": 142.0,
+        "frame": {
+          "iou": 0.997323,
+          "color": 0.041205
+        },
+        "worst_color": {
+          "x": 576,
+          "y": 336,
+          "size": 96,
+          "iou": 0.999982,
+          "color": 0.141322
+        },
+        "worst_coverage": {
+          "x": 336,
+          "y": 240,
+          "size": 96,
+          "iou": 0.982012,
+          "color": 0.04805
+        }
+      },
+      "wheelchair_01": {
+        "source_png": "c5698c49ec5b8e959c547d00a9b16ca76e111509f88bd9d3fd42f73cb2d384dc",
+        "module_png": "c73fa44ca5c437310ae5a8f6ae5ca1aa5b74d3be13f4ab467bf1df14b5703771",
+        "source_sha256": "df10b44e3c5ccea3a3ea8451e6ae23251631c027d1e012a7d56331da34345a61",
+        "module_sha256": "0d723dc1b72e4fce54a05b061e1383e460697b6dc2853cc8d568cc6a27609e99",
+        "pitch": 44.0,
+        "yaw": 142.0,
+        "frame": {
+          "iou": 0.960011,
+          "color": 0.068221
+        },
+        "worst_color": {
+          "x": 432,
+          "y": 576,
+          "size": 96,
+          "iou": 0.824116,
+          "color": 0.164667
+        },
+        "worst_coverage": {
+          "x": 144,
+          "y": 336,
+          "size": 96,
+          "iou": 0.802865,
+          "color": 0.163194
+        }
+      }
+    }
+  },
+  "showcase": {
+    "render": {
+      "blender": "4.5.17 LTS",
+      "engine": "Cycles",
+      "device": "GPU",
+      "samples": 64,
+      "size": 1024,
+      "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module routes ColorMap alpha separately into Principled Alpha. These showcase views are separate from the historical opaque tests."
+    },
+    "cases": {
+      "drill": {
+        "source_png": "6da31b4a5b6c77a898487a467f3cea84126335626687dc98c3e5bd4e0e239a26",
+        "module_png": "879ef5dfd06c82b21d61db65eff5e56d3892a233af7703c42f5499747340e9da",
+        "source_sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+        "module_sha256": "8e110a3f8b74f7e9b23b6ed9ed1c1be7b9a5ff4e96f14ea12eeb4b11441d6ad9",
+        "pitch": 15,
+        "yaw": -36,
+        "frame": {
+          "iou": 0.983072,
+          "color": 0.043092
+        },
+        "worst_color": {
+          "x": 448,
+          "y": 576,
+          "size": 128,
+          "iou": 0.963573,
+          "color": 0.093424
+        },
+        "worst_coverage": {
+          "x": 640,
+          "y": 384,
+          "size": 128,
+          "iou": 0.926501,
+          "color": 0.060539
+        }
+      },
+      "helmet": {
+        "source_png": "424ae58a1dea062b4d91f51fe914cc4e77c3899bedd57e964f3427a3437fad8d",
+        "module_png": "7ed80a7b50cb01b594b2aab8cd72e4666c31248a7f72a033e73584f8f67a57a0",
+        "source_sha256": "431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb",
+        "module_sha256": "cd05b2ad15a85d17c793b4f50e4a58762c2c632c874bfcf44b07b018683974e9",
+        "pitch": 12,
+        "yaw": 32,
+        "frame": {
+          "iou": 0.984743,
+          "color": 0.076131
+        },
+        "worst_color": {
+          "x": 576,
+          "y": 896,
+          "size": 128,
+          "iou": 0.999949,
+          "color": 0.17898
+        },
+        "worst_coverage": {
+          "x": 576,
+          "y": 576,
+          "size": 128,
+          "iou": 0.916608,
+          "color": 0.107923
+        }
+      },
+      "lamp": {
+        "source_png": "3d30a8db06db6eb3fd4baff027ed40c6348e8365e124bf24317fad108c13235b",
+        "module_png": "9f511f8ea71f83b5e7356b57b56cda9c2c62b27f7b53bd60639af17cc2e2fb42",
+        "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+        "module_sha256": "e5cf8820527b31f9f726ab00b341a0438f498b969dd2a8a33c3b6a605f2f8ded",
+        "pitch": 10,
+        "yaw": -25,
+        "frame": {
+          "iou": 0.852171,
+          "color": 0.166912
+        },
+        "worst_color": {
+          "x": 192,
+          "y": 384,
+          "size": 128,
+          "iou": 0.305073,
+          "color": 0.343661
+        },
+        "worst_coverage": {
+          "x": 192,
+          "y": 384,
+          "size": 128,
+          "iou": 0.305073,
+          "color": 0.343661
+        }
+      }
+    }
+  }
+}

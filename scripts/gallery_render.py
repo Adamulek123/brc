@@ -55,7 +55,7 @@ def setup():
     return scene
 
 
-def maps(packet_maps):
+def maps(packet_maps, *, transparency=False):
     material = bpy.data.materials.new("Decoded surface")
     material.use_nodes = True
     tree = material.node_tree
@@ -84,15 +84,19 @@ def maps(packet_maps):
             tree.links.new(output, normal.inputs["Color"])
             output = normal.outputs["Normal"]
         elif key == "ColorMap":
+            # Consuming alpha separately keeps Cycles from folding opacity
+            # into RGB. Preserve the historical opaque benchmark by default.
+            if transparency:
+                tree.links.new(node.outputs["Alpha"], bsdf.inputs["Alpha"])
             # The compiler packs one shared tint plus a grayscale emissive mask.
             tree.links.new(output, bsdf.inputs["Emission Color"])
         tree.links.new(output, bsdf.inputs[targets[key]])
     return material
 
 
-def module(path, orientation):
+def module(path, orientation, *, transparency=False):
     data = packet(path)
-    material = maps(data["maps"])
+    material = maps(data["maps"], transparency=transparency)
     for part in data["parts"]:
         (pose,) = part["poses"]
         points = np.frombuffer(base64.b64decode(pose, validate=True), "<i2").reshape(

@@ -1,12 +1,11 @@
 {
-  "binary_sha256": "b688628b024073846b7c57c1d47546e2db66da2643d57f86f246e2121f38f438",
+  "binary_sha256": "6e691148a29a212b98c7416db419c844997b66764c9640ffcc0043d0e78bb761",
   "texture_basis": "Each embedded GLB image once, including variants, versus every decoded module map. Width × height × 4 bytes, RGBA8 without mipmaps. Not device memory.",
   "triangle_basis": "Default GLB scene triangle instances versus module level 1 triangles.",
   "timing": "Three separate Windows brc fit processes per model. Wall time through process exit, including I/O and selection. Excludes planning, verification and Blender rendering. OS caches may be warm.",
   "changes": "Original GLBs packed and rendered in Blender. Compiled versions simplified, retextured and reconstructed from the selected modules for matching Cycles renders.",
   "reports": [
-    "docs/measurements/production-v4-coverage-windows.json",
-    "docs/measurements/production-v4-diagnostic-windows.json"
+    "docs/measurements/edge-windows.json"
   ],
   "cases": [
     {
@@ -30,26 +29,26 @@
       },
       "module": {
         "image": "images/drill-module.png",
-        "sha256": "08f0885b514af6405c8f827e81de8b2e76d1e9fcdad53520cffd198e9c3130fa",
-        "packet_sha256": "e3e1e76f0b4e6e4f957e5d131a0c251cb59202006c4afaae8547daaea639237e",
+        "sha256": "8e110a3f8b74f7e9b23b6ed9ed1c1be7b9a5ff4e96f14ea12eeb4b11441d6ad9",
+        "packet_sha256": "af7bd511ea2b11a1556c34e8062c9299c9ddcbb5c7a07f1aa5486545d50d3c55",
         "triangles": 5976,
         "mesh_parts": 1,
-        "packet_bytes": 1729620,
+        "packet_bytes": 1766128,
         "texture_rgba_bytes": 1048576
       },
       "trials_ms": [
-        704.366,
-        754.371,
-        707.306
+        779.719,
+        812.795,
+        768.654
       ],
-      "median_ms": 707.306,
+      "median_ms": 779.719,
       "command": "brc fit .local/production/polyhaven/drill_press_01.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json",
       "pitch": 15,
       "yaw": -36,
-      "v4": {
+      "review": {
         "status": "passed",
         "min_iou": 0.9781191542429567,
-        "max_color_mae": 0.025387476459915577,
+        "max_color_mae": 0.01991804801089561,
         "views": [
           0.9781191542429567,
           0.988390814337768,
@@ -86,11 +85,11 @@
         ],
         "base_color": {
           "colors": [
-            0.025387476459915577,
-            0.02314933377735838,
-            0.02428274093700364,
-            0.022127107175193336,
-            0.01989502902881871
+            0.01991804801089561,
+            0.01670857867422745,
+            0.019646078182169194,
+            0.0178991938377661,
+            0.016474496830149878
           ],
           "ious": [
             0.9781191542429567,
@@ -104,7 +103,7 @@
           "passed": true
         },
         "cycles": {
-          "scope": "cycles_agx_rgba",
+          "scope": "cycles_agx_straight_alpha",
           "samples": 16,
           "views": [
             {
@@ -112,7 +111,7 @@
               "yaw": 20,
               "light_scale": 0.25,
               "iou": 0.9816684321471425,
-              "color": 0.016497129340062384,
+              "color": 0.016054318549442174,
               "passed": true
             },
             {
@@ -120,7 +119,7 @@
               "yaw": 20,
               "light_scale": 1.0,
               "iou": 0.9816684321471425,
-              "color": 0.02956744835322953,
+              "color": 0.028777188469314742,
               "passed": true
             },
             {
@@ -128,7 +127,7 @@
               "yaw": 115,
               "light_scale": 0.25,
               "iou": 0.9855569437729298,
-              "color": 0.01481711410154845,
+              "color": 0.014585246730616145,
               "passed": true
             },
             {
@@ -136,7 +135,7 @@
               "yaw": 115,
               "light_scale": 1.0,
               "iou": 0.9855569437729298,
-              "color": 0.026299964563949264,
+              "color": 0.025830615572037217,
               "passed": true
             },
             {
@@ -144,7 +143,7 @@
               "yaw": 230,
               "light_scale": 0.25,
               "iou": 0.9890891483559134,
-              "color": 0.015369835467338368,
+              "color": 0.014651182182929347,
               "passed": true
             },
             {
@@ -152,17 +151,18 @@
               "yaw": 230,
               "light_scale": 1.0,
               "iou": 0.9890891483559134,
-              "color": 0.029355634449342177,
+              "color": 0.02797665177808499,
               "passed": true
             }
           ],
           "passed": true
         },
-        "max_lit_mae": 0.02956744835322953,
+        "max_lit_mae": 0.028777188469314742,
         "issues": {
           "degenerate": 15,
           "merged_static_parts": 1,
-          "redistributed_budget": 1
+          "redistributed_budget": 1,
+          "reprojected_uv": 4
         }
       }
     },
@@ -195,15 +195,15 @@
         "texture_rgba_bytes": 1048576
       },
       "trials_ms": [
-        815.865,
-        830.68,
-        852.377
+        801.949,
+        858.5,
+        893.603
       ],
-      "median_ms": 830.68,
+      "median_ms": 858.5,
       "command": "brc fit .local/production/khronos/FlightHelmet.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json",
       "pitch": 12,
       "yaw": 32,
-      "v4": {
+      "review": {
         "status": "passed",
         "min_iou": 0.9804779986598169,
         "max_color_mae": 0.04685206189702178,
@@ -265,61 +265,61 @@
           "passed": true
         },
         "cycles": {
-          "scope": "cycles_agx_rgba",
+          "scope": "cycles_agx_straight_alpha",
           "samples": 16,
           "views": [
             {
               "pitch": -15,
               "yaw": 20,
               "light_scale": 0.25,
-              "iou": 0.986882982129119,
-              "color": 0.035558070226621594,
+              "iou": 0.986851667012206,
+              "color": 0.036719866839002926,
               "passed": true
             },
             {
               "pitch": -15,
               "yaw": 20,
               "light_scale": 1.0,
-              "iou": 0.986882982129119,
-              "color": 0.05325389988435864,
+              "iou": 0.986851667012206,
+              "color": 0.05538541340175211,
               "passed": true
             },
             {
               "pitch": 35,
               "yaw": 115,
               "light_scale": 0.25,
-              "iou": 0.9900858293508041,
-              "color": 0.024294686939137937,
+              "iou": 0.9897385789501186,
+              "color": 0.0243634305076043,
               "passed": true
             },
             {
               "pitch": 35,
               "yaw": 115,
               "light_scale": 1.0,
-              "iou": 0.9900858293508041,
-              "color": 0.03723260821505001,
+              "iou": 0.9897385789501186,
+              "color": 0.03739685520618671,
               "passed": true
             },
             {
               "pitch": 60,
               "yaw": 230,
               "light_scale": 0.25,
-              "iou": 0.9911351507424411,
-              "color": 0.02335590417584434,
+              "iou": 0.9901940504042266,
+              "color": 0.023424242501225247,
               "passed": true
             },
             {
               "pitch": 60,
               "yaw": 230,
               "light_scale": 1.0,
-              "iou": 0.9911351507424411,
-              "color": 0.037898479768373954,
+              "iou": 0.9901940504042266,
+              "color": 0.038150339616674835,
               "passed": true
             }
           ],
           "passed": true
         },
-        "max_lit_mae": 0.05325389988435864,
+        "max_lit_mae": 0.05538541340175211,
         "issues": {
           "approximate_lobe": 6,
           "ignored_occlusion": 1,
@@ -356,15 +356,15 @@
         "texture_rgba_bytes": 1310720
       },
       "trials_ms": [
-        705.836,
-        701.613,
-        740.579
+        733.1,
+        731.239,
+        740.945
       ],
-      "median_ms": 705.836,
+      "median_ms": 733.1,
       "command": "brc fit .local/production/khronos/StainedGlassLamp.glb --triangles 6000 --parts 24 --texture-bytes 1310720 --packet-bytes 3200000 --coverage-control --brief --json",
       "pitch": 10,
       "yaw": -25,
-      "v4": {
+      "review": {
         "status": "lighting_failed",
         "min_iou": 0.9503576450449349,
         "max_color_mae": 0.05863724404312897,
@@ -432,61 +432,61 @@
           "passed": true
         },
         "cycles": {
-          "scope": "cycles_agx_rgba",
+          "scope": "cycles_agx_straight_alpha",
           "samples": 16,
           "views": [
             {
               "pitch": -15,
               "yaw": 20,
               "light_scale": 0.25,
-              "iou": 0.9644185634381398,
-              "color": 0.17913513193178204,
+              "iou": 0.8541987460732395,
+              "color": 0.15230397795519374,
               "passed": false
             },
             {
               "pitch": -15,
               "yaw": 20,
               "light_scale": 1.0,
-              "iou": 0.9644185634381398,
-              "color": 0.1857813479535179,
+              "iou": 0.8541987460732395,
+              "color": 0.156624894700231,
               "passed": false
             },
             {
               "pitch": 35,
               "yaw": 115,
               "light_scale": 0.25,
-              "iou": 0.9709153069226216,
-              "color": 0.18132244883085882,
+              "iou": 0.8316528360194636,
+              "color": 0.16422328867774902,
               "passed": false
             },
             {
               "pitch": 35,
               "yaw": 115,
               "light_scale": 1.0,
-              "iou": 0.9709153069226216,
-              "color": 0.16624958534705925,
+              "iou": 0.8316528360194636,
+              "color": 0.1648406281189079,
               "passed": false
             },
             {
               "pitch": 60,
               "yaw": 230,
               "light_scale": 0.25,
-              "iou": 0.9885471844853042,
-              "color": 0.2074741484307747,
+              "iou": 0.8339266170720478,
+              "color": 0.18056462852869953,
               "passed": false
             },
             {
               "pitch": 60,
               "yaw": 230,
               "light_scale": 1.0,
-              "iou": 0.9885471844853042,
-              "color": 0.18046604967580512,
+              "iou": 0.8339266170720478,
+              "color": 0.17186854174590596,
               "passed": false
             }
           ],
           "passed": false
         },
-        "max_lit_mae": 0.2074741484307747,
+        "max_lit_mae": 0.18056462852869953,
         "issues": {
           "approximate_lobe": 16,
           "component_proxies": 1,
@@ -504,6 +504,6 @@
     "device": "GPU",
     "samples": 64,
     "size": 1024,
-    "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module uses the v4 opaque Cycles reconstruction. These showcase views are separate from the independent tests."
+    "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module routes ColorMap alpha separately into Principled Alpha. These showcase views are separate from the historical opaque tests."
   }
 }
