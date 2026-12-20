@@ -85,13 +85,23 @@ def measure(a, b):
     return float(overlap / union), float(err.sum(dtype=np.float64) / (3 * union))
 
 
-def compare(job, work, *, transparency=False, samples=16, source_repeat_seed=None):
+def compare(
+    job,
+    work,
+    *,
+    transparency=False,
+    samples=16,
+    source_repeat_seed=None,
+    diagnostic_bounces=None,
+):
     rows = []
     for label in ("source", "module"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         scene = setup()
         scene.render.resolution_x = scene.render.resolution_y = 256
         scene.cycles.samples = samples
+        if diagnostic_bounces is not None:
+            scene.cycles.max_bounces = diagnostic_bounces
         repeat = label == "module" and source_repeat_seed is not None
         if repeat:
             scene.cycles.seed = source_repeat_seed
@@ -134,7 +144,9 @@ def compare(job, work, *, transparency=False, samples=16, source_repeat_seed=Non
                     )
     return {
         "scope": (
-            "source_repeat"
+            "bounce_diagnostic"
+            if diagnostic_bounces is not None
+            else "source_repeat"
             if source_repeat_seed is not None
             else "cycles_agx_straight_alpha"
             if transparency

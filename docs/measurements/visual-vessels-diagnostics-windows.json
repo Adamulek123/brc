@@ -1,0 +1,60 @@
+{
+  "samples": 256,
+  "diagnostic": true,
+  "rows": {
+    "khronos-glassvaseflowers": {
+      "module_sha256": "2932bae06fabb5e2acd60af668a3633d299e4fc5353b60feb9a8c3de0c9fd05f",
+      "source_sha256": "faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9579150524399694,
+          "color": 0.04825399676666821,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9579150524399694,
+          "color": 0.07068486898714531,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9633641560038657,
+          "color": 0.059725342235454774,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9633641560038657,
+          "color": 0.08593892665249202,
+          "passed": false
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9642452722951568,
+          "color": 0.048599188566838536,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9642452722951568,
+          "color": 0.0762039703717879,
+          "passed": false
+        }
+      ]
+    }
+  }
+}

@@ -117,12 +117,42 @@ def check(report, *, require_repairs=True):
             k for k in REPAIRED if report["verified"][k] != "automatic"
         )
         require(not regressions, f"lost automatic visual repairs: {regressions}")
+        previous = json.loads(PIN.with_name("visual-vessels-windows.json").read_bytes())
         for key, row in rows.items():
             check_decisions(key, row)
+            check_views(key, row, previous["rows"][key])
     return not failures
 
 
+def check_views(key, row, previous):
+    """Keep passing angles even on assets that still miss another light."""
+
+    def angles(result):
+        return {
+            (v["pitch"], v["yaw"], v["light_scale"]): v
+            for v in result["cycles"]["views"]
+        }
+
+    current = angles(row)
+    for angle, before in angles(previous).items():
+        after = current[angle]
+        require(
+            before["iou"] < 0.95 or after["iou"] >= 0.95,
+            f"lost lighting coverage on {key} {angle}",
+        )
+        require(
+            before["color"] > 0.06 or after["color"] <= 0.06,
+            f"lost lighting color on {key} {angle}",
+        )
+
+
 def check_decisions(key, row):
+    hollow = row["issues"].get("hollow_glass_proxy", 0) > 0
+    require(
+        row["decisions"].get("hollow_glass") is hollow
+        and (not hollow or row["decisions"].get("review_transparency") is True),
+        f"inconsistent hollow glass disclosure on {key}",
+    )
     for flag in (
         "periodic_texture",
         "periodic_surface_fit",

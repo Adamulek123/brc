@@ -374,6 +374,7 @@ pub(crate) fn fit_profiles(
                 "retried_without_transfer": fallback,
                 "attachment_anchors":has("attachment_anchors"),
                 "reflective_cutout":has("reflective_cutout"),
+                "hollow_glass":has("hollow_glass_proxy"),
                 "periodic_texture":has("periodic_texture"),
                 "periodic_surface_fit":has("periodic_surface_fit"),
                 "sheen_roughness_only":has("sheen_roughness_only"),
@@ -384,7 +385,7 @@ pub(crate) fn fit_profiles(
                     || has("directional_texture_strips") || has("attachment_anchors")
                     || issues.iter().any(|i| i["channel"] == "Sheen Weight"),
                 "review_other_angles": marginal,
-                "review_transparency":issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
+                "review_transparency":has("hollow_glass_proxy") || issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
             });
         }
         row["actual"] = result["resources"]["actual"].take();

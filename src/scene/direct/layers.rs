@@ -158,6 +158,27 @@ pub(super) fn known(ext: &str) -> bool {
 }
 
 impl Layers {
+    // Restrict the vessel approximation to clear, uncoated, untinted
+    // interfaces. A color absorption map or a varying transmission mask
+    // must keep its authored UVs and the ordinary material path.
+    pub(super) fn clear_wall(&self, images: &[Option<Pixels>]) -> bool {
+        self.mode == AlphaMode::Opaque
+            && self.transmission == 1.
+            && self.transmission_map.is_none()
+            && self.thickness > 0.
+            && self.attenuation == Vec3::ONE
+            && self.coat == 0.
+            && self.sheen == Vec3::ZERO
+            && self.diffuse == 0.
+            && (0.90..=0.94).contains(&self.slab_throughput)
+            // Only green encodes thickness. Constant masks, including a
+            // zero-thickness sheet, must match the unmapped material path.
+            && self.thickness_map.is_some_and(|map| {
+                let data = &images[map.index].as_ref().expect("referenced image").data;
+                data.chunks_exact(3).skip(1).any(|p| p[1] != data[1])
+            })
+    }
+
     pub(super) fn uniform_volume(&self) -> bool {
         self.transmission > 0.
             && self.transmission_map.is_none()

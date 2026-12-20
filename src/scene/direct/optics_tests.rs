@@ -42,6 +42,27 @@ fn adaptive_mask_preserves_real_holes_and_the_reflecting_surface() {
 }
 
 #[test]
+fn hollow_proxy_requires_a_varying_thickness_channel() {
+    let m = material(json!({
+        "pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0},
+        "extensions":{
+            "KHR_materials_transmission":{"transmissionFactor":1},
+            "KHR_materials_volume":{"thicknessFactor":0.2,"thicknessTexture":{"index":0}}
+        }
+    }))
+    .unwrap();
+    for (a, b) in [(0, 0), (255, 255), (128, 128), (32, 64)] {
+        let pixels = Pixels {
+            width: 2,
+            height: 1,
+            data: vec![0, a, 255, 255, b, 0],
+            alpha: vec![],
+        };
+        assert_eq!(m.layers.clear_wall(&[Some(pixels)]), a != b);
+    }
+}
+
+#[test]
 fn mapped_volume_requires_both_color_and_roughness_variation() {
     let m = material(json!({
         "pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":0}},

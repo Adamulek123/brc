@@ -4,6 +4,7 @@ mod blend;
 mod charts;
 mod components;
 mod extent;
+mod hollow;
 mod panels;
 pub(crate) use blend::check_blend_size;
 mod direct;
@@ -31,6 +32,8 @@ struct Tile {
     rect: [usize; 3],
     #[serde(skip)]
     fit_height: Option<usize>,
+    #[serde(skip)]
+    clear_wall: Option<f32>,
     #[serde(skip)]
     strips: Option<std::sync::Arc<direct::strips::Plan>>,
     #[serde(skip)]
@@ -2267,6 +2270,14 @@ fn compile_profile(
             }
         }
     }
+    let hollow = static_fit
+        && !baked
+        && !repeated
+        && args.fit_adaptive
+        && lods == 1
+        && direct_atlas
+            .as_mut()
+            .is_some_and(|atlas| hollow::apply(&mut stage, &mut parts, atlas));
     drop(samples);
     let (atlas, lighting) = if let Some(atlas) = direct_atlas {
         (atlas, None)
@@ -2545,7 +2556,7 @@ fn compile_profile(
             (write(), inspect())
         };
     let outputs = outputs?;
-    if static_fit && !repeated && !baked && matches!(size, 32 | 64 | 128 | 256) {
+    if static_fit && !repeated && !baked && !hollow && matches!(size, 32 | 64 | 128 | 256) {
         scratch.atlases.insert(size, atlas);
     }
     let comparison = if fit_score.is_null() {

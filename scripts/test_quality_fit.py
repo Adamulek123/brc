@@ -212,7 +212,7 @@ class ReleaseGate(unittest.TestCase):
 
     def test_disclose_approximations(self):
         def candidate():
-            path = release.PIN.with_name("visual-materials-windows.json")
+            path = release.PIN.with_name("visual-vessels-windows.json")
             return json.loads(path.read_bytes())
 
         with redirect_stdout(io.StringIO()):
@@ -224,6 +224,8 @@ class ReleaseGate(unittest.TestCase):
                 ("khronos-sheencloth", "ignored_occlusion"),
                 ("khronos-sheencloth", "sheen_roughness_only"),
                 ("khronos-glassbrokenwindow", "reflective_cutout"),
+                ("khronos-glassvaseflowers", "hollow_glass"),
+                ("khronos-glassvaseflowers", "review_transparency"),
             ):
                 report = candidate()
                 report["rows"][key]["decisions"][flag] = False
@@ -233,6 +235,22 @@ class ReleaseGate(unittest.TestCase):
             report["rows"]["khronos-sheencloth"]["decisions"]["normal_transfer"] = True
             with self.assertRaisesRegex(ValueError, "periodic normal transfer"):
                 release.check(report)
+
+    def test_partial_lighting_regressions(self):
+        path = release.PIN.with_name("visual-vessels-windows.json")
+        key = "khronos-glassvaseflowers"
+        prior = json.loads(path.read_bytes())["rows"][key]
+        row = json.loads(path.read_bytes())["rows"][key]
+        views = row["cycles"]["views"]
+        views.reverse()
+        release.check_views(key, row, prior)
+        next(v for v in views if v["passed"])["color"] = 0.061
+        with self.assertRaisesRegex(ValueError, "lost lighting color"):
+            release.check_views(key, row, prior)
+        for view in views:
+            view["iou"] = 0.94
+        with self.assertRaisesRegex(ValueError, "lost lighting coverage"):
+            release.check_views(key, row, prior)
 
     def test_incomplete_or_false_pass(self):
         def original():

@@ -1562,6 +1562,18 @@ impl Scene {
                 name: m.name.clone(),
                 rect: [x + 2, y + 2, stride - 4],
                 fit_height: Some(height - 4),
+                clear_wall: (m.glass_reflection(paint_options)
+                    && materials.len() <= 16
+                    && m.base == Vec3::ONE
+                    && m.metal == 0.
+                    && m.rough == 0.
+                    && m.tint.is_none()
+                    && m.textures().count() == 1
+                    && !m.sides
+                    && strips.is_none()
+                    && plan.is_none()
+                    && m.layers.clear_wall(&images))
+                .then_some(m.layers.slab_throughput),
                 strips: strips.clone(),
                 constant: m.tint.is_none() && m.textures().next().is_none(),
                 glossy_coat: if adaptive && m.mr.is_none() && m.layers.transmission == 0. {
