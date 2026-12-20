@@ -2,6 +2,8 @@
 mod layers;
 mod layout;
 mod mip;
+#[cfg(test)]
+mod optics_tests;
 pub(super) mod strips;
 mod texture_png;
 mod tint;
@@ -252,6 +254,26 @@ impl Pixels {
     }
 }
 
+// The target shares a color between reflection and emission. Preserve the
+// brighter component per channel, then solve min ||mask * color - glow||².
+fn emissive_tint(surface: Vec3, glow: Vec3) -> (Vec3, f32) {
+    let color = surface.max(glow);
+    let mask = color.dot(glow) / color.length_squared().max(f32::MIN_POSITIVE);
+    (color, mask.clamp(0., 1.))
+}
+
+#[derive(Clone, Copy)]
+struct PaintOptions {
+    blender_atlas: bool,
+    adaptive: bool,
+    backlit_atlas: bool,
+}
+const ADAPTIVE: PaintOptions = PaintOptions {
+    blender_atlas: false,
+    adaptive: true,
+    backlit_atlas: false,
+};
+
 struct Material {
     tint: Option<tint::Field>,
     base: Vec3,
@@ -353,7 +375,11 @@ impl Material {
         images: &[Option<Pixels>],
         [width, height]: [usize; 2],
         colors: &[Vec3],
-        (blender_atlas, adaptive): (bool, bool),
+        PaintOptions {
+            blender_atlas,
+            adaptive,
+            backlit_atlas,
+        }: PaintOptions,
         filter: bool,
         panel: Option<&super::panels::Plan>,
     ) -> Vec<[u8; 10]> {
@@ -369,8 +395,9 @@ impl Material {
         let (color, mr, normal) = (image(self.color), image(self.mr), image(self.normal));
         let (ao, emissive) = (image(self.ao), image(self.emissive));
         // The bridge samples image pixels at point centers and leaves glTF
-        // occlusion disconnected. This policy belongs to one profile only.
-        let strength = if blender_atlas {
+        // occlusion disconnected. For a backlit assembly, painting indirect
+        // shadows into the directly lit tint darkens its illuminated trim.
+        let strength = if blender_atlas || backlit_atlas {
             0.
         } else {
             self.occlusion_strength
@@ -437,25 +464,35 @@ impl Material {
                 // and a scalar mask. Occlusion never attenuates emission.
                 let glow = glow * self.layers.emissive_strength;
                 let glow = glow / glow.max_element().max(1.);
-                let peak = glow.max_element();
-                // Transmitted light and surface glow already share the
-                // stained tint. Mixing emission into the tint a second time
-                // would wash it out under direct illumination.
                 let backlit = panel.is_some()
                     || (adaptive
                         && self.layers.backlit_coating
                         && self.layers.transmission > 0.
                         && self.layers.coat > 0.);
-                let c = if backlit {
-                    shaded
+                let (c, peak) = if backlit_atlas
+                    && self.emission != Vec3::ZERO
+                    && self.layers.emissive_strength > 0.
+                {
+                    // Coated luminous panes already include transmitted light
+                    // in the glow. Apply interface loss only to the surface.
+                    let surface = if backlit {
+                        shaded * self.layers.slab_throughput
+                    } else {
+                        shaded
+                    };
+                    emissive_tint(surface, glow)
                 } else {
-                    shaded * (1. - peak) + glow
-                };
-                // Emission is the surface tint multiplied by a scalar mask.
-                let peak = if adaptive && backlit {
-                    (peak / c.max_element().max(f32::EPSILON)).min(1.)
-                } else {
-                    peak
+                    let peak = glow.max_element();
+                    if backlit {
+                        let mask = if adaptive {
+                            (peak / shaded.max_element().max(f32::EPSILON)).min(1.)
+                        } else {
+                            peak
+                        };
+                        (shaded, mask)
+                    } else {
+                        (shaded * (1. - peak) + glow, peak)
+                    }
                 };
                 (c.to_array().map(|x| byte(srgb(x))), byte(peak))
             } else {
@@ -1151,7 +1188,11 @@ impl Scene {
         let mut panel = None;
         if (filter || adaptive) && !blender_atlas && materials.len() > 1 {
             for (id, m) in materials.iter().enumerate() {
-                if m.tint.is_some() || m.layers.transmission == 0. || m.emissive.is_none() {
+                if m.tint.is_some()
+                    || m.layers.transmission == 0.
+                    || m.emissive.is_none()
+                    || (adaptive && (m.emission == Vec3::ZERO || m.layers.emissive_strength == 0.))
+                {
                     continue;
                 }
                 let Some(base) = m.color else { continue };
@@ -1224,7 +1265,7 @@ impl Scene {
             if plan.width() > 0 {
                 let width = size - plan.width();
                 let shared = |i: usize| {
-                    materials[i].paint(&images, [width, size], &[], (false, true), true, None)
+                    materials[i].paint(&images, [width, size], &[], ADAPTIVE, true, None)
                 };
                 if grid == 1 || shared(0) == shared(1) {
                     allocation = Some(vec![(0, 0, width, size); materials.len()]);
@@ -1238,6 +1279,7 @@ impl Scene {
             issues.push(json!({"code":"adaptive_atlas","rectangles":rects}));
         }
         let mut raster_budget = 32_000_000;
+        let backlit_atlas = featured.is_some() && allocation.is_some();
         for (i, m) in materials.iter().enumerate() {
             let default_height = tile_height(
                 size,
@@ -1284,7 +1326,11 @@ impl Scene {
                     &images,
                     [stride, height],
                     &colors,
-                    (blender_atlas, adaptive),
+                    PaintOptions {
+                        blender_atlas,
+                        adaptive,
+                        backlit_atlas,
+                    },
                     filter,
                     plan.as_ref(),
                 );
@@ -1300,7 +1346,7 @@ impl Scene {
                     }
                 }
             }
-            if (blender_atlas || m.ignored_ao) && m.ao.is_some() {
+            if (blender_atlas || backlit_atlas || m.ignored_ao) && m.ao.is_some() {
                 issues.push(json!({"code":"ignored_occlusion","material":m.name}));
             }
             for (channel, active) in [

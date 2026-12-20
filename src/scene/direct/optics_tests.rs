@@ -1,0 +1,91 @@
+use super::*;
+
+fn material(data: Value) -> Result<Material> {
+    let doc = gltf::Document::from_json(serde_json::from_value(json!({
+        "asset":{"version":"2.0"},
+        "images":[{"uri":"test.png"}],
+        "textures":[{"source":0}],
+        "materials":[data]
+    }))?)?;
+    Material::new(doc.materials().next().unwrap(), &doc, glam::Vec4::ONE)
+}
+
+#[test]
+fn independent_glow_uses_the_best_scalar_mask() {
+    let tint = Vec3::new(1., 0.3, 0.2);
+    let glow = Vec3::new(0.1, 0.6, 0.25);
+    let (c, mask) = emissive_tint(tint, glow);
+    assert_eq!(c, Vec3::new(1., 0.6, 0.25));
+    assert!((glow - mask * c).dot(c).abs() < 1e-6);
+    assert_eq!(emissive_tint(Vec3::ZERO, glow), (glow, 1.));
+    assert_eq!(emissive_tint(tint, Vec3::ZERO), (tint, 0.));
+    assert_eq!(emissive_tint(Vec3::ZERO, Vec3::ZERO), (Vec3::ZERO, 0.));
+    let m = material(json!({"emissiveFactor":[0.5,0.,0.]})).unwrap();
+    let paint = |backlit_atlas| {
+        m.paint(
+            &[],
+            [16, 16],
+            &[],
+            PaintOptions {
+                backlit_atlas,
+                ..ADAPTIVE
+            },
+            true,
+            None,
+        )
+    };
+    assert_eq!(paint(true)[0][9], 43);
+    assert_eq!(paint(false)[0][9], 128);
+}
+
+#[test]
+fn solid_ior_changes_only_adaptive_transmission() {
+    let pane = |ior, thickness| {
+        material(json!({"extensions":{
+            "KHR_materials_ior":{"ior":ior},
+            "KHR_materials_volume":{"thicknessFactor":thickness},
+            "KHR_materials_transmission":{"transmissionFactor":1}
+        }}))
+    };
+    let alpha = |m: Material, adaptive| {
+        m.layers
+            .alpha(None, Vec2::ZERO, None, &|_| None, adaptive, Vec3::ONE)
+    };
+    assert_eq!(alpha(pane(1.5, 1.).unwrap(), true), 20);
+    assert_eq!(alpha(pane(1., 1.).unwrap(), true), 0);
+    assert_eq!(alpha(pane(1.5, 0.).unwrap(), true), 31);
+    assert_eq!(alpha(pane(1., 1.).unwrap(), false), 31);
+    assert!(pane(0.9, 1.).is_err());
+    let varying = material(json!({"extensions":{
+        "KHR_materials_volume":{"thicknessFactor":1,"thicknessTexture":{"index":0}},
+        "KHR_materials_transmission":{"transmissionFactor":1}
+    }}))
+    .unwrap();
+    assert_eq!(alpha(varying, true), 31);
+}
+
+#[test]
+fn backlit_layout_shares_small_cells_without_overlaps() {
+    let ao = json!({"occlusionTexture":{"index":0}});
+    let ornament = json!({"normalTexture":{"index":0}});
+    for size in [128, 256, 512] {
+        for n in 1..=14 {
+            let materials: Vec<_> = (0..16)
+                .map(|i| material(if i < n { ao.clone() } else { ornament.clone() }).unwrap())
+                .collect();
+            let Some(rects) = layout::featured(&materials, 15, size) else {
+                assert!(8 * n > size / 2);
+                continue;
+            };
+            for (i, &(x, y, w, h)) in rects.iter().enumerate() {
+                assert!(x + w <= size && y + h <= size && w >= 8 && h >= 8);
+                assert!(
+                    rects[..i]
+                        .iter()
+                        .all(|&(a, b, u, v)| x + w <= a || a + u <= x || y + h <= b || b + v <= y)
+                );
+            }
+            assert!(rects[0].3 < rects[n].3);
+        }
+    }
+}

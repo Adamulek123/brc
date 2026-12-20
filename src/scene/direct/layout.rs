@@ -57,7 +57,7 @@ pub(super) fn plan(
     let mut weights = Vec::new();
     let mut samples = Vec::new();
     for (i, m) in materials.iter().enumerate() {
-        let tile = m.paint(images, [32, 32], &[], (false, true), true, None);
+        let tile = m.paint(images, [32, 32], &[], super::ADAPTIVE, true, None);
         let score = contrast(&tile, 32);
         // Reserve room for high-frequency text and for tints not in the probe.
         let weight = if m.tint.is_some() {
@@ -77,7 +77,7 @@ pub(super) fn plan(
         && samples[0] == samples[1]
     {
         let full =
-            |i: usize| materials[i].paint(images, [size, size], &[], (false, true), true, None);
+            |i: usize| materials[i].paint(images, [size, size], &[], super::ADAPTIVE, true, None);
         if full(0) == full(1) {
             return Some(vec![(0, 0, size, size); 2]);
         }
@@ -88,31 +88,41 @@ pub(super) fn plan(
     Some(out)
 }
 
-// A paired UV sheet needs continuous space. Put the constant factors in a
-// narrow column so they cannot squeeze the other textures into thin strips.
+// In a backlit atlas AO isn't baked into the direct light. AO-only materials
+// can share the constant column, preserving space for etched normal maps.
 pub(super) fn featured(materials: &[Material], main: usize, size: usize) -> Option<Vec<Rect>> {
     if !(128..=512).contains(&size) || materials.len() > 16 {
         return None;
     }
-    let (constant, detailed): (Vec<_>, Vec<_>) = (0..materials.len())
-        .filter(|&i| i != main)
-        .partition(|&i| materials[i].tint.is_none() && materials[i].textures().next().is_none());
+    let (constant, detailed): (Vec<_>, Vec<_>) =
+        (0..materials.len()).filter(|&i| i != main).partition(|&i| {
+            let m = &materials[i];
+            m.tint.is_none()
+                && m.color.is_none()
+                && m.mr.is_none()
+                && m.normal.is_none()
+                && m.emissive.is_none()
+                && m.layers.textures().next().is_none()
+        });
     if constant.is_empty() || detailed.is_empty() {
         return None;
     }
-    let bottom = (size * 5 / 16).max(8 * constant.len());
+    let bottom = (size * 3 / 8).max(8 * constant.len());
     if bottom > size / 2 || detailed.len() * 8 > size - 8 {
         return None;
     }
+    let col = (bottom / constant.len())
+        .min(24)
+        .min(size - detailed.len() * 8);
     let mut out = vec![(0, 0, 0, 0); materials.len()];
     let y = size - bottom;
     out[main] = (0, 0, size, y);
     for (i, &id) in detailed.iter().enumerate() {
-        let edge = |i: usize| i * (size - 8) / detailed.len();
+        let edge = |i: usize| i * (size - col) / detailed.len();
         out[id] = (edge(i), y, edge(i + 1) - edge(i), bottom);
     }
     for (i, &id) in constant.iter().enumerate() {
-        out[id] = (size - 8, y + 8 * i, 8, 8);
+        out[id] = (size - col, y + col * i, col, col);
     }
     Some(out)
 }

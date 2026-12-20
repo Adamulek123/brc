@@ -128,6 +128,7 @@ pub(super) struct Layers {
     sheen_map: Option<Map>,
     sheen_rough_map: Option<Map>,
     pub transmission: f32,
+    pub slab_throughput: f32,
     transmission_map: Option<Map>,
     pub(super) backlit_coating: bool,
     pub diffuse: f32,
@@ -207,6 +208,8 @@ impl Layers {
         );
         let distance = number(volume, "attenuationDistance", f32::INFINITY, f32::MAX)?;
         ensure!(distance > 0., "invalid attenuationDistance");
+        let ior = number(ext("KHR_materials_ior"), "ior", 1.5, f32::MAX)?;
+        ensure!(ior == 0. || ior >= 1., "invalid refractive index");
         let cutoff = m.alpha_cutoff().unwrap_or(0.5);
         let [red, green, blue, _] = m.pbr_metallic_roughness().base_color_factor();
         let volume_tint = Vec3::new(red, green, blue);
@@ -228,6 +231,7 @@ impl Layers {
             sheen_map: map(sheen, "sheenColorTexture")?.map(Map::color),
             sheen_rough_map: map(sheen, "sheenRoughnessTexture")?,
             transmission: factor(transmission, "transmissionFactor")?,
+            slab_throughput: slab_throughput(ior),
             transmission_map: map(transmission, "transmissionTexture")?,
             backlit_coating: m.alpha_mode() == AlphaMode::Mask
                 && m.emissive_texture().is_some()
@@ -306,8 +310,8 @@ impl Layers {
         }
         // A straight-alpha surface cannot refract or filter the background.
         // For colored solids, only the least-transmitted fraction of white
-        // light may pass unchanged. Leave clear glass on the bridge policy.
-        let neutral = if self.thickness > 0. {
+        // light may pass unchanged. Thin sheets keep the bridge policy.
+        let throughput = if self.thickness > 0. {
             let tint = volume_tint
                 * base.map_or(Vec3::ONE, |i| {
                     i.rgb(uv, None, bridge).map(|c| {
@@ -326,12 +330,19 @@ impl Layers {
                 } else {
                     Vec3::ONE
                 };
-                (tint * absorption).min_element()
+                // A thickness map describes varying path lengths. Don't
+                // assume parallel interfaces on curved or hollow shells.
+                let interfaces = if self.thickness_map.is_none() {
+                    self.slab_throughput
+                } else {
+                    0.88
+                };
+                interfaces * (tint * absorption).min_element().clamp(0., 1.)
             } else {
-                1.
+                0.88
             }
         } else {
-            1.
+            0.88
         };
         // On backlit, coated cutouts the emissive texture already supplies
         // transmitted radiance. Letting the full background through as well
@@ -341,7 +352,7 @@ impl Layers {
         } else {
             0.
         };
-        approximate_alpha(coverage, transmitted, neutral, coat)
+        approximate_alpha(coverage, transmitted, throughput, coat)
     }
     pub fn sheen_color<'a>(
         &self,
@@ -399,15 +410,26 @@ impl Layers {
     }
 }
 
-fn approximate_alpha(coverage: u8, transmitted: f32, neutral: f32, coat: f32) -> u8 {
-    let throughput = (0.88 * neutral.clamp(0., 1.)).min(1. - 0.96 * coat.clamp(0., 1.));
+// Normal incidence in air. Sum the transmitted paths through two interfaces,
+// including repeated internal reflections. glTF uses IOR zero for F0 = 1.
+fn slab_throughput(ior: f32) -> f32 {
+    let f0 = ((ior - 1.) / (ior + 1.)).powi(2);
+    (1. - f0) / (1. + f0)
+}
+
+fn approximate_alpha(coverage: u8, transmitted: f32, throughput: f32, coat: f32) -> u8 {
+    let throughput = throughput.min(1. - 0.96 * coat.clamp(0., 1.));
     (coverage as f32 * (1. - throughput * transmitted)).round() as u8
 }
 
 #[test]
 fn tinted_glass_retains_coverage_and_cutouts() {
-    assert_eq!(approximate_alpha(255, 1., 1., 0.), 31);
-    assert_eq!(approximate_alpha(255, 1., 0.2, 0.), 210);
+    assert_eq!(approximate_alpha(255, 1., 0.88, 0.), 31);
+    assert_eq!(approximate_alpha(255, 1., 0.88 * 0.2, 0.), 210);
+    assert_eq!(approximate_alpha(255, 1., slab_throughput(1.), 0.), 0);
+    assert_eq!(approximate_alpha(255, 1., slab_throughput(1.5), 0.), 20);
+    assert_eq!(approximate_alpha(255, 1., slab_throughput(0.), 0.), 255);
+    assert!(slab_throughput(1.4) > slab_throughput(1.52));
     assert_eq!(approximate_alpha(255, 1., 1., 1.), 245);
     assert_eq!(approximate_alpha(0, 1., 1., 1.), 0);
     assert_eq!(approximate_alpha(123, 0., 0.5, 1.), 123);

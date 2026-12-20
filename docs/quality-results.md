@@ -1,5 +1,7 @@
 # Mobile fit review
 
+The [backlit glass follow-up](optics.md) improved the lamp's worst lighting error from 0.09350 to 0.08797. The other eight modules stayed byte-identical. The table below preserves the earlier build.
+
 **Eight of nine static GLBs passed all independent whole-view checks.** All nine fit 6,000 triangles, 24 mesh parts, 1,310,720 bytes of decoded RGBA textures and 3,200,000 packet bytes. Every texture was at most 256 × 256. The same [nine cases](edge-sources.md) previously had five passes. These are development cases, so the results measure regression coverage on known models.
 
 [Machine-readable results](measurements/edge-adaptive-windows.json) · [Earlier build](measurements/edge-windows.json) · [Use the quality search](quality-search.md)

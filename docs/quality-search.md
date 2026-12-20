@@ -19,7 +19,8 @@ Use a trusted static GLB. The adaptive option is unavailable for saved Blender s
 - `adaptive_atlas` allocates texture space by material contrast and reserves space for detailed panels. Two materials may share a tile after comparing all encoded channels. `directional_texture_strips` spends extra rows on narrow charts with strong vertical variation. Maps stay within 256px per side for the mobile candidate.
 - `attachment_anchors` protects thin disconnected supports or redistributes triangles between repeated small fittings. Pixel coverage and readable labels still require inspection.
 - Native vertex colors use linear RGB. Constant colors multiply the material factor. Varying colors bake through UVs or a bounded generated unwrap. Conflicting UV samples and unsupported varying opacity require preprocessing.
-- Coated, glowing cutouts and tinted glass get a straight-alpha approximation. Refraction, separate emission color and true volume absorption remain limited. Compare under multiple light levels and check both sides of the object.
+- For a solid with constant positive thickness, adaptive fitting estimates how much light survives two interfaces using the material's index of refraction. Thin sheets and varying thickness maps keep the existing transparency estimate. Straight alpha cannot bend rays or tint the background.
+- When a backlit paired panel fits the featured layout, the compiler leaves indirect occlusion out of its shared atlas and reports `ignored_occlusion`. This frees texture space for trim and normal maps. The compiler estimates a scalar glow mask in linear color. The runtime still shares one tint for reflected and emitted light. Check both sides under different lighting levels, especially the [underside of a lamp](optics.md).
 
 ## Choose a verified candidate
 
