@@ -1,4 +1,4 @@
-# Build and install BRC for Windows
+# Build and install BRC on Windows and Linux
 
 The Windows alpha build and CI use Rust 1.97.1. To reproduce the toolchain, run `rustup toolchain install 1.97.1 --profile minimal --component rustfmt,clippy` and set `$env:RUSTUP_TOOLCHAIN = "1.97.1"` in PowerShell. Newer Clippy versions can introduce additional warnings.
 
@@ -60,7 +60,14 @@ Kits include the MIT [license](../LICENSE), [third-party notices](../THIRD_PARTY
 
 ## Prepare a draft by hand
 
-The [CI workflow](../.github/workflows/ci.yml) runs only on Windows with read-only repository permissions. Pushes and pull requests run the preview gate, tests, installation and local release audit. They never upload a kit. On a manual run, `benchmark` downloads and compiles pinned public models. Selecting `upload_kit` on `main` saves the ZIP, checksum, installer and draft notes together as a workflow artifact for seven days. Neither option is enabled by default.
+The [CI workflow](../.github/workflows/ci.yml) runs independent Windows x64 and Ubuntu 24.04 x64 jobs with read-only repository permissions. Each push and pull request builds and installs both native kits. The installed binaries run the CLI, JSON Lines, MCP, scene pack and pinned preview checks. Both jobs download checksum-pinned Blender 4.5.17 and compare native import against headless evaluation. Windows also audits the ZIP and prepares draft notes.
+
+For a manual run, open **Actions → Build and verify the agent kit → Run workflow**. Both choices default to off. Select either or both.
+
+- **benchmark** runs the pinned library fits, six scene packs and 200 mobile models under three policies with Blender geometry verification. Download the per-platform JSON reports from the run's artifacts. These check compiler behavior and shape, not client frame rates.
+- **upload_kit** on `main` saves each successful job's unsigned archive, checksum and installer. Windows includes its draft notes. Linux produces a test tarball. Extract the outer Actions artifact before using the installer.
+
+Artifacts expire after seven days. Pushes and pull requests never upload kits. A green build does not publish a release or test Roblox Studio.
 
 `scripts/release.py` checks the exact Windows x64 ZIP and checksum pair, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout. The proposed tag is `v0.1.0-alpha` for Cargo version `0.1.0`. The URLs are placeholders until an owner creates that release. The workflow never creates tags, drafts or releases.
 

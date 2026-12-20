@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       upload_kit:
-        description: Save the Windows alpha as a workflow artifact on main
+        description: Save both unsigned test kits as workflow artifacts on main
         type: boolean
         default: false
       benchmark:
-        description: Download and compile the pinned public GLBs
+        description: Run pinned public asset benchmarks including Blender geometry checks
         type: boolean
         default: false
 env:
@@ -19,7 +19,27 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: windows-latest
+    name: Verify ${{ matrix.platform }} x64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+            exe: brc-kit/brc.exe
+            installer: scripts/install.ps1
+            notes: release-notes.md
+            blender: blender-4.5.17-windows-x64.zip
+            digest: 282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d
+          - platform: linux
+            runner: ubuntu-24.04
+            exe: brc-kit/brc
+            installer: scripts/install.sh
+            notes: ''
+            blender: blender-4.5.17-linux-x64.tar.xz
+            digest: b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -27,7 +47,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
-      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --component rustfmt,clippy
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
       - run: cargo test --release --locked
@@ -36,47 +56,91 @@ jobs:
       - run: python scripts/test_quality_fit.py
       - run: python scripts/test_edge_client.py
       - run: python scripts/test_phone_probe.py
-      - name: Test local visual detail scoring
-        run: |
-          python -m pip install numpy pillow
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/test_detail_review.py
+      - run: python -m pip install numpy pillow
+      - run: python scripts/test_detail_review.py
       - run: python scripts/showcase_page.py --check
       - run: cargo build --release --locked --bin brc
-      - name: Pinned preview gate
-        run: ./target/release/brc --json --all --brief --scores-only --against baselines/preview.json --name ci
       - run: python scripts/package.py
-      - name: Verify the installed archive on Windows
+      - name: Install Windows ZIP
+        if: runner.os == 'Windows'
         run: |
           $kit = (Get-ChildItem target/dist/*.zip).FullName
           $hash = (Get-Content "$kit.sha256").Split(' ')[0]
           ./scripts/install.ps1 $kit $hash
-          foreach ($script in 'test_kit', 'test_normal_fit', 'test_project', 'test_automation', 'test_pack') {
-            python "scripts/$script.py" brc-kit/brc.exe
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-      - name: Check distribution contents, installers and release validation
+      - name: Install Linux tarball
+        if: runner.os == 'Linux'
+        run: |
+          set -- target/dist/*.tar.gz
+          test "$#" -eq 1
+          kit=$1
+          sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")"
+      - name: Test installed CLI, JSON Lines, MCP, visual checks and scene packs
+        shell: bash
+        run: |
+          for test in kit normal_fit project automation pack worker focus glb_materials snapshot_profiles; do
+            echo "Testing $test"
+            python "scripts/test_$test.py" "${{ matrix.exe }}"
+          done
+      - name: Pinned preview gate from installed kit
+        run: ./${{ matrix.exe }} --json --all --brief --scores-only --against baselines/preview.json --name ci
+      - name: Check distribution contents and installer safeguards
         run: python scripts/test_distribution.py brc-kit
       - name: Audit the Windows x64 alpha and generate draft notes
+        if: runner.os == 'Windows'
         run: python scripts/release.py target/dist > release-notes.md
-      - name: Measure pinned mobile GLBs
-        if: github.event_name == 'workflow_dispatch' && inputs.benchmark
+      - name: Install checksum-pinned Blender 4.5 for headless tests
+        shell: bash
+        env:
+          ARCHIVE: ${{ matrix.blender }}
+          SHA256: ${{ matrix.digest }}
         run: |
-          python scripts/bench_mobile.py brc-kit/brc.exe --fetch
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --proto '=https' -o "$ARCHIVE" "https://download.blender.org/release/Blender4.5/$ARCHIVE"
+          echo "$SHA256  $ARCHIVE" | sha256sum --check
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            unzip -q "$ARCHIVE"
+            blender="$(cygpath -w "$PWD/${ARCHIVE%.zip}/blender.exe")"
+          else
+            tar -xf "$ARCHIVE"
+            blender="$PWD/${ARCHIVE%.tar.xz}/blender"
+          fi
+          echo "BLENDER=$blender" >> "$GITHUB_ENV"
+      - name: Check installed bridge and native import against Blender
+        run: python scripts/test_blend.py ${{ matrix.exe }} --stress
+      - name: Exercise the Rust retention limit with a real Blender file
+        shell: bash
+        run: |
+          files=(runs/blend-*/flat.blend)
+          test "${#files[@]}" -eq 1
+          test -f "${files[0]}"
+          BRC_TEST_BLEND="${files[0]}" cargo test --release --locked retention_limit -- --ignored
+      - name: Measure pinned mobile GLBs
+        if: inputs.benchmark
+        shell: bash
+        run: |
+          python scripts/bench_mobile.py ${{ matrix.exe }} --fetch > target/library.json
           python scripts/mobile_assets.py --fetch
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/test_pack_mobile.py brc-kit/brc.exe --out target/packs.json
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/mobile_suite.py brc-kit/brc.exe target/mobile-compiler.json --compile-only
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload_kit
+          python scripts/test_pack_mobile.py ${{ matrix.exe }} --out target/packs.json
+          python scripts/mobile_suite.py ${{ matrix.exe }} target/mobile.json
+      - name: Save benchmark reports including measured failures
+        if: always() && inputs.benchmark
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: brc-windows-x86_64
+          name: benchmarks-${{ matrix.platform }}-x86_64
           path: |
-            target/dist/*.zip
-            target/dist/*.zip.sha256
-            scripts/install.ps1
-            release-notes.md
+            target/library.json
+            target/packs.json
+            target/mobile.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save unsigned test kit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref == 'refs/heads/main' && inputs.upload_kit
+        with:
+          name: brc-${{ matrix.platform }}-x86_64
+          path: |
+            target/dist/*
+            ${{ matrix.installer }}
+            ${{ matrix.notes }}
           if-no-files-found: error
           retention-days: 7
