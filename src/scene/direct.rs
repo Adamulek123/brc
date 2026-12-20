@@ -692,10 +692,12 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         let transpose = axes.inverse().transpose();
         for p in mesh.primitives() {
             ensure!(
-                p.mode() == gltf::mesh::Mode::Triangles
-                    && p.morph_targets().len() == 0
-                    && p.get(&gltf::Semantic::Colors(0)).is_none(),
+                p.mode() == gltf::mesh::Mode::Triangles && p.morph_targets().len() == 0,
                 "unsupported primitive"
+            );
+            ensure!(
+                p.get(&gltf::Semantic::Colors(0)).is_none(),
+                "unsupported primitive with vertex colors (COLOR_0), bake the tint into a base color texture before export"
             );
             use gltf::accessor::{DataType as T, Dimensions as D};
             for kind in [gltf::Semantic::Positions, gltf::Semantic::Normals] {

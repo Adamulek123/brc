@@ -1,5 +1,6 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
 mod blend;
+mod charts;
 mod components;
 mod panels;
 pub(crate) use blend::check_blend_size;
@@ -1162,7 +1163,7 @@ fn geometry(
                     *id = remap[old];
                 }
                 // Keep source UVs for a direct fit until its atlas has been chosen.
-                let uv = ids
+                let mut uv = ids
                     .iter()
                     .map(|&i| {
                         if fit {
@@ -1180,6 +1181,26 @@ fn geometry(
                 {
                     let mut rows: Vec<_> = ids.iter().map(|&i| bind[i]).collect();
                     reduced_normals(&mut rows, &levels[0]);
+                    if !tile.constant
+                        && tile.panel.is_none()
+                        && stage.times.len() == 1
+                        && obj.skin.is_none()
+                        && obj.cloth.is_none()
+                        && !obj.mesh_collider
+                    {
+                        let count = charts::repair(
+                            &mut rows,
+                            &mut levels[0],
+                            &mut uv,
+                            &ids,
+                            &bind,
+                            &good,
+                            &obj.uv,
+                        );
+                        if count > 0 {
+                            stage.issues.push(json!({"code":"reprojected_uv","object":obj.name,"triangles":count}));
+                        }
+                    }
                     pack(&rows, &(0..rows.len()).collect::<Vec<_>>())
                 } else {
                     pack(adjusted.as_deref().unwrap_or(&bind), &ids)
