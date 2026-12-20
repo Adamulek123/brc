@@ -32,6 +32,10 @@ pub(super) struct Fit {
     #[arg(long, conflicts_with_all = ["budget_only", "reference"])]
     #[serde(default)]
     coverage_control: bool,
+    /// Redistribute texture space and preserve attached details for native GLBs.
+    #[arg(long)]
+    #[serde(default)]
+    adaptive: bool,
     /// Check inputs and describe the search without loading Blender or writing files.
     #[arg(long)]
     #[serde(default)]
@@ -75,6 +79,7 @@ pub(super) fn schema(mcp: bool) -> Value {
         "reference":{"type":"string","description":"Optional opaque 256px first lit PNG, replaces internal comparison"},
         "budget_only":{"type":"boolean","default":false,"description":"Disable visual scoring. Incompatible with reference."},
         "coverage_control":{"type":"boolean","default":false,"description":"Use raster coverage and lit RGB for automatic comparison of dark surfaces. Incompatible with reference and budget_only."},
+        "adaptive":{"type":"boolean","default":false,"description":"Use detail-aware allocation for static GLBs."},
         "plan":{"type":"boolean","default":false,"description":"Validate only, no writes or measured verdict"}
     }})
 }
@@ -84,6 +89,10 @@ impl Fit {
         ensure!(self.input.to_str().is_some(), "input path must be UTF-8");
         let ext = self.input.extension().unwrap_or_default();
         let direct = ext.eq_ignore_ascii_case("glb");
+        ensure!(
+            direct || !self.adaptive,
+            "adaptive allocation requires a static GLB"
+        );
         ensure!(
             direct || ext.eq_ignore_ascii_case("blend"),
             "fit expects .glb or .blend"
@@ -146,6 +155,7 @@ impl Fit {
                 budget: Some(2_000_000),
                 lods: Some(1),
                 fit_baseline: true,
+                fit_adaptive: self.adaptive,
                 fit_search: true,
                 module_only: true,
                 relightable: true,
@@ -171,6 +181,7 @@ impl Fit {
                     module_only: true,
                     resource_limits: Some(limits.clone()),
                     fit_coverage: self.coverage_control,
+                    fit_adaptive: self.adaptive,
                     fit_search: true,
                     ..Default::default()
                 });
@@ -181,6 +192,9 @@ impl Fit {
             "visual":if self.coverage_control {"coverage_control"} else if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
             "reference":self.reference,"gate_passed":null,"resource_passed":null,
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
+        if self.adaptive {
+            report["adaptive"] = true.into();
+        }
         if self.plan {
             report["plan"] = plan;
             report["plan"]["source_evaluations"] = json!(1);
@@ -218,7 +232,8 @@ pub(super) fn many(line: &str) -> Result<Value> {
         .collect::<Result<Vec<_>>>()?;
     // Pair whole runs of the same path. Explicit references, budget-only
     // fits and larger sources keep their sequential execution path.
-    let mut groups = jobs.chunk_by(|x, y| x.input.as_os_str() == y.input.as_os_str());
+    let mut groups = jobs
+        .chunk_by(|x, y| x.input.as_os_str() == y.input.as_os_str() && x.adaptive == y.adaptive);
     let mut rows = Vec::with_capacity(jobs.len());
     let run = |jobs: &[Fit], mut group: scene::FitGroup| {
         jobs.iter()

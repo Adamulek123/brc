@@ -6,7 +6,7 @@
 
 [![Flight Helmet, original GLB and decoded Roblox module. 94,722 to 5,993 triangles, 204 to 1 MiB of decoded maps, 859 ms median build.](docs/showcase/comparison.png)](docs/showcase/README.md)
 
-[Inspect the three models](docs/showcase/README.md) · [See the six stress tests](docs/edge-sources.md) · [Compare Blender Decimate and gltfpack](docs/gallery/README.md) · [Download measurements](docs/showcase/data.json)
+[Inspect the three models](docs/showcase/README.md) · [Review nine mobile fits](docs/quality-results.md) · [Compare Blender Decimate and gltfpack](docs/gallery/README.md) · [Download measurements](docs/measurements/edge-adaptive-windows.json)
 
 Both images are Blender Cycles renders. The right side reconstructs the compiled module. The helmet passed five independent shape and base color views and six lighting views. The plaque loses its lettering, the lenses change tint and the hose loses ridges. Map sizes assume RGBA8 without mipmaps and exclude device overhead. Time is the median of three fresh Windows builds. [Flight Helmet by Gary Hsu, CC0](docs/showcase/README.md#credits).
 
@@ -39,7 +39,7 @@ Use a writable asset directory. The mobile target uses the [project's standard p
 
 ## What survives a mobile budget?
 
-The [six stress cases](docs/edge-sources.md) test small parts, printed text, material color and thin geometry. Three passed all the independent views. The circuit board missed base color, the wheelchair missed bright lighting and the lantern needs vertex colors. The extinguisher below passed, but its label is unreadable. Check the smallest feature that matters to your game.
+With [adaptive fitting](docs/quality-search.md), **eight of nine models** passed every independent whole-view check under the same mobile budgets. The [stained-glass lamp](docs/quality-results.md) still loses detail in the metalwork and misses four lighting checks. The extinguisher below passed, but its label is unreadable. Check the smallest feature that matters to your game.
 
 | Source GLB | Fitted module reconstructed in Blender |
 |---|---|

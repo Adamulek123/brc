@@ -1,0 +1,140 @@
+//! Source-only texture allocation. Compare visible, decoded channel detail
+//! rather than assigning a full cell to every constant material.
+use super::{Material, Pixels};
+type Rect = (usize, usize, usize, usize);
+
+fn contrast(pixels: &[[u8; 10]], side: usize) -> f32 {
+    let mut sum = 0u64;
+    for y in 2..side - 3 {
+        for x in 2..side - 3 {
+            let i = y * side + x;
+            for j in [i + 1, i + side] {
+                for (c, (&a, &b)) in pixels[i].iter().zip(&pixels[j]).enumerate() {
+                    let weight = if c < 4 || c == 9 { 3 } else { 1 };
+                    sum += weight * u64::from(a.abs_diff(b));
+                }
+            }
+        }
+    }
+    sum as f32 / ((side - 5).pow(2) * 2 * 20) as f32
+}
+
+// Split the longer axis, retaining enough space for every leaf's gutter.
+fn divide(out: &mut [Rect], ids: &[(usize, f32)], rect: Rect) -> Option<()> {
+    let (x, y, w, h) = rect;
+    if w < 8 || h < 8 {
+        return None;
+    }
+    if ids.len() == 1 {
+        out[ids[0].0] = rect;
+        return Some(());
+    }
+    let n = ids.len().div_ceil(2);
+    let total = ids.iter().map(|p| p.1).sum::<f32>();
+    let share = (ids[..n].iter().map(|p| p.1).sum::<f32>() / total).clamp(0.28, 0.72);
+    let span = w.max(h);
+    if span < 16 {
+        return None;
+    }
+    let left = ((span as f32 * share).round() as usize).clamp(8, span - 8);
+    let (a, b) = if w >= h {
+        ((x, y, left, h), (x + left, y, w - left, h))
+    } else {
+        ((x, y, w, left), (x, y + left, w, h - left))
+    };
+    divide(out, &ids[..n], a)?;
+    divide(out, &ids[n..], b)
+}
+
+pub(super) fn plan(
+    materials: &[Material],
+    images: &[Option<Pixels>],
+    size: usize,
+) -> Option<Vec<Rect>> {
+    if !(2..=16).contains(&materials.len()) || !(64..=256).contains(&size) {
+        return None;
+    }
+    let mut weights = Vec::new();
+    let mut samples = Vec::new();
+    for (i, m) in materials.iter().enumerate() {
+        let tile = m.paint(images, [32, 32], &[], (false, true), true, None);
+        let score = contrast(&tile, 32);
+        // Reserve room for high-frequency text and for tints not in the probe.
+        let weight = if m.tint.is_some() {
+            6.0
+        } else if m.textures().next().is_none() {
+            0.5
+        } else {
+            (score + 1.).sqrt()
+        };
+        weights.push((i, weight));
+        samples.push(tile);
+    }
+    // Distinct samplers can still encode identical materials. A probe alone
+    // cannot prove this, so compare every channel at final resolution.
+    if materials.len() == 2
+        && materials.iter().all(|m| m.tint.is_none())
+        && samples[0] == samples[1]
+    {
+        let full =
+            |i: usize| materials[i].paint(images, [size, size], &[], (false, true), true, None);
+        if full(0) == full(1) {
+            return Some(vec![(0, 0, size, size); 2]);
+        }
+    }
+    weights.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut out = vec![(0, 0, 0, 0); materials.len()];
+    divide(&mut out, &weights, (0, 0, size, size))?;
+    Some(out)
+}
+
+// A paired UV sheet needs continuous space. Put the constant factors in a
+// narrow column so they cannot squeeze the other textures into thin strips.
+pub(super) fn featured(materials: &[Material], main: usize, size: usize) -> Option<Vec<Rect>> {
+    if !(128..=512).contains(&size) || materials.len() > 16 {
+        return None;
+    }
+    let (constant, detailed): (Vec<_>, Vec<_>) = (0..materials.len())
+        .filter(|&i| i != main)
+        .partition(|&i| materials[i].tint.is_none() && materials[i].textures().next().is_none());
+    if constant.is_empty() || detailed.is_empty() {
+        return None;
+    }
+    let bottom = (size * 5 / 16).max(8 * constant.len());
+    if bottom > size / 2 || detailed.len() * 8 > size - 8 {
+        return None;
+    }
+    let mut out = vec![(0, 0, 0, 0); materials.len()];
+    let y = size - bottom;
+    out[main] = (0, 0, size, y);
+    for (i, &id) in detailed.iter().enumerate() {
+        let edge = |i: usize| i * (size - 8) / detailed.len();
+        out[id] = (edge(i), y, edge(i + 1) - edge(i), bottom);
+    }
+    for (i, &id) in constant.iter().enumerate() {
+        out[id] = (size - 8, y + 8 * i, 8, 8);
+    }
+    Some(out)
+}
+
+#[test]
+fn tiling_preserves_area_and_guards() {
+    for count in 2..=16 {
+        let mut rects = vec![(0, 0, 0, 0); count];
+        let ids: Vec<_> = (0..count)
+            .map(|i| (i, if i == 0 { 10. } else { 1. }))
+            .collect();
+        divide(&mut rects, &ids, (0, 0, 256, 256)).unwrap();
+        let mut used = vec![false; 256 * 256];
+        for &(x, y, w, h) in &rects {
+            assert!(w >= 8 && h >= 8 && x + w <= 256 && y + h <= 256);
+            for row in y..y + h {
+                for col in x..x + w {
+                    assert!(!std::mem::replace(&mut used[row * 256 + col], true));
+                }
+            }
+        }
+        assert!(used.iter().all(|b| *b));
+        assert!(rects[0].2 * rects[0].3 > rects[count - 1].2 * rects[count - 1].3);
+    }
+}

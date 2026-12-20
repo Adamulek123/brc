@@ -30,6 +30,8 @@ The compiler now checks whether a reduced triangle connects unrelated texture is
 |---|---|
 | ![Lamp with transmitted light](images/lamp-source.png) | ![Compiled lamp with dark glass](images/lamp-module.png) |
 
+See the [new adaptive lamp comparison](../quality-results.md) for the updated import path and independent measurements. This gallery preserves the earlier build.
+
 The lamp passed the internal coverage check and all five opaque views. It missed all six independent lighting views. The earlier Blender preview left opacity disconnected, which darkened the panel colors. Routing alpha separately restores the colors in this reconstruction. The beads remain too faint, the shade lets background patterns through and the base loses ornamentation. The compiled lamp is unchanged. Transparency cannot reproduce the source glass's refraction.
 
 See [five more pairs and an unsupported model](../edge-sources.md) and [full-resolution patch diagnostics](../measurements/edge-detail.json).

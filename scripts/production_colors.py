@@ -50,12 +50,13 @@ def linked(socket, kind, output):
 
 def color_node(mat):
     if mat is None:
-        return np.ones(3), None
+        return np.ones(3), None, None
     (node,) = (n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     socket = node.inputs["Base Color"]
     if not socket.is_linked:
-        return np.asarray(socket.default_value[:3]), None
+        return np.asarray(socket.default_value[:3]), None, None
     factor = np.ones(3)
+    tint = None
     if socket.links[0].from_node.type == "MIX":
         mix = linked(socket, "MIX", "Result")
         inputs = {s.name: s for s in mix.inputs if s.enabled}
@@ -63,11 +64,17 @@ def color_node(mat):
             mix.blend_type != "MULTIPLY"
             or inputs["Factor"].is_linked
             or inputs["Factor"].default_value != 1
-            or inputs["B"].is_linked
         ):
             raise ValueError("unsupported base color multiply")
-        factor = np.asarray(inputs["B"].default_value[:3])
+        if inputs["B"].is_linked:
+            tint = linked(inputs["B"], "VERTEX_COLOR", "Color").layer_name
+        else:
+            factor = np.asarray(inputs["B"].default_value[:3])
         socket = inputs["A"]
+    if not socket.is_linked:
+        return factor * np.asarray(socket.default_value[:3]), None, tint
+    if socket.links[0].from_node.type == "VERTEX_COLOR" and tint is None:
+        return factor, None, linked(socket, "VERTEX_COLOR", "Color").layer_name
     tex = linked(socket, "TEX_IMAGE", "Color")
     if (
         tex.interpolation not in ("Linear", "Closest")
@@ -77,7 +84,7 @@ def color_node(mat):
         or tex.image.colorspace_settings.name != "sRGB"
     ):
         raise ValueError("expected repeating sRGB base color texture")
-    return factor, tex
+    return factor, tex, tint
 
 
 def coordinates(mesh, tex):
@@ -174,6 +181,7 @@ def draw(
     factor,
     repeat=True,
     nearest=False,
+    tint=None,
 ):
     depth, rgb = target
     axes, direction = projection
@@ -206,12 +214,19 @@ def draw(
             if not wins.any():
                 continue
             pixels, first = np.unique(idx[wins], return_index=True)
-            if texture is None:
-                rgb[pixels] = factor
-                continue
             rows = np.flatnonzero(wins)[first]
+            scale = factor
+            if tint is not None:
+                # Blender exposes linear vertex colors. Interpolate the original
+                # face corners independently of the compiler's baked atlas.
+                scale = factor * np.einsum(
+                    "ijk,ij->ik", tint[start + face[rows]], weights[rows]
+                )
+            if texture is None:
+                rgb[pixels] = scale
+                continue
             hit = np.einsum("ijk,ij->ik", uv[start + face[rows]], weights[rows])
-            rgb[pixels] = factor * interpolate(texture, hit, repeat, nearest)
+            rgb[pixels] = scale * interpolate(texture, hit, repeat, nearest)
 
 
 def render(blocks, directions):
@@ -239,11 +254,21 @@ def sources(meshes):
         slots = read_array(mesh.loop_triangles, "material_index", 1, np.int32).ravel()
         for slot in np.unique(slots):
             mat = obj.material_slots[int(slot)].material if obj.material_slots else None
-            factor, tex = color_node(mat)
+            factor, tex, layer = color_node(mat)
             if not np.isfinite(factor).all():
                 raise ValueError("invalid base color")
             uv = coordinates(mesh, tex)
             mask = slots == slot
+            tint = None
+            if layer is not None:
+                colors = mesh.color_attributes
+                attr = colors.get(layer) if layer else colors.active_color
+                if attr is None or attr.domain not in ("POINT", "CORNER"):
+                    raise ValueError("missing vertex color layer")
+                values = read_array(attr.data, "color", 4)[:, :3]
+                if not np.isfinite(values).all():
+                    raise ValueError("invalid vertex colors")
+                tint = values[(loops if attr.domain == "CORNER" else faces)[mask]]
             yield (
                 vertices,
                 faces[mask],
@@ -252,6 +277,7 @@ def sources(meshes):
                 factor,
                 True,
                 tex is not None and tex.interpolation == "Closest",
+                tint,
             )
 
 

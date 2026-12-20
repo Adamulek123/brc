@@ -31,9 +31,18 @@ def main():
     records = {}
     if report.is_file():
         rows = json.loads(report.read_bytes())["rows"]
-        for model in json.loads((ROOT / "assets/edge/sources.json").read_bytes())[
-            "models"
-        ]:
+        models = json.loads((ROOT / "assets/edge/sources.json").read_bytes())["models"]
+        # Keep the six-case default gallery stable. Explicit selections can
+        # also include any of the three pinned controls in the suite report.
+        if args.only:
+            for name in ("khronos", "polyhaven"):
+                manifest = ROOT / f"assets/production/{name}.json"
+                models.extend(
+                    m
+                    for m in json.loads(manifest.read_bytes())["models"]
+                    if m["id"] in args.only and m["id"] in rows
+                )
+        for model in models:
             key = model["id"]
             if "module_sha256" in rows[key]:
                 records[key] = (ROOT / model["path"], base / key / "selected.rbxmx")
@@ -48,6 +57,8 @@ def main():
     for key in keys:
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", key):
             parser.error("invalid model name")
+        if key not in records:
+            parser.error("no source and selected module for " + key)
         src, module = records[key]
         if report.is_file() and (
             sha(src) != rows[key]["source_sha256"]

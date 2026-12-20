@@ -1,0 +1,58 @@
+"""Validate the static Play gate and the distinction from visual acceptance."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from edge_client import ROOT, score, sha
+
+
+class Play(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name)
+        data = ROOT / "docs/measurements"
+        (self.dest / "report.json").write_bytes(
+            (data / "edge-adaptive-windows.json").read_bytes()
+        )
+        self.run_data = json.loads((data / "edge-play-windows.json").read_bytes())
+        place = self.dest / "ClientProbe.rbxlx"
+        place.write_bytes(b"synthetic test place")
+        self.run_data["probe"]["place_sha256"] = sha(place)
+        (self.dest / "probe.json").write_text(json.dumps(self.run_data["probe"]))
+
+    def result(self):
+        for preset, rows in self.run_data["trials"].items():
+            (self.dest / (preset + ".json")).write_text(json.dumps(rows))
+        return score(self.dest, self.dest)
+
+    def test_separate_visual_and_runtime_results(self):
+        summary = self.result()
+        self.assertTrue(summary["studio_runtime_passed"])
+        self.assertEqual(summary["visual_misses"], ["khronos-stainedglasslamp"])
+        row = self.run_data["trials"]["iphone_17_pro"][0]
+        row.update(ok=False, result="allocation failed")
+        self.assertFalse(self.result()["studio_runtime_passed"])
+
+    def test_budget_and_evidence_checks(self):
+        rows = self.run_data["trials"]["samsung_galaxy_a06"]
+        metric = rows[0]["result"]
+        metric["frameMs"]["p95"] = 40
+        with self.assertRaises(ValueError):
+            self.result()
+        metric["frameBudget30"] = False
+        self.assertFalse(self.result()["studio_runtime_passed"])
+        rows[-1] = rows[0]
+        with self.assertRaises(ValueError):
+            self.result()
+
+    def test_changed_place(self):
+        (self.dest / "ClientProbe.rbxlx").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.result()
+
+
+if __name__ == "__main__":
+    unittest.main()

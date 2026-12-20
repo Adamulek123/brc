@@ -1,0 +1,1297 @@
+{
+  "binary_sha256": "9f9c5992430dd623f4f42e20068798dfdc9c2aa694802f70e874746eb0edb519",
+  "options": [
+    "--triangles",
+    "6000",
+    "--parts",
+    "24",
+    "--texture-bytes",
+    "1310720",
+    "--packet-bytes",
+    "3200000",
+    "--coverage-control",
+    "--brief",
+    "--json",
+    "--adaptive"
+  ],
+  "manifests": {
+    "edge": "83d57cbd21f9c527777a2d0dc5f7575cbc387b984197a1599d49ac02fedc4718",
+    "khronos": "60981333e9d6a95dd1b9b17f702478ac27a6d8cf23349bd31b5ca9c96693f3a7",
+    "polyhaven": "f5dc000f6e96db01bd8f9b046aa39a6e98ca64ab93f625870a2dbcc6ee069e9d"
+  },
+  "rows": {
+    "brass_diya_lantern": {
+      "source_triangles": 12742,
+      "control_map_bytes": 5242880,
+      "control_rgb": "788676aca47a7b4c6d84be4716637fed045c71d1c3d7b95004b480829ba96d4c",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5530,
+        "mesh_parts": 5,
+        "packet_bytes": 2022798,
+        "texture_rgba_bytes": 1310720
+      },
+      "iou": 0.9952145954837744,
+      "color": 0.011839086863497704,
+      "coverage": {
+        "color": 0.011839086863497704,
+        "iou": 0.9952145954837744,
+        "union_samples": 13374
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 1,
+        "attachment_anchors": 1,
+        "baked_vertex_colors": 2
+      },
+      "module_sha256": "fbf34a5b1e1fcf11c1d560a89ada8932e1e8ed8ef2fac247aca9478e8bf9af8d",
+      "source_sha256": "9a46ab386c44e6043f470813f8773cfc9992a447f14bcec2a31fb618de6fdc8c",
+      "packet_sha256": "7008eda3594d6d805ad05403649c4d99372a193724f3bbc282a4547bd4cac692",
+      "views": [
+        0.9920844327176781,
+        0.9996911673872761,
+        0.9973825796132034,
+        0.9953673064195897,
+        0.9944415718717684
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.026420033496119804,
+          0.028363273281194736,
+          0.026401482034761923,
+          0.026649042524080326,
+          0.02754800489169999
+        ],
+        "ious": [
+          0.9920844327176781,
+          0.9996911673872761,
+          0.9973825796132034,
+          0.9953673064195897,
+          0.9944415718717684
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "alpha",
+          "emission"
+        ],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.9905795581208265,
+            "color": 0.031194759579134288,
+            "passed": true
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.9905795581208265,
+            "color": 0.03675896654075439,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9948663152547239,
+            "color": 0.025602481318100757,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9948663152547239,
+            "color": 0.027822748581633545,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9977220542051569,
+            "color": 0.038536189181296934,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9977220542051569,
+            "color": 0.03936008459105606,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "status": "passed"
+    },
+    "circuit_board": {
+      "source_triangles": 14430,
+      "control_map_bytes": 4194304,
+      "control_rgb": "1709bab2ed22c10452f4c4229aedc35639642251854322ae61842ebe7f107964",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5992,
+        "mesh_parts": 2,
+        "packet_bytes": 1901335,
+        "texture_rgba_bytes": 1048576
+      },
+      "iou": 0.9956019972884494,
+      "color": 0.034804197132707125,
+      "coverage": {
+        "color": 0.034804197132707125,
+        "iou": 0.9956019972884494,
+        "union_samples": 30241
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "attachment_anchors": 1,
+        "directional_texture_strips": 1
+      },
+      "module_sha256": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+      "source_sha256": "e8e79c6b950a7208a3efcdfc86fde635a42d2d88f46a52416d17ddfe8eeccc09",
+      "packet_sha256": "e913b36dc50354a2222c17f8dbc46204613b9b188b5e6353d222a49b20383863",
+      "views": [
+        0.9893452483244544,
+        0.9997088483629337,
+        0.9957556270096463,
+        0.9987294828651878,
+        0.9983441485791005
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.05676783120627119,
+          0.05502163408007969,
+          0.05060869444795335,
+          0.053601181576540875,
+          0.05180303566354888
+        ],
+        "ious": [
+          0.9893452483244544,
+          0.9997088483629337,
+          0.9957556270096463,
+          0.9987294828651878,
+          0.9983441485791005
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "alpha"
+        ],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.9961692884678238,
+            "color": 0.013513934498857572,
+            "passed": true
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.9961692884678238,
+            "color": 0.02318640779354645,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9991569557365233,
+            "color": 0.024620132610989547,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9991569557365233,
+            "color": 0.037443052268262056,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9990069951602027,
+            "color": 0.018350861493293565,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9990069951602027,
+            "color": 0.03184481512178539,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "status": "passed"
+    },
+    "filmstrip_projector_8mm": {
+      "source_triangles": 32697,
+      "control_map_bytes": 4194304,
+      "control_rgb": "ab186b0a1a63f0b38946e8bea657f1c1b22d3670114fc807e18e9e41536c1eae",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5862,
+        "mesh_parts": 2,
+        "packet_bytes": 1778202,
+        "texture_rgba_bytes": 1048576
+      },
+      "iou": 0.9889350262823129,
+      "color": 0.01844733316924046,
+      "coverage": {
+        "color": 0.01844733316924046,
+        "iou": 0.9889350262823129,
+        "union_samples": 41663
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "attachment_anchors": 3,
+        "degenerate": 28,
+        "merged_static_parts": 1,
+        "redistributed_budget": 1,
+        "reprojected_uv": 1
+      },
+      "module_sha256": "8b298058daadadf689ab89875b7b143948aa65d81d3e7978645cbe9aac58743e",
+      "source_sha256": "bca75fd6506f15f5e2c55a26adb9c2ec09e413927d046fda6afd14d37c8da3d3",
+      "packet_sha256": "2c585c9e3a782604ec3914f4b15f55909981460aa0c3beee4c98988c581d1592",
+      "views": [
+        0.9823900512867063,
+        0.9845190017603811,
+        0.9881493082746019,
+        0.9810684006914149,
+        0.9826513294361682
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.016840880820374927,
+          0.01750648379993931,
+          0.012877057030076404,
+          0.018031043436475234,
+          0.023366527540253822
+        ],
+        "ious": [
+          0.9823900512867063,
+          0.9845190017603811,
+          0.9881493082746019,
+          0.9810684006914149,
+          0.9826513294361682
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "alpha"
+        ],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.9867013376516701,
+            "color": 0.018413877275872563,
+            "passed": true
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.9867013376516701,
+            "color": 0.028514920926467888,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9880320735240498,
+            "color": 0.02589736210540287,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9880320735240498,
+            "color": 0.03933688152543178,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9892364503688048,
+            "color": 0.02059756128526258,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9892364503688048,
+            "color": 0.03521392071278491,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "status": "passed"
+    },
+    "korean_fire_extinguisher_01": {
+      "source_triangles": 9913,
+      "control_map_bytes": 4194304,
+      "control_rgb": "802a83c4b3edd735c83a76365ecf87cfa8d9b73015a17b9944126d3df201a07b",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5994,
+        "mesh_parts": 3,
+        "packet_bytes": 1651686,
+        "texture_rgba_bytes": 1048576
+      },
+      "iou": 0.9997427432148522,
+      "color": 0.020406824422804608,
+      "coverage": {
+        "color": 0.020406824422804608,
+        "iou": 0.9997427432148522,
+        "union_samples": 46646
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "source_texture_reduction": 1
+      },
+      "module_sha256": "a381bae750c89becb99ef1c2ef3a6ce236ead09e6c97e4864734bb16d2cebea6",
+      "source_sha256": "8b1aef4dbfbcd5f0c5164d6320b1e4eeeac8c3dd886340472c0cf62e2b5b2180",
+      "packet_sha256": "53677baf31ad0ea048dc37f931d6ec955af2aa6b9c21a9c62d979203a7919df7",
+      "views": [
+        0.9996908969141208,
+        0.9998075319176236,
+        0.9996443812233285,
+        0.9997635822024682,
+        0.9996061269146609
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.009144582149188802,
+          0.01311591679330631,
+          0.029998919429156494,
+          0.01572758981337251,
+          0.029255420048181914
+        ],
+        "ious": [
+          0.9996908969141208,
+          0.9998075319176236,
+          0.9996443812233285,
+          0.9997635822024682,
+          0.9996061269146609
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "alpha",
+          "module_alpha"
+        ],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.9996830935171321,
+            "color": 0.016614280179066937,
+            "passed": true
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.9996830935171321,
+            "color": 0.021332813528601943,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9997002071271716,
+            "color": 0.009850548768867637,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9997002071271716,
+            "color": 0.013359077419801295,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9997359010349575,
+            "color": 0.011328401158516356,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9997359010349575,
+            "color": 0.018144170385215007,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "status": "passed"
+    },
+    "vintage_suitcase": {
+      "source_triangles": 16474,
+      "control_map_bytes": 4194304,
+      "control_rgb": "9330042b081f668c1f3af96c89831177b43eba59a840c3f8fb82f5b42fbd74e9",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5978,
+        "mesh_parts": 2,
+        "packet_bytes": 1700227,
+        "texture_rgba_bytes": 1048576
+      },
+      "iou": 0.9966422257246625,
+      "color": 0.012575761172388887,
+      "coverage": {
+        "color": 0.012575761172388887,
+        "iou": 0.9966422257246625,
+        "union_samples": 43779
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "merged_static_parts": 1
+      },
+      "module_sha256": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+      "source_sha256": "bb3456c71e4df6d60cbf33a58f5886b51a2f4592a8ca2bda9c071a90be6613fc",
+      "packet_sha256": "296d38cb56c0aa3a0e5aaf3cccb575004ce758ec7ec38e639c06e2fbde8ffc10",
+      "views": [
+        0.9966683751922091,
+        0.99801679116811,
+        0.9978354978354979,
+        0.9908295830856755,
+        0.9969958514138573
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.01164018927924153,
+          0.012249075619705004,
+          0.018914374750410533,
+          0.014596328947212217,
+          0.01789508868258535
+        ],
+        "ious": [
+          0.9966683751922091,
+          0.99801679116811,
+          0.9978354978354979,
+          0.9908295830856755,
+          0.9969958514138573
+        ],
+        "scope": "opaque_base_color",
+        "flags": [],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.9974452099608523,
+            "color": 0.02033607412452898,
+            "passed": true
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.9974452099608523,
+            "color": 0.03231676038760416,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9970095476550466,
+            "color": 0.028193844574431404,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9970095476550466,
+            "color": 0.04027281946995411,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9974845041107387,
+            "color": 0.01579336345413939,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9974845041107387,
+            "color": 0.02778953091356592,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "status": "passed"
+    },
+    "wheelchair_01": {
+      "source_triangles": 40252,
+      "control_map_bytes": 4194304,
+      "control_rgb": "af00b5fdb3075267574dd8e52896ee0ce79b487b4d6fbe41ecdaf8c4f411a15c",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5970,
+        "mesh_parts": 1,
+        "packet_bytes": 1710474,
+        "texture_rgba_bytes": 1048576
+      },
+      "iou": 0.9678379512175633,
+      "color": 0.017015581744260728,
+      "coverage": {
+        "color": 0.017015581744260728,
+        "iou": 0.9678379512175633,
+        "union_samples": 50059
+      },
+      "issues": {
+        "attachment_anchors": 1
+      },
+      "module_sha256": "1bc2b24cc3ab49ff8d7a20a959d5cae76ca351dd1436c21798cd303a466d5635",
+      "source_sha256": "df10b44e3c5ccea3a3ea8451e6ae23251631c027d1e012a7d56331da34345a61",
+      "packet_sha256": "b083c502da650e3b2d5a03174e6052e82356af5dca5acdcfa83a4c4d0822dbb7",
+      "views": [
+        0.9634934126646834,
+        0.9787990826976178,
+        0.9712299300914189,
+        0.9629180994060644,
+        0.9696687409173902
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.01784325802061363,
+          0.011888179873320831,
+          0.01326618389019065,
+          0.015175720197494235,
+          0.013033510312743597
+        ],
+        "ious": [
+          0.9634934126646834,
+          0.9787990826976178,
+          0.9712299300914189,
+          0.9629180994060644,
+          0.9696687409173902
+        ],
+        "scope": "opaque_base_color",
+        "flags": [],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.9703020104772646,
+            "color": 0.039133259388198664,
+            "passed": true
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.9703020104772646,
+            "color": 0.0577631114399057,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9624650866404936,
+            "color": 0.03603912463866818,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9624650866404936,
+            "color": 0.057659904113183474,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9705284514071827,
+            "color": 0.033676071611674394,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9705284514071827,
+            "color": 0.05402870185601647,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "status": "passed"
+    },
+    "khronos-flighthelmet": {
+      "source_triangles": 94722,
+      "control_map_bytes": 4194304,
+      "control_rgb": "a779623d4654a8dc9a720994414f49af733fbb818bffbd41b9daa058cdddd9d1",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5993,
+        "mesh_parts": 6,
+        "packet_bytes": 1652112,
+        "texture_rgba_bytes": 1048576
+      },
+      "iou": 0.9877465697066737,
+      "color": 0.029734078047939587,
+      "coverage": {
+        "color": 0.029734078047939587,
+        "iou": 0.9877465697066737,
+        "union_samples": 44967
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 6,
+        "ignored_occlusion": 1,
+        "source_texture_reduction": 1
+      },
+      "module_sha256": "2955af1718280a928bb13cd0298ce1cea352d7217ef668733139c9d93ca71487",
+      "source_sha256": "431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb",
+      "packet_sha256": "213a19c47ed8f3ef273a863de8770f642dbda8ccb3ceae236eeb00b8eff80fd6",
+      "views": [
+        0.9804779986598169,
+        0.991450125733445,
+        0.9846806182464779,
+        0.9898481346979201,
+        0.9903754407799211
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.03265579177561058,
+          0.03227408458703242,
+          0.045865698467983045,
+          0.03345168708776277,
+          0.040740598346840115
+        ],
+        "ious": [
+          0.9804779986598169,
+          0.991450125733445,
+          0.9846806182464779,
+          0.9898481346979201,
+          0.9903754407799211
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "KHR_materials_transmission",
+          "occlusion",
+          "module_alpha"
+        ],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.986851667012206,
+            "color": 0.03593173982004657,
+            "passed": true
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.986851667012206,
+            "color": 0.05449363966688613,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9897378913254532,
+            "color": 0.023967520518549106,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9897378913254532,
+            "color": 0.036938277056155294,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9901925458473938,
+            "color": 0.02356952172236155,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9901925458473938,
+            "color": 0.03838642129975137,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "status": "passed"
+    },
+    "khronos-stainedglasslamp": {
+      "source_triangles": 35132,
+      "control_map_bytes": 5242880,
+      "control_rgb": "e936018f8aa91b5ea0dd86faded41915eac54c4fd82016413296a8eaf256c2ee",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5936,
+        "mesh_parts": 8,
+        "packet_bytes": 2111067,
+        "texture_rgba_bytes": 1310720
+      },
+      "iou": 0.9637720244516361,
+      "color": 0.048136397073512374,
+      "coverage": {
+        "color": 0.048136397073512374,
+        "iou": 0.9637720244516361,
+        "union_samples": 33372
+      },
+      "issues": {
+        "adaptive_atlas": 1,
+        "approximate_lobe": 16,
+        "component_proxies": 1,
+        "default_variant_only": 1,
+        "ignored_occlusion": 1,
+        "paired_uv_panels": 1,
+        "source_texture_reduction": 1
+      },
+      "module_sha256": "32c3f4ff46241ba2a1501d6144396df66465d465d867cfca35af6c253be337c2",
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "packet_sha256": "dd68db7361fb948372db420f324318231504bc9046eb877c338c56633ffada00",
+      "views": [
+        0.9503576450449349,
+        0.9924637944341036,
+        0.9666271296096615,
+        0.9759052362363709,
+        0.9665009940357853
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.05112820036823057,
+          0.05158728693306917,
+          0.05942099632935126,
+          0.057797356164633294,
+          0.054910715900930565
+        ],
+        "ious": [
+          0.9503576450449349,
+          0.9924637944341036,
+          0.9666271296096615,
+          0.9759052362363709,
+          0.9665009940357853
+        ],
+        "scope": "opaque_base_color",
+        "flags": [
+          "KHR_materials_clearcoat",
+          "KHR_materials_ior",
+          "KHR_materials_transmission",
+          "KHR_materials_variants",
+          "KHR_materials_volume",
+          "alpha",
+          "emission",
+          "occlusion",
+          "module_alpha"
+        ],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.9605002232772243,
+            "color": 0.07138444161085213,
+            "passed": false
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.9605002232772243,
+            "color": 0.09349772320908906,
+            "passed": false
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9669828752862246,
+            "color": 0.05755523924976903,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9669828752862246,
+            "color": 0.07885131646234013,
+            "passed": false
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9860523876229844,
+            "color": 0.05896900921381341,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9860523876229844,
+            "color": 0.07636687859304145,
+            "passed": false
+          }
+        ],
+        "passed": false
+      },
+      "status": "lighting"
+    },
+    "ph-drill-press-01": {
+      "source_triangles": 58526,
+      "control_map_bytes": 4194304,
+      "control_rgb": "ada8a0a396915943838b684caecfd17424db261d0aa0a64a3672442ae59907fb",
+      "attempts": 1,
+      "atlas": 256,
+      "actual": {
+        "triangles": 5978,
+        "mesh_parts": 1,
+        "packet_bytes": 1766468,
+        "texture_rgba_bytes": 1048576
+      },
+      "iou": 0.9855588777912081,
+      "color": 0.01991856988358038,
+      "coverage": {
+        "color": 0.01991856988358038,
+        "iou": 0.9855588777912081,
+        "union_samples": 31438
+      },
+      "issues": {
+        "attachment_anchors": 1,
+        "degenerate": 15,
+        "merged_static_parts": 1,
+        "redistributed_budget": 1,
+        "reprojected_uv": 4
+      },
+      "module_sha256": "c1b716ad2084447c8d3aca2e272dd6c6c78e5e4781f7d3b921f9b90dfdef9aa9",
+      "source_sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+      "packet_sha256": "25e09ea225df2a45bb1685478e40f6a800d3e72a0958864d17b136e3fd47aab5",
+      "views": [
+        0.9790249433106576,
+        0.9883917980003389,
+        0.9858767205266308,
+        0.9870118624989177,
+        0.984131754523051
+      ],
+      "directions": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          -2,
+          1,
+          1
+        ]
+      ],
+      "base_color": {
+        "colors": [
+          0.014752356551157602,
+          0.013838230299769104,
+          0.017750193244653965,
+          0.015126179408848618,
+          0.01641989674465201
+        ],
+        "ious": [
+          0.9790249433106576,
+          0.9883917980003389,
+          0.9858767205266308,
+          0.9870118624989177,
+          0.984131754523051
+        ],
+        "scope": "opaque_base_color",
+        "flags": [],
+        "passed": true
+      },
+      "independent_only": "passed",
+      "cycles": {
+        "scope": "cycles_agx_straight_alpha",
+        "samples": 16,
+        "views": [
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 0.25,
+            "iou": 0.9816656591700282,
+            "color": 0.016261246851615882,
+            "passed": true
+          },
+          {
+            "pitch": -15,
+            "yaw": 20,
+            "light_scale": 1.0,
+            "iou": 0.9816656591700282,
+            "color": 0.02948009292324793,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 0.25,
+            "iou": 0.9859695762208308,
+            "color": 0.016269455965955457,
+            "passed": true
+          },
+          {
+            "pitch": 35,
+            "yaw": 115,
+            "light_scale": 1.0,
+            "iou": 0.9859695762208308,
+            "color": 0.02853856065590598,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 0.25,
+            "iou": 0.9887568796999314,
+            "color": 0.015859340261051527,
+            "passed": true
+          },
+          {
+            "pitch": 60,
+            "yaw": 230,
+            "light_scale": 1.0,
+            "iou": 0.9887568796999314,
+            "color": 0.029984410596218636,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      "status": "passed"
+    }
+  }
+}

@@ -129,6 +129,7 @@ pub(super) struct Layers {
     sheen_rough_map: Option<Map>,
     pub transmission: f32,
     transmission_map: Option<Map>,
+    pub(super) backlit_coating: bool,
     pub diffuse: f32,
     diffuse_map: Option<Map>,
     diffuse_tint: Vec3,
@@ -207,6 +208,9 @@ impl Layers {
         let distance = number(volume, "attenuationDistance", f32::INFINITY, f32::MAX)?;
         ensure!(distance > 0., "invalid attenuationDistance");
         let cutoff = m.alpha_cutoff().unwrap_or(0.5);
+        let [red, green, blue, _] = m.pbr_metallic_roughness().base_color_factor();
+        let volume_tint = Vec3::new(red, green, blue);
+        ensure!(volume_tint.is_finite(), "invalid base color");
         ensure!(
             cutoff >= 0. && (0.0..=1.0).contains(&opacity),
             "invalid alpha"
@@ -225,6 +229,9 @@ impl Layers {
             sheen_rough_map: map(sheen, "sheenRoughnessTexture")?,
             transmission: factor(transmission, "transmissionFactor")?,
             transmission_map: map(transmission, "transmissionTexture")?,
+            backlit_coating: m.alpha_mode() == AlphaMode::Mask
+                && m.emissive_texture().is_some()
+                && m.emissive_factor().iter().any(|&v| v > 0.),
             diffuse: factor(diffuse, "diffuseTransmissionFactor")?,
             diffuse_map: map(diffuse, "diffuseTransmissionTexture")?,
             diffuse_color: map(diffuse, "diffuseTransmissionColorTexture")?.map(Map::color),
@@ -285,12 +292,56 @@ impl Layers {
         uv: Vec2,
         bridge: Bridge,
         image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
+        adaptive: bool,
+        volume_tint: Vec3,
     ) -> u8 {
-        // Match the Blender bridge's residual coverage for clear glass.
         let coverage = self.opacity(base.map_or(1., |i| i.alpha(uv, bridge)));
         let transmitted = self.transmission
             * image(self.transmission_map).map_or(1., |i| i.rgb(uv, None, bridge).x);
-        (coverage as f32 * (1. - 0.88 * transmitted)).round() as u8
+        if !adaptive {
+            return (coverage as f32 * (1. - 0.88 * transmitted)).round() as u8;
+        }
+        if transmitted <= 0. || coverage == 0 {
+            return coverage;
+        }
+        // A straight-alpha surface cannot refract or filter the background.
+        // For colored solids, only the least-transmitted fraction of white
+        // light may pass unchanged. Leave clear glass on the bridge policy.
+        let neutral = if self.thickness > 0. {
+            let tint = volume_tint
+                * base.map_or(Vec3::ONE, |i| {
+                    i.rgb(uv, None, bridge).map(|c| {
+                        if c <= 0.04045 {
+                            c / 12.92
+                        } else {
+                            ((c + 0.055) / 1.055).powf(2.4)
+                        }
+                    })
+                });
+            let d = self.thickness
+                * image(self.thickness_map).map_or(1., |i| i.rgb(uv, None, bridge).y);
+            if d > 0. {
+                let absorption = if self.distance.is_finite() {
+                    self.attenuation.powf(d / self.distance)
+                } else {
+                    Vec3::ONE
+                };
+                (tint * absorption).min_element()
+            } else {
+                1.
+            }
+        } else {
+            1.
+        };
+        // On backlit, coated cutouts the emissive texture already supplies
+        // transmitted radiance. Letting the full background through as well
+        // makes the opposite side visible and attenuates the emitted light.
+        let coat = if self.backlit_coating && self.emissive_strength > 0. {
+            self.coat * image(self.coat_map).map_or(1., |i| i.rgb(uv, None, bridge).x)
+        } else {
+            0.
+        };
+        approximate_alpha(coverage, transmitted, neutral, coat)
     }
     pub fn sheen_color<'a>(
         &self,
@@ -346,6 +397,21 @@ impl Layers {
         }
         r
     }
+}
+
+fn approximate_alpha(coverage: u8, transmitted: f32, neutral: f32, coat: f32) -> u8 {
+    let throughput = (0.88 * neutral.clamp(0., 1.)).min(1. - 0.96 * coat.clamp(0., 1.));
+    (coverage as f32 * (1. - throughput * transmitted)).round() as u8
+}
+
+#[test]
+fn tinted_glass_retains_coverage_and_cutouts() {
+    assert_eq!(approximate_alpha(255, 1., 1., 0.), 31);
+    assert_eq!(approximate_alpha(255, 1., 0.2, 0.), 210);
+    assert_eq!(approximate_alpha(255, 1., 1., 1.), 245);
+    assert_eq!(approximate_alpha(0, 1., 1., 1.), 0);
+    assert_eq!(approximate_alpha(123, 0., 0.5, 1.), 123);
+    assert_eq!(approximate_alpha(255, 1., 0., 0.), 255);
 }
 
 // A full coating still reflects only about 4% at normal incidence. The

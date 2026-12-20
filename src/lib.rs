@@ -71,6 +71,9 @@ struct Args {
     fit_coverage: bool,
     #[arg(skip)]
     #[serde(skip)]
+    fit_adaptive: bool,
+    #[arg(skip)]
+    #[serde(skip)]
     fit_search: bool,
     #[arg(skip)]
     #[serde(skip)]

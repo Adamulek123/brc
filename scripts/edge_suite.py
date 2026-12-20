@@ -26,7 +26,8 @@ OPTIONS = [
 ]
 
 
-def run(exe, work, blender):
+def run(exe, work, blender, adaptive=False):
+    options = OPTIONS + (["--adaptive"] if adaptive else [])
     sources = {
         "edge": "assets/edge/sources.json",
         **{k: f"assets/production/{k}.json" for k in ("khronos", "polyhaven")},
@@ -50,21 +51,15 @@ def run(exe, work, blender):
         folder = work / key
         folder.mkdir()
         proc = subprocess.run(
-            [exe, "fit", src, *OPTIONS], cwd=folder, stdout=subprocess.PIPE, check=False
+            [exe, "fit", src, *options], cwd=folder, stdout=subprocess.PIPE, check=False
         )
         (folder / "reply.json").write_bytes(proc.stdout)
         reply = json.loads(proc.stdout)
         require(proc.returncode == reply["exit"], "inconsistent exit")
-        if proc.returncode == 2:
-            require(
-                key == "brass_diya_lantern" and "COLOR_0" in reply["error"], str(reply)
-            )
-            rows[key] = {
-                "status": "unsupported",
-                "source_sha256": sha(src),
-                "reason": "COLOR_0",
-            }
-            continue
+        require(proc.returncode in (0, 1), reply.get("error", "invalid fit"))
+        require(
+            reply["result"].get("adaptive", False) is adaptive, "fit strategy mismatch"
+        )
         path = folder / "selected.rbxmx"
         row = verify_fit(
             model, "standard", folder, path, proc.returncode, reply["result"]
@@ -127,7 +122,7 @@ def run(exe, work, blender):
         )
     report = {
         "binary_sha256": sha(exe),
-        "options": OPTIONS,
+        "options": options,
         "manifests": {k: sha(ROOT / p) for k, p in sources.items()},
         "rows": rows,
     }
@@ -144,7 +139,10 @@ if __name__ == "__main__":
     parser.add_argument("work", type=Path)
     parser.add_argument("--blender", default=os.getenv("BLENDER") or "blender")
     parser.add_argument("--require-all", action="store_true")
+    parser.add_argument("--adaptive", action="store_true")
     args = parser.parse_args()
-    passed = run(args.exe.resolve(strict=True), args.work.resolve(), args.blender)
+    passed = run(
+        args.exe.resolve(strict=True), args.work.resolve(), args.blender, args.adaptive
+    )
     if args.require_all and not passed:
         raise SystemExit(1)

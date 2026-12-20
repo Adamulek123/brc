@@ -70,6 +70,7 @@ def contents(executable):
     for doc in (
         "quickstart",
         "fit-glb",
+        "quality-search",
         "agents",
         "runtime",
         "generation",

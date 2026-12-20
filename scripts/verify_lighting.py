@@ -85,17 +85,22 @@ def measure(a, b):
     return float(overlap / union), float(err.sum(dtype=np.float64) / (3 * union))
 
 
-def compare(job, work, *, transparency=False):
+def compare(job, work, *, transparency=False, samples=16, source_repeat_seed=None):
     rows = []
     for label in ("source", "module"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         scene = setup()
         scene.render.resolution_x = scene.render.resolution_y = 256
-        scene.cycles.samples = 16
+        scene.cycles.samples = samples
+        repeat = label == "module" and source_repeat_seed is not None
+        if repeat:
+            scene.cycles.seed = source_repeat_seed
         scene.camera.data.ortho_scale = 7.2
         lights = [(o.data, o.data.energy) for o in scene.objects if o.type == "LIGHT"]
         fill = scene.world.color.copy()
-        models = geometry(scene, job, label == "source", transparency=transparency)
+        models = geometry(
+            scene, job, label == "source" or repeat, transparency=transparency
+        )
         for angle, (pitch, yaw) in enumerate(ANGLES):
             orient = (
                 Matrix.Rotation(radians(pitch), 4, "X")
@@ -128,8 +133,14 @@ def compare(job, work, *, transparency=False):
                         }
                     )
     return {
-        "scope": "cycles_agx_straight_alpha" if transparency else "cycles_agx_rgba",
-        "samples": 16,
+        "scope": (
+            "source_repeat"
+            if source_repeat_seed is not None
+            else "cycles_agx_straight_alpha"
+            if transparency
+            else "cycles_agx_rgba"
+        ),
+        "samples": samples,
         "views": rows,
         "passed": all(item["passed"] for item in rows),
     }

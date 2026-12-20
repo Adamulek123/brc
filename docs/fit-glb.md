@@ -1,5 +1,7 @@
 # Fit a GLB or Blender scene to a mobile budget
 
+Static GLBs also support [adaptive fitting and independent quality search](quality-search.md). Use these when preserving small features matters more than a single fast conversion.
+
 Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The deliverable is an insertable Roblox module. Use a glTF optimizer if you need a smaller GLB. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.
 
 ```sh

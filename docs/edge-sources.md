@@ -1,5 +1,7 @@
 # Mobile stress cases
 
+The original results below are preserved for comparison. See the [adaptive results](quality-results.md) for all nine assets, including a successful vertex-color import of the lantern.
+
 These six new [Poly Haven models](https://polyhaven.com/models) isolate problems that can disappear in a whole-frame score. They were chosen for their physical features before running the compiler. All six remain in the set, including the import failure. Keep this set separate from the [production benchmark](production-results.md).
 
 ## What survives a closer look?

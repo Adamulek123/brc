@@ -1,4 +1,5 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
+mod attachments;
 mod blend;
 mod charts;
 mod components;
@@ -28,6 +29,8 @@ struct Tile {
     rect: [usize; 3],
     #[serde(skip)]
     fit_height: Option<usize>,
+    #[serde(skip)]
+    strips: Option<std::sync::Arc<direct::strips::Plan>>,
     #[serde(skip)]
     constant: bool,
     #[serde(skip)]
@@ -606,6 +609,8 @@ enum Reduction {
     Ordinary,
     Fit,
     Redistribute,
+    Adaptive,
+    AdaptiveRedistribute,
 }
 
 pub(crate) fn pack_lod(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Vec<u32> {
@@ -752,7 +757,11 @@ fn optimize(
                     last = retry;
                 }
             }
-            if mode == Reduction::Redistribute && last.len() > target {
+            if matches!(
+                mode,
+                Reduction::Redistribute | Reduction::AdaptiveRedistribute
+            ) && last.len() > target
+            {
                 // A hard lock at every chart junction can strand a large
                 // number of triangles on otherwise planar surfaces. Prefer
                 // those junctions, while allowing a bounded collapse.
@@ -1152,6 +1161,36 @@ fn geometry(
                         None,
                     ),
                 };
+                let mut anchored = false;
+                if matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
+                    && !redistribute
+                    && lods == 1
+                    && !proxy
+                    && !tile.constant
+                    && tile.panel.is_none()
+                    && stage.times.len() == 1
+                    && !obj.mesh_collider
+                    && obj.skin.is_none()
+                    && obj.cloth.is_none()
+                    && let Some(improved) = attachments::refine(
+                        &good,
+                        &bind,
+                        &obj.uv,
+                        &levels[0],
+                        goal,
+                        mode == Reduction::AdaptiveRedistribute,
+                        tile.strips
+                            .as_ref()
+                            .map(|plan| plan.retained(object_index, bind.len()))
+                            .as_deref(),
+                    )
+                {
+                    levels[0] = improved;
+                    anchored = true;
+                    stage
+                        .issues
+                        .push(json!({"code":"attachment_anchors","object":obj.name}));
+                }
                 let mut remap = vec![u32::MAX; bind.len()];
                 let mut ids = vec![];
                 for id in levels.iter_mut().flatten() {
@@ -1169,7 +1208,15 @@ fn geometry(
                         if fit {
                             tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i))
                         } else {
-                            atlas_uv(obj.uv[i], tile.rect, stage.size)
+                            let point = tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i));
+                            let mut result = atlas_uv(point, tile.rect, stage.size);
+                            if h != w {
+                                result[1] = ((y as f32 + point[1] * h as f32) / stage.size as f32
+                                    * 1e7)
+                                    .round()
+                                    * 1e-7;
+                            }
+                            result
                         }
                     })
                     .collect();
@@ -1181,6 +1228,20 @@ fn geometry(
                 {
                     let mut rows: Vec<_> = ids.iter().map(|&i| bind[i]).collect();
                     reduced_normals(&mut rows, &levels[0]);
+                    // Coarse spokes can inherit the normal of a flat cap.
+                    // Retain some authored curvature on anchored meshes while
+                    // keeping the actual reduced surface dominant.
+                    if anchored {
+                        for (row, &id) in rows.iter_mut().zip(&ids) {
+                            let normal = glam::Vec3::from_slice(&row[3..]);
+                            let original = glam::Vec3::from_slice(&bind[id][3..]);
+                            if normal != original
+                                && let Some(n) = normal.lerp(original, 0.375).try_normalize()
+                            {
+                                row[3..].copy_from_slice(&n.to_array());
+                            }
+                        }
+                    }
                     if !tile.constant
                         && tile.panel.is_none()
                         && stage.times.len() == 1
@@ -1205,6 +1266,9 @@ fn geometry(
                 } else {
                     pack(adjusted.as_deref().unwrap_or(&bind), &ids)
                 };
+                if let Some(plan) = &tile.strips {
+                    plan.remap(object_index, &mut uv, &ids, &levels[0]);
+                }
                 let part = Part {
                     ranges: vec![],
                     mesh_collider: obj.mesh_collider,
@@ -1876,11 +1940,12 @@ fn compile_profile(
             };
             source_digest = Some(source.sha256);
             external_images = source.external_images;
-            let import = source.scene.paint(
+            let import = source.scene.paint_with_layout(
                 size,
                 args.blender_atlas,
                 scratch.atlases.remove(&size),
                 args.fit_search && !args.fit_baseline,
+                args.fit_adaptive,
             )?;
             if !args.module_only
                 && let Some(d) = &d
@@ -2002,7 +2067,8 @@ fn compile_profile(
     // Both direct and grouped Blender fit jobs share one geometry evaluation.
     // Blender export() computes tracks before painting any atlas. The map is
     // scoped to that single export. Standalone stage replays never enter it.
-    let (source, mut parts) = if static_fit && let Some(saved) = reusable.get(&budget) {
+    let reusable_geometry = static_fit && !stage.tiles.iter().any(|t| t.strips.is_some());
+    let (source, mut parts) = if reusable_geometry && let Some(saved) = reusable.get(&budget) {
         stage.issues.extend_from_slice(&saved.issues);
         (saved.source, saved.parts.clone())
     } else {
@@ -2014,7 +2080,9 @@ fn compile_profile(
             budget,
             lods,
             args.conservative_lods,
-            if static_fit {
+            if static_fit && args.fit_adaptive {
+                Reduction::Adaptive
+            } else if static_fit {
                 Reduction::Fit
             } else {
                 Reduction::Ordinary
@@ -2054,7 +2122,11 @@ fn compile_profile(
                     target,
                     lods,
                     false,
-                    Reduction::Redistribute,
+                    if args.fit_adaptive {
+                        Reduction::AdaptiveRedistribute
+                    } else {
+                        Reduction::Redistribute
+                    },
                 )?
                 .1;
                 let next = count(&parts);
@@ -2071,7 +2143,7 @@ fn compile_profile(
         }
         // Adjacent policies often repeat the same geometric targets.
         // Avoid retaining unbounded data or duplicating user-provided issue text.
-        if static_fit && search::small(&parts, &stage.issues[existing_issues..]) {
+        if reusable_geometry && search::small(&parts, &stage.issues[existing_issues..]) {
             if reusable.len() >= 3 {
                 reusable.pop_first();
             }
