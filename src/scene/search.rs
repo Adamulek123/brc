@@ -372,6 +372,8 @@ pub(crate) fn fit_profiles(
             row["decisions"] = json!({
                 "normal_transfer": transferred,
                 "glossy_normal_transfer":has("glossy_normal_transfer"),
+                "glazing_normals":has("glazing_normals"),
+                "fitting_outlines":has("fitting_outlines"),
                 "retried_without_transfer": fallback,
                 "attachment_anchors":has("attachment_anchors"),
                 "reflective_cutout":has("reflective_cutout"),
@@ -384,10 +386,10 @@ pub(crate) fn fit_profiles(
                 "directional_strips":has("directional_texture_strips"),
                 "review_fine_detail": has("protected_label_tiles") || has("component_proxies")
                     || has("repeat_relief") || has("paired_uv_panels")
-                    || has("directional_texture_strips") || has("attachment_anchors")
+                    || has("directional_texture_strips") || has("attachment_anchors") || has("fitting_outlines")
                     || issues.iter().any(|i| i["channel"] == "Sheen Weight"),
                 "review_other_angles": marginal,
-                "review_transparency":has("hollow_glass_proxy") || has("paired_sheet") || issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
+                "review_transparency":has("glazing_normals") || has("hollow_glass_proxy") || has("paired_sheet") || issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
             });
         }
         row["actual"] = result["resources"]["actual"].take();

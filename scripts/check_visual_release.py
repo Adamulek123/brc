@@ -154,6 +154,13 @@ def check(report, *, require_repairs=True):
                             view["passed"],
                             f"lost upper lamp view at {view['pitch']} degrees",
                         )
+        # Protect partial repairs independently of overall pass counts.
+        # Check the earlier diagnostics first, preserving their messages.
+        recovered = json.loads(
+            PIN.with_name("visual-fittings-windows.json").read_bytes()
+        )
+        for key, row in rows.items():
+            check_views(key, row, recovered["rows"][key])
     return not failures
 
 
@@ -199,11 +206,19 @@ def check_decisions(key, row):
         )
     # Older, archived reports predate vertex corrections. A transfer must
     # always be disclosed, and a disclosure must correspond to an issue.
-    require(
-        row["decisions"].get("glossy_normal_transfer", False)
-        is (row["issues"].get("glossy_normal_transfer", 0) > 0),
-        f"inconsistent glossy normal transfer disclosure on {key}",
-    )
+    for flag, warning in (
+        ("glossy_normal_transfer", None),
+        ("glazing_normals", "review_transparency"),
+        ("fitting_outlines", "review_fine_detail"),
+    ):
+        changed = row["issues"].get(flag, 0) > 0
+        require(
+            row["decisions"].get(flag, False) is changed
+            and (
+                not changed or warning is None or row["decisions"].get(warning) is True
+            ),
+            f"inconsistent {flag} disclosure on {key}",
+        )
     if row["decisions"]["periodic_texture"]:
         require(
             row["decisions"]["normal_transfer"] is False
@@ -217,6 +232,9 @@ def check_details(report, details, policy):
     baseline = json.loads(PIN.with_name("visual-details-windows.json").read_bytes())[
         "cases"
     ]
+    recent = json.loads(
+        PIN.with_name("visual-fittings-details-windows.json").read_bytes()
+    )["cases"]
     require(details["cases"].keys() == policy.keys(), "missing or extra close-up case")
     for key, spec in policy.items():
         case = details["cases"][key]
@@ -233,7 +251,10 @@ def check_details(report, details, policy):
             require(
                 name not in REPAIRED_DETAILS.get(key, ())
                 and failed
-                and not failed.difference(allowed),
+                and not failed.difference(allowed)
+                and not failed.difference(
+                    recent[key]["regions"][name]["failed_checks"]
+                ),
                 f"close-up regression on {key} {name}: {sorted(failed)}",
             )
             print(f"::warning::{key} failed close-up {name} {sorted(failed)}")

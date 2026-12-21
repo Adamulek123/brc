@@ -4,6 +4,8 @@ mod blend;
 mod charts;
 mod components;
 mod extent;
+mod fittings;
+mod glazing;
 mod hollow;
 mod panels;
 mod relief;
@@ -968,9 +970,24 @@ fn geometry(
     samples: Option<&[Vec<[f32; 6]>]>,
     budget: usize,
     lods: usize,
-    conservative: bool,
+    policy: &Args,
     mode: Reduction,
 ) -> Result<(usize, Vec<Part>)> {
+    let conservative = policy.conservative_lods;
+    // Reserve room for every other material batch, including a possible
+    // second batch for double-sided geometry. Pooling is not guaranteed.
+    let mut reserved: usize = stage
+        .objects
+        .iter()
+        .flat_map(|o| &o.groups)
+        .map(|g| {
+            if stage.tiles.get(g.material).is_some_and(|t| t.double_sided) {
+                2
+            } else {
+                1
+            }
+        })
+        .sum();
     let fit = mode != Reduction::Ordinary;
     let total: usize = stage
         .objects
@@ -1023,6 +1040,7 @@ fn geometry(
     let redistribute =
         !assembly && stage.tiles.iter().any(|tile| tile.panel.is_some()) && surface > 0.;
     let mut gloss_budget = gloss::SEARCH_LIMIT;
+    let mut glass_budget = glazing::SEARCH_LIMIT;
     let coated = !assembly && surface > 0. && stage.tiles.iter().any(|tile| tile.glossy_coat > 0.);
     let weights = if redistribute || coated {
         let samples = samples.context("missing direct mesh samples")?;
@@ -1317,6 +1335,39 @@ fn geometry(
                         .issues
                         .push(json!({"code":"attachment_anchors","object":obj.name}));
                 }
+                if fit
+                    && matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
+                    && lods == 1
+                    && !proxy
+                    && !sheet
+                    && !anchored
+                    && !tile.constant
+                    && tile.panel.is_none()
+                    && tile.strips.is_none()
+                    && tile.relief.is_none()
+                    && w.max(h) <= 32
+                    && budget <= 6000
+                    && policy
+                        .resource_limits
+                        .as_ref()
+                        .is_none_or(|l| !l.exceeds_parts(reserved + 1))
+                    && stage.times.len() == 1
+                    && obj.skin.is_none()
+                    && obj.cloth.is_none()
+                    && !obj.mesh_collider
+                    && let Some(part) = fittings::split(
+                        &good,
+                        &bind,
+                        &obj.uv,
+                        &mut levels[0],
+                        group.material,
+                        &obj.name,
+                    )
+                {
+                    stage.issues.push(json!({"code":"fitting_outlines","object":obj.name,"components":part.uv.len()/5}));
+                    reserved += 1;
+                    tracks.push((part, vec![]));
+                }
                 let mut remap = vec![u32::MAX; bind.len()];
                 let mut ids = vec![];
                 for id in levels.iter_mut().flatten() {
@@ -1378,6 +1429,27 @@ fn geometry(
                         stage.issues.push(
                             json!({"code":"glossy_normal_transfer","object":obj.name,"vertices":n}),
                         );
+                    }
+                    if matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
+                        && tile.clear_sheet
+                        && tile.constant
+                        && !anchored
+                        && stage.times.len() == 1
+                        && obj.skin.is_none()
+                        && obj.cloth.is_none()
+                        && !obj.mesh_collider
+                        && let Some(n) = glazing::fit(
+                            &bind,
+                            &good,
+                            &mut rows,
+                            &mut levels[0],
+                            &mut uv,
+                            &mut glass_budget,
+                        )
+                    {
+                        stage
+                            .issues
+                            .push(json!({"code":"glazing_normals","object":obj.name,"vertices":n}));
                     }
                     if let Some(plan) = &tile.relief {
                         for (row, &i) in rows.iter_mut().zip(&ids) {
@@ -2231,10 +2303,12 @@ fn compile_profile(
     // Blender export() computes tracks before painting any atlas. The map is
     // scoped to that single export. Standalone stage replays never enter it.
     let reusable_geometry = static_fit
-        && !stage
-            .tiles
-            .iter()
-            .any(|t| t.strips.is_some() || t.panel.is_some());
+        && !stage.tiles.iter().any(|t| {
+            t.strips.is_some() || t.panel.is_some() ||
+                 // Outline eligibility depends on the packed resolution.
+                 (args.fit_adaptive && budget<=6000 && !t.constant && t.rect[2]<=32
+                  && t.fit_height.unwrap_or(t.rect[2])<=32)
+        });
     let (source, mut parts) = if reusable_geometry && let Some(saved) = reusable.get(&budget) {
         stage.issues.extend_from_slice(&saved.issues);
         (saved.source, saved.parts.clone())
@@ -2246,7 +2320,7 @@ fn compile_profile(
             samples.as_deref(),
             budget,
             lods,
-            args.conservative_lods,
+            &args,
             if static_fit && args.fit_adaptive {
                 Reduction::Adaptive
             } else if static_fit {
@@ -2288,7 +2362,7 @@ fn compile_profile(
                     samples.as_deref(),
                     target,
                     lods,
-                    false,
+                    &args,
                     if args.fit_adaptive {
                         Reduction::AdaptiveRedistribute
                     } else {

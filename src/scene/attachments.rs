@@ -12,7 +12,7 @@ fn root(parents: &mut [usize], mut i: usize) -> usize {
     i
 }
 
-fn islands(source: &[u32], pos: &[[f32; 3]]) -> (Vec<Vec<usize>>, Vec<usize>) {
+pub(super) fn islands(source: &[u32], pos: &[[f32; 3]]) -> (Vec<Vec<usize>>, Vec<usize>) {
     // Match positions, not vertex IDs. Normals and UVs are routinely split at
     // seams. Exact comparison keeps nearby spokes and overlapping plates apart.
     let mut weld = HashMap::with_capacity(pos.len());

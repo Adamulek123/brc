@@ -210,6 +210,12 @@ class ReleaseGate(unittest.TestCase):
             lamp = details["cases"]["khronos-stainedglasslamp"]
             for name in release.REPAIRED_DETAILS[key]:
                 lamp["regions"][name].update(passed=True, failed_checks=[])
+            # Even a still-failing region cannot lose a recovered metric.
+            pending = lamp["regions"]["pendants"]
+            pending.update(passed=False, failed_checks=["color", "iou", "edge_f1"])
+            with self.assertRaisesRegex(ValueError, "close-up regression"):
+                release.check_details(report, details, policy)
+            pending.update(passed=False, failed_checks=["color", "iou"])
             self.assertFalse(release.check_details(report, details, policy))
             for name in ("foot-engraving", "lattice", "glass-pattern"):
                 with self.subTest(region=name):
@@ -221,7 +227,7 @@ class ReleaseGate(unittest.TestCase):
 
     def test_disclose_approximations(self):
         def candidate():
-            path = release.PIN.with_name("visual-interfaces-windows.json")
+            path = release.PIN.with_name("visual-fittings-windows.json")
             return json.loads(path.read_bytes())
 
         with redirect_stdout(io.StringIO()) as out:
@@ -232,6 +238,16 @@ class ReleaseGate(unittest.TestCase):
             old = release.PIN.with_name("visual-reflections-windows.json")
             with self.assertRaisesRegex(ValueError, "lost upper lamp view"):
                 release.check(json.loads(old.read_bytes()))
+            dim = candidate()
+            side = next(
+                v
+                for v in dim["rows"]["khronos-carconcept"]["cycles"]["views"]
+                if v["pitch"] == 35 and v["light_scale"] == 0.25
+            )
+            self.assertTrue(side["passed"])
+            side.update(color=0.061, passed=False)
+            with self.assertRaisesRegex(ValueError, "lost lighting color"):
+                release.check(dim)
             for pitch in (35, 60):
                 report = candidate()
                 lamp = report["rows"]["khronos-stainedglasslamp"]
@@ -270,6 +286,24 @@ class ReleaseGate(unittest.TestCase):
             report["rows"]["khronos-sheencloth"]["decisions"]["normal_transfer"] = True
             with self.assertRaisesRegex(ValueError, "periodic normal transfer"):
                 release.check(report)
+
+    def test_surface_repairs_require_targeted_review(self):
+        path = release.PIN.with_name("visual-interfaces-windows.json")
+        key = "khronos-stainedglasslamp"
+        for flag, review in (
+            ("glazing_normals", "review_transparency"),
+            ("fitting_outlines", "review_fine_detail"),
+        ):
+            row = json.loads(path.read_bytes())["rows"][key]
+            row["issues"][flag] = 1
+            with self.assertRaisesRegex(ValueError, flag):
+                release.check_decisions(key, row)
+            row["decisions"][flag] = True
+            row["decisions"][review] = False
+            with self.assertRaisesRegex(ValueError, flag):
+                release.check_decisions(key, row)
+            row["decisions"][review] = True
+            release.check_decisions(key, row)
 
     def test_partial_lighting_regressions(self):
         path = release.PIN.with_name("visual-reflections-windows.json")

@@ -4,19 +4,19 @@ The first public alpha targets **Windows x64**. Continuous integration also test
 
 ## Mobile visual reliability on Windows
 
-**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-interfaces-windows.json) used Blender 4.5.17 with Cycles HIP. All 30 assets fit the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting rose from [171](measurements/visual-reflections-windows.json) to **173 of 180 views**. The first-choice model count started at [22](measurements/automatic-production-windows.json).
+**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-fittings-windows.json) used Blender 4.5.17 with Cycles HIP. All 30 assets fit the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting rose from [173](measurements/visual-interfaces-windows.json) to **174 of 180 views**. The first-choice model count started at [22](measurements/automatic-production-windows.json).
 
-Each view requires at least 0.95 silhouette overlap and at most 0.06 color error. The [diagnostic report](measurements/visual-interfaces-diagnostics-windows.json) includes a separate 256-sample comparison and the three [quality search](quality-search.md) strategies. All nine strategy trials on the three remaining models failed lighting under the original limits. The search returned exit 1 and selected no module for each. The 16-sample release verdict stands regardless of the diagnostic result.
+Each view requires at least 0.95 silhouette overlap and at most 0.06 color error. The [diagnostic report](measurements/visual-fittings-diagnostics-windows.json) includes a separate 256-sample comparison and the three [quality search](quality-search.md) strategies. All nine strategy trials on the three remaining models failed lighting under the original limits. The search returned exit 1 and selected no module for each. The 16-sample release verdict stands regardless of the diagnostic result. Treat these six misses as material differences under bright lighting. Track the lamp pendant overlap separately as a geometry issue. Both still count against release.
 
 | Model | Lighting views passed | Previous worst error | Current | At 256 samples | Observations |
 |---|---:|---:|---:|---:|---|
-| Car Concept | 3/6 | 0.09031 | 0.08896 | 0.06414 | Both side views and the bright overhead view miss. The roof reveals too much of the interior. |
-| Glass Vase Flowers | 3/6 | 0.09221 | 0.09184 | 0.08058 | All three bright views miss. The foot stays bright and the glass obscures stems. |
-| Stained Glass Lamp | 5/6 | 0.07766 | 0.07722 | 0.06256 | Both bright upper views recovered. The bright underside still misses. |
+| Car Concept | 4/6 | 0.08896 | 0.08840 | 0.06280 | The dim side view recovered by less than 0.00002. The bright side and overhead views still show too much of the interior through the canopy. |
+| Glass Vase Flowers | 3/6 | 0.09184 | 0.08568 | 0.07577 | All three bright views miss. Reflections obscure the stems and the foot still looks too bright. |
+| Stained Glass Lamp | 5/6 | 0.07722 | 0.07651 | 0.06162 | The bright underside misses. The hanging beads have angular outlines and some gaps remain. |
 
-**What changed.** Only these three module hashes changed. All 18 of their release lighting views improved in color. The [material and geometry changes](optics.md) reduce highlights on glowing glass, account for the clearcoat on dark metal and thin the inner wall of eligible hollow vessels. The vase traded slightly more base-color error (0.05569 to 0.05763) for better lighting and coverage. The lamp's maximum base-color error rose from 0.05795 to 0.05934. The two recovered lighting views are within 0.0001 of the limit. The earlier Mosquito in Amber fix also retains very little margin.
+**What changed.** Only these three module hashes changed. The [material and geometry changes](optics.md#thin-fittings-and-curved-glazing) restore broad glass normals on curved panes, redirect the inner reflection toward the opening of a hollow vessel and preserve small tapered fittings. The vase traded slightly more base-color error (0.05763 to 0.05844) for lower error in all six lighting views. The dim side of the car and the earlier Mosquito in Amber fix have very little margin.
 
-**Other viewing angles.** A separate [64-sample diagnostic](measurements/visual-interfaces-angles-windows.json) checks three more orientations at both intensities. Mean color error fell from 0.05308 to 0.05205 on the car and from 0.06455 to 0.06361 on the vase. At 15° pitch and 305° yaw, vase overlap rose from 0.94508 to 0.95114. The lamp mean fell from 0.05388 to 0.05221, although 2 of six views worsened. Run this comparison with the previous and current screen folders and a fresh destination.
+**Other viewing angles.** A separate [64-sample diagnostic](measurements/visual-fittings-angles-windows.json) checks three more orientations at both intensities. Mean color error changed from 0.05205 to 0.05124 on the car, from 0.06361 to 0.06330 on the vase and from 0.05221 to 0.05180 on the lamp. Three of the six extra vase measurements worsened, including a dim view from below (0.05708 to 0.05940). No additional view crossed from pass to fail. Run this comparison with the previous and current screen folders and a fresh destination.
 
 ```sh
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_angles.py -- .local/previous .local/visual .local/angles khronos-carconcept khronos-glassvaseflowers khronos-stainedglasslamp
@@ -30,26 +30,61 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python sc
 
 **Seven of eight close-ups pass.** All four drill regions passed, though the rear motor label is still blurred. The lamp passes three close-ups. The hanging beads and supports remain visibly different from the source, particularly from below. These checks use Blender reconstructions of the emitted modules. Test legibility, reflection and transparency in the target Roblox scene before shipping.
 
-| Lamp region | [Previous color error](measurements/visual-reflections-details-windows.json) | [Current color error](measurements/visual-interfaces-details-windows.json) | Current edge F1 | Result |
+| Lamp region | [Previous color error](measurements/visual-interfaces-details-windows.json) | [Current color error](measurements/visual-fittings-details-windows.json) | Current edge F1 | Result |
 |---|---:|---:|---:|---|
-| Foot engraving | 0.05479 | 0.05475 | 0.638 | Pass |
-| Upper lattice | 0.05554 | 0.05456 | 0.766 | Pass |
-| Glass pattern | 0.05968 | 0.05983 | 0.730 | Pass |
-| Pendants | 0.14513 | 0.14354 | 0.477 | Fail. Overlap is 0.764. |
+| Foot engraving | 0.05475 | 0.05471 | 0.638 | Pass |
+| Upper lattice | 0.05456 | 0.05456 | 0.766 | Pass |
+| Glass pattern | 0.05983 | 0.05981 | 0.730 | Pass |
+| Pendants | 0.14354 | 0.13558 | 0.503 | Fail. Overlap is 0.809. |
 
-The lamp uses 5,983 triangles, eight mesh parts and 1,310,720 decoded texture bytes. The [source-only layer comparisons](optics.md#isolate-losses-from-material-conversion) show why the pendant color can change even when no geometry is removed.
+The lamp uses 5,953 triangles, nine mesh parts and 1,310,720 decoded texture bytes. Pendant edges now pass the 0.50 check, up from 0.477. Color and overlap still miss their limits. The [source-only layer comparisons](optics.md#isolate-losses-from-material-conversion) show why the pendant color can change even when no geometry is removed.
 
 **Sampling controls.** In the previous [GPU reruns](measurements/visual-reflections-noise-windows.json), the worst source-only difference between 16 and 256 samples was 0.05701 on the car, 0.05518 on the vase and 0.05004 on the lamp. The same-seed GPU repeat failed exact reproduction on the vase by 0.00000018 in color error. The [CPU controls](measurements/visual-reflections-noise-cpu-windows.json) repeated all 18 same-seed source views exactly. At 256 samples the current modules still miss one car view, three vase views and one lamp view.
 
 Earlier [GPU](measurements/visual-noise-windows.json) and [CPU](measurements/visual-noise-cpu-windows.json) controls used the [previous screen](measurements/visual-repairs-windows.json). Changing only the seed caused the source itself to exceed 0.06 in at least one view of each of these four models at 16 samples. Same-seed repeats were exact on CPU and differed by less than 0.00000025 in mean color error on GPU. See [noise diagnostics](quality-search.md#diagnose-noisy-lighting).
 
-Reproduce after fetching the [edge and production assets](edge-sources.md). Run from a fresh output directory. Full CI guards all five repaired first choices, the seven passing close-ups and each passing lighting coverage and color check, even on models that still fail another view. The final command below also fails on known misses. Run it without `--require-all` to check only for regressions.
+Reproduce after fetching the [edge and production assets](edge-sources.md). Run from a fresh output directory. Full CI guards all five repaired first choices, the seven passing close-ups, the pendant edge score and each passing lighting coverage and color check, even on models that still fail another view. The final command below also fails on known misses. Run it without `--require-all` to check only for regressions.
 
 ```sh
 python scripts/edge_suite.py target/release/brc .local/visual --automatic --production
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/edge_render.py -- .local/visual .local/details --size 768 --samples 48 --only ph-drill-press-01 khronos-stainedglasslamp
 python scripts/check_visual_release.py .local/visual/report.json --details .local/details --require-all
 ```
+
+### Which build to use
+
+Keep the final build for standard mobile fits. The changes recover detail on small fittings and a dim view through the car's windows. The earlier lamp uses one fewer part. With a hard limit of eight parts the final build also selects the eight-part geometry. Tests at nine and 24 parts both selected the improved nine-part version.
+
+Four alternating rounds of the [Windows comparison](measurements/visual-fittings-costs-windows.json) measured 240 fresh CLI conversions. Each output matched the screened module and packet byte for byte. The previous compiler was built from `5139f8f`. The two executable hashes appear in the report.
+
+| Across 30 assets | Previous | Final |
+|---|---:|---:|
+| Median full run | 21.480 s | 21.388 s |
+| Full run range | 20.05–22.40 s | 20.48–22.49 s |
+| Peak compiler working set | 152.57 MiB | 152.56 MiB |
+| Triangles | 173,412 | 173,382 |
+| Mesh parts | 99 | 100 |
+| Decoded RGBA bytes | 30,933,016 | 30,933,016 |
+| Packet bytes | 50,984,405 | 50,978,022 |
+| Module bytes | 52,513,870 | 52,507,487 |
+
+| Changed module | Median ms | Peak compiler MiB | Triangles | Parts | Packet byte change |
+|---|---:|---:|---:|---:|---:|
+| Car Concept | 969.16 → 974.37 | 53.93 → 53.98 | 5631 | 22 | +3,308 |
+| Glass Vase Flowers | 250.03 → 245.23 | 37.07 → 36.82 | 5997 | 4 | 0 |
+| Stained Glass Lamp | 786.29 → 784.39 | 93.62 → 93.61 | 5983 → 5953 | 8 → 9 | -9,691 |
+
+Timing includes process launch, source loading, optimization, module output, exit and decoding the JSON reply. Each process used a fresh directory. The operating system's file cache was left alone. Source checks, packet validation and cleanup ran outside the clock. Each build won two rounds. Each also had the faster median on 15 of the 30 assets. Treat generation time and compiler memory as tied. No Studio frame rate or device memory was measured.
+
+Full-run times sum per-model timings within each round. Peak RAM is the largest single-process working set in each round. Both figures use the median across rounds. The other full-set rows sum the selected modules. Per-model timing and RAM are medians across the four trials.
+
+To repeat, build both versions in release mode, run the production screen once with each against the same source paths, then run the paired comparison. Each screen folder must contain its original `lights.json`.
+
+```sh
+python scripts/bench_visual_pair.py .local/previous-brc .local/previous target/release/brc .local/visual .local/pair.json --rounds 4
+```
+
+The separate mobile control set also passed 600 of 600 fits on both builds. Its 200 models at three budgets produced identical modules and passed 3,000 silhouette checks per build. The cost report includes an aggregate SHA-256 over each sorted, compact JSON map of case IDs to module hashes. Reproduce with `python scripts/mobile_suite.py target/release/brc .local/mobile-control.json --automatic` for each compiler, using fresh output names.
 
 ## Earlier Windows alpha candidate
 

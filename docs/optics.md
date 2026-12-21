@@ -4,7 +4,7 @@
 
 ## Current adaptive fit
 
-The [mobile release check](release-readiness.md#mobile-visual-reliability-on-windows) evaluates both the whole asset and named close-ups. The adaptive reducer keeps several points per cross-section of thin circular rails in backlit assemblies. It checks winding across welded edges so a slot in an open ring stays a slot. The [pendant close-up](measurements/visual-interfaces-details-windows.json) still shows gaps in the support hardware and angular beads. Both upper views now pass in bright light with less than 0.0001 of margin. The bright underside view misses the 0.06 color limit at 0.07722.
+The [mobile release check](release-readiness.md#mobile-visual-reliability-on-windows) evaluates both the whole asset and named close-ups. The adaptive reducer keeps several points per cross-section of thin circular rails in backlit assemblies. It checks winding across welded edges so a slot in an open ring stays a slot. The [pendant close-up](measurements/visual-fittings-details-windows.json) still shows gaps in the support hardware and angular beads. Both upper views pass in bright light. The bright underside still exceeds the 0.06 color limit.
 
 On constant-thickness glass with varying color and roughness textures, the importer reserves more atlas area and estimates a single reflection from roughness, pigment and interface loss. Uniform maps keep the plain-material treatment. Clear double-sided sheets split attenuation across the surface tint and coverage. None of these approximations bends a ray through the material. Inspect objects behind the glass and compare both a grazing view and a face-on view under bright lighting.
 
@@ -90,3 +90,15 @@ On a clear round vessel with a deep solid base, BRC varies reflection and covera
 Missing or ambiguous surface hits, broken seams, inverted faces, possible self-intersection and work beyond the two-million-unit allowance all disable the shift. Those checks only cover the vessel itself. Inspect gaps against separate liquid meshes, decorations, stems and the highlights on the foot.
 
 See the [independent lighting measurements](release-readiness.md#mobile-visual-reliability-on-windows) for measured limitations and additional viewing angles.
+
+## Thin fittings and curved glazing
+
+A low triangle count can turn a closed fastener into two opposing copies of the same triangle. On heavily reduced, static, single-level adaptive fits, BRC looks for repeated small fittings with a broad shoulder and a narrow stem on a low-resolution material. It estimates each axis from the welded source vertices and fits a five-point outline. A separate double-sided part holds the outlines. Each samples the center of the largest source triangle on its own fitting so the new faces cannot interpolate across unrelated UV islands.
+
+The `fitting_outlines` decision tells agents to inspect these parts from the side. The proxy loses thickness and surface detail. It must fit within the displaced triangle count and leave enough mesh parts for the original material batches. With an eight-part cap, the lamp retains the old geometry. With a nine-part cap, the additional part restores 142 fittings. The beads themselves still lack physical transmission.
+
+For reduced clear sheets, `glazing_normals` reports a separate correction. BRC averages nearby source face directions, giving larger and closer faces more weight. The seventh nearest face sets the local radius. A weak dominant direction, an incoherent neighborhood or an exhausted work allowance cancels the fit. Narrow rim triangles that would face away from a new normal get independent normals computed from the packed positions. Splitting vertices can increase packet size.
+
+For hollow glass with a deep base, the upper inner wall reflects toward the opening. The compiler reduces the return at the lip where light can escape and adds a small contribution from the opposite wall lower in the bowl. Extending that extra light into the solid base made the underside too bright in a separate oblique view. The extra return now fades before it reaches the base.
+
+These corrections preserve the existing maps and runtime format. Inspect the emitted module under more than one light and against both light and dark backgrounds. The [release measurements](release-readiness.md#mobile-visual-reliability-on-windows) show the remaining color and coverage misses.

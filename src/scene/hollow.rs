@@ -487,6 +487,8 @@ fn response(u: f32, depth: f32, floor: f32, throughput: f32) -> [u8; 10] {
     let foot = ramp(depth, side - 0.02, side + 0.06);
     let byte = |x: f32| (255. * x).round() as u8;
     let mut return_light = wall + (solid - wall) * foot;
+    let mut alpha = coverage + (1. - stem * loss - coverage) * foot;
+    let mut roughness = 0.;
     // For a deep solid base, distinguish the upward cavity floor from
     // the exterior shoulder. Light returning from below crosses more glass
     // than light from the inner floor. The flared end has a thinner edge.
@@ -496,34 +498,31 @@ fn response(u: f32, depth: f32, floor: f32, throughput: f32) -> [u8; 10] {
         let disk = ramp((depth - floor) / (1. - floor), 0.60, 0.80);
         let adjustment = if u < 0.3 { 2. } else { -5. };
         return_light += loss * (adjustment * shoulder + 0.5 * disk);
+
+        if u < 0.3 {
+            // Keep the extra return inside the cavity. Brightening the
+            // solid base also lights the underside through the glass.
+            let cavity = depth / floor;
+            let bounce = loss.min(0.08);
+            // Near the opening more light escapes instead of returning
+            // through the wall. Keep the specular interface intact while
+            // reducing coverage and broadening the reflection at the lip.
+            let aperture = (1. - depth / (floor * 0.30)).clamp(0., 1.);
+            alpha -= loss * 2. * aperture;
+            alpha += (1. - alpha) * ramp(depth / side, 0.04, 0.28) * 0.5;
+            roughness = loss.sqrt() * aperture;
+
+            // Deeper inside, opposing walls contribute a second return.
+            // Cross-fade it into the bowl and then the solid shoulder.
+            let escape = 1. - ramp(cavity, 0.12, 0.30);
+            let opposite = ramp(cavity, 0.26, 0.34) * (1. - ramp(cavity, 0.45, 0.60));
+            let bowl = ramp(cavity, 0.47, 0.62);
+            let wall_weight = 1. - ramp(depth, side - 0.05, side);
+            return_light += bounce * wall_weight * (1.5 * opposite + bowl - 2.25 * escape);
+        }
     }
     let c = byte(return_light);
-    let mut alpha = coverage + (1. - stem * loss - coverage) * foot;
-    let (mut metal, mut roughness) = (1., 0.);
-    if floor <= 0.9 && u < 0.3 {
-        // The inner wall sees the largest open solid angle at the lip.
-        // Transition from scattered partial coverage back to the
-        // reflective wall as light has farther to travel to the opening.
-        let aperture = (1. - depth / (floor * 0.30)).clamp(0., 1.);
-        alpha -= loss * 2. * aperture;
-        // Restore coverage deeper inside the wall rather than
-        // reducing the opening. This keeps the cavity optically deep.
-        alpha += (1. - alpha) * ramp(depth / side, 0.04, 0.28) * 0.5;
-        metal -= 2. * loss * aperture;
-        roughness = loss.sqrt() * aperture;
-    }
-    [
-        c,
-        c,
-        c,
-        byte(alpha),
-        128,
-        128,
-        255,
-        byte(metal),
-        byte(roughness),
-        0,
-    ]
+    [c, c, c, byte(alpha), 128, 128, 255, 255, byte(roughness), 0]
 }
 
 pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u8]) -> bool {
@@ -575,16 +574,25 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
                     }
                 }
             }
-            // Approximate the second reflection off the base by bending
-            // the effective shading normal away from the aperture.
             for (record, v) in bytes.chunks_exact_mut(12).zip(&vessel.vertices) {
-                if v.depth <= floor {
+                let bias = if v.inner && v.depth < 0.5 * floor {
+                    // Bias the inward reflection toward the visible opening,
+                    // fading to the authored normal halfway down the wall.
+                    0.2 * (1. - v.depth / (0.5 * floor))
+                } else if v.depth > floor {
+                    // The second reflection off the base faces away from the opening.
+                    -0.8 * ((v.depth - floor) / (0.75 * (1. - floor))).clamp(0., 1.)
+                } else {
                     continue;
-                }
+                };
                 let coord = |i: usize| i16::from_le_bytes([record[i], record[i + 1]]) as f32;
-                let n = Vec3::new(coord(6), coord(8), coord(10)) / 32767.;
-                let strength = ((v.depth - floor) / (0.75 * (1. - floor))).clamp(0., 1.);
-                let Some(bent) = (n - vessel.opening * (strength * 0.8)).try_normalize() else {
+                let packed = Vec3::new(coord(6), coord(8), coord(10));
+                let n = if bias > 0. {
+                    packed.normalize()
+                } else {
+                    packed / 32767.
+                };
+                let Some(bent) = (n + vessel.opening * bias).try_normalize() else {
                     continue;
                 };
                 for (bytes, channel) in record[6..].chunks_exact_mut(2).zip(bent.to_array()) {
@@ -756,15 +764,42 @@ mod tests {
         }
     }
 
-    #[test]
-    fn remap_needs_an_exclusive_tile_and_one_static_user() {
-        let (rows, indices) = sweep(Some(0.475));
-        let mut stage: super::super::Stage = serde_json::from_value(serde_json::json!({
+    fn stage() -> super::super::Stage {
+        serde_json::from_value(serde_json::json!({
             "size":128, "tiles":[{"name":"clear","rect":[2,2,60],"double_sided":false}],
             "objects":[], "issues":[], "center":[0,0,0], "scale":1,
             "times":[0], "fps":24, "bones":null, "particles":[], "clips":[]
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn deep_base_balances_the_inner_return_by_cavity_depth() {
+        let throughput = 12. / 13.;
+        for floor in [0.5, 0.75, 0.9] {
+            let inner = |fraction: f32| response(0.08, fraction * floor, floor, throughput);
+            let lip = inner(0.);
+            assert!((209..=212).contains(&lip[0]));
+            assert_eq!(lip[7], 255);
+            assert_eq!(lip[8], 71);
+            assert_eq!(lip[3], 42);
+            assert_eq!(response(0.92, 0., floor, throughput)[0], 255);
+            let middle = inner(0.4);
+            let bowl = inner(0.7);
+            assert!(middle[0] > bowl[0]);
+            assert!(bowl[0] > response(0.08, 0.5, 0.95, throughput)[0]);
+            assert_eq!(&middle[3..], &bowl[3..]);
+            // The solid stem keeps its own interface response.
+            let stem = response(0.55, floor + 0.04, floor, throughput);
+            assert!((224..=227).contains(&stem[0]));
+        }
+        assert_eq!(response(0.08, 0., 0.95, throughput)[0], 255);
+    }
+
+    #[test]
+    fn remap_needs_an_exclusive_tile_and_one_static_user() {
+        let (rows, indices) = sweep(Some(0.475));
+        let mut stage = stage();
         let mut parts = vec![packed(&rows, indices.clone()), packed(&rows, indices)];
         let mut pixels = vec![17; 128 * 128 * 10];
         assert!(!apply(&mut stage, &mut parts[..1], &mut pixels));
@@ -782,34 +817,6 @@ mod tests {
         assert_eq!(stage.issues[0]["code"], "hollow_glass_proxy");
         assert_eq!(parts[0].poses, parts[1].poses);
         assert_eq!(parts[0].levels, parts[1].levels);
-        // A deep solid base changes shading below the cavity only.
-        let mut deep = rows.clone();
-        for row in &mut deep {
-            if row[2] == FLOOR {
-                row[2] = -0.5;
-            }
-        }
-        let mut part = packed(&deep, parts[0].levels[0].clone());
-        let before = BASE64_STANDARD.decode(&part.poses[0]).unwrap();
-        assert!(apply(
-            &mut stage,
-            std::slice::from_mut(&mut part),
-            &mut pixels
-        ));
-        let after = BASE64_STANDARD.decode(&part.poses[0]).unwrap();
-        assert_ne!(before, after);
-        for ((orig, bent), row) in before
-            .chunks_exact(12)
-            .zip(after.chunks_exact(12))
-            .zip(&deep)
-        {
-            assert_eq!(orig[..6], bent[..6]);
-            if row[2] > -0.5 {
-                assert_eq!(orig, bent);
-            }
-            let n = |i: usize| i16::from_le_bytes([bent[i], bent[i + 1]]) as f32 / 32767.;
-            assert!((Vec3::new(n(6), n(8), n(10)).length() - 1.).abs() < 0.0001);
-        }
         assert!(
             parts[0]
                 .uv
@@ -819,6 +826,41 @@ mod tests {
         );
         for (i, p) in pixels.chunks_exact(10).enumerate() {
             assert_eq!(p == [17; 10], i % 128 >= 64 || i / 128 >= 64);
+        }
+    }
+
+    #[test]
+    fn deep_base_turns_only_upper_inner_wall_toward_the_opening() {
+        let (mut rows, indices) = profile(Some(0.475), -0.5, false);
+        // Rotate the aperture to -X. The unsegmented wall cannot shift.
+        for row in &mut rows {
+            let [x, y, z, nx, ny, nz] = *row;
+            *row = [-z, y, x, -nz, ny, nx];
+        }
+        let mut part = packed(&rows, indices);
+        let before = BASE64_STANDARD.decode(&part.poses[0]).unwrap();
+        let mut stage = stage();
+        stage.tiles[0].clear_wall = Some(12. / 13.);
+        let mut pixels = vec![17; 128 * 128 * 10];
+        assert!(apply(
+            &mut stage,
+            std::slice::from_mut(&mut part),
+            &mut pixels
+        ));
+        let after = BASE64_STANDARD.decode(&part.poses[0]).unwrap();
+        for (i, (orig, bent)) in before
+            .chunks_exact(12)
+            .zip(after.chunks_exact(12))
+            .enumerate()
+        {
+            assert_eq!(orig[..6], bent[..6]);
+            let n = |i: usize| i16::from_le_bytes([bent[i], bent[i + 1]]) as f32 / 32767.;
+            assert!((Vec3::new(n(6), n(8), n(10)).length() - 1.).abs() < 0.0001);
+            match i / SIDES {
+                0 => assert!((n(6) - 0.8 / 1.64_f32.sqrt()).abs() < 0.0001),
+                2 => assert!((n(6) + 0.2 / 1.04_f32.sqrt()).abs() < 0.0001),
+                _ => assert_eq!(orig, bent),
+            }
         }
     }
 
