@@ -1,10 +1,10 @@
 # Backlit glass at the mobile budget
 
-**The stained-glass lamp still fails independent lighting.** Its shade keeps more color under changing light, but the underside remains too dark and the base loses engraving. The [quality search](quality-search.md) returned exit 1 and selected no module. The model stays in the test set.
+**The stained-glass lamp still fails independent lighting.** Its shade keeps more color under changing light, but the underside still loses detail and the hanging beads change shape. The base engraving passes its close-up check. The [quality search](quality-search.md) returned exit 1 and selected no module. The model stays in the test set.
 
 ## Current adaptive fit
 
-The [mobile release check](release-readiness.md#mobile-visual-reliability-on-windows) evaluates both the whole asset and named close-ups. The adaptive reducer keeps several points per cross-section of thin circular rails in backlit assemblies. It checks winding across welded edges so a slot in an open ring stays a slot. The [pendant close-up](measurements/visual-materials-details-windows.json) still shows gaps in the support hardware and angular beads. The bright overhead view got slightly worse, from 0.07377 to 0.07382 color error.
+The [mobile release check](release-readiness.md#mobile-visual-reliability-on-windows) evaluates both the whole asset and named close-ups. The adaptive reducer keeps several points per cross-section of thin circular rails in backlit assemblies. It checks winding across welded edges so a slot in an open ring stays a slot. The [pendant close-up](measurements/visual-reflections-details-windows.json) still shows gaps in the support hardware and angular beads. The bright overhead view misses the 0.06 color limit at 0.06420.
 
 On constant-thickness glass with varying color and roughness textures, the importer reserves more atlas area and estimates a single reflection from roughness, pigment and interface loss. Uniform maps keep the plain-material treatment. Clear double-sided sheets split attenuation across the surface tint and coverage. None of these approximations bends a ray through the material. Inspect objects behind the glass and compare both a grazing view and a face-on view under bright lighting.
 
@@ -64,3 +64,11 @@ The adaptive importer filters each matched chart into its own part of the atlas 
 When both sides of a backlit panel match, the static single-LOD fit can keep one full-resolution grid and render it double-sided. It combines the two opacity samples as `1 − (1 − α)²` and spends spare triangles on the engraved component. The approximation loses physical thickness and cannot reproduce true refraction. Check the [measured limits](release-readiness.md#mobile-visual-reliability-on-windows) before using it.
 
 [StainedGlassLamp](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/StainedGlassLamp) by Eric Chadwick © Wayfair 2021, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Simplified, retextured and rendered for comparison.
+
+## Glossy panels and thick vessel bases
+
+On eligible static adaptive fits, the compiler samples the source normals at seven positions on each reduced triangle. Nearby triangles must face the same way, and authored shading directions must agree within about 12 degrees. The fit keeps seams split and limits changes to the vertex normals. Conflicting equal matches keep the prior sample direction. The compiler checks quantized corrections against every incident face to avoid introducing back-facing normals. It leaves triangle positions and UVs intact. A `glossy_normal_transfer` issue reports the number of adjusted vertices. The spatial search shares a six-million-operation allowance per geometry pass. A part that runs out of work keeps its original reduced normals.
+
+On a clear round vessel with a deep solid base, BRC varies reflection and coverage between the opening and the shoulder. Below the cavity, it tilts shading normals away from the opening to approximate the second reflection from the base. This keeps the existing geometry and texture dimensions. Inspect stems behind glass and specular highlights on the foot. The `hollow_glass_proxy` warning still applies.
+
+See the [independent lighting measurements](release-readiness.md#mobile-visual-reliability-on-windows) for measured limitations and additional viewing angles.

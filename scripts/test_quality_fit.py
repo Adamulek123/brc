@@ -221,11 +221,17 @@ class ReleaseGate(unittest.TestCase):
 
     def test_disclose_approximations(self):
         def candidate():
-            path = release.PIN.with_name("visual-vessels-windows.json")
+            path = release.PIN.with_name("visual-reflections-windows.json")
             return json.loads(path.read_bytes())
 
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()) as out:
             self.assertFalse(release.check(candidate()))
+            self.assertIn("automatic lighting views passed", out.getvalue())
+            self.assertIn("automatic pitch=", out.getvalue())
+            self.assertIn("standard pitch=", out.getvalue())
+            old = release.PIN.with_name("visual-panels-windows.json")
+            with self.assertRaisesRegex(ValueError, "lost dim vase view"):
+                release.check(json.loads(old.read_bytes()))
             old = release.PIN.with_name("visual-repairs-windows.json")
             with self.assertRaisesRegex(ValueError, "khronos-mosquitoinamber"):
                 release.check(json.loads(old.read_bytes()))
@@ -233,6 +239,7 @@ class ReleaseGate(unittest.TestCase):
                 ("khronos-sheencloth", "ignored_occlusion"),
                 ("khronos-sheencloth", "sheen_roughness_only"),
                 ("khronos-glassbrokenwindow", "reflective_cutout"),
+                ("khronos-carconcept", "glossy_normal_transfer"),
                 ("khronos-glassvaseflowers", "hollow_glass"),
                 ("khronos-glassvaseflowers", "review_transparency"),
             ):
@@ -246,14 +253,18 @@ class ReleaseGate(unittest.TestCase):
                 release.check(report)
 
     def test_partial_lighting_regressions(self):
-        path = release.PIN.with_name("visual-vessels-windows.json")
+        path = release.PIN.with_name("visual-reflections-windows.json")
         key = "khronos-glassvaseflowers"
         prior = json.loads(path.read_bytes())["rows"][key]
         row = json.loads(path.read_bytes())["rows"][key]
         views = row["cycles"]["views"]
         views.reverse()
         release.check_views(key, row, prior)
-        next(v for v in views if v["passed"])["color"] = 0.061
+        recovered = next(
+            v for v in views if v["pitch"] == 35 and v["light_scale"] == 0.25
+        )
+        self.assertTrue(recovered["passed"])
+        recovered["color"] = 0.061
         with self.assertRaisesRegex(ValueError, "lost lighting color"):
             release.check_views(key, row, prior)
         for view in views:

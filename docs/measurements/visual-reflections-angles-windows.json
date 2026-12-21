@@ -1,0 +1,224 @@
+{
+  "diagnostic": true,
+  "samples": 64,
+  "rows": {
+    "khronos-carconcept": {
+      "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b",
+      "before": {
+        "module_sha256": "1296ae8e6adb9ff80ca4779566820e049590803046be3c8389563c9fcbb233d5",
+        "views": [
+          {
+            "pitch": -32,
+            "yaw": 185,
+            "light_scale": 0.25,
+            "iou": 0.9952398096064713,
+            "color": 0.016812717980550604,
+            "passed": true
+          },
+          {
+            "pitch": -32,
+            "yaw": 185,
+            "light_scale": 1.0,
+            "iou": 0.9952398096064713,
+            "color": 0.027126239120273538,
+            "passed": true
+          },
+          {
+            "pitch": 15,
+            "yaw": 305,
+            "light_scale": 0.25,
+            "iou": 0.9873544975927581,
+            "color": 0.06961246797663956,
+            "passed": false
+          },
+          {
+            "pitch": 15,
+            "yaw": 305,
+            "light_scale": 1.0,
+            "iou": 0.9873544975927581,
+            "color": 0.0951427407892367,
+            "passed": false
+          },
+          {
+            "pitch": 47,
+            "yaw": 42,
+            "light_scale": 0.25,
+            "iou": 0.9944549782125325,
+            "color": 0.053028012036628804,
+            "passed": true
+          },
+          {
+            "pitch": 47,
+            "yaw": 42,
+            "light_scale": 1.0,
+            "iou": 0.9944549782125325,
+            "color": 0.07519352210129704,
+            "passed": false
+          }
+        ]
+      },
+      "after": {
+        "module_sha256": "df190f0400fc3598f899459cc7c77b800ebad3bdbb2ee15d2e3d18397f1f737c",
+        "views": [
+          {
+            "pitch": -32,
+            "yaw": 185,
+            "light_scale": 0.25,
+            "iou": 0.9952398096064713,
+            "color": 0.01638790153448564,
+            "passed": true
+          },
+          {
+            "pitch": -32,
+            "yaw": 185,
+            "light_scale": 1.0,
+            "iou": 0.9952398096064713,
+            "color": 0.026599757947318746,
+            "passed": true
+          },
+          {
+            "pitch": 15,
+            "yaw": 305,
+            "light_scale": 0.25,
+            "iou": 0.9873544975927581,
+            "color": 0.06311018635538455,
+            "passed": false
+          },
+          {
+            "pitch": 15,
+            "yaw": 305,
+            "light_scale": 1.0,
+            "iou": 0.9873544975927581,
+            "color": 0.08951116853327033,
+            "passed": false
+          },
+          {
+            "pitch": 47,
+            "yaw": 42,
+            "light_scale": 0.25,
+            "iou": 0.9944549782125325,
+            "color": 0.050371442734657455,
+            "passed": true
+          },
+          {
+            "pitch": 47,
+            "yaw": 42,
+            "light_scale": 1.0,
+            "iou": 0.9944549782125325,
+            "color": 0.07250109490061223,
+            "passed": false
+          }
+        ]
+      }
+    },
+    "khronos-glassvaseflowers": {
+      "source_sha256": "faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761",
+      "before": {
+        "module_sha256": "2932bae06fabb5e2acd60af668a3633d299e4fc5353b60feb9a8c3de0c9fd05f",
+        "views": [
+          {
+            "pitch": -32,
+            "yaw": 185,
+            "light_scale": 0.25,
+            "iou": 0.9679129428665344,
+            "color": 0.06727354179746815,
+            "passed": false
+          },
+          {
+            "pitch": -32,
+            "yaw": 185,
+            "light_scale": 1.0,
+            "iou": 0.9679129428665344,
+            "color": 0.09773000687043351,
+            "passed": false
+          },
+          {
+            "pitch": 15,
+            "yaw": 305,
+            "light_scale": 0.25,
+            "iou": 0.9472984972730543,
+            "color": 0.05325595388466628,
+            "passed": false
+          },
+          {
+            "pitch": 15,
+            "yaw": 305,
+            "light_scale": 1.0,
+            "iou": 0.9472984972730543,
+            "color": 0.08014736266474436,
+            "passed": false
+          },
+          {
+            "pitch": 47,
+            "yaw": 42,
+            "light_scale": 0.25,
+            "iou": 0.9648117856697858,
+            "color": 0.053293602478371706,
+            "passed": true
+          },
+          {
+            "pitch": 47,
+            "yaw": 42,
+            "light_scale": 1.0,
+            "iou": 0.9648117856697858,
+            "color": 0.07433206134538321,
+            "passed": false
+          }
+        ]
+      },
+      "after": {
+        "module_sha256": "4dd20af62332948e25188f34e837e492640f183b37888fc0b39d4e00131e8c2a",
+        "views": [
+          {
+            "pitch": -32,
+            "yaw": 185,
+            "light_scale": 0.25,
+            "iou": 0.9665457335736711,
+            "color": 0.05784151184020312,
+            "passed": true
+          },
+          {
+            "pitch": -32,
+            "yaw": 185,
+            "light_scale": 1.0,
+            "iou": 0.9665457335736711,
+            "color": 0.08567550523368976,
+            "passed": false
+          },
+          {
+            "pitch": 15,
+            "yaw": 305,
+            "light_scale": 0.25,
+            "iou": 0.9450765215273269,
+            "color": 0.04974838568240253,
+            "passed": false
+          },
+          {
+            "pitch": 15,
+            "yaw": 305,
+            "light_scale": 1.0,
+            "iou": 0.9450765215273269,
+            "color": 0.07689860708855185,
+            "passed": false
+          },
+          {
+            "pitch": 47,
+            "yaw": 42,
+            "light_scale": 0.25,
+            "iou": 0.9643350812207144,
+            "color": 0.04779691542628386,
+            "passed": true
+          },
+          {
+            "pitch": 47,
+            "yaw": 42,
+            "light_scale": 1.0,
+            "iou": 0.9643350812207144,
+            "color": 0.06933129465768866,
+            "passed": false
+          }
+        ]
+      }
+    }
+  }
+}

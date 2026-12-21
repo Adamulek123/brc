@@ -371,6 +371,7 @@ pub(crate) fn fit_profiles(
                 || metrics["color"].as_f64().is_some_and(|v| v > 0.045);
             row["decisions"] = json!({
                 "normal_transfer": transferred,
+                "glossy_normal_transfer":has("glossy_normal_transfer"),
                 "retried_without_transfer": fallback,
                 "attachment_anchors":has("attachment_anchors"),
                 "reflective_cutout":has("reflective_cutout"),

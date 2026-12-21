@@ -10,6 +10,7 @@ mod relief;
 
 pub(crate) use blend::check_blend_size;
 mod direct;
+mod gloss;
 mod lighting;
 mod normal_bake;
 mod raster;
@@ -42,6 +43,8 @@ struct Tile {
     constant: bool,
     #[serde(skip)]
     glossy_coat: f32,
+    #[serde(skip)]
+    clear_sheet: bool,
     #[serde(skip)]
     panel: Option<panels::Plan>,
     #[serde(skip)]
@@ -1019,6 +1022,7 @@ fn geometry(
     let plain = |obj: &Object| stage.tiles[obj.groups[0].material].constant;
     let redistribute =
         !assembly && stage.tiles.iter().any(|tile| tile.panel.is_some()) && surface > 0.;
+    let mut gloss_budget = gloss::SEARCH_LIMIT;
     let coated = !assembly && surface > 0. && stage.tiles.iter().any(|tile| tile.glossy_coat > 0.);
     let weights = if redistribute || coated {
         let samples = samples.context("missing direct mesh samples")?;
@@ -1355,6 +1359,26 @@ fn geometry(
                 {
                     let mut rows: Vec<_> = ids.iter().map(|&i| bind[i]).collect();
                     reduced_normals(&mut rows, &levels[0]);
+                    if coated
+                        && !redistribute
+                        && (tile.glossy_coat > 0. || tile.clear_sheet)
+                        && !anchored
+                        && stage.times.len() == 1
+                        && obj.skin.is_none()
+                        && obj.cloth.is_none()
+                        && !obj.mesh_collider
+                        && let Some(n) = gloss::fit_bounded(
+                            &bind,
+                            &good,
+                            &mut rows,
+                            &levels[0],
+                            &mut gloss_budget,
+                        )
+                    {
+                        stage.issues.push(
+                            json!({"code":"glossy_normal_transfer","object":obj.name,"vertices":n}),
+                        );
+                    }
                     if let Some(plan) = &tile.relief {
                         for (row, &i) in rows.iter_mut().zip(&ids) {
                             if plan.protected(i) {

@@ -107,8 +107,20 @@ def check(report, *, require_repairs=True):
             method = None
             failures[key] = row["status"]
             print(f"::warning::{key} failed {row['status']}. No verified module.")
+            for label, attempt in (("automatic", rows[key]), ("standard", row)):
+                for v in attempt["cycles"]["views"]:
+                    if not v["passed"]:
+                        print(
+                            f"  {label} pitch={v['pitch']} yaw={v['yaw']} "
+                            f"light={v['light_scale']} color={v['color']:.6f} "
+                            f"iou={v['iou']:.6f}"
+                        )
         require(report["verified"][key] == method, f"inconsistent selection for {key}")
     print(f"{len(rows) - len(failures)}/{len(rows)} independently verified")
+    lights = [v for r in rows.values() for v in r["cycles"]["views"]]
+    print(
+        f"{sum(v['passed'] for v in lights)}/{len(lights)} automatic lighting views passed"
+    )
     unexpected = {
         k: v
         for k, v in failures.items()
@@ -124,6 +136,15 @@ def check(report, *, require_repairs=True):
         for key, row in rows.items():
             check_decisions(key, row)
             check_views(key, row, previous["rows"][key])
+            if key == "khronos-glassvaseflowers":
+                require(
+                    all(
+                        view["passed"]
+                        for view in row["cycles"]["views"]
+                        if view["light_scale"] == 0.25
+                    ),
+                    "lost dim vase view",
+                )
     return not failures
 
 
@@ -167,6 +188,13 @@ def check_decisions(key, row):
             row["decisions"].get(flag) is (row["issues"].get(flag, 0) > 0),
             f"inconsistent {flag} disclosure on {key}",
         )
+    # Older, archived reports predate vertex corrections. A transfer must
+    # always be disclosed, and a disclosure must correspond to an issue.
+    require(
+        row["decisions"].get("glossy_normal_transfer", False)
+        is (row["issues"].get("glossy_normal_transfer", 0) > 0),
+        f"inconsistent glossy normal transfer disclosure on {key}",
+    )
     if row["decisions"]["periodic_texture"]:
         require(
             row["decisions"]["normal_transfer"] is False

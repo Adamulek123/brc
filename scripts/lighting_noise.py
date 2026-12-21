@@ -6,12 +6,33 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verify_lighting import compare
+from verify_lighting import ANGLES, POWERS, compare, measure, read_png
 
 
 def digest(path):
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def source_control(dest):
+    """Measure sampling error without any conversion or material changes."""
+    pairs = []
+    for i, (pitch, yaw) in enumerate(ANGLES, 1):
+        for j, power in enumerate(POWERS, 1):
+            filename = f"source-{i}-{j}.png"
+            low = read_png(dest / "16-module" / filename)
+            dense = read_png(dest / "256-module" / filename)
+            iou, color = measure(low, dense)
+            pairs.append(
+                {
+                    "pitch": pitch,
+                    "yaw": yaw,
+                    "light_scale": power,
+                    "iou": iou,
+                    "color": color,
+                }
+            )
+    return pairs
 
 
 def main(directory, key, dest, expected=None):
@@ -45,6 +66,7 @@ def main(directory, key, dest, expected=None):
         "source_sha256": job["source_sha256"],
         "module_sha256": job["module_sha256"],
         "reference_seed": 7,
+        "source_16_vs_256": source_control(dest),
         "same_seed_exact": all(
             r["color"] == 0 and r["iou"] == 1 for r in results["16-source-7"]["views"]
         ),
@@ -77,6 +99,7 @@ def diagnose_misses(directory, dest, device_override=None):
         report = main(directory, key, dest / key, row)
         item.update(
             same_seed_exact=report["same_seed_exact"],
+            source_16_vs_256=report["source_16_vs_256"],
             source_sha256=report["source_sha256"],
             module_sha256=report["module_sha256"],
             minimum_iou=row["worst_iou"],

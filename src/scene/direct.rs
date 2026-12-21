@@ -716,7 +716,7 @@ impl Material {
                 self.layers.roughness(rough, f0, sheen, uv, bridge, &image);
             let n = if painted_metal && coat > 0. && metal > 0. {
                 let base = self.base * Vec3::from_array(indices.map(|i| decode[i])) * tint;
-                let (weight, normal) = coat::flatten(base, metal, coat, outer, n, unresolved);
+                let (mut weight, normal) = coat::flatten(base, metal, coat, outer, n, unresolved);
                 // Approximate a smooth dielectric coat on unresolved metallic
                 // flakes. Pigment is attenuated twice, entering and leaving.
                 // Keep a small neutral return for the removed metallic energy.
@@ -724,10 +724,15 @@ impl Material {
                 {
                     let f0 = 0.04_f32;
                     let share = metal / weight - 1.;
-                    let neutral = (metal - weight) * f0 * f0.sqrt();
-                    rgb = base
-                        .to_array()
-                        .map(|x| byte(srgb(x * (1. - share * f0).powi(2) + neutral)));
+                    // Average Schlick's grazing term over incident
+                    // directions with cosine weighting. Energy returning
+                    // through either interface includes a neutral lobe.
+                    let mean = f0 + (1. - f0) / 21.;
+                    // The exit interface is approximated at normal incidence.
+                    let transfer = (1. - share * mean) * (1. - share * f0);
+                    weight = metal / (1. + share * transfer);
+                    let neutral = (metal - weight) * f0 * ((f0 + mean) / 2.).sqrt();
+                    rgb = base.to_array().map(|x| byte(srgb(x * transfer + neutral)));
                 }
                 metal = weight;
                 normal
@@ -1738,6 +1743,11 @@ impl Scene {
                 .then_some(m.layers.slab_throughput),
                 strips: strips.clone(),
                 constant: m.tint.is_none() && m.textures().next().is_none(),
+                clear_sheet: m.glass_reflection(paint_options)
+                    && m.layers.clear_sheet()
+                    && m.metal == 0.
+                    && m.rough == 0.
+                    && m.textures().next().is_none(),
                 glossy_coat: if adaptive && m.mr.is_none() && m.layers.transmission == 0. {
                     (m.layers.coat * m.metal * (1. - m.rough)).clamp(0., 1.)
                 } else {

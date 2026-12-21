@@ -4,22 +4,28 @@ The first public alpha targets **Windows x64**. Continuous integration also test
 
 ## Mobile visual reliability on Windows
 
-**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-panels-windows.json) used Blender 4.5.17, Cycles HIP and the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting improved from [168](measurements/visual-materials-windows.json) to 170 of 180 views. First-choice passes increased from [22](measurements/automatic-production-windows.json) to [26](measurements/visual-repairs-windows.json) and now 27.
+**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-reflections-windows.json) used Blender 4.5.17, Cycles HIP and the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting improved from [168](measurements/visual-materials-windows.json) through [170](measurements/visual-panels-windows.json) to 171 of 180 views. First-choice passes increased from [22](measurements/automatic-production-windows.json) to [26](measurements/visual-repairs-windows.json) and now 27.
 
-The maximum permitted color error is 0.06 and minimum silhouette overlap is 0.95 in every view. The [256-sample diagnostic and three-strategy searches](measurements/visual-materials-diagnostics-windows.json) use separate reports. Higher sampling never changes a 16-sample verdict.
+The maximum permitted color error is 0.06 and minimum silhouette overlap is 0.95 in every view. The [diagnostic report](measurements/visual-reflections-diagnostics-windows.json) records the 256-sample check and separate 16-sample strategy searches. Higher sampling never changes a 16-sample verdict. Each of the three remaining models failed all three strategies at the original limits. The [quality search](quality-search.md) returned exit 1 and selected no module for each one.
 
 | Model | Previous worst lighting error | Current | At 256 samples | Observations |
 |---|---:|---:|---:|---|
 | Mosquito in Amber | 0.06544 | 0.05995 | 0.04945 | Pass with little margin. The shell still softens highlights and interior detail. |
-| Car Concept | 0.09544 | 0.09235 | 0.06948 | Fail. Glass reveals too much of the interior and the painted roof has broad highlights. |
-| Glass Vase Flowers | 0.11994 | 0.09700 | [0.08594](measurements/visual-vessels-diagnostics-windows.json) | Fail. Minimum lit overlap rose from 0.74113 to 0.95502. The low and overhead dim views pass. The foot stays too bright and the glass obscures stems. |
-| Stained Glass Lamp | [0.08214](measurements/visual-vessels-windows.json) | 0.07766 | [0.06318](measurements/visual-panels-diagnostics-windows.json) | Fail. All three bright views miss at 16 samples. At 256 samples the bright underside view still fails. |
+| Car Concept | 0.09235 | 0.09031 | [0.06649](measurements/visual-reflections-diagnostics-windows.json) | Fail. Glass reveals too much of the interior and the painted roof has broad highlights. |
+| Glass Vase Flowers | 0.09700 | 0.09221 | [0.08092](measurements/visual-reflections-diagnostics-windows.json) | Fail. All three dim views now pass. Minimum lit overlap is 0.95310. The foot stays too bright and the glass obscures stems. |
+| Stained Glass Lamp | 0.07766 | 0.07766 | [0.06318](measurements/visual-reflections-diagnostics-windows.json) | Fail. All three bright views miss at 16 samples. At 256 samples the bright underside view still fails. |
 
-The adaptive path reserves more texture space for volumes with varying pigment and roughness. The car's lighting improved in all six views at a cost in worst base-color error from 0.04788 to 0.05202. The material model cannot reproduce true refraction.
+**What changed.** The car and vase were the only two of 30 automatic modules whose bytes changed. Both improved in all six lighting views. On the car, the maximum base-color error rose from 0.05202 to 0.05553. BRC fits the reduced mesh's shading normals to the original curved panels and accounts for clearcoat reflections over unresolved metallic flakes. Double-sided glass keeps its previous tint and coverage approximation. These surfaces still cannot refract light.
 
-The latest change affects only Glass Vase Flowers in this corpus. The module keeps the previous triangles and normals. The compiler detects a closed, round hollow vessel by checking the cavity and both walls along 24 directions at seven heights. It uses separate regions of the material's own atlas tile to shade the lip, inner wall, outer wall and foot. The result is independent of the camera. The worst base-color error is 0.05887 against a 0.06 limit. At 256 samples all three dim views pass, while all three bright views still fail.
+For clear, round hollow vessels with a thick base, BRC varies reflection and coverage between the opening, inner wall and shoulder. The shading normals below the cavity tilt away from the opening to approximate the reflection from the bottom. The geometry is unchanged. The vase's maximum base-color error improved from 0.05887 to 0.05569. The dim side view passed at 0.05904 with 0.95991 overlap. The recovered view is now required in CI.
 
-**The reference also changes with ray depth.** Two bounces leave much of the hollow vase black. At twelve, the flower stems are visible through both walls. At 256 samples the worst source-to-source change is 0.13506 for the vase, 0.00054 for the car and 0.01257 for the lamp. The vase's worst twelve-bounce module error improved from [0.17553](measurements/visual-depth-before-windows.json) to [0.12204](measurements/visual-depth-windows.json). The new glass still obscures the stems. This diagnostic is excluded from release scoring. Reproduce it from the screened directory with a fresh destination.
+**Other viewing angles.** A separate [64-sample diagnostic](measurements/visual-reflections-angles-windows.json) checks three more orientations at both intensities. Mean color error fell from 0.05615 to 0.05308 on the car and from 0.07101 to 0.06455 on the vase. At 15° pitch and 305° yaw, the vase still misses coverage. Overlap fell from 0.9473 to 0.9451. Run this comparison with the previous and current screen folders and a new destination.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_angles.py -- .local/previous .local/visual .local/angles khronos-carconcept khronos-glassvaseflowers
+```
+
+**The reference also changes with ray depth.** Two bounces leave much of the hollow vase black. At twelve, the flower stems are visible through both walls. At 256 samples the worst source-to-source change is 0.13506 for the vase, 0.00054 for the car and 0.01257 for the lamp. In the previous vessel experiment, the worst twelve-bounce module error improved from [0.17553](measurements/visual-depth-before-windows.json) to [0.12204](measurements/visual-depth-windows.json). The earlier module still obscured the stems. This diagnostic is excluded from release scoring. Reproduce it from the screened directory with a fresh destination.
 
 ```sh
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_depth.py -- .local/visual .local/depth khronos-glassvaseflowers khronos-carconcept khronos-stainedglasslamp
@@ -27,14 +33,16 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python sc
 
 **Seven of eight close-ups pass.** All four drill regions passed, though the rear motor label is still blurred. Three lamp regions recovered at the same limits. The glass pattern passes by only 0.00032. The hanging beads and supports remain visibly different from the source, particularly from below. These checks render the emitted module data in Blender. Test legibility, reflection and transparency in the target Roblox scene before shipping.
 
-| Lamp region | [Previous color error](measurements/visual-materials-details-windows.json) | [Current color error](measurements/visual-panels-details-windows.json) | Current edge F1 | Result |
+| Lamp region | [Previous color error](measurements/visual-materials-details-windows.json) | [Current color error](measurements/visual-reflections-details-windows.json) | Current edge F1 | Result |
 |---|---:|---:|---:|---|
 | Foot engraving | 0.1622 | 0.0548 | 0.638 | Pass |
 | Upper lattice region | 0.1078 | 0.0555 | 0.760 | Pass |
 | Glass pattern | 0.0723 | 0.0597 | 0.726 | Pass |
 | Pendants | 0.1445 | 0.1451 | 0.476 | Fail. Overlap fell from 0.766 to 0.764. |
 
-The [panel comparison](optics.md#automatic-mobile-fit) uses 5,983 triangles, eight mesh parts and 1,310,720 decoded texture bytes. The lamp was the only automatic module whose bytes changed since the vessel run.
+The [panel comparison](optics.md#automatic-mobile-fit) uses 5,983 triangles, eight mesh parts and 1,310,720 decoded texture bytes. The lamp module is byte-identical to the previous panel build.
+
+**Sampling controls.** In the [GPU reruns](measurements/visual-reflections-noise-windows.json), the worst source-only difference between 16 and 256 samples was 0.05701 on the car, 0.05518 on the vase and 0.05004 on the lamp. The same-seed GPU repeat failed exact reproduction on the vase by 0.00000018 in color error. The [CPU controls](measurements/visual-reflections-noise-cpu-windows.json) repeated all 18 same-seed source views exactly. At 256 samples, comparing the original to the module still gives two failed car views, three vase views and one lamp view.
 
 Earlier [GPU](measurements/visual-noise-windows.json) and [CPU](measurements/visual-noise-cpu-windows.json) controls used the [previous screen](measurements/visual-repairs-windows.json). Changing only the seed caused the source itself to exceed 0.06 in at least one view of each of these four models at 16 samples. Same-seed repeats were exact on CPU and differed by less than 0.00000025 in mean color error on GPU. See [noise diagnostics](quality-search.md#diagnose-noisy-lighting).
 

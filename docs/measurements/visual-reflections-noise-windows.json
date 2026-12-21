@@ -1,0 +1,255 @@
+{
+  "diagnostic": true,
+  "binary_sha256": "42e4fcb400a9045bde8013dbb4406f2f01d3c5d1d87eb96b469f4fdcd1b823ac",
+  "rows": {
+    "khronos-carconcept": {
+      "screen": "lighting",
+      "same_seed_exact": true,
+      "source_16_vs_256": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9950467391868911,
+          "color": 0.017187175659081778
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9950467391868911,
+          "color": 0.025708897994529314
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9957560846649616,
+          "color": 0.03440341997457993
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9957560846649616,
+          "color": 0.04459594724338652
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.996507989812984,
+          "color": 0.03339650281034818
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.996507989812984,
+          "color": 0.05700905686730342
+        }
+      ],
+      "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b",
+      "module_sha256": "df190f0400fc3598f899459cc7c77b800ebad3bdbb2ee15d2e3d18397f1f737c",
+      "minimum_iou": 0.9869127723933576,
+      "maximum_base_color": 0.05552627505428802,
+      "maximum_screen_lighting": 0.09030809168233815,
+      "renders": {
+        "16-source-7": {
+          "minimum_iou": 1.0,
+          "maximum_color": 0.0
+        },
+        "16-source-13": {
+          "minimum_iou": 0.9946577010132148,
+          "maximum_color": 0.07251492375312232
+        },
+        "16-source-29": {
+          "minimum_iou": 0.9942794656446643,
+          "maximum_color": 0.0727368680752533
+        },
+        "16-source-53": {
+          "minimum_iou": 0.994179317093679,
+          "maximum_color": 0.07360732142003512
+        },
+        "16-module": {
+          "minimum_iou": 0.9891239579092388,
+          "maximum_color": 0.09030809168233815
+        },
+        "256-source-13": {
+          "minimum_iou": 0.9991686347753331,
+          "maximum_color": 0.017674075037679645
+        },
+        "256-module": {
+          "minimum_iou": 0.9891873351686855,
+          "maximum_color": 0.06649290937608882
+        }
+      }
+    },
+    "khronos-glassvaseflowers": {
+      "screen": "lighting",
+      "same_seed_exact": false,
+      "source_16_vs_256": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9757135452967715,
+          "color": 0.03356326297818959
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9757135452967715,
+          "color": 0.05517651541852449
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9789778611157687,
+          "color": 0.03129261271124092
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9789778611157687,
+          "color": 0.04716330756414753
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9817253919459006,
+          "color": 0.022716157881449494
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9817253919459006,
+          "color": 0.03596045835068173
+        }
+      ],
+      "source_sha256": "faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761",
+      "module_sha256": "4dd20af62332948e25188f34e837e492640f183b37888fc0b39d4e00131e8c2a",
+      "minimum_iou": 0.9530989916032735,
+      "maximum_base_color": 0.05569349194139739,
+      "maximum_screen_lighting": 0.0922134071347622,
+      "renders": {
+        "16-source-7": {
+          "minimum_iou": 1.0,
+          "maximum_color": 1.7938379844091193e-07
+        },
+        "16-source-13": {
+          "minimum_iou": 0.9699364607143833,
+          "maximum_color": 0.06799628499041085
+        },
+        "16-source-29": {
+          "minimum_iou": 0.9699150095080041,
+          "maximum_color": 0.06810310158339435
+        },
+        "16-source-53": {
+          "minimum_iou": 0.9693756401714578,
+          "maximum_color": 0.06837591304311169
+        },
+        "16-module": {
+          "minimum_iou": 0.9530989916032735,
+          "maximum_color": 0.0922134071347622
+        },
+        "256-source-13": {
+          "minimum_iou": 0.9937024959042645,
+          "maximum_color": 0.015588900767846112
+        },
+        "256-module": {
+          "minimum_iou": 0.9560371347974762,
+          "maximum_color": 0.08092023213641687
+        }
+      }
+    },
+    "khronos-stainedglasslamp": {
+      "screen": "lighting",
+      "same_seed_exact": true,
+      "source_16_vs_256": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9870462453136867,
+          "color": 0.03641713987530914
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9870462453136867,
+          "color": 0.050040647021380995
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9897239944236085,
+          "color": 0.03357953690905039
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9897239944236085,
+          "color": 0.04328276104710434
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9948048771808787,
+          "color": 0.0340505899173409
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9948048771808787,
+          "color": 0.045248878541528946
+        }
+      ],
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "module_sha256": "bdf26e8a0d4f249daef3ea4be79db730fcbeb0d1b2f19051be6a453756f0c33e",
+      "minimum_iou": 0.9543253019434738,
+      "maximum_base_color": 0.05795154246454076,
+      "maximum_screen_lighting": 0.07765745362570346,
+      "renders": {
+        "16-source-7": {
+          "minimum_iou": 1.0,
+          "maximum_color": 0.0
+        },
+        "16-source-13": {
+          "minimum_iou": 0.9851867716412405,
+          "maximum_color": 0.06247509435284744
+        },
+        "16-source-29": {
+          "minimum_iou": 0.9848178189285557,
+          "maximum_color": 0.06130243525601098
+        },
+        "16-source-53": {
+          "minimum_iou": 0.9844829382007895,
+          "maximum_color": 0.0632015124423714
+        },
+        "16-module": {
+          "minimum_iou": 0.9670724880405727,
+          "maximum_color": 0.07765745362570346
+        },
+        "256-source-13": {
+          "minimum_iou": 0.9976358462953394,
+          "maximum_color": 0.018678837607265887
+        },
+        "256-module": {
+          "minimum_iou": 0.9678562832924774,
+          "maximum_color": 0.06317888447952338
+        }
+      }
+    }
+  }
+}

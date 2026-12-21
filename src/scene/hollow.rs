@@ -8,6 +8,7 @@ use glam::{Mat3, Vec3};
 use std::collections::BTreeMap;
 
 struct Vessel {
+    opening: Vec3,
     /// Axial distance from the open rim to the first hit on the central ray,
     /// divided by the full height including any foot.
     floor_depth: f32,
@@ -31,7 +32,7 @@ struct Vertex {
 const MAX_VERTICES: usize = 32768;
 const SPOKES: usize = 24;
 
-fn classify(part: &Part) -> Option<Vessel> {
+fn classify(part: &Part) -> Option<(Vessel, Vec<u8>)> {
     let [pose] = part.poses.as_slice() else {
         return None;
     };
@@ -61,7 +62,7 @@ fn classify(part: &Part) -> Option<Vessel> {
         points.push(Vec3::new(coord(0), coord(2), coord(4)));
         normals.push(Vec3::new(coord(6), coord(8), coord(10)).try_normalize()?);
     }
-    detect(&points, &normals, indices)
+    Some((detect(&points, &normals, indices)?, bytes))
 }
 
 // Weld exact packed positions only. Require a connected, consistently
@@ -298,6 +299,7 @@ fn detect(points: &[Vec3], normals: &[Vec3], indices: &[u32]) -> Option<Vessel> 
         })
         .collect();
     Some(Vessel {
+        opening: axis * direction,
         floor_depth,
         vertices,
     })
@@ -331,9 +333,44 @@ fn response(u: f32, depth: f32, floor: f32, throughput: f32) -> [u8; 10] {
     let solid = 1. - loss * (2. - 0.5 * stem - 1.5 * end);
     let foot = ramp(depth, side - 0.02, side + 0.06);
     let byte = |x: f32| (255. * x).round() as u8;
-    let c = byte(wall + (solid - wall) * foot);
-    let alpha = byte(coverage + (1. - stem * loss - coverage) * foot);
-    [c, c, c, alpha, 128, 128, 255, 255, 0, 0]
+    let mut return_light = wall + (solid - wall) * foot;
+    // For a deep solid base, distinguish the upward cavity floor from
+    // the exterior shoulder. Light returning from below crosses more glass
+    // than light from the inner floor. The flared end has a thinner edge.
+    if floor <= 0.9 {
+        let shoulder =
+            ramp(depth, side - 0.02, side + 0.03) * (1. - ramp(depth, floor - 0.04, floor + 0.01));
+        let disk = ramp((depth - floor) / (1. - floor), 0.60, 0.80);
+        let adjustment = if u < 0.3 { 2. } else { -5. };
+        return_light += loss * (adjustment * shoulder + 0.5 * disk);
+    }
+    let c = byte(return_light);
+    let mut alpha = coverage + (1. - stem * loss - coverage) * foot;
+    let (mut metal, mut roughness) = (1., 0.);
+    if floor <= 0.9 && u < 0.3 {
+        // The inner wall sees the largest open solid angle at the lip.
+        // Transition from scattered partial coverage back to the
+        // reflective wall as light has farther to travel to the opening.
+        let aperture = (1. - depth / (floor * 0.30)).clamp(0., 1.);
+        alpha -= loss * 2. * aperture;
+        // Restore coverage deeper inside the wall rather than
+        // reducing the opening. This keeps the cavity optically deep.
+        alpha += (1. - alpha) * ramp(depth / side, 0.04, 0.28) * 0.5;
+        metal -= 2. * loss * aperture;
+        roughness = loss.sqrt() * aperture;
+    }
+    [
+        c,
+        c,
+        c,
+        byte(alpha),
+        128,
+        128,
+        255,
+        byte(metal),
+        byte(roughness),
+        0,
+    ]
 }
 
 pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u8]) -> bool {
@@ -370,10 +407,29 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
         if users.next().is_some() {
             continue;
         }
-        let Some(vessel) = classify(part) else {
+        let Some((vessel, mut bytes)) = classify(part) else {
             continue;
         };
         let floor = vessel.floor_depth;
+        if floor <= 0.9 {
+            // Approximate the second reflection off the base by bending
+            // the effective shading normal away from the aperture.
+            for (record, v) in bytes.chunks_exact_mut(12).zip(&vessel.vertices) {
+                if v.depth <= floor {
+                    continue;
+                }
+                let coord = |i: usize| i16::from_le_bytes([record[i], record[i + 1]]) as f32;
+                let n = Vec3::new(coord(6), coord(8), coord(10)) / 32767.;
+                let strength = ((v.depth - floor) / (0.75 * (1. - floor))).clamp(0., 1.);
+                let Some(bent) = (n - vessel.opening * (strength * 0.8)).try_normalize() else {
+                    continue;
+                };
+                for (bytes, channel) in record[6..].chunks_exact_mut(2).zip(bent.to_array()) {
+                    bytes.copy_from_slice(&((channel * 32767.).round() as i16).to_le_bytes());
+                }
+            }
+            part.poses[0] = BASE64_STANDARD.encode(bytes);
+        }
         for (uv, v) in part.uv.iter_mut().zip(vessel.vertices) {
             let t = if v.inner {
                 0.08
@@ -495,6 +551,34 @@ mod tests {
         assert_eq!(stage.issues[0]["code"], "hollow_glass_proxy");
         assert_eq!(parts[0].poses, parts[1].poses);
         assert_eq!(parts[0].levels, parts[1].levels);
+        // A deep solid base changes shading below the cavity only.
+        let mut deep = rows.clone();
+        for row in &mut deep {
+            if row[2] == FLOOR {
+                row[2] = -0.5;
+            }
+        }
+        let mut part = packed(&deep, parts[0].levels[0].clone());
+        let before = BASE64_STANDARD.decode(&part.poses[0]).unwrap();
+        assert!(apply(
+            &mut stage,
+            std::slice::from_mut(&mut part),
+            &mut pixels
+        ));
+        let after = BASE64_STANDARD.decode(&part.poses[0]).unwrap();
+        assert_ne!(before, after);
+        for ((orig, bent), row) in before
+            .chunks_exact(12)
+            .zip(after.chunks_exact(12))
+            .zip(&deep)
+        {
+            assert_eq!(orig[..6], bent[..6]);
+            if row[2] > -0.5 {
+                assert_eq!(orig, bent);
+            }
+            let n = |i: usize| i16::from_le_bytes([bent[i], bent[i + 1]]) as f32 / 32767.;
+            assert!((Vec3::new(n(6), n(8), n(10)).length() - 1.).abs() < 0.0001);
+        }
         assert!(
             parts[0]
                 .uv
@@ -517,7 +601,7 @@ mod tests {
         }
         indices[0] = rows.len() as u32;
         rows.push(rows[0]);
-        let vessel = classify(&packed(&rows, indices)).unwrap();
+        let (vessel, _) = classify(&packed(&rows, indices)).unwrap();
         assert_eq!(vessel.vertices.len(), rows.len());
         assert!((vessel.floor_depth - (1. - FLOOR) * 0.5).abs() < 0.001);
         let outer = &vessel.vertices[SIDES];
