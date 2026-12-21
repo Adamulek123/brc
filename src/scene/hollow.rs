@@ -8,6 +8,7 @@ use glam::{Mat3, Vec3};
 use std::collections::BTreeMap;
 
 struct Vessel {
+    center: Vec3,
     opening: Vec3,
     /// Axial distance from the open rim to the first hit on the central ray,
     /// divided by the full height including any foot.
@@ -17,6 +18,7 @@ struct Vessel {
 }
 
 struct Vertex {
+    position: Vec3,
     /// Full-height fraction, zero at the open rim and one at the foot.
     depth: f32,
     /// Normal dot the outward radial direction, or zero on the axis.
@@ -31,6 +33,15 @@ struct Vertex {
 
 const MAX_VERTICES: usize = 32768;
 const SPOKES: usize = 24;
+// Shared across the atlas. Charge one per ray/face or box pair, plus
+// 32 for a close pair requiring detailed separating-axis tests.
+const WALL_WORK: usize = 2_000_000;
+
+impl Vertex {
+    fn exterior(&self, floor: f32) -> bool {
+        self.radial > 0.75 && self.center_dot > 0. && self.to_floor > floor * 0.125 - 0.05
+    }
+}
 
 fn classify(part: &Part) -> Option<(Vessel, Vec<u8>)> {
     let [pose] = part.poses.as_slice() else {
@@ -279,7 +290,8 @@ fn detect(points: &[Vec3], normals: &[Vec3], indices: &[u32]) -> Option<Vessel> 
     let vertices = local
         .into_iter()
         .zip(normals)
-        .map(|(p, &n)| {
+        .zip(points)
+        .map(|((p, &n), &position)| {
             let n = frame * n;
             let depth = (rim - p.z) * direction / height;
             let to_floor = floor_depth - depth;
@@ -290,6 +302,7 @@ fn detect(points: &[Vec3], normals: &[Vec3], indices: &[u32]) -> Option<Vessel> 
             let inner =
                 to_floor >= -0.01 && (radial < -0.15 || (radial <= 0.15 && n.z * direction > 0.8));
             Vertex {
+                position,
                 depth,
                 radial,
                 center_dot,
@@ -299,10 +312,150 @@ fn detect(points: &[Vec3], normals: &[Vec3], indices: &[u32]) -> Option<Vessel> 
         })
         .collect();
     Some(Vessel {
+        center,
         opening: axis * direction,
         floor_depth,
         vertices,
     })
+}
+
+// Prove separation by a face, an in-plane edge normal or a pair of edges.
+// Only shared corners on that plane may touch. A missed separating axis
+// conservatively rejects the edit. Use doubles on the packed integer points.
+fn separated(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
+    let a = a.map(|p| p.as_dvec3());
+    let b = b.map(|p| p.as_dvec3());
+    let n = (a[1] - a[0]).cross(a[2] - a[0]);
+    let outside = |axis: glam::DVec3, plane: &[glam::DVec3]| {
+        let margin = 1e-4 * axis.length();
+        b.iter()
+            .all(|&p| plane.contains(&p) || axis.dot(p - plane[0]) > margin)
+    };
+    outside(n, &a)
+        || outside(-n, &a)
+        || (0..3).any(|i| {
+            let edge = [a[i], a[(i + 1) % 3]];
+            let tangent = edge[1] - edge[0];
+            outside(tangent.cross(n), &edge)
+                || (0..3).any(|j| {
+                    let axis = tangent.cross(b[(j + 1) % 3] - b[j]);
+                    let margin = 1e-4 * axis.length();
+                    let upper = axis.dot(a[(i + 2) % 3] - edge[0]);
+                    let projections = b.map(|p| axis.dot(p - edge[0]));
+                    projections.iter().all(|&d| d > upper.max(0.) + margin)
+                        || projections.iter().all(|&d| d < upper.min(0.) - margin)
+                })
+        })
+}
+
+fn safe_wall(vessel: &Vessel, points: &[Vec3], indices: &[u32], work: &mut usize) -> Option<()> {
+    // Both directions matter: do not split an existing UV seam or weld two
+    // formerly distinct points together after packing.
+    let mut forward = BTreeMap::new();
+    let mut reverse = BTreeMap::new();
+    for (v, &q) in vessel.vertices.iter().zip(points) {
+        let p = v.position.as_ivec3().to_array();
+        let q = q.as_ivec3().to_array();
+        if forward.insert(p, q).is_some_and(|r| r != q)
+            || reverse.insert(q, p).is_some_and(|r| r != p)
+        {
+            return None;
+        }
+    }
+    let mut faces = Vec::new();
+    for t in indices.chunks_exact(3) {
+        let ids = [t[0], t[1], t[2]].map(|i| i as usize);
+        let old = ids.map(|i| vessel.vertices[i].position);
+        let new = ids.map(|i| points[i]);
+        let normal = |[a, b, c]: [Vec3; 3]| (b - a).as_dvec3().cross((c - a).as_dvec3());
+        if old != new && normal(old).dot(normal(new)) <= 0. {
+            return None;
+        }
+        let [a, b, c] = new;
+        faces.push((new, a.min(b).min(c), a.max(b).max(c), old != new));
+    }
+    for (i, &(a, lo, hi, moved)) in faces.iter().enumerate() {
+        if !moved {
+            continue;
+        }
+        *work = work.checked_sub(faces.len())?;
+        for (j, &(b, low, high, changed)) in faces.iter().enumerate() {
+            if (changed && j <= i) || lo.cmpgt(high).any() || low.cmpgt(hi).any() {
+                continue;
+            }
+            *work = work.checked_sub(32)?;
+            if !separated(a, b) && !separated(b, a) {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
+// Keep the exterior reflection in place. Move the darker second interface
+// closer to it to reduce the clear fringe at grazing angles. Measure each
+// gap independently and leave more of the original thickness at the lip.
+fn wall_positions(vessel: &Vessel, indices: &[u32], work: &mut usize) -> Option<Vec<Vec3>> {
+    let floor = vessel.floor_depth;
+    let vertices = &vessel.vertices;
+    if floor > 0.9
+        || !vertices
+            .iter()
+            .any(|v| v.inner && v.depth > 0.1 && v.depth < 0.7 * floor)
+    {
+        return None;
+    }
+    let mut exterior = Vec::new();
+    for t in indices.chunks_exact(3) {
+        let corners = [t[0], t[1], t[2]].map(|i| &vertices[i as usize]);
+        if corners.iter().all(|v| v.exterior(floor)) {
+            exterior.push(Face::new(corners.map(|v| v.position))?);
+        }
+    }
+    let mut points = Vec::with_capacity(vertices.len());
+    for v in vertices {
+        let p = v.position;
+        if !v.inner || v.depth >= 0.7 * floor {
+            points.push(p);
+            continue;
+        }
+        if v.radial > -0.75 {
+            return None;
+        }
+        *work = work.checked_sub(exterior.len())?;
+        let offset = p - vessel.center;
+        let radial = offset - vessel.opening * offset.dot(vessel.opening);
+        let dir = radial.try_normalize()?;
+        // Bias only the probe slightly below the rim to avoid edge misses.
+        let probe = (dir - vessel.opening * 0.01).normalize();
+        let mut gap = None::<f32>;
+        for face in &exterior {
+            let Some(d) = face.hit(p, probe) else {
+                continue;
+            };
+            if d <= 0. {
+                continue;
+            }
+            if face.normal.dot(dir) < 0.75 || gap.is_some_and(|g| (g - d).abs() > 0.5) {
+                return None;
+            }
+            gap = Some(d);
+        }
+        let gap = gap?;
+        // Retain at least two packed units before rounding, even where
+        // the second boundary moves by the full 80 percent.
+        if gap < 10. || gap > radial.length() * 0.125 {
+            return None;
+        }
+        let shift = gap * 0.8 * (0.5 + 0.5 * (v.depth / 0.1).clamp(0., 1.));
+        let q = (p + dir * shift).round();
+        if !q.is_finite() || q.abs().max_element() > i16::MAX as f32 {
+            return None;
+        }
+        points.push(q);
+    }
+    safe_wall(vessel, &points, indices, work)?;
+    Some(points)
 }
 
 // The outer surface carries the interface reflection. The inner surface
@@ -383,6 +536,7 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
         return false;
     }
     let mut changed = false;
+    let mut wall_work = WALL_WORK;
     for (id, tile) in stage.tiles.iter().enumerate() {
         let Some(throughput) = tile.clear_wall else {
             continue;
@@ -411,7 +565,16 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
             continue;
         };
         let floor = vessel.floor_depth;
+        let mut issue = serde_json::json!({"code":"hollow_glass_proxy","material":tile.name,"thickness":"geometry"});
         if floor <= 0.9 {
+            if let Some(points) = wall_positions(&vessel, &part.levels[0], &mut wall_work) {
+                issue["inner_wall_shift"] = true.into();
+                for (record, point) in bytes.chunks_exact_mut(12).zip(points) {
+                    for (dst, channel) in record[..6].chunks_exact_mut(2).zip(point.to_array()) {
+                        dst.copy_from_slice(&(channel as i16).to_le_bytes());
+                    }
+                }
+            }
             // Approximate the second reflection off the base by bending
             // the effective shading normal away from the aperture.
             for (record, v) in bytes.chunks_exact_mut(12).zip(&vessel.vertices) {
@@ -433,7 +596,7 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
         for (uv, v) in part.uv.iter_mut().zip(vessel.vertices) {
             let t = if v.inner {
                 0.08
-            } else if v.radial > 0.75 && v.center_dot > 0. && v.to_floor > floor * 0.125 - 0.05 {
+            } else if v.exterior(floor) {
                 0.92
             } else {
                 0.55
@@ -453,7 +616,7 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
                 atlas[start..start + 10].copy_from_slice(&response(u, depth, floor, throughput));
             }
         }
-        stage.issues.push(serde_json::json!({"code":"hollow_glass_proxy","material":tile.name,"thickness":"geometry"}));
+        stage.issues.push(issue);
         changed = true;
     }
     changed
@@ -469,11 +632,24 @@ mod tests {
     // Sweep an actual closed profile. The caps share the boundary rings,
     // just as welded geometry will after deduplicating chart seams.
     fn sweep(inner: Option<f32>) -> (Vec<Row>, Vec<u32>) {
+        profile(inner, FLOOR, false)
+    }
+
+    fn profile(inner: Option<f32>, floor: f32, segmented: bool) -> (Vec<Row>, Vec<u32>) {
         let mut rows = Vec::new();
         let mut faces = Vec::new();
         let mut rings = vec![(0.5, -1., 1.), (0.5, 1., 1.)];
+        if segmented {
+            // Give the probes a complete exterior band above the foot.
+            // A single face spanning the base is deliberately ineligible.
+            rings.insert(1, (0.5, 0., 1.));
+        }
         if let Some(r) = inner {
-            rings.extend([(r, 1., -1.), (r, FLOOR, -1.)]);
+            rings.push((r, 1., -1.));
+            if segmented {
+                rings.push((r, 0.25, -1.));
+            }
+            rings.push((r, floor, -1.));
         }
         let count = rings.len();
         for (r, h, side) in rings {
@@ -485,7 +661,7 @@ mod tests {
         }
         let bottom = rows.len() as u32;
         rows.push([0., 0., -1., 0., 0., -1.]);
-        rows.push([0., 0., if inner.is_some() { FLOOR } else { 1. }, 0., 0., 1.]);
+        rows.push([0., 0., if inner.is_some() { floor } else { 1. }, 0., 0., 1.]);
         for i in 0..SIDES {
             let j = (i + 1) % SIDES;
             let at = |ring: usize, k: usize| (ring * SIDES + k) as u32;
@@ -522,6 +698,61 @@ mod tests {
                 &(0..rows.len()).collect::<Vec<_>>(),
             )],
             keys: vec![0],
+        }
+    }
+
+    #[test]
+    fn wall_shift_respects_rim_seams_and_work_limit() {
+        let (mut rows, mut indices) = profile(Some(0.475), -0.5, true);
+        let rim = 3 * SIDES;
+        let mid = 4 * SIDES;
+        let seam = rows.len();
+        *indices.iter_mut().find(|i| **i == mid as u32).unwrap() = seam as u32;
+        rows.push(rows[mid]);
+        let (vessel, _) = classify(&packed(&rows, indices.clone())).unwrap();
+        let mut work = WALL_WORK;
+        let shifted = wall_positions(&vessel, &indices, &mut work).unwrap();
+        let original = |i: usize| vessel.vertices[i].position;
+        let gap = original(2 * SIDES).x - original(rim).x;
+        assert!((shifted[rim].x - original(rim).x - gap * 0.4).abs() <= 1.);
+        assert!((shifted[mid].x - original(mid).x - gap * 0.8).abs() <= 1.);
+        assert_eq!(shifted[mid], shifted[seam]);
+        for i in [0, SIDES, 2 * SIDES, 5 * SIDES, 6 * SIDES] {
+            assert_eq!(shifted[i], original(i));
+        }
+        assert!(work < WALL_WORK);
+        let mut limited = WALL_WORK - work - 1;
+        assert!(wall_positions(&vessel, &indices, &mut limited).is_none());
+    }
+
+    #[test]
+    fn wall_edit_rejects_merges_inversions_and_crossings() {
+        let (rows, indices) = profile(Some(0.475), -0.5, true);
+        let (vessel, _) = classify(&packed(&rows, indices.clone())).unwrap();
+        let mut work = WALL_WORK;
+        let mut points: Vec<_> = vessel.vertices.iter().map(|v| v.position).collect();
+        points[3 * SIDES] = points[2 * SIDES];
+        assert!(safe_wall(&vessel, &points, &indices, &mut work).is_none());
+        points[3 * SIDES] = vessel.vertices[3 * SIDES].position;
+        points.swap(3 * SIDES, 3 * SIDES + 1);
+        assert!(safe_wall(&vessel, &points, &indices, &mut work).is_none());
+        points.swap(3 * SIDES, 3 * SIDES + 1);
+        // The middle ring can pierce the outside without flipping its faces.
+        points[4 * SIDES].x = points[SIDES].x + 4.;
+        assert!(safe_wall(&vessel, &points, &indices, &mut work).is_none());
+    }
+
+    #[test]
+    fn wall_edit_requires_a_deep_segmented_narrow_wall() {
+        for (r, floor, segmented) in [
+            (0.475, FLOOR, true),
+            (0.475, -0.5, false),
+            (0.43, -0.5, true),
+        ] {
+            let (rows, indices) = profile(Some(r), floor, segmented);
+            let (vessel, _) = classify(&packed(&rows, indices.clone())).unwrap();
+            let mut work = WALL_WORK;
+            assert!(wall_positions(&vessel, &indices, &mut work).is_none());
         }
     }
 

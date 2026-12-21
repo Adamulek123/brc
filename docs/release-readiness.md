@@ -4,25 +4,22 @@ The first public alpha targets **Windows x64**. Continuous integration also test
 
 ## Mobile visual reliability on Windows
 
-**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-reflections-windows.json) used Blender 4.5.17, Cycles HIP and the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting improved from [168](measurements/visual-materials-windows.json) through [170](measurements/visual-panels-windows.json) to 171 of 180 views. First-choice passes increased from [22](measurements/automatic-production-windows.json) to [26](measurements/visual-repairs-windows.json) and now 27.
+**27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-interfaces-windows.json) used Blender 4.5.17 with Cycles HIP. All 30 assets fit the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting rose from [171](measurements/visual-reflections-windows.json) to **173 of 180 views**. The first-choice model count started at [22](measurements/automatic-production-windows.json).
 
-The maximum permitted color error is 0.06 and minimum silhouette overlap is 0.95 in every view. The [diagnostic report](measurements/visual-reflections-diagnostics-windows.json) records the 256-sample check and separate 16-sample strategy searches. Higher sampling never changes a 16-sample verdict. Each of the three remaining models failed all three strategies at the original limits. The [quality search](quality-search.md) returned exit 1 and selected no module for each one.
+Each view requires at least 0.95 silhouette overlap and at most 0.06 color error. The [diagnostic report](measurements/visual-interfaces-diagnostics-windows.json) includes a separate 256-sample comparison and the three [quality search](quality-search.md) strategies. All nine strategy trials on the three remaining models failed lighting under the original limits. The search returned exit 1 and selected no module for each. The 16-sample release verdict stands regardless of the diagnostic result.
 
-| Model | Previous worst lighting error | Current | At 256 samples | Observations |
-|---|---:|---:|---:|---|
-| Mosquito in Amber | 0.06544 | 0.05995 | 0.04945 | Pass with little margin. The shell still softens highlights and interior detail. |
-| Car Concept | 0.09235 | 0.09031 | [0.06649](measurements/visual-reflections-diagnostics-windows.json) | Fail. Glass reveals too much of the interior and the painted roof has broad highlights. |
-| Glass Vase Flowers | 0.09700 | 0.09221 | [0.08092](measurements/visual-reflections-diagnostics-windows.json) | Fail. All three dim views now pass. Minimum lit overlap is 0.95310. The foot stays too bright and the glass obscures stems. |
-| Stained Glass Lamp | 0.07766 | 0.07766 | [0.06318](measurements/visual-reflections-diagnostics-windows.json) | Fail. All three bright views miss at 16 samples. At 256 samples the bright underside view still fails. |
+| Model | Lighting views passed | Previous worst error | Current | At 256 samples | Observations |
+|---|---:|---:|---:|---:|---|
+| Car Concept | 3/6 | 0.09031 | 0.08896 | 0.06414 | Both side views and the bright overhead view miss. The roof reveals too much of the interior. |
+| Glass Vase Flowers | 3/6 | 0.09221 | 0.09184 | 0.08058 | All three bright views miss. The foot stays bright and the glass obscures stems. |
+| Stained Glass Lamp | 5/6 | 0.07766 | 0.07722 | 0.06256 | Both bright upper views recovered. The bright underside still misses. |
 
-**What changed.** The car and vase were the only two of 30 automatic modules whose bytes changed. Both improved in all six lighting views. On the car, the maximum base-color error rose from 0.05202 to 0.05553. BRC fits the reduced mesh's shading normals to the original curved panels and accounts for clearcoat reflections over unresolved metallic flakes. Double-sided glass keeps its previous tint and coverage approximation. These surfaces still cannot refract light.
+**What changed.** Only these three module hashes changed. All 18 of their release lighting views improved in color. The [material and geometry changes](optics.md) reduce highlights on glowing glass, account for the clearcoat on dark metal and thin the inner wall of eligible hollow vessels. The vase traded slightly more base-color error (0.05569 to 0.05763) for better lighting and coverage. The lamp's maximum base-color error rose from 0.05795 to 0.05934. The two recovered lighting views are within 0.0001 of the limit. The earlier Mosquito in Amber fix also retains very little margin.
 
-For clear, round hollow vessels with a thick base, BRC varies reflection and coverage between the opening, inner wall and shoulder. The shading normals below the cavity tilt away from the opening to approximate the reflection from the bottom. The geometry is unchanged. The vase's maximum base-color error improved from 0.05887 to 0.05569. The dim side view passed at 0.05904 with 0.95991 overlap. The recovered view is now required in CI.
-
-**Other viewing angles.** A separate [64-sample diagnostic](measurements/visual-reflections-angles-windows.json) checks three more orientations at both intensities. Mean color error fell from 0.05615 to 0.05308 on the car and from 0.07101 to 0.06455 on the vase. At 15° pitch and 305° yaw, the vase still misses coverage. Overlap fell from 0.9473 to 0.9451. Run this comparison with the previous and current screen folders and a new destination.
+**Other viewing angles.** A separate [64-sample diagnostic](measurements/visual-interfaces-angles-windows.json) checks three more orientations at both intensities. Mean color error fell from 0.05308 to 0.05205 on the car and from 0.06455 to 0.06361 on the vase. At 15° pitch and 305° yaw, vase overlap rose from 0.94508 to 0.95114. The lamp mean fell from 0.05388 to 0.05221, although 2 of six views worsened. Run this comparison with the previous and current screen folders and a fresh destination.
 
 ```sh
-blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_angles.py -- .local/previous .local/visual .local/angles khronos-carconcept khronos-glassvaseflowers
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_angles.py -- .local/previous .local/visual .local/angles khronos-carconcept khronos-glassvaseflowers khronos-stainedglasslamp
 ```
 
 **The reference also changes with ray depth.** Two bounces leave much of the hollow vase black. At twelve, the flower stems are visible through both walls. At 256 samples the worst source-to-source change is 0.13506 for the vase, 0.00054 for the car and 0.01257 for the lamp. In the previous vessel experiment, the worst twelve-bounce module error improved from [0.17553](measurements/visual-depth-before-windows.json) to [0.12204](measurements/visual-depth-windows.json). The earlier module still obscured the stems. This diagnostic is excluded from release scoring. Reproduce it from the screened directory with a fresh destination.
@@ -31,18 +28,18 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python sc
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_depth.py -- .local/visual .local/depth khronos-glassvaseflowers khronos-carconcept khronos-stainedglasslamp
 ```
 
-**Seven of eight close-ups pass.** All four drill regions passed, though the rear motor label is still blurred. Three lamp regions recovered at the same limits. The glass pattern passes by only 0.00032. The hanging beads and supports remain visibly different from the source, particularly from below. These checks render the emitted module data in Blender. Test legibility, reflection and transparency in the target Roblox scene before shipping.
+**Seven of eight close-ups pass.** All four drill regions passed, though the rear motor label is still blurred. The lamp passes three close-ups. The hanging beads and supports remain visibly different from the source, particularly from below. These checks use Blender reconstructions of the emitted modules. Test legibility, reflection and transparency in the target Roblox scene before shipping.
 
-| Lamp region | [Previous color error](measurements/visual-materials-details-windows.json) | [Current color error](measurements/visual-reflections-details-windows.json) | Current edge F1 | Result |
+| Lamp region | [Previous color error](measurements/visual-reflections-details-windows.json) | [Current color error](measurements/visual-interfaces-details-windows.json) | Current edge F1 | Result |
 |---|---:|---:|---:|---|
-| Foot engraving | 0.1622 | 0.0548 | 0.638 | Pass |
-| Upper lattice region | 0.1078 | 0.0555 | 0.760 | Pass |
-| Glass pattern | 0.0723 | 0.0597 | 0.726 | Pass |
-| Pendants | 0.1445 | 0.1451 | 0.476 | Fail. Overlap fell from 0.766 to 0.764. |
+| Foot engraving | 0.05479 | 0.05475 | 0.638 | Pass |
+| Upper lattice | 0.05554 | 0.05456 | 0.766 | Pass |
+| Glass pattern | 0.05968 | 0.05983 | 0.730 | Pass |
+| Pendants | 0.14513 | 0.14354 | 0.477 | Fail. Overlap is 0.764. |
 
-The [panel comparison](optics.md#automatic-mobile-fit) uses 5,983 triangles, eight mesh parts and 1,310,720 decoded texture bytes. The lamp module is byte-identical to the previous panel build.
+The lamp uses 5,983 triangles, eight mesh parts and 1,310,720 decoded texture bytes. The [source-only layer comparisons](optics.md#isolate-losses-from-material-conversion) show why the pendant color can change even when no geometry is removed.
 
-**Sampling controls.** In the [GPU reruns](measurements/visual-reflections-noise-windows.json), the worst source-only difference between 16 and 256 samples was 0.05701 on the car, 0.05518 on the vase and 0.05004 on the lamp. The same-seed GPU repeat failed exact reproduction on the vase by 0.00000018 in color error. The [CPU controls](measurements/visual-reflections-noise-cpu-windows.json) repeated all 18 same-seed source views exactly. At 256 samples, comparing the original to the module still gives two failed car views, three vase views and one lamp view.
+**Sampling controls.** In the previous [GPU reruns](measurements/visual-reflections-noise-windows.json), the worst source-only difference between 16 and 256 samples was 0.05701 on the car, 0.05518 on the vase and 0.05004 on the lamp. The same-seed GPU repeat failed exact reproduction on the vase by 0.00000018 in color error. The [CPU controls](measurements/visual-reflections-noise-cpu-windows.json) repeated all 18 same-seed source views exactly. At 256 samples the current modules still miss one car view, three vase views and one lamp view.
 
 Earlier [GPU](measurements/visual-noise-windows.json) and [CPU](measurements/visual-noise-cpu-windows.json) controls used the [previous screen](measurements/visual-repairs-windows.json). Changing only the seed caused the source itself to exceed 0.06 in at least one view of each of these four models at 16 samples. Same-seed repeats were exact on CPU and differed by less than 0.00000025 in mean color error on GPU. See [noise diagnostics](quality-search.md#diagnose-noisy-lighting).
 

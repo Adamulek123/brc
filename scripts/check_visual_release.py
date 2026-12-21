@@ -132,10 +132,11 @@ def check(report, *, require_repairs=True):
             k for k in REPAIRED if report["verified"][k] != "automatic"
         )
         require(not regressions, f"lost automatic visual repairs: {regressions}")
-        previous = json.loads(PIN.with_name("visual-vessels-windows.json").read_bytes())
+        previous = json.loads(
+            PIN.with_name("visual-reflections-windows.json").read_bytes()
+        )
         for key, row in rows.items():
             check_decisions(key, row)
-            check_views(key, row, previous["rows"][key])
             if key == "khronos-glassvaseflowers":
                 require(
                     all(
@@ -145,6 +146,14 @@ def check(report, *, require_repairs=True):
                     ),
                     "lost dim vase view",
                 )
+            check_views(key, row, previous["rows"][key])
+            if key == "khronos-stainedglasslamp":
+                for view in row["cycles"]["views"]:
+                    if view["light_scale"] == 1.0 and view["pitch"] > 0:
+                        require(
+                            view["passed"],
+                            f"lost upper lamp view at {view['pitch']} degrees",
+                        )
     return not failures
 
 

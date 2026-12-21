@@ -1,0 +1,322 @@
+{
+  "samples": 256,
+  "diagnostic": true,
+  "rows": {
+    "khronos-carconcept": {
+      "module_sha256": "bc9b37512c0193e23f524f0144df31c8c86a42de97c6628e3fa5a7cc6972966e",
+      "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9891873351686855,
+          "color": 0.03525063382106995,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9891873351686855,
+          "color": 0.04656385098847154,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9921335090311872,
+          "color": 0.04812080109416941,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9921335090311872,
+          "color": 0.058621911374223415,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9942515475028664,
+          "color": 0.0438945493371836,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9942515475028664,
+          "color": 0.06414248371009341,
+          "passed": false
+        }
+      ],
+      "strategies": {
+        "limits": {
+          "triangles": 6000,
+          "parts": 24,
+          "texture_bytes": 1310720,
+          "packet_bytes": 3200000
+        },
+        "exit": 1,
+        "selected": null,
+        "rows": {
+          "standard": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5827,
+              "mesh_parts": 22,
+              "packet_bytes": 2068569,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9914208122454018,
+            "worst_color": 0.19303938263524256,
+            "module_sha256": "1c42e8fb3beb5c8ace6aa44806f7dfea1790993d92a02b7b1808f1ce8193959c",
+            "packet_sha256": "343107d703569890aa591cb520680c2babf7e205f1ef7992de8aac39ec324456"
+          },
+          "adaptive": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5631,
+              "mesh_parts": 22,
+              "packet_bytes": 2052863,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9869127723933576,
+            "worst_color": 0.0888720462029011,
+            "module_sha256": "3e5c58a3964d808fef0fd6a7d3ff3f6f1db8de6413b2ceb56d8d013ab945771f",
+            "packet_sha256": "ab7368e9790750c6dbe0097c60ed5b08b4580c806a542b2196f98c6b290be03a"
+          },
+          "baked": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5631,
+              "mesh_parts": 22,
+              "packet_bytes": 2052863,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9869127723933576,
+            "worst_color": 0.08895734622710433,
+            "module_sha256": "bc9b37512c0193e23f524f0144df31c8c86a42de97c6628e3fa5a7cc6972966e",
+            "packet_sha256": "a73ae00fe8fab7a4807f5de5cc7df72f7984efa1506a5bb8e5772dbbc2551ae0"
+          }
+        }
+      }
+    },
+    "khronos-glassvaseflowers": {
+      "module_sha256": "e669fa813a443c558a3c3119b6e13e739552d1ecdb2947945db9c1fde1ec2290",
+      "source_sha256": "faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9621665416745139,
+          "color": 0.04177439166641639,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9621665416745139,
+          "color": 0.061981851685036345,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9672231336591623,
+          "color": 0.05357928170234086,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9672231336591623,
+          "color": 0.0805789445303234,
+          "passed": false
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.967830931474416,
+          "color": 0.04267433333994888,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.967830931474416,
+          "color": 0.0696415893413657,
+          "passed": false
+        }
+      ],
+      "strategies": {
+        "limits": {
+          "triangles": 6000,
+          "parts": 24,
+          "texture_bytes": 1310720,
+          "packet_bytes": 3200000
+        },
+        "exit": 1,
+        "selected": null,
+        "rows": {
+          "standard": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5997,
+              "mesh_parts": 4,
+              "packet_bytes": 1274747,
+              "texture_rgba_bytes": 786436
+            },
+            "worst_iou": 0.7369865105449717,
+            "worst_color": 0.13395886043459482,
+            "module_sha256": "b3066ee79933374b2a591ff64b8ab907c1fda09c9783536e6c61150ffefb2277",
+            "packet_sha256": "5eeb169225bb88e7bce2192846c8c0ecd1fa7d4d1b26fc26f419f72665e9222c"
+          },
+          "adaptive": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5997,
+              "mesh_parts": 4,
+              "packet_bytes": 1625340,
+              "texture_rgba_bytes": 1048576
+            },
+            "worst_iou": 0.9591651914688162,
+            "worst_color": 0.09183552541578312,
+            "module_sha256": "e669fa813a443c558a3c3119b6e13e739552d1ecdb2947945db9c1fde1ec2290",
+            "packet_sha256": "658349a43ea6cfe04b8ffe6d8f8a5fe15d2262777977c1c2d230acaea3c5a1f7"
+          },
+          "baked": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5997,
+              "mesh_parts": 4,
+              "packet_bytes": 1625340,
+              "texture_rgba_bytes": 1048576
+            },
+            "worst_iou": 0.9591651914688162,
+            "worst_color": 0.09183552541578312,
+            "module_sha256": "e669fa813a443c558a3c3119b6e13e739552d1ecdb2947945db9c1fde1ec2290",
+            "packet_sha256": "658349a43ea6cfe04b8ffe6d8f8a5fe15d2262777977c1c2d230acaea3c5a1f7"
+          }
+        }
+      }
+    },
+    "khronos-stainedglasslamp": {
+      "module_sha256": "7304eb77b9ed03063ad68aa4e013f39378db6aa4f47a4dc227af0469b54ac688",
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "views": [
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 0.25,
+          "iou": 0.9678819475938955,
+          "color": 0.04862821146730564,
+          "passed": true
+        },
+        {
+          "pitch": -15,
+          "yaw": 20,
+          "light_scale": 1.0,
+          "iou": 0.9678819475938955,
+          "color": 0.06255599660317533,
+          "passed": false
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 0.25,
+          "iou": 0.9722413889364951,
+          "color": 0.03412846470739192,
+          "passed": true
+        },
+        {
+          "pitch": 35,
+          "yaw": 115,
+          "light_scale": 1.0,
+          "iou": 0.9722413889364951,
+          "color": 0.0425637337397576,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 0.25,
+          "iou": 0.9882554092958099,
+          "color": 0.03553985299568861,
+          "passed": true
+        },
+        {
+          "pitch": 60,
+          "yaw": 230,
+          "light_scale": 1.0,
+          "iou": 0.9882554092958099,
+          "color": 0.041228597771143474,
+          "passed": true
+        }
+      ],
+      "strategies": {
+        "limits": {
+          "triangles": 6000,
+          "parts": 24,
+          "texture_bytes": 1310720,
+          "packet_bytes": 3200000
+        },
+        "exit": 1,
+        "selected": null,
+        "rows": {
+          "standard": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5936,
+              "mesh_parts": 8,
+              "packet_bytes": 2110553,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.8316528360194636,
+            "worst_color": 0.18056462852869953,
+            "module_sha256": "e5cf8820527b31f9f726ab00b341a0438f498b969dd2a8a33c3b6a605f2f8ded",
+            "packet_sha256": "09c192a77be0419820d5c85c7051d8243b804dd2187a59c080e315ffd8d77aec"
+          },
+          "adaptive": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5983,
+              "mesh_parts": 8,
+              "packet_bytes": 2093420,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9543253019434738,
+            "worst_color": 0.07716151553729461,
+            "module_sha256": "445f3ed5d4dd6fb3dd060d65e982aa4a3ae226cdbe2ae0fd0b9b8573e83d65db",
+            "packet_sha256": "1aef29fdbc9c7172a04b7087aebf463da4e383dd47613a734d92d384e7412cfe"
+          },
+          "baked": {
+            "status": "lighting",
+            "actual": {
+              "triangles": 5983,
+              "mesh_parts": 8,
+              "packet_bytes": 2093420,
+              "texture_rgba_bytes": 1310720
+            },
+            "worst_iou": 0.9543253019434738,
+            "worst_color": 0.07722161884131148,
+            "module_sha256": "7304eb77b9ed03063ad68aa4e013f39378db6aa4f47a4dc227af0469b54ac688",
+            "packet_sha256": "b933940abf0a595fb5de70939cc6473890a7bd75c1c38ed2a58f5c1a7e0182c8"
+          }
+        }
+      }
+    }
+  },
+  "method": "Blender 4.5.17 HIP, verify_lighting.compare with transparency=True and samples=256 on identical source and module bytes. Separate 16-sample quality_fit.py searches under the original caps."
+}

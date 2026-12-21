@@ -221,7 +221,7 @@ class ReleaseGate(unittest.TestCase):
 
     def test_disclose_approximations(self):
         def candidate():
-            path = release.PIN.with_name("visual-reflections-windows.json")
+            path = release.PIN.with_name("visual-interfaces-windows.json")
             return json.loads(path.read_bytes())
 
         with redirect_stdout(io.StringIO()) as out:
@@ -229,6 +229,25 @@ class ReleaseGate(unittest.TestCase):
             self.assertIn("automatic lighting views passed", out.getvalue())
             self.assertIn("automatic pitch=", out.getvalue())
             self.assertIn("standard pitch=", out.getvalue())
+            old = release.PIN.with_name("visual-reflections-windows.json")
+            with self.assertRaisesRegex(ValueError, "lost upper lamp view"):
+                release.check(json.loads(old.read_bytes()))
+            for pitch in (35, 60):
+                report = candidate()
+                lamp = report["rows"]["khronos-stainedglasslamp"]
+                view = next(
+                    v
+                    for v in lamp["cycles"]["views"]
+                    if v["pitch"] == pitch and v["light_scale"] == 1
+                )
+                # The underside still fails by more. Neither the worst error
+                # nor the overall model verdict changes with this regression.
+                self.assertTrue(view["passed"])
+                view.update(color=0.061, passed=False)
+                with self.assertRaisesRegex(
+                    ValueError, f"lost upper lamp view at {pitch}"
+                ):
+                    release.check(report)
             old = release.PIN.with_name("visual-panels-windows.json")
             with self.assertRaisesRegex(ValueError, "lost dim vase view"):
                 release.check(json.loads(old.read_bytes()))

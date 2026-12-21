@@ -734,7 +734,11 @@ impl Material {
                     let neutral = (metal - weight) * f0 * ((f0 + mean) / 2.).sqrt();
                     rgb = base.to_array().map(|x| byte(srgb(x * transfer + neutral)));
                 }
-                metal = weight;
+                metal = if unresolved && self.color.is_none() && !composite {
+                    coat::neutral_weight(base, metal, coat, outer, weight)
+                } else {
+                    weight
+                };
                 normal
             } else {
                 n
@@ -751,20 +755,14 @@ impl Material {
                 // hemisphere's mean cosine. Never create glow on dark lead.
                 mask = (mask as f32 * (1. + 0.5 * pane)).round() as u8;
                 if filtered_panel {
-                    // The single target lobe carries both the diffuse return
-                    // and the highlight. Attenuate the outgoing glow once
-                    // at the air interface and blend a neutral reflection.
-                    let glow = (mask as f32 * (6. / 255.)).min(1.);
                     let pigment = Vec3::from_array(rgb.map(|c| decode[c as usize]));
-                    let loss = 1. - self.layers.slab_throughput;
-                    let neutral = Vec3::splat(pigment.element_sum() / 3.);
-                    rgb = pigment
-                        .lerp(neutral, (2.4 * loss).min(1.) * glow)
-                        .to_array()
-                        .map(|x| byte(srgb(x)));
-                    metal += (1. - metal) * 0.48 * glow;
-                    width *= 1. + 0.3 * glow;
-                    mask = (mask as f32 * self.layers.slab_throughput).round() as u8;
+                    let peak = *rgb.iter().max().unwrap() as f32 / 255.;
+                    let (tint, specular, emission) =
+                        coat::backlit(pigment, peak, mask, metal, self.layers.slab_throughput);
+                    rgb = tint.to_array().map(|x| byte(srgb(x)));
+                    metal = specular;
+                    width *= 1. + 0.3 * (mask as f32 * (6. / 255.)).min(1.);
+                    mask = byte(emission);
                 }
             }
             [
