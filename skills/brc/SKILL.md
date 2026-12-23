@@ -20,6 +20,8 @@ Honor user and project limits. Resolve conflicts before building. Run the chosen
 
 Default scoring checks one lit CPU view against a higher-detail compiler control. Both can share import errors. Use `--reference expected.png` for an approved matching opaque 256×256 first lit view on black. Keep the comparison method fixed across retries.
 
+For an explicitly requested draft, add `--fast` to `optimize` after confirming the capability. It keeps all resource limits and skips visual checks. Label it unverified. Never use fast mode to bypass a rejection or with a reference image.
+
 ## Read the build envelope
 
 - **Exit 2** — Correct the reported error before retrying. Ignore partial output.

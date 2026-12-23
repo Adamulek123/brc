@@ -2,6 +2,8 @@
 
 Use a small, reproducible example. For a fit failure include the exact CLI or JSON request, budget, exit code, version, OS, and the first unexpected measurement. Remove personal paths and private assets. See [security reporting](SECURITY.md) for sensitive reports.
 
+See the [preview benchmark guide](docs/preview-benchmarks.md) for case families, metrics, evidence and rebuilding references.
+
 ## Local checks
 
 Use stable Rust with Cargo, a C++ compiler and Python 3.11+. Run from the checkout root.

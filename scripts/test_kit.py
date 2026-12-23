@@ -301,6 +301,10 @@ def check(exe, work):
 
         assert optimize(input="../asset.glb")["isError"]
         assert optimize(input=spec["input"], adaptive=True)["isError"]
+        assert optimize(input=spec["input"], fast=True, reference="missing.png")["isError"]
+        draft = optimize(input=spec["input"], fast=True)["structuredContent"]["result"]
+        assert draft["resource_passed"] and draft["gate_passed"] is None
+        assert draft["selected"]["visual_passed"] is None
         auto = optimize(input=spec["input"])["structuredContent"]["result"]
         assert auto["selected"]["decisions"]["normal_transfer"] is False
         assert auto["visual"] == "coverage_control"

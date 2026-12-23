@@ -11,6 +11,8 @@ brc --capabilities --json
 brc optimize prop.glb --target roblox-mobile --json
 ```
 
+For a quick draft, add `--fast` to `optimize`. This skips visual scoring, adaptive allocation and normal transfer. Resource limits still apply. Run the default mode before approving the asset.
+
 The target uses the current directory's `brc.json` standard profile. Without that file, it uses example limits of 6,000 triangles, 1,310,720 decoded texture bytes, 3,200,000 packet bytes and 24 mesh parts. It creates no project file. Check `result.policy.source` and `result.limits`. An invalid file or missing standard profile stops the build.
 
 If the game specifies a different budget, use `--profile NAME` instead of `--target roblox-mobile` for a named [project profile](project.md), or replace the example numbers below with the game's exact limits. Add `--plan` to either command for a read-only preflight.

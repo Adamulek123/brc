@@ -104,6 +104,7 @@ pub(super) fn tools() -> Value {
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
+                    "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference."},
                     "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
             "fit_blend"=>{
                 let mut schema=fit::schema(true);
@@ -138,8 +139,8 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
             ensure!(
                 args.as_object().is_some_and(|o| o
                     .keys()
-                    .all(|k| matches!(k.as_str(), "input" | "plan" | "reference"))),
-                "expected input, optional plan and reference"
+                    .all(|k| matches!(k.as_str(), "input" | "plan" | "reference" | "fast"))),
+                "expected input, optional plan, fast and reference"
             );
             local(
                 root,

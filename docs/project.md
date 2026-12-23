@@ -14,6 +14,14 @@ brc explain fit.json --json
 
 Only deliver the path in **result.selected.module** from a successful build. Run `brc verify PATH --json` on that module and validate it in an isolated client. A successful plan has no module. Read the exit code before using redirected output. If a repair is indicated, use [repair on a separate copy](automation.md) and rerun inspection on the new GLB.
 
+## Fast drafts
+
+Use `brc optimize prop.glb --target roblox-mobile --fast --json` or send `{"op":"optimize","input":"prop.glb","target":"roblox-mobile","fast":true}`. A named profile works too. Add `--plan` to inspect the search without building.
+
+The draft skips the control render, comparison, adaptive GLB layout and normal transfer. It stops at the first standard candidate that fits every resource limit. It can still try smaller atlases or lower triangle targets. A saved Blender frame still needs extraction. Supplying a reference conflicts with fast mode.
+
+Check `resource_passed` for budget compliance. A draft reports `visual: "disabled"`, `optimization.fast: true`, null `gate_passed` and null `selected.visual_passed` on success. A rejected draft exits 1 with no selection. Use the default mode to evaluate appearance.
+
 ## Limits
 
 For a one-off GLB or Blender scene, use `brc optimize prop.glb --target roblox-mobile --plan --json`. Remove `--plan` to build. This target reads the local `standard` profile when a project file exists. With no file it uses the standard limits shown below. An invalid policy or a missing standard profile in an existing file stops the build. Do not mix `--profile` with `--target`.

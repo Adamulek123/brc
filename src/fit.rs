@@ -124,10 +124,11 @@ impl Fit {
         Ok(direct)
     }
 
-    pub fn optimize(mut self, brief: bool) -> Result<Value> {
+    pub fn optimize(mut self, brief: bool, fast: bool) -> Result<Value> {
         self.automatic = true;
-        self.coverage_control = self.reference.is_none();
-        self.adaptive = self.validate()?;
+        self.budget_only = fast;
+        self.coverage_control = !fast && self.reference.is_none();
+        self.adaptive = self.validate()? && !fast;
         self.bake_normals = self.adaptive;
         self.run(brief)
     }
@@ -192,7 +193,7 @@ impl Fit {
         for budget in budgets {
             for size in [256, 128, 64, 32] {
                 // Retry a rejected transfer at the same resolution before dropping detail.
-                for retry in 0..=usize::from(self.automatic && direct) {
+                for retry in 0..=usize::from(self.automatic && self.bake_normals) {
                     let suffix = if retry == 0 { "" } else { "-original" };
                     jobs.push(Args {
                         input: Some(self.input.clone()),
@@ -219,11 +220,14 @@ impl Fit {
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
         if self.automatic {
             report["optimization"] = json!({
-                "layout": if direct {"adaptive"} else {"blender"},
-                "normals": if direct {"transfer_if_reduced_and_unique"} else {"source"},
-                "retry_without_transfer": direct,
+                "layout": if self.adaptive {"adaptive"} else if direct {"standard"} else {"blender"},
+                "normals": if self.bake_normals {"transfer_if_reduced_and_unique"} else {"source"},
+                "retry_without_transfer": self.bake_normals,
                 "control": report["visual"],
             });
+        }
+        if self.automatic && self.budget_only {
+            report["optimization"]["fast"] = true.into();
         }
         if self.adaptive {
             report["adaptive"] = true.into();
@@ -235,7 +239,7 @@ impl Fit {
             report["plan"] = plan;
             report["plan"]["source_evaluations"] = json!(1);
             report["plan"]["control"] = json!(control);
-            if self.automatic && direct {
+            if self.automatic && self.bake_normals {
                 for retry in report["plan"]["jobs"]
                     .as_array_mut()
                     .context("missing planned jobs")?

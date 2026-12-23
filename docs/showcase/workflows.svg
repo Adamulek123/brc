@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="250" viewBox="0 0 900 250" role="img" aria-labelledby="title description">
+<title id="title">Four models to Roblox modules on Windows</title>
+<desc id="description">Sum of median build times, largest process working set and total triangles. Fast skips visual checks.</desc>
+<rect width="900" height="250" rx="14" fill="#10151d"/>
+<g font-family="system-ui, sans-serif" font-size="17" fill="#f3f6fa">
+<g fill="#b0bed0" font-weight="600" font-size="15">
+<text x="26" y="34">Workflow</text><text x="290" y="34">Build time</text>
+<text x="718" y="34" text-anchor="end">Peak RAM</text>
+<text x="874" y="34" text-anchor="end">Triangles</text></g>
+<path d="M26 50H874" stroke="#394454"/>
+<text x="26" y="84">BRC</text>
+<rect x="290" y="71" width="55.3" height="13" rx="3" fill="#6adfc4"/>
+<g text-anchor="end" style="font-variant-numeric:tabular-nums"><text x="578" y="84">2.77 s</text>
+<text x="718" y="84">108.8 MiB</text>
+<text x="874" y="84">23,658</text></g>
+<text x="26" y="130">BRC --fast</text>
+<rect x="290" y="117" width="47.3" height="13" rx="3" fill="#87b9ff"/>
+<g text-anchor="end" style="font-variant-numeric:tabular-nums"><text x="578" y="130">2.37 s</text>
+<text x="718" y="130">103.6 MiB</text>
+<text x="874" y="130">23,641</text></g>
+<text x="26" y="176">gltfpack + BRC</text>
+<rect x="290" y="163" width="52.8" height="13" rx="3" fill="#98a6bb"/>
+<g text-anchor="end" style="font-variant-numeric:tabular-nums"><text x="578" y="176">2.64 s</text>
+<text x="718" y="176">168.0 MiB</text>
+<text x="874" y="176">23,612</text></g>
+<text x="26" y="222">Blender Decimate + BRC</text>
+<rect x="290" y="209" width="205.0" height="13" rx="3" fill="#98a6bb"/>
+<g text-anchor="end" style="font-variant-numeric:tabular-nums"><text x="578" y="222">10.26 s</text>
+<text x="718" y="222">664.6 MiB</text>
+<text x="874" y="222">23,979</text></g>
+</g></svg>

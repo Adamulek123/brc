@@ -18,6 +18,7 @@ def check_mobile_target(exe, work):
     spec = {"op": "optimize", "input": "prop.glb", "target": mobile, "plan": True}
     config = work / "brc.json"
     caps = run("--capabilities")["optimize"]["targets"][mobile]
+    assert run("--capabilities")["optimize"]["fast"]["visual"] == "disabled"
     assert caps["profile"] == "standard"
     run("optimize", "prop.glb", expected=2)
     run(*args, "--profile", "standard", expected=2)
@@ -49,6 +50,25 @@ def check_mobile_target(exe, work):
     }
     assert run("-", wire=json.dumps(spec))["policy"] == plan["policy"]
     assert not config.exists() and not (work / "runs").exists()
+    draft_plan = run(*args, "--fast", "--plan")
+    assert draft_plan["limits"] == plan["limits"]
+    assert draft_plan["plan"]["control"] is False
+    assert len(draft_plan["plan"]["jobs"]) == 12
+    assert not (work / "runs").exists()
+    draft = run(*args, "--fast", "--brief")
+    assert draft["policy"] == plan["policy"]
+    assert draft["optimization"] == draft_plan["optimization"]
+    assert (
+        draft["optimization"]["fast"] and draft["optimization"]["layout"] == "standard"
+    )
+    assert not draft["optimization"]["retry_without_transfer"]
+    assert draft["visual"] == "disabled" and "control" not in draft
+    assert draft["resource_passed"] and draft["gate_passed"] is None
+    selected = draft["selected"]
+    assert selected["metrics"] is None and selected["visual_passed"] is None
+    assert selected["decisions"]["review_other_angles"]
+    assert not selected["decisions"]["retried_without_transfer"]
+    run("verify", selected["module"])
     built = run(*args)
     assert built["gate_passed"] and built["policy"] == plan["policy"]
     assert built["optimization"] == plan["optimization"]
@@ -62,6 +82,8 @@ def check_mobile_target(exe, work):
     run("verify", built["selected"]["module"])
     # A bad target must leave the worker usable for a scored reference build.
     jobs = [
+        dict(spec, fast=True, reference=built["control"]["reference"]),
+        dict(spec, plan=False, fast=True),
         dict(spec, target="unknown"),
         dict(spec, plan=False, brief=True, reference=built["control"]["reference"]),
     ]
@@ -72,7 +94,10 @@ def check_mobile_target(exe, work):
         text=True,
         timeout=60,
     )
-    error, reply = map(json.loads, output.splitlines())
+    conflict, fast, error, reply = map(json.loads, output.splitlines())
+    assert conflict["exit"] == 2 and "conflicts" in conflict["error"]
+    assert fast["exit"] == 0 and fast["result"]["selected"]["visual_passed"] is None
+    run(*args, "--fast", "--reference", built["control"]["reference"], expected=2)
     assert error["exit"] == 2 and reply["exit"] == 0
     result = reply["result"]
     assert result["visual"] == "provided_reference" and result["gate_passed"]
@@ -85,6 +110,17 @@ def check_mobile_target(exe, work):
     policy["profiles"]["standard"]["texture_bytes"] = 0
     data = json.dumps(policy).encode()
     config.write_bytes(data)
+    blocked = run("optimize", "prop.glb", "--profile", "standard", "--fast", expected=1)
+    assert blocked["selected"] is None and blocked["resource_passed"] is False
+    assert (
+        blocked["gate_passed"] is None and blocked["limits"]["texture_rgba_bytes"] == 0
+    )
+    run("-", wire=json.dumps(dict(spec, fast="yes")), expected=2)
+    run(
+        "-",
+        wire=json.dumps({"op": "estimate", "input": "prop.glb", "fast": True}),
+        expected=2,
+    )
     rejected = run(*args, "--brief", expected=1)
     assert rejected["selected"] is None and not rejected["resource_passed"]
     assert rejected["limits"]["texture_rgba_bytes"] == 0
