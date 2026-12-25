@@ -2,6 +2,10 @@
 
 The first public alpha targets **Windows x64**. Continuous integration also tests the Linux x64 kit on Ubuntu 24.04. See the [startup investigation](mount-probe.md) for controlled desktop timings. Physical phone testing is deferred.
 
+## Additional production props
+
+See the [30-prop screen](production-props.md) for the separate first-use results, supported specular materials and remaining failures.
+
 ## Mobile visual reliability on Windows
 
 **27 of 30 models passed on the first attempt. The strict release check remains red.** The [latest screen](measurements/visual-fittings-windows.json) used Blender 4.5.17 with Cycles HIP. All 30 assets fit the original mobile limits of 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes. All 150 silhouette views and 150 base-color views passed. Lighting rose from [173](measurements/visual-interfaces-windows.json) to **174 of 180 views**. The first-choice model count started at [22](measurements/automatic-production-windows.json).

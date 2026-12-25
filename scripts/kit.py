@@ -131,6 +131,9 @@ def activate(home, key, archive=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--build", action="store_true", help="build and install this source checkout"
+    )
     source.add_argument("--archive", type=Path)
     source.add_argument("--run", type=int, help="successful GitHub Actions kit run ID")
     source.add_argument("--use", help="activate a previously installed archive digest")
@@ -148,7 +151,23 @@ def main():
         bool(args.sha256) == (args.run is not None or args.archive is not None),
         "provide --sha256 for installs only",
     )
-    if args.list:
+    if args.build:
+        root = TOOLS.parent
+        require(
+            (TOOLS / "package.py").is_file() and (root / "Cargo.toml").is_file(),
+            "--build requires a BRC source checkout",
+        )
+        subprocess.run(
+            ["cargo", "build", "--release", "--locked", "--bin", "brc"],
+            cwd=root,
+            stdout=sys.stderr,
+            check=True,
+        )
+        built = json.loads(
+            subprocess.check_output([sys.executable, TOOLS / "package.py"], cwd=root)
+        )
+        result = activate(home, built["sha256"], Path(built["archive"]))
+    elif args.list:
         result = sorted(p.parent.name for p in (home / "kits").glob("*/.binary-sha256"))
     elif args.use is not None:
         result = activate(home, args.use.lower())

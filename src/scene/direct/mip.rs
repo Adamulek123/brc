@@ -97,16 +97,21 @@ impl Pixels {
         let tables = srgb.then(transfers);
         let width = self.width.div_ceil(div);
         let height = self.height.div_ceil(div);
-        let mut data = Vec::with_capacity(width * height * 3);
-        let mut alpha = Vec::with_capacity(if self.alpha.is_empty() {
-            0
+        use rayon::prelude::*;
+        let mut data = vec![0; width * height * 3];
+        let mut alpha = if self.alpha.is_empty() {
+            vec![]
         } else {
-            width * height
-        });
-        for y in (0..self.height).step_by(div) {
-            for x in (0..self.width).step_by(div) {
+            vec![0; width * height]
+        };
+        // Each task writes complete, disjoint rows. Avoid temporary planes,
+        // nested pools and parallel dispatch for small textures.
+        let row = |r: usize, rgb: &mut [u8], mut coverage: Option<&mut [u8]>| {
+            let y = r * div;
+            let h = div.min(self.height - y);
+            for (i, pixel) in rgb.chunks_exact_mut(3).enumerate() {
+                let x = i * div;
                 let w = div.min(self.width - x);
-                let h = div.min(self.height - y);
                 let n = (w * h) as u64;
                 let mut sum = [n / 2; 4];
                 for row in y..y + h {
@@ -118,21 +123,36 @@ impl Pixels {
                             });
                         }
                     }
-                    if !self.alpha.is_empty() {
+                    if coverage.is_some() {
                         sum[3] += self.alpha[start..start + w]
                             .iter()
                             .map(|&a| u64::from(a))
                             .sum::<u64>();
                     }
                 }
-                for c in &sum[..3] {
-                    let avg = (c / n) as usize;
-                    data.push(tables.map_or(avg as u8, |(_, encode)| encode[avg]));
+                for c in 0..3 {
+                    let avg = (sum[c] / n) as usize;
+                    pixel[c] = tables.map_or(avg as u8, |(_, encode)| encode[avg]);
                 }
-                if !self.alpha.is_empty() {
-                    alpha.push((sum[3] / n) as u8);
+                if let Some(a) = coverage.as_deref_mut() {
+                    a[i] = (sum[3] / n) as u8;
                 }
             }
+        };
+        let stride = width * 3;
+        if self.width * self.height < 512 * 512 || height < 4 {
+            for (i, rgb) in data.chunks_exact_mut(stride).enumerate() {
+                row(i, rgb, alpha.get_mut(i * width..(i + 1) * width))
+            }
+        } else if alpha.is_empty() {
+            data.par_chunks_mut(stride)
+                .enumerate()
+                .for_each(|(i, rgb)| row(i, rgb, None));
+        } else {
+            data.par_chunks_mut(stride)
+                .zip(alpha.par_chunks_mut(width))
+                .enumerate()
+                .for_each(|(i, (rgb, a))| row(i, rgb, Some(a)));
         }
         Self {
             width,
@@ -225,4 +245,44 @@ fn srgb_reductions_average_linear_light_and_keep_alpha_linear() {
     assert_eq!(color.data, [188; 3]);
     assert_eq!(color.alpha, [128]);
     assert_eq!(image.box_filter(2, false).data, [128; 3]);
+}
+
+#[test]
+fn parallel_filter_matches_individual_strips() {
+    let (w, h) = (523usize, 515usize);
+    for alpha in [false, true] {
+        let p = Pixels {
+            width: w,
+            height: h,
+            data: (0..3 * w * h)
+                .map(|i| (i.wrapping_mul(17) ^ (i >> 8)) as u8)
+                .collect(),
+            alpha: if alpha {
+                (0..w * h).map(|i| (i / 7) as u8).collect()
+            } else {
+                vec![]
+            },
+        };
+        for s in [false, true] {
+            let out = p.box_filter(8, s);
+            for (i, rows) in p.data.chunks(w * 3 * 8).enumerate() {
+                let single = Pixels {
+                    width: w,
+                    height: rows.len() / (3 * w),
+                    data: rows.to_vec(),
+                    alpha: if alpha {
+                        p.alpha[i * 8 * w..((i + 1) * 8 * w).min(w * h)].to_vec()
+                    } else {
+                        vec![]
+                    },
+                }
+                .box_filter(8, s);
+                let n = out.width;
+                assert_eq!(single.data, out.data[i * 3 * n..(i + 1) * 3 * n]);
+                if alpha {
+                    assert_eq!(single.alpha, out.alpha[i * n..(i + 1) * n]);
+                }
+            }
+        }
+    }
 }

@@ -4,7 +4,7 @@ Use the extracted brc executable in a writable workspace. Keep its blender folde
 
 For side-by-side upgrades, run `python update/kit.py --archive PATH --sha256 DIGEST` from the kit with Python 3.11+ and a trusted digest. Use `--list` and `--use DIGEST` to switch back. Add the reported launcher directory to PATH once. See [installation](distribution.md).
 
-Use `./brc` on Linux and macOS or `.\brc.exe` in PowerShell unless already on PATH. Run in the directory containing the asset project's policy, if any.
+Use `./brc` on Linux or `.\brc.exe` in PowerShell unless already on PATH. Run in the directory containing the asset project's policy, if any.
 
 ```sh
 brc --capabilities --json
@@ -32,7 +32,7 @@ From the kit or checkout root, read docs/fit-glb.md for the decision rules and d
 
 ## Agents
 
-To [install the portable skill](agents.md#install-the-brc-skill), copy [the brc skill](../skills/brc/SKILL.md) with its containing folder to your agent's skill directory. Keep the executable on PATH. Start with `brc doctor --json` and `brc inspect prop.glb --json`. See [automation](automation.md) for repairs and verification, or [scene packs](pack.md) for shared resources. Use MCP `tools/list` for the complete schema. The optional `brc_fit_blend` tool can launch Blender and resolve linked data outside the root. Only open trusted scenes.
+See the [documentation index](README.md) and [agent workflow](agents.md). Keep the executable on PATH. Start with `brc doctor --json` and `brc inspect prop.glb --json`. See [automation](automation.md) for repairs and verification, or [scene packs](pack.md) for shared resources. Use MCP `tools/list` for the complete schema. The optional `brc_fit_blend` tool can launch Blender and resolve linked data outside the root. Only open trusted scenes.
 
 Keep brc --worker running and send one line at a time. Use trusted local files. The worker preserves no source cache across requests.
 

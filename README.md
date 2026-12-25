@@ -8,11 +8,16 @@
 
 ## Get started
 
-From the checkout, build with Rust and a C++ compiler. [Installation guide](docs/distribution.md)
+On Windows or Linux x64, run this from the checkout with Python 3.11+, Rust and a C++ compiler. [Installation guide](docs/distribution.md)
 
 ```sh
-cargo build --release --locked --bin brc
-./target/release/brc optimize prop.glb --target roblox-mobile --json
+python scripts/kit.py --build
+```
+
+Add the returned launcher directory to PATH, then run this in your asset project.
+
+```sh
+brc optimize prop.glb --target roblox-mobile --json
 ```
 
 Import the `Scene.rbxmx` at `result.selected.module` into [Roblox Studio](docs/runtime.md). Static GLBs work offline. For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
@@ -25,4 +30,4 @@ Add `--fast` for a draft. It keeps the same resource limits and skips visual che
 
 Each workflow produces four Roblox modules. Blender and gltfpack simplify the originals before BRC packages them. Peak RAM measures the build process on Windows.
 
-[Agent guide](docs/agents.md) · [Custom budgets](docs/project.md) · [MIT license](LICENSE)
+[Agent guide](docs/agents.md) · [Documentation](docs/README.md) · [MIT license](LICENSE)

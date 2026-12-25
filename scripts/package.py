@@ -58,7 +58,7 @@ def windows_arch(binary):
 def contents():
     root = ROOT
     files = {}
-    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "skills/brc/SKILL.md"):
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         files[name] = root / name
     notices = sorted((root / "notices").rglob("*"))
     if not any(path.is_file() for path in notices):
@@ -83,6 +83,8 @@ def contents():
         name = f"blender/{script}.py"
         files[name] = root / name
     for doc in (
+        "README",
+        "distribution",
         "quickstart",
         "fit-glb",
         "quality-search",

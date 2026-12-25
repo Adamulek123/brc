@@ -4,6 +4,12 @@ The Windows alpha build and CI use Rust 1.97.1. To reproduce the toolchain, run 
 
 **This alpha targets Windows x64 only and is unsigned.** It runs the CLI, JSON Lines worker and MCP server from one kit. Linux users can [test a local build](#test-a-local-linux-build) from source. Review the [known limitations](release-readiness.md) before approving models.
 
+## Install from source
+
+From a trusted checkout on Windows or Linux x64, run `python scripts/kit.py --build` with Python 3.11+, Cargo and a C++ toolchain. Use `python3` on Linux if needed. The first build downloads locked dependencies. Windows also needs PowerShell 7. Linux needs `sh`, `tar` and `sha256sum`.
+
+The command builds, packages and installs a versioned kit. Run the returned launcher directly or add its parent directory (`~/.brc/bin` by default) to PATH once. Run `brc doctor --json` from the asset project. To update, check out a reviewed revision and repeat the command. Use `--home PATH` for an isolated install. The locally computed digest checks the archive during installation and identifies the rollback version. It cannot authenticate the checkout.
+
 ## Install, upgrade or roll back
 
 Use Python 3.11+ with PowerShell 7 on Windows or `sh`, `tar` and `sha256sum` on Linux. Get a trusted archive digest from the maintainer. On a private repo, sign into GitHub CLI and choose a completed full kit run. Run **one** install command from the checkout. The equivalent helper inside an extracted kit is `update/kit.py`.
@@ -28,7 +34,7 @@ From PowerShell in a writable folder with the downloaded files, replace the plac
 
 The installer accepts a local file or public HTTPS URL, checks its digest, extracts it into `brc-kit` and runs `brc --version`. Supply a third argument to choose a different directory. Follow local script execution policy. If scripts are restricted, use `Get-FileHash -Algorithm SHA256`, compare with the trusted digest and extract manually.
 
-Open `brc-kit/START.md`. Keep the executable, `blender/` bridge and offline guides together. Use the absolute executable path from your asset workspace or add the kit to PATH yourself. The [agent guide](agents.md#install-the-brc-skill) covers the optional bundled skill.
+Open `brc-kit/START.md`. Keep the executable, `blender/` bridge and offline guides together. Use the absolute executable path from your asset workspace or add the kit to PATH yourself. The [documentation index](README.md) includes an [agent guide](agents.md).
 
 Supported static GLBs need no other software. For trusted Blender scenes, install Blender 4.5 and set `BLENDER` to its executable if discovery fails. A custom build or DLL host can set `BRC_ROOT` to a trusted kit or checkout containing `blender/scene_export.py`. Avoid pointing it to an input folder. Studio validation is separate.
 
@@ -67,7 +73,7 @@ python scripts/release.py target/dist --repo Adamulek123/brc
 
 Rebuild after source changes. The packager checks the executable version against Cargo and derives the CPU label from the binary. It writes the ZIP and its checksum and prints JSON with the archive path, SHA-256 and size. Fixed metadata and sorted entries avoid changing the ZIP just because source timestamps differ. This does not guarantee bit-identical compiler builds.
 
-Kits include the MIT [license](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md), the complete `notices/` directory and [portable skill](../skills/brc/SKILL.md). The allowlist excludes fixtures, local assets, caches, captures, benchmark runs, host DLLs and development scripts. Packaged guides label checkout-only references.
+Kits include the MIT [license](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md), the complete `notices/` directory and offline documentation. The allowlist excludes fixtures, local assets, caches, captures, benchmark runs, host DLLs and development scripts. Packaged guides label checkout-only references.
 
 ## Release process
 

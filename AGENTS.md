@@ -2,7 +2,7 @@
 
 ## Deliver a mobile asset
 
-Work in the asset project. Use trusted inputs and honor the user's caps and local `brc.json`.
+Start with the [documentation index](docs/README.md) for installation, budgets and runtime examples. Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`.
 
 | Request | Action |
 |---|---|

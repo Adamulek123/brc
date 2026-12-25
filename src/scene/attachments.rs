@@ -153,6 +153,61 @@ fn winds(triangles: &[[usize; 3]], group: &[usize], pos: &[[f32; 3]], turns: &[f
 // A narrow circular rail can disappear almost completely in a mesh that
 // also contains small rivets. Its bounding box alone misses entire arcs.
 // Recognize closed thin annuli by sampling cross-sections around their axis.
+// A chain of small fittings can have dozens of disconnected shells. A
+// whole-object bound still passes when every other link disappears.
+// Keep the ends and the sides of each repeated shell in its own frame.
+fn link_anchors(
+    groups: &[Vec<usize>],
+    pos: &[[f32; 3]],
+    budget: usize,
+) -> Option<Vec<SimplifyVertex>> {
+    if !(8..=96).contains(&groups.len()) || groups.len() * 16 > budget {
+        return None;
+    }
+    let mut frequency = std::collections::BTreeMap::new();
+    for g in groups {
+        if !(64..=1024).contains(&g.len()) {
+            return None;
+        }
+        *frequency.entry(g.len()).or_insert(0usize) += 1;
+    }
+    if frequency.values().copied().max()? * 2 < groups.len() {
+        return None;
+    }
+    let p = |i: usize| Vec3::from_array(pos[i]);
+    let mut flags = vec![SimplifyVertex::None; pos.len()];
+    let mut slender = 0;
+    for g in groups {
+        let c = g.iter().map(|&i| p(i)).sum::<Vec3>() / g.len() as f32;
+        let farthest = |a: Vec3| {
+            g.iter()
+                .map(|&i| p(i) - c)
+                .map(|d| d - a * d.dot(a))
+                .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+                .unwrap()
+        };
+        let long = farthest(Vec3::ZERO);
+        let x = long.try_normalize()?;
+        let transverse = farthest(x);
+        let y = transverse.try_normalize()?;
+        if long.length() > 0.5 {
+            return None;
+        }
+        if long.length() > 2. * transverse.length() {
+            slender += 1;
+        }
+        for axis in [x, y, x.cross(y)] {
+            for dir in [axis, -axis] {
+                let &v = g
+                    .iter()
+                    .max_by(|&&i, &&j| p(i).dot(dir).total_cmp(&p(j).dot(dir)))?;
+                flags[v] = SimplifyVertex::Lock;
+            }
+        }
+    }
+    (slender * 2 >= groups.len()).then_some(flags)
+}
+
 pub(super) fn rails(
     source: &[u32],
     pos: &[[f32; 3]],
@@ -613,6 +668,37 @@ pub(super) fn refine(
     }
     let pos: Vec<_> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
     let (groups, component) = islands(source, &pos);
+    if redistribute && let Some(flags) = link_anchors(&groups, &pos, count) {
+        let attr: Vec<f32> = uv.iter().flatten().copied().collect();
+        let indices = meshopt::simplify_with_attributes_and_locks_decoder(
+            source,
+            &pos,
+            &attr,
+            &[0.01, 0.01],
+            8,
+            &flags,
+            baseline.len(),
+            0.075,
+            meshopt::SimplifyOptions::Permissive | meshopt::SimplifyOptions::ErrorClamped,
+            None,
+        );
+        if !indices.is_empty()
+            && indices.len() <= baseline.len()
+            && !super::loses_extent(&pos, source, &indices)
+        {
+            let mut used = vec![0usize; pos.len()];
+            for f in indices.chunks_exact(3) {
+                used[component[f[0] as usize]] += 1;
+            }
+            // Every source shell must survive. Reject candidates that
+            // fragment links more than the original simplification.
+            if groups.iter().all(|g| used[component[g[0]]] >= 4)
+                && islands(&indices, &pos).0.len() < islands(baseline, &pos).0.len()
+            {
+                return Some(meshopt::optimize_vertex_cache(&indices, verts.len()));
+            }
+        }
+    }
     if groups.len() >= 64
         && let Some(v) = balance(source, &pos, uv, baseline, &component, strips)
     {
@@ -947,5 +1033,29 @@ mod balance_tests {
             counts[(t[0] / 8) as usize] += 1;
         }
         assert_eq!(counts, [8; 64]);
+    }
+}
+
+#[test]
+fn link_anchors_keep_both_ends_and_reject_underfunded_groups() {
+    let mut pos = Vec::new();
+    let mut groups = Vec::new();
+    for i in 0..10 {
+        let start = pos.len();
+        for j in 0..80 {
+            let t = std::f32::consts::TAU * j as f32 / 80.;
+            pos.push([
+                i as f32 + 0.15 * t.cos(),
+                0.03 * t.sin(),
+                0.005 * (t * 3.).sin(),
+            ]);
+        }
+        groups.push((start..pos.len()).collect::<Vec<_>>());
+    }
+    assert!(link_anchors(&groups, &pos, 159).is_none());
+    let locks = link_anchors(&groups, &pos, 200).unwrap();
+    for g in groups {
+        assert!(locks[g[0]] == SimplifyVertex::Lock);
+        assert!(locks[g[40]] == SimplifyVertex::Lock);
     }
 }

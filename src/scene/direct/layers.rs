@@ -119,6 +119,9 @@ pub(super) struct Layers {
     mode: AlphaMode,
     cutoff: f32,
     opacity: f32,
+    specular: Vec3,
+    specular_map: Option<Map>,
+    specular_color: Option<Map>,
     pub coat: f32,
     coat_rough: f32,
     coat_map: Option<Map>,
@@ -147,7 +150,8 @@ pub(super) struct Layers {
 pub(super) fn known(ext: &str) -> bool {
     matches!(
         ext,
-        "KHR_materials_clearcoat"
+        "KHR_materials_specular"
+            | "KHR_materials_clearcoat"
             | "KHR_materials_sheen"
             | "KHR_materials_ior"
             | "KHR_materials_emissive_strength"
@@ -201,6 +205,7 @@ impl Layers {
 
     pub fn new(m: &gltf::Material<'_>, file: &gltf::Document, opacity: f32) -> Result<Self> {
         let ext = |key| m.extension_value(key).unwrap_or(&Value::Null);
+        let spec = ext("KHR_materials_specular");
         let coat = ext("KHR_materials_clearcoat");
         let sheen = ext("KHR_materials_sheen");
         let transmission = ext("KHR_materials_transmission");
@@ -266,6 +271,10 @@ impl Layers {
             mode: m.alpha_mode(),
             opacity,
             cutoff,
+            specular: color(spec, "specularColorFactor", Vec3::ONE)?
+                * number(spec, "specularFactor", 1., 1.)?,
+            specular_map: map(spec, "specularTexture")?,
+            specular_color: map(spec, "specularColorTexture")?.map(Map::color),
             coat: factor(coat, "clearcoatFactor")?,
             coat_rough: factor(coat, "clearcoatRoughnessFactor")?,
             coat_map: map(coat, "clearcoatTexture")?,
@@ -301,6 +310,8 @@ impl Layers {
 
     pub fn textures(&self) -> impl Iterator<Item = Map> {
         [
+            self.specular_map,
+            self.specular_color,
             self.coat_map,
             self.coat_rough_map,
             self.sheen_map,
@@ -315,6 +326,7 @@ impl Layers {
     }
     pub fn alpha_maps(&self, base: Option<Map>) -> impl Iterator<Item = Map> {
         [
+            self.specular_map,
             base.filter(|_| self.mode != AlphaMode::Opaque),
             self.diffuse_map,
             self.sheen_rough_map,
@@ -491,6 +503,40 @@ impl Layers {
         }
         c
     }
+    // Roblox has no independent dielectric F0 map. Match the GGX peak
+    // (proportional to F0 / roughness^4) using a broader lobe. Preserve
+    // the metallic fraction and leave the base color and opacity alone.
+    pub fn specular_width<'a>(
+        &self,
+        rough: f32,
+        metal: f32,
+        uv: Vec2,
+        bridge: Bridge,
+        image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
+        decode: &[f32; 256],
+    ) -> f32 {
+        if metal >= 1.
+            || (self.specular == Vec3::ONE
+                && self.specular_map.is_none()
+                && self.specular_color.is_none())
+        {
+            return rough;
+        }
+        let color = self.specular
+            * image(self.specular_color).map_or(Vec3::ONE, |i| i.rgb(uv, Some(decode), bridge));
+        let weight = image(self.specular_map).map_or(1., |i| i.alpha(uv, bridge));
+        let gain = weight * color.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        if gain >= 1. {
+            return rough;
+        }
+        let width = if gain <= 0. {
+            1.
+        } else {
+            (rough.max(0.045) / gain.sqrt().sqrt()).min(1.)
+        };
+        rough + (width - rough) * (1. - metal)
+    }
+
     pub fn roughness<'a>(
         &self,
         rough: f32,

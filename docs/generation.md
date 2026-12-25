@@ -30,6 +30,7 @@ For transmissive materials the native importer skips ambient occlusion in the sh
 Use `--native-materials-only` to reject material approximations. The default importer reports them in `material_blockers`. Inspect the issues and compare independent source renders before accepting an unfamiliar family of assets.
 
 - Transmission uses the Blender bridge's coverage rule, reducing opacity by up to 88%. Diffuse transmission tints the diffuse color using the texture's alpha. Volume attenuation uses the authored thickness and attenuation distance. The output cannot reproduce refraction, backlighting, scattering or view-dependent optical depth.
+- `KHR_materials_specular` reads linear strength, texture alpha and sRGB color textures. The compiler approximates a weaker dielectric highlight with a wider roughness lobe, using luminance for colored reflectance. Fully metallic areas retain their authored width. Roblox cannot reproduce the independent tint or exact highlight energy with these maps. The audit reports `approximate_lobe` for Specular and strict native-material mode rejects the approximation.
 - Clearcoat modulates roughness. Sheen uses a tint and a textured roughness contribution. IOR is reported and the renderer retains its own reflectance. The selected default material bindings are used for variant sets.
 - Use Blender for rigs, animation, lighting bakes, independent coat normals, active iridescent materials and unsupported extensions. Unsupported input returns an error without silently launching Blender.
 

@@ -712,6 +712,9 @@ impl Material {
             } else {
                 metal
             };
+            let rough = self
+                .layers
+                .specular_width(rough, metal, uv, bridge, &image, &decode);
             let (mut width, coat, outer) =
                 self.layers.roughness(rough, f0, sheen, uv, bridge, &image);
             let n = if painted_metal && coat > 0. && metal > 0. {
@@ -1452,6 +1455,9 @@ impl Scene {
         }
         for ext in &audit {
             match ext.as_str() {
+                "KHR_materials_specular" => {
+                    issues.push(json!({"code":"approximate_lobe","channel":"Specular"}))
+                }
                 "KHR_materials_volume" => {
                     issues.push(json!({"code":"approximate_lobe","channel":"Volume"}))
                 }

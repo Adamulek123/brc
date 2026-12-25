@@ -52,6 +52,30 @@ def check(w):
     req = {"input": str(path), "direct_glb": True, "relightable": True, "atlas_size": 32}
     orm = Path("orm.png")
     glow = Path("glow.png")
+    # The strength map uses alpha only. RGB tint is sRGB, factors are linear.
+    def spec(name, values, metallic=0, code=0, **extra):
+        write_scene(path, {
+            "pbrMetallicRoughness": {"metallicFactor": metallic, "roughnessFactor": 0.5},
+            "extensions": {"KHR_materials_specular": values},
+        })
+        row = ask(w, dict(req, name=name, **extra), code)
+        if code == 0:
+            assert any(i.get("channel") == "Specular" for i in row["issues"])
+            return pixel(verify(row)[1], "RoughnessMap")[0]
+
+    Image.new("RGBA", (2, 2), (0, 0, 0, 255)).save(orm)
+    strength = {"specularTexture": {"index": 0}}
+    assert spec("spec-white", strength) == 128
+    Image.new("RGBA", (2, 2), (255, 255, 255, 0)).save(orm)
+    assert spec("spec-zero", strength) == 255
+    assert spec("spec-metal", strength, metallic=1) == 128
+    assert spec("spec-quarter", {"specularFactor": 0.25}) == 180
+    assert spec("spec-tint", {"specularColorFactor": [0.25]*3}) == 180
+    Image.new("RGB", (2, 2), (128, 128, 128)).save(orm)
+    assert spec("spec-color", {"specularColorTexture": {"index": 0}}) == 187
+    spec("spec-bad", {"specularFactor": 2}, code=2)
+    spec("spec-invalid", {"specularTexture": {"index": 9}}, code=2)
+    spec("spec-strict", strength, native_materials_only=True, code=2)
     orm.write_bytes(png(0, 70, 190))
     glow.write_bytes(png(255, 0, 0))
     mat = {
