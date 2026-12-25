@@ -52,7 +52,7 @@ The next major benchmark is a constrained motion representation. Keep dense eval
 
 ## Read committed files during review
 
-For repeated `git show COMMIT:path` lookups in a persistent Node REPL (Node 20+), open one reader from the checkout root. It keeps a local `git cat-file --batch` process alive. Copy the commit ID from the revision under review. The example uses a published BRC commit.
+For repeated `git show COMMIT:path` lookups in a persistent Node REPL (Node 20+), open one reader from the checkout root. It keeps a local `git cat-file --batch` process alive. Copy the full 40-character commit SHA from the revision under review. The reader rejects abbreviations because they can match branch or tag names, and ignores local Git replacement objects. The example uses a published BRC commit.
 
 ```js
 const { pathToFileURL } = await import("node:url")
@@ -66,7 +66,7 @@ Reuse the reader for later calls, then close it at the end of the review.
 
 ```js
 console.log(await reader.lines(revision, "scripts/production_suite.py", 80, 103))
-reader.close()
+await reader.close()
 ```
 
-Use one request at a time, repository-relative paths with forward slashes and one-based inclusive ranges. Each lookup reads the committed UTF-8 blob, including any lines outside the requested range, up to 2 MiB. A failed Git lookup or decoding error ends the session. Start a new reader to continue. Use a normal file read to inspect working changes.
+Use one request at a time, repository-relative paths with forward slashes and one-based inclusive ranges. The reader joins the selected lines with LF and stops at the last available line. Each lookup reads the committed UTF-8 blob, including any lines outside the requested range, up to 2 MiB. A failed Git lookup or decoding error ends the session. Start a new reader to continue. Use a normal file read to inspect working changes.

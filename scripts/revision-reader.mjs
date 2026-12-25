@@ -4,12 +4,13 @@ import { spawn } from "node:child_process"
 import { TextDecoder } from "node:util"
 
 export function revisionReader(cwd = ".") {
-    const git = spawn("git", ["cat-file", "--batch"], {
+    const git = spawn("git", ["--no-replace-objects", "cat-file", "--batch"], {
         cwd, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
     })
     let failure
     git.on("error", err => { failure = err })
     git.stdin.on("error", err => { failure = err })
+    const stopped = new Promise(resolve => git.once("close", resolve))
     let busy = false
     let closed = false
 
@@ -18,18 +19,20 @@ export function revisionReader(cwd = ".") {
             closed = true
             git.kill()
         }
+        return stopped
     }
 
     async function read(commit, path) {
-        if (typeof commit !== "string" || !/^[0-9a-f]{7,40}$/i.test(commit) ||
+        // Git can resolve an abbreviated SHA as a branch or tag of the same name.
+        if (typeof commit !== "string" || !/^[0-9a-f]{40}$/i.test(commit) ||
             typeof path !== "string" || !path || /[\0\r\n]/.test(path)) {
-            throw new Error("Supply a commit SHA and single-line repository path")
+            throw new Error("Supply a full 40-character commit SHA and single-line repository path")
         }
         if (closed || busy) throw new Error("Reader closed or busy")
         busy = true
         try {
             if (failure) throw failure
-            git.stdin.write(commit + ":" + path + "\n")
+            git.stdin.write(commit + "^{commit}:" + path + "\n")
             // One outstanding request. Git sends a header, exact bytes and one LF.
             const chunks = []
             let length = 0
@@ -72,7 +75,9 @@ export function revisionReader(cwd = ".") {
             throw new RangeError("Expected a positive inclusive line range")
         }
         const text = await read(commit, path)
-        return text.split(/\r?\n/).slice(first - 1, last).join("\n")
+        const rows = text.split(/\r?\n/)
+        if (rows.at(-1) === "") rows.pop()
+        return rows.slice(first - 1, last).join("\n")
     }
 
     return { lines, close }
