@@ -8,6 +8,24 @@ local function decode(data)
     return Encoding:Base64Decode(buffer.fromstring(data))
 end
 
+local function staticPart(source)
+    return #source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider
+end
+
+local function staticScene(scene)
+    if next(scene.bones or {}) or next(scene.obstacles or {}) or next(scene.colliders or {}) then return false end
+    for _,frame in scene.particles do
+        if #frame>0 then return false end
+    end
+    for _,source in scene.parts do
+        if not staticPart(source) or #source.keys~=#scene.times then return false end
+        for _,key in source.keys do
+            if key~=1 then return false end
+        end
+    end
+    return true
+end
+
 -- Instances share the immutable packet while at least one handle is alive.
 local decoded=setmetatable({}, {__mode="v"})
 local function load(key)
@@ -101,14 +119,17 @@ local function player()
         active.lightConnection=Run.Heartbeat:Connect(refresh)
     end
 
-    local function appearance(scene)
-        -- Native maps are immutable across instances. Only the fitted
-        -- turntable needs a private writable texture for each camera.
-        if scene[active.slot] then
-            active.shared=scene[active.slot]
-            active.shared.count+=1
-            return active.shared.surface
-        end
+    local function acquire(shared)
+        active.shared=shared
+        shared.count+=1
+        return shared.surface
+    end
+
+    local function appearance(scene,opts)
+        -- Native lights already share static parts of mixed scenes. For other
+        -- packets require explicit read-only use, even on a cache hit.
+        local share=not scene.lighting and (scene.rig or (opts.shareStatic==true and not opts.live))
+        if share and scene[active.slot] then return acquire(scene[active.slot]) end
         local maps = {}
         for name, map in scene.maps do
             local size = Vector2.new(map.size, map.size)
@@ -124,9 +145,15 @@ local function player()
         end
         local surface = own(Assets:CreateSurfaceAppearanceAsync(maps))
         surface.AlphaMode = Enum.AlphaMode.Transparency
-        if scene.rig then
-            -- Publish only once all yielding creation calls have succeeded.
-            -- At this point active.resources contains just the maps and surface.
+        if share and (scene.rig or staticScene(scene)) then
+            -- Another mount may have published while surface creation yielded.
+            -- In that case discard only our private maps and surface.
+            if scene[active.slot] then
+                local existing=acquire(scene[active.slot])
+                for _,resource in active.resources do resource:Destroy() end
+                active.resources={}
+                return existing
+            end
             active.shared={count=1,surface=surface,resources=active.resources,templates={}}
             active.resources={}
             scene[active.slot]=active.shared
@@ -195,7 +222,7 @@ local function player()
         -- Clone static parts that reference the same mesh content. Keep
         -- their template alive until the last instance releases the scene.
         local cache
-        local static=#source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider
+        local static=staticPart(source)
         if active.shared and static then
             local templates=active.shared.templates
             templates[source]=templates[source] or {}
@@ -344,7 +371,7 @@ local function player()
         active = {scene=scene,resources={},model=Instance.new("Model"),tracks={},pool={},byId={},
             freezeStatic=opts.freezeStatic,slot=opts.freezeStatic and "frozen" or "shared",
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
-        local surface = appearance(scene)
+        local surface = appearance(scene,opts)
         mountLamps(active,opts)
         for _, src in scene.parts do table.insert(active.tracks,build(src,level,surface)) end
         if opts.live then
