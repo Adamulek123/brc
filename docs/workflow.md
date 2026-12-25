@@ -9,6 +9,30 @@ Start with the same local main commit for each worker. The coordinator records t
 3. Run the family, then smoke, then the full pinned regression check. The default tests are intentionally small. Assign `--all --shard 1/3`, `2/3` and `3/3` for larger corpora. Selection partitions whole cases by manifest index, never individual frames. Keep the same manifest revision and filters for all shards. The coordinator reruns the complete combined branch.
 4. Only promising changes enter the Studio queue. Test changed cases first. Validate on a second distinct case and all cases before advancing the shared baseline. Use the same backend for both sides. Retain the previous baseline in Git history. Promote scores separately from compiler changes, with a reason and before/after evidence.
 
+## Read source ranges during an investigation
+
+On Windows, starting PowerShell for each small read can take longer than reading the file. If your agent provides a persistent Node REPL, run this once from the checkout root. The line numbers are one-based and inclusive.
+
+If your REPL doesn't provide `nodeRepl.write`, replace it with `console.log` in both examples.
+
+```js
+const brcFS = await import("node:fs")
+function lines(file, first, last) {
+  const text = brcFS.readFileSync(file, "utf8")
+  return text.split(/\r?\n/).slice(first - 1, last).join("\n")
+}
+nodeRepl.write(lines("src/scene/direct.rs", 423, 482))
+```
+
+Reuse the helper for subsequent reads. Each call opens the current file so edits are visible immediately. For example, compare two locations in one tool call.
+
+```js
+nodeRepl.write(lines("src/scene/direct.rs", 423, 482))
+nodeRepl.write(lines("src/scene/mod.rs", 1708, 1763))
+```
+
+Use this for small UTF-8 source files. It reads the whole file into memory. For large logs, generated modules or binaries, use a streaming reader or a targeted search. The REPL is optional. In a shell, group independent reads into one invocation to share startup time.
+
 ## Suggested parallel branches
 
 | Branch | Owns | First task |
