@@ -67,6 +67,10 @@ by default, or one for a focused run. An explicit `-Jobs` changes the preview
 limit only. Compiler internals and lighting can still use additional threads.
 Direct Cargo, Blender and BRC commands stay outside the queue.
 
+If you must force-stop a shared check, stop its whole process tree. Killing
+only the PowerShell host releases the mutex while Cargo or BRC may still be
+running, so the next queued check can overlap with the surviving process.
+
 Use this when peak demand matters more than finishing the batch quickly.
 Three simultaneous warm-build, 166-frame scores-only checks on Windows used
 a median combined peak working set of 414 MiB across the sampled process trees.
