@@ -216,6 +216,69 @@ local retry=create("new",{shareStatic=true,level=2})
 assert(image(keeper)==image(retry) and not image(keeper).dead and not part(keeper).content.dead)
 clear(keeper,retry)
 
+-- A failed second source must not leave the first source in the LOD cache.
+local multi=player(function(s) s.parts[2]=triangle() end)
+for _,frozenMode in {false,true} do
+    local owner=multi("new",{shareStatic=true,freezeStatic=frozenMode,level=2})
+    local opts={shareStatic=true,freezeStatic=frozenMode}
+    local initial,allocate,count=live,api.CreateEditableMesh,0
+    function api:CreateEditableMesh()
+        count+=1
+        if count==2 then return nil end
+        return allocate(self)
+    end
+    local ok,err=pcall(multi,"new",opts)
+    api.CreateEditableMesh=allocate
+    assert(not ok and err:find("allocation failed") and count==2)
+    assert(live==initial and not image(owner).dead)
+    -- Even an error after both sources build must roll back the whole level.
+    opts.parent=setmetatable({},{__index=function() error("rejected parent") end})
+    ok,err=pcall(multi,"new",opts)
+    opts.parent=nil
+    assert(not ok and err:find("rejected parent") and live==initial)
+    local before=meshes
+    local rebuilt,cached=multi("new",opts),multi("new",opts)
+    assert(meshes==before+2 and image(cached)==image(owner))
+    for i=1,2 do
+        assert(rebuilt("model").children[i].content==cached("model").children[i].content)
+    end
+    clear(owner,rebuilt,cached)
+end
+
+-- Pause after staging one source. A competing mount must build both sources
+-- itself and retain both cache entries whether the paused mount succeeds or fails.
+for _,fail in {false,true} do
+    local count=0
+    function api:CreateMeshPartAsync(content)
+        count+=1
+        if count==2 then
+            coroutine.yield("paused")
+            if fail then error("late failure") end
+        end
+        return build(self,content)
+    end
+    local thread=coroutine.create(function() return multi("new",shared) end)
+    local ok,state=coroutine.resume(thread)
+    api.CreateMeshPartAsync=build
+    assert(ok and state=="paused")
+    local before=meshes
+    local winner=multi("new",shared)
+    assert(meshes==before+2)
+    local success,late=coroutine.resume(thread)
+    if fail then
+        assert(not success and late:find("late failure"))
+    else
+        assert(success and not part(late).content.dead)
+        late("clear")
+    end
+    local cached=multi("new",shared)
+    for i=1,2 do
+        local content=winner("model").children[i].content
+        assert(not content.dead and content==cached("model").children[i].content)
+    end
+    clear(winner,cached)
+end
+
 -- Cross the 48,000-index chunk boundary. Compare counts, never gate on time.
 local huge=player(function(_,p)
     local indices=p.levels[1]

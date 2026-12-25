@@ -217,19 +217,16 @@ local function player()
         end
     end
 
-    local function build(source, level, surface)
+    local function build(source, level, surface, pending)
         local indices = assert(source.levels[level],"Missing LOD")
         -- Clone static parts that reference the same mesh content. Keep
         -- their template alive until the last instance releases the scene.
-        local cache
         local static=staticPart(source)
         if active.shared and static then
-            local templates=active.shared.templates
-            templates[source]=templates[source] or {}
-            cache=templates[source]
-            if cache[level] then
+            local cached=active.shared.templates[level]
+            if cached then
                 local pieces={}
-                for _,template in cache[level] do
+                for _,template in cached[source] do
                     local part=template:Clone()
                     part.CFrame=active.pivot
                     part.Parent=active.model
@@ -242,7 +239,6 @@ local function player()
         local bind = skin and decode(skin.bind)
         local bytes = not skin and decode(source.poses[1])
         local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=bytes,last=bytes}
-        local previousResources=#active.resources
         -- Bound EditableMesh allocations even when simplification preserves many seams.
         for start = 1,#indices,48000 do
             local mesh = own(Assets:CreateEditableMesh(),"EditableMesh "..source.name)
@@ -293,20 +289,39 @@ local function player()
             surface:Clone().Parent = part
             table.insert(track.pieces,{mesh=mesh,vertices=vertices,rig=rig,part=part})
         end
-        if cache and not cache[level] then
-            -- Keep this build's meshes and templates private until every clone
-            -- succeeds. On failure clear() releases even a partially built LOD.
+        if pending and static and not active.shared.templates[level] then
+            -- Keep every source private until the entire mount succeeds.
             local templates={}
             for i,piece in track.pieces do
-                templates[i]=own(piece.part:Clone(),"Static mesh template")
+                local template=own(piece.part:Clone(),"Static mesh template")
+                templates[i]=template
+                pending.resources[template]="template"
+                if piece.mesh then pending.resources[piece.mesh]="mesh" end
                 piece.vertices=nil
             end
-            while #active.resources>previousResources do
-                table.insert(active.shared.resources,table.remove(active.resources))
-            end
-            cache[level]=templates
+            pending.templates[source]=templates
         end
         return track
+    end
+
+    local function publish(level,pending)
+        local shared=active.shared
+        local won=not shared.templates[level]
+        local private={}
+        for _,resource in active.resources do
+            local kind=pending.resources[resource]
+            if won and kind then
+                table.insert(shared.resources,resource)
+            elseif kind=="template" then
+                -- Another mount finished while ours yielded. Our visible
+                -- parts still use their meshes, but need no duplicate templates.
+                resource:Destroy()
+            else
+                table.insert(private,resource)
+            end
+        end
+        active.resources=private
+        if won then shared.templates[level]=pending.templates end
     end
 
     local function particles(a,b,t)
@@ -373,7 +388,11 @@ local function player()
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
         local surface = appearance(scene,opts)
         mountLamps(active,opts)
-        for _, src in scene.parts do table.insert(active.tracks,build(src,level,surface)) end
+        local pending
+        if active.shared and not active.shared.templates[level] then
+            pending={templates={},resources={}}
+        end
+        for _, src in scene.parts do table.insert(active.tracks,build(src,level,surface,pending)) end
         if opts.live then
             active.sim=clothState(scene,active.tracks,level,opts)
             assert(#active.sim.points>0 and #active.sim.points<=4096,"Live cloth requires 1..4096 vertices")
@@ -411,6 +430,7 @@ local function player()
             camera.Focus = CFrame.identity
         end
         seek(0)
+        if pending then publish(level,pending) end
         return key
     end
 
