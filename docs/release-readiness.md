@@ -90,6 +90,18 @@ python scripts/bench_visual_pair.py .local/previous-brc .local/previous target/r
 
 The separate mobile control set also passed 600 of 600 fits on both builds. Its 200 models at three budgets produced identical modules and passed 3,000 silhouette checks per build. The cost report includes an aggregate SHA-256 over each sorted, compact JSON map of case IDs to module hashes. Reproduce with `python scripts/mobile_suite.py target/release/brc .local/mobile-control.json --automatic` for each compiler, using fresh output names.
 
+### Earlier visual comparisons
+
+These archived Windows reports document intermediate builds. Use the [current screen](measurements/visual-fittings-windows.json) for the release verdict.
+
+| Experiment | Archived reports |
+|---|---|
+| Materials | [Screen](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-materials-windows.json) · [Close-ups](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-materials-details-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-materials-diagnostics-windows.json) |
+| Hollow glass | [Screen](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-vessels-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-vessels-diagnostics-windows.json) |
+| Patterned panels | [Close-ups](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-panels-details-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-panels-diagnostics-windows.json) |
+| Reflections | [Additional angles](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-reflections-angles-windows.json) · [Close-ups](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-reflections-details-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-reflections-diagnostics-windows.json) |
+| Glass interfaces | [Additional angles](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-interfaces-angles-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-interfaces-diagnostics-windows.json) |
+
 ## Earlier Windows alpha candidate
 
 [Measurements and module hashes](measurements/windows-alpha.json) cover the nine stress props with the same four budgets as the earlier rehearsal. All nine passed the five independent shape and base-color views. Of 54 lighting views, 51 passed. The lamp cleared the three dim views and missed all three bright views. Its worst color error fell from 0.08764 to 0.08236, still above 0.06. The bright underside view worsened slightly.
@@ -106,6 +118,28 @@ All nine frozen static modules mounted twice in Windows desktop Studio. Every me
 - Six of eight [local checks](detail-scoring.md) missed at least one threshold. The drill's side plate passed while the lettering inside it retained only 3.9% of the reference edge contrast. The lamp foot retained 10.5%. Preserve separate decals or dedicated material space for hero details until these cases improve.
 - Both Studio presets mounted all nine props twice and passed the 30 fps frame budget during the orbit. The highest per-prop p95 was 17.62 ms on the Galaxy A06 preset and 18.07 ms on the iPhone 17 Pro preset. First mount took 2.22–2.26 seconds for the brass lantern, always first in the run. Rotate order to isolate initialization before attributing the stall to the model. The frame budget excludes mounting.
 - The [phone probe](phone-probe.md) ran in desktop Studio on Windows. The physical-device and sustained-load checks remain open.
+
+## Scene bundle v1 validation
+
+Local Windows run on 2026-12-13. Base b215b19, compiler candidate 3b405b64e42525d11bd0fcf4df36bf22545e0fde. The managed Studio scripts and device configuration changes in the shared working directory were preserved separately. The [scene guide](scenes.md) covers setup, commands and scope.
+
+### Gates
+
+- `cargo fmt --check`, `cargo test --release --locked` (18 passed), `cargo clippy --release --all-targets --locked -- -D warnings`, `python scripts/test_worker.py target/release/brc.exe` and `python scripts/test_scene.py target/release/brc.exe` passed. The deliberately shifted color reference returned exit 1, preserved packet identity and attributed the highest-error region to the woven cloth. A modified copy of a stage atlas failed integrity verification.
+- `target/release/brc --all --no-cache --against baselines/preview.json --name v1-preview` passed 166 frames across 37 cases in 825 ms with zero preview reuse. `target/release/brc --all --captures runs/combined-captures --against baselines/studio.json --name v1-replay` passed the same 166 recorded Studio images in 3,780 ms. These timings cover the established evaluated-fixture path. Both baseline files are unchanged.
+- Blender 4.5.17 with Cycles HIP extracted and rendered 60 development GLBs and 609 private GLBs into `.local/holdout/dev7` and `.local/holdout/blind7`. All passed in `runs/calib8/summary.json` and `runs/holdout05/summary.json`. Worst private IoU was 0.97231 and worst normalized color error was 0.01949. Rust compilation, packaging, preview and scoring of the private stages plus file checks took 23.844 s after Blender generation. The private key and per-model data stay local.
+- The private set was evaluated repeatedly. Earlier runs guided general changes to camera sampling, transparency, backface handling and framing. It should now be treated as a regression suite. A new source pool is needed to measure generalization on completely unseen content.
+- Direct imports of all 17 distinct local Khronos GLBs from the complex, library and rigs folders produced bundles. ToyCar went from 108,936 to 17,996 triangles. The sofa went from 46,492 to 17,865, 9,069 and 6,577 triangles. Independent direct imports of the sofa produced the same packet digest. The final direct import took 6.163 s including Blender. Look at individual manifests under `runs/v1-<lowercase source stem>` for unsupported shader lobes, lights and fallback surfaces. These imports check conversion and costs. They have no independent lit-image gate.
+
+### Studio evidence
+
+A fresh managed local Edit session for each scene used Studio 0.750.0.7502041. The adapter saved the first pose in each run's `captures/model` folder, with hashes in `captures/verified.json`. No capture reuse, publication or playtest. The operator closed each owned session.
+
+- `runs/sofa06` verified six material parts with editable normal maps and mounting at level 3. Repeated UVs use a separate bake layer. The Studio capture shows the upholstery, wooden frame and trim. Fine patterns are visibly softer at 512 pixels.
+- `runs/probe-5269a798` verified playback, seek, level 3 and a change from 1 to 32 live emitter samples. The separate `mid.jpg` shows the procedural checker cloth deforming around a translucent collider at 0.65 s. The triangle target was 1,000. The compiler reported 1,005 with a budget warning.
+- `runs/probe-5269a798-rig` verified the Fox Walk action. A seek to 0.125 s between exported frames 2 and 4 moved the head joint by 0.047 studs. Heartbeat advanced playback, and stop returned the updated time.
+
+The unlit corpus measures a single camera against Cycles. The Studio checks are local inspections and playback probes. Native skinning, live cloth physics, arbitrary shader parity, game integration, mobile memory limits and sustained playback throughput remain unverified.
 
 ## First public alpha
 
