@@ -16,6 +16,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import mobile_assets
 from bench_mobile import ROOT, invoke, invoke_ready
 
 MANIFEST = ROOT / "assets/mobile/sources.json"
@@ -420,8 +421,8 @@ def main():
         parser.error("set BLENDER or --blender")
     if not args.compile_only:
         args.blender = str(Path(shutil.which(args.blender)).resolve())
-    subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)
-    models = json.loads(MANIFEST.read_bytes())["models"]
+    manifest = MANIFEST.read_bytes()
+    sources, models = mobile_assets.catalog(json.loads(manifest))
     if args.split != "all":
         models = [
             m
@@ -433,6 +434,7 @@ def main():
             parser.error("--limit must be positive")
         models = models[: args.limit]
     require(models, "no inputs")
+    mobile_assets.verify(sources, models)
     SCRATCH.mkdir(parents=True, exist_ok=True)
     exe_digest = sha(args.exe)
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
@@ -441,7 +443,8 @@ def main():
         sha(args.exe) == exe_digest and len(rows) == len(models) * len(POLICIES),
         "incomplete or changed run",
     )
-    subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)
+    mobile_assets.verify(sources, models)
+    require(MANIFEST.read_bytes() == manifest, "mobile manifest changed during run")
     summary = summarize(rows)
     report = {
         "system": platform.platform(),
@@ -451,7 +454,7 @@ def main():
         "coverage": "compiler-only"
         if args.compile_only
         else "compiler-and-blender-geometry",
-        "manifest_sha256": sha(MANIFEST),
+        "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
         "views_sha256": sha(ROOT / "scripts/mobile_views.py"),
         "split": args.split,
         "models": len(models),

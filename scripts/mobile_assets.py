@@ -80,11 +80,7 @@ def verify_family(family, source, models, fetch):
                     output.write(data)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fetch", action="store_true", help="download missing files")
-    args = parser.parse_args()
-    manifest = json.loads(MANIFEST.read_bytes())
+def catalog(manifest):
     sources = manifest["sources"]
     models = manifest["models"]
     if len(models) < 200 or {m["family"] for m in models} != set(sources):
@@ -92,9 +88,23 @@ def main():
     for key in ("id", "path", "sha256"):
         if len({m[key] for m in models}) != len(models):
             raise ValueError(f"Duplicate model {key}")
+    return sources, models
+
+
+def verify(sources, models, *, fetch=False):
     for family, source in sources.items():
         rows = [m for m in models if m["family"] == family]
-        verify_family(family, source, rows, args.fetch)
+        if rows:
+            verify_family(family, source, rows, fetch)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fetch", action="store_true", help="download missing files")
+    args = parser.parse_args()
+    manifest = json.loads(MANIFEST.read_bytes())
+    sources, models = catalog(manifest)
+    verify(sources, models, fetch=args.fetch)
     print(f"Verified {len(models)} GLBs and supporting files from {len(sources)} kits.")
 
 

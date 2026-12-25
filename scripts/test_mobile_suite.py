@@ -14,6 +14,51 @@ import mobile_suite as suite
 
 
 class MobileTests(unittest.TestCase):
+    def test_limit_verifies_selected_assets_and_rejects_changes(self):
+        manifest = suite.MANIFEST.read_bytes()
+        first = json.loads(manifest)["models"][0]
+        with tempfile.TemporaryDirectory(dir=suite.ROOT) as folder:
+            root = Path(folder)
+            catalog = root / "sources.json"
+            catalog.write_bytes(manifest)
+            output = root / "report.json"
+            argv = [
+                "mobile_suite",
+                __file__,
+                str(output),
+                "--compile-only",
+                "--limit",
+                "1",
+            ]
+
+            def change_manifest(args, models, workspace):
+                self.assertEqual(models, [first])
+                catalog.write_bytes(manifest + b" ")
+                return {tier: {} for tier in suite.POLICIES}
+
+            with (
+                patch.object(suite, "MANIFEST", catalog),
+                patch.object(suite, "SCRATCH", root),
+                patch.object(suite.sys, "argv", argv),
+                patch.object(suite.mobile_assets, "verify_family") as verify,
+                patch.object(suite, "run", change_manifest),
+                self.assertRaisesRegex(ValueError, "manifest changed"),
+            ):
+                suite.main()
+            self.assertFalse(output.exists())
+            self.assertEqual(verify.call_count, 2)
+            for family, source, rows, fetch in (c.args for c in verify.call_args_list):
+                self.assertEqual(family, first["family"])
+                self.assertEqual(rows, [first])
+                self.assertTrue(source["files"])
+                self.assertFalse(fetch)
+
+    def test_filtered_catalog_still_rejects_duplicate_ids(self):
+        manifest = json.loads(suite.MANIFEST.read_bytes())
+        manifest["models"][-1]["id"] = manifest["models"][-2]["id"]
+        with self.assertRaisesRegex(ValueError, "Duplicate model id"):
+            suite.mobile_assets.catalog(manifest)
+
     def test_ready_worker_transport(self):
         # A measured refusal has process exit 0 and request exit 1.
         child = """
