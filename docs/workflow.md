@@ -13,6 +13,8 @@ Start with the same local main commit for each worker. The coordinator records t
 
 On Windows, starting PowerShell for each small read can take longer than reading the file. If your agent provides a persistent Node REPL, run this once from the checkout root. The line numbers are one-based and inclusive.
 
+If your REPL doesn't provide `nodeRepl.write`, replace it with `console.log` in both examples.
+
 ```js
 const brcFS = await import("node:fs")
 function lines(file, first, last) {
