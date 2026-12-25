@@ -9,8 +9,9 @@ import struct
 import subprocess
 import tempfile
 import unittest
-import zlib
 from pathlib import Path
+
+from test_source import encode_glb, rgb_png
 
 ROOT = Path(__file__).resolve().parents[1]
 POSITIONS = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
@@ -21,21 +22,8 @@ PALETTE = [(250, 16, 30), (10, 240, 40), (20, 30, 200), (210, 205, 225)]
 
 
 def png():
-    def chunk(name, data):
-        return (
-            struct.pack(">I", len(data))
-            + name
-            + data
-            + struct.pack(">I", zlib.crc32(name + data))
-        )
-
     texels = b"".join(bytes(t) for t in PALETTE)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(b"\0" + texels[:6] + b"\0" + texels[6:]))
-        + chunk(b"IEND", b"")
-    )
+    return rgb_png(2, 2, [texels[:6], texels[6:]])
 
 
 def glb(mode=""):
@@ -111,17 +99,7 @@ def glb(mode=""):
             extensions={"KHR_materials_transmission": {"transmissionFactor": 0.5}},
         )
         doc["extensionsUsed"].append("KHR_materials_transmission")
-    text = json.dumps(doc).encode()
-    text += b" " * (-len(text) % 4)
-    data += b"\0" * (-len(data) % 4)
-    return (
-        struct.pack(
-            "<4sIII4s", b"glTF", 2, 28 + len(text) + len(data), len(text), b"JSON"
-        )
-        + text
-        + struct.pack("<I4s", len(data), b"BIN\0")
-        + data
-    )
+    return encode_glb(doc, data)
 
 
 def module(path, mode):
@@ -256,7 +234,8 @@ class Controls(unittest.TestCase):
             self.assertLess(max(data[4]["ious"]), 0.51)
             for r in data[5:-3]:
                 self.assertFalse(r["passed"])
-                self.assertIn("mismatch", r["error"])
+                field = "packet digest" if r["id"] == "bad_digest" else r["id"]
+                self.assertIn(f"{field} mismatch", r["error"])
             self.assertFalse(data[-3]["passed"])
             self.assertIn("self-contained", data[-3]["error"])
             self.assertEqual(data[-2]["scope"], "opaque_base_color")

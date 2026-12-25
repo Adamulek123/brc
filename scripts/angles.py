@@ -77,12 +77,12 @@ def build(name, models, fit=True):
         key = json.loads((job / "manifest.json").read_bytes())["studio_key"]
         module = "Angle" + str(i)
         cameras = json.loads((folder / (model + "-cameras.json")).read_bytes())
+        # Studio's Edit camera can remove roll. Align world up once for
+        # the entire orbit, keeping the model and lighting fixed.
+        basis = np.array(stage["basis"])[:3, :3]
+        up = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
+        pivot = up @ basis.T
         for j, camera in enumerate(cameras):
-            # Studio's Edit camera can remove roll. Align world up once for
-            # the entire orbit, keeping the model and lighting fixed.
-            basis = np.array(stage["basis"])[:3, :3]
-            up = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
-            pivot = up @ basis.T
             pose = up @ np.array(camera)[:3]
             pose[:, 3] = (pose[:, 3] - pivot @ stage["center"]) * stage["scale"]
             views.append(
@@ -128,14 +128,28 @@ def capture(path, *, extract=False):
     return image(path)
 
 
+def check_mask(mask, label):
+    if mask.sum() < 100 or mask[[0, -1]].any() or mask[:, [0, -1]].any():
+        raise ValueError(f"Blank or clipped {label}")
+
+
+def matte(light, dark, label):
+    # White and black backdrops separate even black metal from the background.
+    diff = (light - dark).mean(axis=2)
+    contrast = np.median(diff[:8])
+    if contrast < 0.4:
+        raise ValueError("Missing or stale backdrop " + label)
+    mask = diff < contrast * 0.5
+    check_mask(mask, label)
+    return mask
+
+
 def reference_image(path):
     with Image.open(path) as im:
         if im.size != (256, 256) or "A" not in im.getbands():
             raise ValueError(f"Expected 256-square reference with alpha: {path}")
         ref = np.asarray(im.convert("RGBA"), float) / 255
-    target = ref[:, :, 3] >= 0.5
-    if target.sum() < 100 or target[[0, -1]].any() or target[:, [0, -1]].any():
-        raise ValueError(f"Blank or clipped reference {path}")
+    check_mask(ref[:, :, 3] >= 0.5, path)
     return ref
 
 
@@ -161,15 +175,8 @@ def score(folder):
         viewport = viewport or size
         if size != other or size != viewport:
             raise ValueError("Mismatched images")
-        # White and black backdrops separate even black metal from the background.
-        diff = np.mean(light - dark, axis=2)
-        contrast = np.median(diff[:8])
-        if contrast < 0.4:
-            raise ValueError("Missing or stale backdrop " + name)
-        actual = diff < contrast * 0.5
+        actual = matte(light, dark, name)
         target = ref[:, :, 3] >= 0.5
-        if actual.sum() < 100 or actual[[0, -1]].any() or actual[:, [0, -1]].any():
-            raise ValueError("Blank or clipped " + name)
         mask = actual & target
         if mask.sum() < 100:
             raise ValueError("No matching foreground " + name)

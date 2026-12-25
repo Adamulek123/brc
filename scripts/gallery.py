@@ -1,10 +1,8 @@
 """Publish the offline, hash-checked visual comparison from mobile_compare.py --keep."""
 
 import argparse
-import hashlib
 import json
 import math
-import os
 import statistics
 import subprocess
 import tempfile
@@ -12,10 +10,10 @@ from pathlib import Path
 
 import numpy as np
 from gallery_page import page
-from mobile_suite import silhouette_passed, valid_fraction
-from PIL import Image, ImageDraw, ImageFont
+from gallery_resolution import add_blender_argument
+from mobile_suite import ROOT, require, sha, silhouette_passed, valid_fraction, work_env
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
-ROOT = Path(__file__).resolve().parents[1]
 LABELS = {
     "BoomBox": "Boom box",
     "WaterBottle": "Water bottle",
@@ -31,16 +29,6 @@ INK = "#f3f5fc"
 DIM = "#aec1d6"
 MINT = "#60dfc2"
 PEACH = "#ffae85"
-
-
-def sha(path):
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
 
 
 def positive_count(value):
@@ -218,14 +206,7 @@ def evaluate(folder, blender, work):
             work,
         ],
         check=True,
-        env=dict(
-            os.environ,
-            TEMP=str(work),
-            TMP=str(work),
-            TMPDIR=str(work),
-            BLENDER_USER_RESOURCES=str(work / "user"),
-            PYTHONDONTWRITEBYTECODE="1",
-        ),
+        env=work_env(work),
     )
     scores = json.loads((work / "scores.json").read_bytes())
     require(specs == list(jobs(folder, summary)), "input changed during rendering")
@@ -237,6 +218,8 @@ def evaluate(folder, blender, work):
             "gallery",
             "gallery_render",
             "gallery_page",
+            "gallery_resolution",
+            "bench_mobile",
             "production_colors",
             "production_views",
             "mobile_views",
@@ -264,7 +247,7 @@ def heatmap(a, b):
         / 255,
         1,
     )
-    palette = np.asarray([Image.new("RGB", (1, 1), c).getpixel((0, 0)) for c in HEAT])
+    palette = np.asarray([ImageColor.getrgb(c) for c in HEAT])
     channels = [
         np.interp(t, np.linspace(0, 1, len(HEAT)), channel) for channel in palette.T
     ]
@@ -356,13 +339,7 @@ def main():
         "run", type=Path, help="Directory with summary.json and views.json"
     )
     parser.add_argument("output", type=Path, help="Fresh destination")
-    parser.add_argument(
-        "--blender",
-        type=Path,
-        default=os.environ.get("BLENDER")
-        or Path(os.environ.get("LOCALAPPDATA", ""))
-        / "Programs/Blender Foundation/blender-4.5.17-windows-x64/blender.exe",
-    )
+    add_blender_argument(parser)
     args = parser.parse_args()
     require(not args.output.exists(), "choose a fresh output directory")
     with tempfile.TemporaryDirectory(dir=args.run) as tmp:

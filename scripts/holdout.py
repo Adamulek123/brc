@@ -8,7 +8,6 @@ import os
 import re
 import secrets
 import subprocess
-import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -34,6 +33,12 @@ def directory(fresh):
     return Path(".local/fresh") if fresh else ROOT
 
 
+def download_archive(pack, expected):
+    from mobile_assets import SITE, download_bytes
+
+    return download_bytes({"url": f"{SITE}/assets/{pack}", "archive_sha256": expected}, 120)
+
+
 def prepare(fresh=False):
     root = directory(fresh)
     root.mkdir(exist_ok=True, parents=True)
@@ -44,23 +49,12 @@ def prepare(fresh=False):
     key = seed.read_bytes()
     if len(key) != 32:
         raise ValueError(f"Damaged split key at {seed}, expected 32 bytes")
-    digests = set()
+    digests = []
     seen = set()
     for pack, expected in (FRESH if fresh else PACKS).items():
         dest = root / (pack + ".zip")
         if not dest.exists():
-            url = "https://kenney.nl/assets/" + pack
-            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
-            page = opener.open(url, timeout=60).read().decode()
-            code = re.search("data-download-id='([0-9a-f]+)'", page)[1]
-            req = urllib.request.Request(
-                "https://kenney.nl/download-link/" + code, headers={"Referer": url}
-            )
-            link = json.load(opener.open(req, timeout=60))["url"]
-            data = opener.open(link, timeout=120).read()
-            if hashlib.sha256(data).hexdigest() != expected:
-                raise ValueError(f"Unreviewed release on {url}")
-            dest.write_bytes(data)
+            dest.write_bytes(download_archive(pack, expected))
         if hashlib.sha256(dest.read_bytes()).hexdigest() != expected:
             raise ValueError("Invalid archive " + pack)
         with zipfile.ZipFile(dest) as z:
@@ -81,7 +75,7 @@ def prepare(fresh=False):
                     if digest in seen:
                         continue
                     seen.add(digest)
-                    digests.add(pack + "/" + digest if fresh else digest)
+                    digests.append(pack + "/" + digest if fresh else digest)
                     model = base / (digest + ".glb")
                     if (
                         not model.is_file()

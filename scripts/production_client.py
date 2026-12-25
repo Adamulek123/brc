@@ -17,6 +17,7 @@ from production_suite import (
     apply_colors,
     load,
     require,
+    resource_limits,
     sha,
     verify_pack,
 )
@@ -24,17 +25,10 @@ from runtime_probe import run
 
 
 def require_lighting(data, diagnostic, names, tier):
-    policy = POLICIES["standard"]
     require(
         tier == "standard"
         and diagnostic["diagnostic_only"] is True
-        and diagnostic["limits"]
-        == {
-            "triangles": policy["triangles"],
-            "mesh_parts": policy["parts"],
-            "texture_rgba_bytes": policy["texture_bytes"],
-            "packet_bytes": policy["packet_bytes"],
-        }
+        and diagnostic["limits"] == resource_limits(POLICIES["standard"])
         and diagnostic["binary_sha256"] == data["binary_sha256"]
         and diagnostic["manifests"] == data["manifests"]
         and diagnostic["cycles_blender_sha256"] == data["blender_sha256"],

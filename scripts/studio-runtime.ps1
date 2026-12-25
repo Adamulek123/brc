@@ -1,3 +1,11 @@
+param([string]$root)
+
+if (!$root) {
+    $repo = Split-Path $PSScriptRoot
+    $gitDir = git -C $repo rev-parse --path-format=absolute --git-common-dir
+    if (!$gitDir) { throw 'Cannot locate shared run directory.' }
+    $root = Join-Path (Split-Path $gitDir) '.local/StudioRuns'
+}
 $placePattern = "$placeKind-{0}.rbxlx"
 $processNames = @('RobloxStudioBeta.exe', 'RobloxPlayerBeta.exe')
 $sessionId = (Get-Process -Id $PID).SessionId
@@ -66,7 +74,6 @@ function Invoke-SessionAction {
             Kind = $placeKind
             Owner = if ($Owner) { $Owner } else { Split-Path $repo -Leaf }
             Head = $manifest.head
-            Dirty = $manifest.dirty
             BuildHash = $manifest.sha256
             WindowsSession = $sessionId
             Observed = @()
@@ -129,7 +136,7 @@ public static class HollowPlaytestDisplay {
             RunId = $RunId
             Owner = $run.Owner
             Head = $run.Head
-            Dirty = $run.Dirty
+            Dirty = $null # Preserve the Start response. Build-time checkout state is unknown.
             BuildHash = $run.BuildHash
             Place = $name
             ExpiresUtc = [datetime]::new($run.ExpiresUtc, 'Utc')

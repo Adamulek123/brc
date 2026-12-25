@@ -27,13 +27,14 @@ def summarize(rows):
             ):
                 raise ValueError(f"Invalid {field} trials for {key}")
         groups.setdefault(method, {})[name] = row
-    if len(groups["direct"]) != 4:
+    sources = {k: r["source_sha256"] for k, r in groups.get("direct", {}).items()}
+    if len(sources) != 4:
         raise ValueError("Expected four models")
     for method, label in METHODS.items():
-        samples = groups[method]
-        if {k: r["source_sha256"] for k, r in samples.items()} != {
-            k: r["source_sha256"] for k, r in groups["direct"].items()
-        }:
+        samples = groups.get(method, {})
+        if method != "direct" and {
+            k: r["source_sha256"] for k, r in samples.items()
+        } != sources:
             raise ValueError("Workflows used different models")
         seconds = sum(statistics.median(r["ms"]) for r in samples.values()) / 1000
         mib = max(max(r["peak_bytes"]) for r in samples.values()) / (1024**2)

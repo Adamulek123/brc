@@ -46,6 +46,10 @@ def fixture(path, alpha=False, black=False):
             {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}}
         ]
         scene["meshes"][0]["primitives"][0]["material"] = 0
+    write_glb(path, scene, binary)
+
+
+def write_glb(path, scene, binary):
     raw = json.dumps(scene).encode()
     raw += b" " * (-len(raw) % 4)
     path.write_bytes(
@@ -58,9 +62,12 @@ def fixture(path, alpha=False, black=False):
     )
 
 
-def check(exe, work):
-    def run(*args, code=0, request=None):
-        data = json.dumps(request).encode() if request is not None else None
+def runner(exe, work):
+    def run(*args, code=0, request=None, wire=None):
+        if request is not None:
+            assert wire is None
+            wire = json.dumps(request)
+        data = wire.encode() if wire is not None else None
         p = subprocess.run(
             [exe, "--json", *args],
             input=data,
@@ -77,6 +84,13 @@ def check(exe, work):
         assert reply["exit"] == code
         return reply.get("result", reply)
 
+    return run
+
+
+def check(exe, work):
+    from test_automation import png
+
+    run = runner(exe, work)
     spec = {
         "input": "small asset.glb",
         "triangles": 3000,
@@ -88,13 +102,13 @@ def check(exe, work):
         "fit",
         spec["input"],
         "--triangles",
-        "3000",
+        str(spec["triangles"]),
         "--texture-bytes",
-        "524288",
+        str(spec["texture_bytes"]),
         "--packet-bytes",
-        "1600000",
+        str(spec["packet_bytes"]),
         "--parts",
-        "12",
+        str(spec["parts"]),
     ]
     fixture(work / spec["input"])
     caps = run("--capabilities")
@@ -128,10 +142,13 @@ def check(exe, work):
         [spec, dict(spec, triangles=0)],
         [spec, dict(spec, plan=True)],
         [spec, dict(spec, input="bad.blend")],
-        {"fit": dict(spec, input="bad.blend"), "keep_blender": True},
     ]:
         failure = run("-", request=invalid, code=2)
         assert "error" in failure
+    failure = run(
+        "-", request={"fit": dict(spec, input="bad.blend"), "keep_blender": True}, code=2
+    )
+    assert "fit keep_blender requires the JSON Lines worker" in failure["error"]
     plan = run(*opts, "--plan")
     cli_plan = run(*opts, "--adaptive", "--bake-normals", "--plan")
     json_plan = run(
@@ -207,24 +224,11 @@ def check(exe, work):
     assert reference["gate_passed"]
     budget = run(*opts, "--budget-only")
     assert budget["gate_passed"] is None
-    import zlib
-
-    def chunk(tag, payload):
-        return (
-            struct.pack(">I", len(payload))
-            + tag
-            + payload
-            + struct.pack(">I", zlib.crc32(tag + payload))
-        )
-
     white = work / "white.png"
-    white.write_bytes(
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress((b"\x00" + b"\xff" * 768) * 256))
-        + chunk(b"IEND", b"")
-    )
+    white.write_bytes(png(b"\xff" * 3))
+    published = set(work.rglob("Scene.rbxmx"))
     missed = run(*opts, "--reference", white.name, code=1)
+    assert missed["candidates"] and set(work.rglob("Scene.rbxmx")) == published
     assert missed["resource_passed"] and missed["gate_passed"] is False
     assert missed["selected"] is None and all(
         c["visual_passed"] is False
@@ -232,6 +236,7 @@ def check(exe, work):
         for c in missed["candidates"]
     )
     rejected = run("-", code=1, request={"fit": dict(spec, texture_bytes=0)})
+    assert rejected["candidates"] and set(work.rglob("Scene.rbxmx")) == published
     assert rejected["selected"] is None and rejected["resource_passed"] is False
     assert all(
         not (work / c["evidence"] / "Scene.rbxmx").exists()
@@ -296,21 +301,26 @@ def check(exe, work):
         assert initialized["result"]["protocolVersion"] == version
         rpc("notifications/initialized", notify=True)
         tools = rpc("tools/list")["result"]["tools"]
-        assert tools[0]["name"] == "brc_fit" and "brc_optimize" in {
-            t["name"] for t in tools
-        }
+        assert {"brc_fit", "brc_optimize"} <= {t["name"] for t in tools}
 
         def call(name, **args):
             return rpc("tools/call", {"name": name, "arguments": args})["result"]
 
-        for args in [
-            {"input": "../asset.glb"},
-            {"input": spec["input"], "adaptive": True},
-            {"input": spec["input"], "fast": True, "reference": "missing.png"},
-        ]:
-            failure = call("brc_optimize", **args)
-            assert failure["isError"]
-        draft = call("brc_optimize", input=spec["input"], fast=True)["structuredContent"]["result"]
+        def expect_error(name, message, **args):
+            failure = call(name, **args)
+            reply = failure["structuredContent"]
+            assert failure["isError"] and reply["exit"] == 2, reply
+            assert message in reply["error"], reply
+
+        glb_error = "expected relative .glb path without parent traversal"
+        expect_error("brc_optimize", glb_error, input="../asset.glb")
+        expect_error("brc_optimize", "expected input", input=spec["input"], adaptive=True)
+        expect_error(
+            "brc_optimize", "fast conflicts with reference",
+            input=spec["input"], fast=True, reference=white.name,
+        )
+        draft = call("brc_optimize", input=spec["input"], fast=True)
+        draft = draft["structuredContent"]["result"]
         assert draft["resource_passed"] and draft["gate_passed"] is None
         assert draft["selected"]["visual_passed"] is None
         auto = call("brc_optimize", input=spec["input"])["structuredContent"]["result"]
@@ -319,10 +329,11 @@ def check(exe, work):
         doctor = rpc("tools/call", {"name": "brc_doctor"})["result"]
         assert not doctor["isError"]
         for ref in ["../other.png", str(white)]:
-            failure = call("brc_fit_batch", jobs=[spec, dict(spec, reference=ref)])
-            assert failure["isError"]
-        failure = call("brc_fit_blend", **spec)
-        assert failure["isError"]
+            expect_error(
+                "brc_fit_batch", "expected relative .png path without parent traversal",
+                jobs=[spec, dict(spec, reference=ref)],
+            )
+        expect_error("brc_fit_blend", "expected relative .blend path", **spec)
         for text, code in [("{", -32700), ("a" * 66000, -32600)]:
             print(text, file=server.stdin, flush=True)
             reply = json.loads(server.stdout.readline())
@@ -333,8 +344,7 @@ def check(exe, work):
             dict(spec, input=str(work / spec["input"])),
             dict(spec, input="x.blend"),
         ]:
-            failure = call("brc_fit", **data)
-            assert failure["isError"]
+            expect_error("brc_fit", glb_error, **data)
         planned = call("brc_fit", **spec, plan=True)
         assert not planned["isError"]
         assert set((work / "runs").iterdir()) == before

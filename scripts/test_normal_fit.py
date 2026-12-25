@@ -1,12 +1,15 @@
 """Check relief transfer, per-request isolation and hard budgets in the installed kit."""
 
+import base64
 import json
 import math
 import struct
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from test_kit import runner, write_glb
+from test_pack import payload
 
 
 def relief(root):
@@ -76,82 +79,84 @@ def relief(root):
         "bufferViews": views,
         "buffers": [{"byteLength": len(binary)}],
     }
-    d = json.dumps(glb).encode()
-    d += (-len(d) % 4) * b" "
-    (root / "fan.glb").write_bytes(
-        b"glTF"
-        + struct.pack("<III", 2, 28 + len(d) + len(binary), len(d))
-        + b"JSON"
-        + d
-        + struct.pack("<I", len(binary))
-        + b"BIN\x00"
-        + binary
-    )
+    write_glb(root / "fan.glb", glb, binary)
+
+
+def normal_map(module):
+    packet, _ = payload(module)
+    normal = packet["maps"]["NormalMap"]
+    rgba = base64.b64decode(normal["rgba"], validate=True)
+    assert rgba and len(rgba) == 4 * normal["size"] ** 2
+    return rgba
 
 
 def check(exe, root):
     relief(root)
-    job = {
-        "input": "fan.glb",
+    limits = {
         "triangles": 64,
         "texture_bytes": 1310720,
         "packet_bytes": 3200000,
         "parts": 24,
+    }
+    job = {
+        "input": "fan.glb",
+        **limits,
         "adaptive": True,
         "coverage_control": True,
     }
     baked = {**job, "bake_normals": True}
 
-    def invoke(request, expected):
-        p = subprocess.run(
-            [exe, "--json", "-"],
-            check=False,
-            cwd=root,
-            input=json.dumps(request).encode(),
-            capture_output=True,
-        )
-        assert p.returncode == expected, (p.stderr, p.stdout[:500])
-        return json.loads(p.stdout)["result"]
-
-    batch = invoke([job, baked, job], 0)["fits"]
+    run = runner(exe, root)
+    batch = run("-", request=[job, baked, job])["fits"]
     a, b, c = [x["result"]["selected"] for x in batch]
 
     def data(x):
         return (root / x["module"]).read_bytes()
 
     assert data(a) == data(c) != data(b)
+    flat = normal_map(root / a["module"])
+    assert flat == bytes((128, 128, 255, 255)) * (len(flat) // 4)
+    relief_map = normal_map(root / b["module"])
+    # The ridges slope in both X directions. Overlap texels can remain flat.
+    x, y, z = (relief_map[i::4] for i in range(3))
+    assert min(x) < 128 < max(x)
+    assert max(x) - min(x) > max(y) - min(y) and min(z) > 240
     assert b["actual"]["texture_rgba_bytes"] > a["actual"]["texture_rgba_bytes"]
     assert b["actual"]["triangles"] == a["actual"]["triangles"] <= 64
-    standalone = invoke({"fit": baked}, 0)["selected"]
+    standalone = run("-", request={"fit": baked})["selected"]
     assert data(standalone) == data(b)
-    limited = invoke({"fit": {**baked, "texture_bytes": 16}}, 1)
-    assert limited["selected"] is None
+
+    def check_overrun(candidate, limit):
+        assert "texture_rgba_bytes" in candidate["violations"], candidate
+        assert candidate["actual"]["texture_rgba_bytes"] > limit, candidate
+
+    limit = 16
+    limited = run("-", request={"fit": {**baked, "texture_bytes": limit}}, code=1)
+    assert limited["selected"] is None and limited["resource_passed"] is False
+    check_overrun(limited["candidates"][0], limit)
 
     def automatic(texture_bytes):
-        profile = {
-            "triangles": 64,
-            "parts": 24,
-            "texture_bytes": texture_bytes,
-            "packet_bytes": 3200000,
-        }
+        profile = dict(limits, texture_bytes=texture_bytes)
         (root / "brc.json").write_text(
             json.dumps({"version": 1, "profiles": {"standard": profile}})
         )
-        return invoke(
-            {
+        return run(
+            "-",
+            request={
                 "op": "optimize",
-                "input": "fan.glb",
+                "input": job["input"],
                 "target": "roblox-mobile",
                 "brief": True,
             },
-            0,
         )
 
-    rich = automatic(1310720)["selected"]
+    rich = automatic(limits["texture_bytes"])["selected"]
     assert rich["decisions"]["normal_transfer"] and data(rich) == data(b)
-    tight = automatic(a["actual"]["texture_rgba_bytes"])
+    flat_limit = a["actual"]["texture_rgba_bytes"]
+    tight = automatic(flat_limit)
     assert tight["selected"]["decisions"]["retried_without_transfer"]
-    assert tight["candidates"][0]["violations"] and data(tight["selected"]) == data(a)
+    check_overrun(tight["candidates"][0], flat_limit)
+    assert data(tight["selected"]) == data(a)
 
 
 if __name__ == "__main__":

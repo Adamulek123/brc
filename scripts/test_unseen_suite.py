@@ -34,9 +34,16 @@ class PropReport(unittest.TestCase):
         self.rows[self.key]["source_sha256"] = "0" * 64
         self.assertRaises(ValueError, self.check)
 
-    def test_new_refusal(self):
+    def test_missing_refusal_evidence(self):
         self.rows[self.key]["status"] = "refused"
-        self.assertRaises(ValueError, self.check)
+        with self.assertRaisesRegex(ValueError, "missing refusal evidence"):
+            self.check()
+
+    def test_new_refusal(self):
+        refusal = next(r for r in self.rows.values() if r["status"] == "refused")
+        self.rows[self.key] = dict(refusal, source_sha256=self.rows[self.key]["source_sha256"])
+        with self.assertRaisesRegex(ValueError, f"new failure on {self.key}"):
+            self.check()
 
     def test_bad_resources(self):
         self.rows[self.key]["actual"]["triangles"] = 6001

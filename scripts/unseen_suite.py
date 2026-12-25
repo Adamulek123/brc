@@ -8,10 +8,11 @@ from collections import Counter
 from pathlib import Path
 
 from check_visual_release import CAPS, check_views, validate
-from edge_suite import check_strategy, compare_models
+from edge_suite import check_strategy, compare_models, run_fit
 from mobile_suite import ROOT, packet_cost, require, sha, valid_fraction, verify_fit
 from production_polyhaven import verify
 from production_suite import check_miss
+from quality_fit import render_job
 
 PINS = ROOT / "assets/production/unseen.json"
 
@@ -108,9 +109,7 @@ def check_regressions(rows, inputs, pin):
             if previous["status"] != "refused":
                 check_views(key, row, previous)
         if row["status"] != "passed":
-            require(
-                row["status"] == previous["status"], f"new failure on {key}"
-            )
+            require(row["status"] == previous["status"], f"new failure on {key}")
             print(f"::warning::{key} remains unapproved ({row['status']}).")
 
 
@@ -127,30 +126,19 @@ def run(exe, work, blender, fetch, regression):
         folder = work / key
         folder.mkdir()
         src = ROOT / model["path"]
-        proc = subprocess.run(
-            [exe, "optimize", src, *opts],
-            cwd=folder,
-            check=False,
-            stdout=subprocess.PIPE,
-            timeout=300,
-        )
-        (folder / "reply.json").write_bytes(proc.stdout)
-        reply = json.loads(proc.stdout)
-        require(proc.returncode == reply["exit"], "bad exit code")
+        code, reply = run_fit(folder, [exe, "optimize", src, *opts], timeout=300)
         require(sha(src) == model["sha256"], "source changed during fit")
-        if proc.returncode == 2:
+        if code == 2:
             rows[key] = {"source_sha256": model["sha256"], "status": "error"}
             print(key, reply.get("error"), flush=True)
             continue
         r = reply["result"]
         check_strategy(r, automatic=True)
         path = folder / "selected.rbxmx"
-        row = rows[key] = verify_fit(
-            model, "standard", folder, path, proc.returncode, r
-        )
+        row = rows[key] = verify_fit(model, "standard", folder, path, code, r)
         row["source_sha256"] = model["sha256"]
         print(key, row["status"], flush=True)
-        if proc.returncode:
+        if code:
             continue
         row["packet_sha256"] = packet_cost(path)[1]
         verified = json.loads(
@@ -163,18 +151,8 @@ def run(exe, work, blender, fetch, regression):
             and verified["packet_sha256"] == row["packet_sha256"],
             "invalid verified module",
         )
-        jobs.append(
-            {
-                "id": key,
-                "source": str(src),
-                "module": str(path),
-                "source_sha256": model["sha256"],
-                "module_sha256": sha(path),
-                "packet_sha256": row["packet_sha256"],
-            }
-        )
-    if jobs:
-        compare_models(blender, work, jobs, rows)
+        jobs.append(render_job(key, src, path, row))
+    compare_models(blender, work, jobs, rows)
     require(
         sha(exe) == binary and sha(PINS) == manifest,
         "compiler or source manifest changed",

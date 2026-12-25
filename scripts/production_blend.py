@@ -148,7 +148,10 @@ def saved(args, model, dest, verify_pack):
         with tempfile.TemporaryDirectory(dir=dest) as tmp:
             work = Path(tmp)
             reply, sample = measure(args.exe, work, spec, timeout=args.saved_timeout)
-            if reply["result"]["control"]["source_triangles"] != model["triangles"]:
+            if (
+                rows is None
+                and reply["result"]["control"]["source_triangles"] != model["triangles"]
+            ):
                 original["triangles"] = distinct_faces(ROOT / model["path"])
             observed = verify_pack(
                 original, ["standard"], work, dest, reply["exit"], [reply]

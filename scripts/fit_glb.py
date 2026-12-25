@@ -61,7 +61,7 @@ def main():
                 return {"plan": plan, "limits": limits, "reference_checked": bool(views)}, 0
             result = ask(batch=batch, brief=True)
             candidates = []
-            for i, (job, row) in enumerate(zip(jobs, result["jobs"], strict=True)):
+            for job, row in zip(jobs, result["jobs"], strict=True):
                 cost = row["resources"]
                 candidates.append(dict(name=job["name"], budget=job["budget"], atlas_size=job["atlas_size"],
                                        evidence=row["evidence"], issues=row.get("issue_counts", {}),

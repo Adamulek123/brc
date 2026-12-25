@@ -21,7 +21,8 @@ def check(worker, folder):
         assert view["lighting"] == "neutral"
         key = keys.setdefault(model, view["key"])
         assert key == view["key"]
-    assert keys and len(views) == 3 * len(keys)
+    expected = [f"{model}-{i}" for model in keys for i in range(3)]
+    assert keys and sorted(v["name"] for v in views) == sorted(expected)
     for model, key in keys.items():
         root = run(folder.name + "-" + model)
         manifest = json.loads((root / "manifest.json").read_bytes())
@@ -51,6 +52,7 @@ def check(worker, folder):
             worker, dict(req, fit_studio_lighting=True, name=req["name"] + "-repeat"), 2
         )
         result = ask(worker, req)
+        verify(result)
         assert result["studio_key"] == key
         print(model, len(records), "lobes, identical packet on refit")
 

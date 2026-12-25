@@ -2,11 +2,10 @@
 import argparse
 import json
 from pathlib import Path
-import statistics
 import subprocess
 import time
 
-from bench import control_flags, measure, outputs, process_memory
+from bench import control_flags, measure, medians, process_memory, record, verify_outputs
 
 
 def request(worker, name, jobs):
@@ -22,12 +21,7 @@ def request(worker, name, jobs):
     report = response['result']
     if report['reused'] or report['completed'] != report['selected'] or not report['gate_passed']:
         raise RuntimeError('Expected full, successful uncached generation')
-    mem = process_memory(worker)
-    result = dict(name=name, wall_ms=round(wall, 2), engine_ms=report['ms'], frames=report['frames'],
-                  reused=0, peak_ws=mem.peak_ws, peak_commit=mem.peak_commit)
-    print(result, flush=True)
-    (Path('runs') / name / 'timing.json').write_text(json.dumps(result, indent=2))
-    return result
+    return record(name, wall, report['ms'], report['frames'], report['reused'], process_memory(worker))
 
 
 def main():
@@ -70,14 +64,9 @@ def main():
             worker.stdin.close()
     if worker.returncode:
         raise RuntimeError('Worker failed on exit')
-    reference = outputs(times['original'][0]['name'])
     for key, trials in times.items():
-        print(key, {k: statistics.median(t[k] for t in trials)
-                    for k in ('wall_ms', 'engine_ms', 'peak_ws', 'peak_commit')})
-        for row in trials:
-            if outputs(row['name']) != reference:
-                raise RuntimeError('Different outputs in ' + row['name'])
-    print(f'{len(reference)} identical files per trial')
+        print(key, medians(trials))
+    verify_outputs(times.values())
 
 
 if __name__ == '__main__':

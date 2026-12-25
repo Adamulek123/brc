@@ -6,6 +6,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from production_polyhaven import PINS, verify
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -21,13 +23,15 @@ def call(exe, work, job, code):
     )
     reply = json.loads(p.stdout)
     assert reply["exit"] == p.returncode == code, reply
-    return reply.get("result")
+    return reply
 
 
 def main(exe):
-    MODEL = ROOT / ".local/production/polyhaven/drill_press_01.glb"
-    SPEC = {
-        "input": str(MODEL.resolve(strict=True)),
+    pins = json.loads(PINS.read_bytes())["models"]
+    model, = (m for m in pins if m["asset"] == "drill_press_01")
+    verify(model, fetch=False)
+    standard = {
+        "input": str(ROOT / model["path"]),
         "triangles": 6000,
         "parts": 24,
         "texture_bytes": 1310720,
@@ -35,18 +39,21 @@ def main(exe):
     }
     with tempfile.TemporaryDirectory(dir=ROOT / ".local") as tmp:
         path = Path(tmp)
-        coverage = dict(SPEC, coverage_control=True)
+        coverage = dict(standard, coverage_control=True)
         for conflict in (
             {"budget_only": True},
             {"reference": "other.png"},
             {"coverage_control": None},
         ):
-            call(exe, path, {"fit": {**coverage, **conflict}}, 2)
+            reply = call(exe, path, {"fit": {**coverage, **conflict}}, 2)
+            if "coverage_control" not in conflict:
+                assert "coverage_control requires an automatic control" in reply["error"], reply
         plan = call(exe, path, {"fit": dict(coverage, plan=True)}, 0)
-        assert plan["visual"] == "coverage_control"
+        assert plan["result"]["visual"] == "coverage_control"
         assert not list(path.iterdir())
-        for batch in ([SPEC, coverage, SPEC], [coverage, SPEC, coverage]):
-            rows = call(exe, path, batch, 1)["fits"]
+        control = None
+        for batch in ([standard, coverage, standard], [coverage, standard, coverage]):
+            rows = call(exe, path, batch, 1)["result"]["fits"]
             for spec, reply in zip(batch, rows, strict=True):
                 result = reply["result"]
                 if spec == coverage:
@@ -59,6 +66,7 @@ def main(exe):
                     assert (
                         row["coverage"]["iou"] >= 0.95 and row["coverage"]["color"] <= 0.06
                     )
+                    metrics = row["coverage"], row["brightness"]["metrics"]
                     assert not row["brightness"]["passed"]
                     assert row["brightness"]["metrics"]["iou"] < 0.95
                     manifest = json.loads(
@@ -78,10 +86,11 @@ def main(exe):
                     )
                     assert result["visual"] == "compiler_control"
                     assert not any(c["module"] for c in result["candidates"])
-            scored = next(r["result"]["selected"] for r in rows if r["exit"] == 0)
-            failed = next(r["result"]["candidates"][0] for r in rows if r["exit"] == 1)
-            assert failed["coverage"] == scored["coverage"]
-            assert failed["metrics"] == scored["brightness"]["metrics"]
+                    failed = result["candidates"][0]
+                    metrics = failed["coverage"], failed["metrics"]
+                if control is None:
+                    control = metrics
+                assert metrics == control
         assert len(list(path.rglob("Scene.rbxmx"))) == 3
     print("Coverage control, strict defaults, and mixed-batch isolation passed.")
 

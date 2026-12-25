@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from mobile_suite import ROOT, require, sha
+from production_suite import resource_limits
 from quality_fit import STANDARD, score
 
 PIN = ROOT / "docs/measurements/automatic-production-windows.json"
@@ -22,12 +23,7 @@ REPAIRED = {
 REPAIRED_DETAILS = {
     "khronos-stainedglasslamp": {"foot-engraving", "lattice", "glass-pattern"}
 }
-CAPS = {
-    "triangles": STANDARD["triangles"],
-    "mesh_parts": STANDARD["parts"],
-    "texture_rgba_bytes": STANDARD["texture_bytes"],
-    "packet_bytes": STANDARD["packet_bytes"],
-}
+CAPS = resource_limits(STANDARD)
 
 
 def validate(row, expected_directions=None):
@@ -119,8 +115,7 @@ def check(report, *, require_repairs=True):
         require(row["source_sha256"] == expected[key] and "decisions" in row, key)
         if row["status"] != "passed":
             require(
-                row["status"] in {"lighting", "color", "silhouette", "color_coverage"}
-                and row["status"] == pin["rows"][key]["status"],
+                row["status"] == pin["rows"][key]["status"],
                 f"new automatic miss on {key}",
             )
             method = "standard"

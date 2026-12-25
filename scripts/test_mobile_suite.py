@@ -118,6 +118,15 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         suite.apply_views(rows, [score])
         self.assertEqual(rows["sample"]["status"], "invalid")
 
+    def check_views(self, values, directions):
+        self.assertEqual(len(values), 5)
+        self.assertEqual(len(directions), len(values))
+        self.assertEqual(len({tuple(d) for d in directions}), 5)
+        for value, direction, slot in zip(values, directions, suite.VIEW_SLOTS, strict=True):
+            self.assertTrue(all(type(x) is int for x in direction))
+            self.assertIn(tuple(direction), slot)
+            self.assertTrue(0.95 <= value <= 1)
+
     def test_recorded_matrix(self):
         self.check_matrix("mobile-matrix-windows")
         self.check_matrix("mobile-v3-windows")
@@ -135,6 +144,7 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         self.assertEqual(report["coverage"], "compiler-and-blender-geometry")
         self.assertEqual(report["models"], len(models))
         self.assertGreaterEqual(len({m["sha256"] for m in models}), 200)
+        self.assertGreater(report["trials"], 0)
         rows = report["rows"]
         self.assertEqual(
             set(rows), {f"{m['id']}/{tier}" for m in models for tier in suite.POLICIES}
@@ -160,12 +170,13 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                 if name == "mobile-matrix-windows":
                     self.assertEqual(len(row["samples"]), report["trials"])
                 else:
+                    samples = row["coverage"]["union_samples"]
+                    self.assertIs(type(samples), int)
+                    self.assertTrue(0 < samples <= 4 * 256**2)
                     self.assertTrue(0 <= row["coverage"]["iou"] <= 1)
                     self.assertTrue(0 <= row["coverage"]["color"] <= 1)
                 self.assertTrue(0.95 <= row["iou"] <= 1 and 0 <= row["color"] <= 0.06)
-                self.assertEqual(len(row["views"]), 5)
-                self.assertEqual(len({tuple(d) for d in row["directions"]}), 5)
-                self.assertTrue(all(0.95 <= v <= 1 for v in row["views"]))
+                self.check_views(row["views"], row["directions"])
                 limits = suite.POLICIES[key.rsplit("/", 1)[1]]
                 actual = row["actual"]
                 for metric, limit in (
@@ -183,8 +194,23 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         families = report["families"]
         catalog = json.loads(suite.MANIFEST.read_bytes())
         self.assertEqual(set(catalog["sources"]), set(families))
-        for key, value in report["total"].items():
-            self.assertEqual(sum(f[key] for f in families.values()), value)
+        self.assertEqual(
+            report["budget"],
+            {
+                "triangles": 150_000,
+                "texture_bytes": 4 * 1024 * 1024,
+                "packet_bytes": 16 * 1024 * 1024,
+                "parts": 512,
+            },
+        )
+        fields = (
+            "sources", "placements", "near", "far", "parts", "packet_bytes",
+            "distinct_input_rgba", "shared_rgba",
+        )
+        self.assertEqual(
+            report["total"],
+            {k: sum(f[k] for f in families.values()) for k in fields},
+        )
         for family, row in families.items():
             count = sum(m["family"] == family for m in catalog["models"])
             self.assertEqual(row["sources"], count)
@@ -209,21 +235,37 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         self.assertEqual(
             report["views_sha256"], suite.sha(suite.ROOT / "scripts/mobile_views.py")
         )
-        self.assertEqual(len(report["results"]), 12)
+        self.assertEqual(report["target"], 3000)
+        self.assertGreater(report["trials"], 0)
+        catalog = json.loads((suite.ROOT / "assets/library/sources.json").read_bytes())
+        expected = {
+            f"{model['name']}_{method}"
+            for model in catalog["models"].values()
+            for method in ("brc", "blender", "gltfpack")
+        }
+        self.assertEqual(len(expected), 12)
+        self.assertEqual(set(report["results"]), expected)
         for key, row in report["results"].items():
             self.assertEqual(row["status"], "ok")
             self.assertEqual(len(row["samples"]), report["trials"])
-            self.assertTrue(row["geometry_passed"])
+            self.assertIs(row["geometry_passed"], True)
             evidence = row["evidence"]
             self.assertTrue(0 < evidence["module_triangles"] <= 3000)
-            if not key.endswith("_brc"):
+            self.assertIs(evidence["over_target"], False)
+            if key.endswith("_brc"):
+                self.assertIs(evidence.get("glb_over_target", False), False)
+                self.assertEqual(evidence.get("residual_delta", 0), 0)
+            else:
+                self.assertIs(evidence["glb_over_target"], False)
+                self.assertEqual(evidence["residual_delta"], 0)
                 self.assertEqual(
                     evidence["glb_triangles"], evidence["module_triangles"]
                 )
             views = row["silhouettes"]
             self.assertEqual(views["id"], key)
-            self.assertEqual(len(views["ious"]), 5)
-            self.assertTrue(all(0.95 <= v <= 1 for v in views["ious"]))
+            self.assertIs(views["passed"], True)
+            self.assertNotIn("error", views)
+            self.check_views(views["ious"], views["directions"])
 
 
 if __name__ == "__main__":

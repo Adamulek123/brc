@@ -1,33 +1,46 @@
-"""Exercise the quick-start recipe with the pinned Khronos library GLBs."""
+"""Exercise the legacy four-profile helper with the pinned Khronos library GLBs."""
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
+from bench_mobile import source
+
 
 def main(exe):
     root = Path(__file__).resolve().parents[1]
+    pins = json.loads((root / "assets/library/sources.json").read_bytes())
+    models = {}
+    for key in ("lib_bottle", "lib_boombox"):
+        row = pins["models"][key]
+        models[row["name"]] = source(row, pins["revision"], fetch=False)
+    assert models.keys() == {"WaterBottle", "BoomBox"}
     with tempfile.TemporaryDirectory(dir=root) as work:
-        def fit(*args, expected=0):
+        def fit(*args, expected=0, packet_bytes=2400000):
             cmd = [sys.executable, root / "scripts/fit_glb.py", model, "--brc", exe,
                    "--triangles", "3000", "--texture-bytes", "1310720",
-                   "--packet-bytes", "2400000", "--parts", "12", *args]
+                   "--packet-bytes", str(packet_bytes), "--parts", "12", *args]
             p = subprocess.run(cmd, cwd=work, capture_output=True)
             assert p.returncode == expected, (p.stderr, p.stdout)
             return json.loads(p.stdout)
 
-        model = root / ".local/library/glb/WaterBottle.glb"
+        model = models["WaterBottle"]
         plan = fit("--plan")
         assert [j["decode_job"] for j in plan["plan"]["jobs"]] == [0] * 4
         missing = fit("--reference", "missing.png", expected=2)
         assert "error" in missing
         assert not (Path(work) / "runs").exists()
-        rejected = fit("--packet-bytes", "1", expected=1)
+        rejected = fit(packet_bytes=1, expected=1)
         assert rejected["selected"] is None
-        assert all(not c["module"] and c["violations"] for c in rejected["candidates"])
-        for name in ("WaterBottle", "BoomBox"):
-            model = root / ".local/library/glb" / (name + ".glb")
+        candidates = rejected["candidates"]
+        assert len(candidates) == 4
+        for row in candidates:
+            assert not row["module"] and row["violations"]
+            assert not (Path(work) / row["evidence"] / "Scene.rbxmx").exists()
+        assert any("packet_bytes" in row["violations"] for row in candidates)
+        assert not list(Path(work).rglob("Scene.rbxmx"))
+        for name, model in models.items():
             full = json.loads(subprocess.check_output([
                 exe, "--input", model, "--direct-glb", "--relightable", "--lods", "1",
                 "--budget", "2000000", "--name", name,

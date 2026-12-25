@@ -4,11 +4,11 @@ import argparse
 import json
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
-from mobile_suite import ROOT, require, sha
+from mobile_suite import require, sha
 from production_suite import SOURCES, load
+from showcase_render import launch_render
 
 VIEWS = [
     ("khronos-flighthelmet", 12, 32),
@@ -56,27 +56,10 @@ def build(suite, folder, blender):
                     "image": f"images/{key}-module.png",
                 },
                 "source_triangles": row["source_triangles"],
-                "actual": row["actual"],
             }
         )
     (folder / "data.json").write_text(json.dumps({"cases": cases}, indent=2))
-    subprocess.run(
-        [
-            blender,
-            "-b",
-            "--factory-startup",
-            "--disable-autoexec",
-            "--python-exit-code",
-            "1",
-            "--python",
-            ROOT / "scripts/showcase_render.py",
-            "--",
-            folder,
-            "640",
-            "48",
-        ],
-        check=True,
-    )
+    launch_render(blender, folder, side=640, samples=48)
 
 
 def grid(folder, channel):

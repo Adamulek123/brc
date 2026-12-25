@@ -9,22 +9,27 @@ from pathlib import Path
 from edge_assets import verify
 from mobile_suite import packet_cost, require, sha, verify_fit
 from production_suite import verify_geometry
-from quality_fit import STANDARD, compile_fit, score
+from quality_fit import (
+    STANDARD,
+    compile_fit,
+    limit_args,
+    render_job,
+    render_lighting,
+    score,
+)
 from showcase_render import CASES, ROOT
 
-OPTIONS = [
-    "--triangles",
-    "6000",
-    "--parts",
-    "24",
-    "--texture-bytes",
-    "1310720",
-    "--packet-bytes",
-    "3200000",
-    "--coverage-control",
-    "--brief",
-    "--json",
-]
+OPTIONS = [*limit_args(STANDARD), "--coverage-control", "--brief", "--json"]
+
+
+def run_fit(folder, args, *, timeout=None):
+    proc = subprocess.run(
+        args, cwd=folder, stdout=subprocess.PIPE, check=False, timeout=timeout
+    )
+    (folder / "reply.json").write_bytes(proc.stdout)
+    reply = json.loads(proc.stdout)
+    require(proc.returncode == reply["exit"], "inconsistent exit")
+    return proc.returncode, reply
 
 
 def check_strategy(result, automatic, adaptive=False, bake_normals=False):
@@ -81,43 +86,28 @@ def run(
         require(sha(src) == model["sha256"], "source changed")
         folder = work / key
         folder.mkdir()
-        proc = subprocess.run(
-            [exe, "optimize" if automatic else "fit", src, *options],
-            cwd=folder,
-            stdout=subprocess.PIPE,
-            check=False,
+        code, reply = run_fit(
+            folder, [exe, "optimize" if automatic else "fit", src, *options]
         )
-        (folder / "reply.json").write_bytes(proc.stdout)
-        reply = json.loads(proc.stdout)
-        require(proc.returncode == reply["exit"], "inconsistent exit")
-        require(proc.returncode in (0, 1), reply.get("error", "invalid fit"))
+        require(code in (0, 1), reply.get("error", "invalid fit"))
         check_strategy(reply["result"], automatic, adaptive, bake_normals)
         require(sha(src) == model["sha256"], "source changed during fit")
         path = folder / "selected.rbxmx"
-        row = verify_fit(
-            model, "standard", folder, path, proc.returncode, reply["result"]
-        )
+        row = verify_fit(model, "standard", folder, path, code, reply["result"])
         rows[key] = row
-        if automatic and not proc.returncode:
+        if automatic and not code:
             row["decisions"] = reply["result"]["selected"]["decisions"]
         print(key, row["status"], flush=True)
         row["source_sha256"] = model["sha256"]
-        if proc.returncode:
+        if code:
             continue
         subprocess.run(
-            [exe, "verify", path, "--json"], check=True, stdout=subprocess.PIPE
+            [exe, "verify", path, "--sha256", row["module_sha256"], "--json"],
+            check=True,
+            stdout=subprocess.PIPE,
         )
         row["packet_sha256"] = packet_cost(path)[1]
-        jobs.append(
-            {
-                "id": key,
-                "source": str(src),
-                "module": str(path),
-                "source_sha256": sha(src),
-                "module_sha256": sha(path),
-                "packet_sha256": row["packet_sha256"],
-            }
-        )
+        jobs.append(render_job(key, src, path, row))
     compare_models(blender, work, jobs, rows)
     # The standard layout can retain a silhouette or a material response lost
     # to adaptive reduction. Check it independently before suggesting a retry.
@@ -141,8 +131,7 @@ def run(
             )
             if job:
                 retry.append({**job, "id": key})
-        if retry:
-            compare_models(blender, fallback, retry, fallback_rows)
+        compare_models(blender, fallback, retry, fallback_rows)
     require(sha(exe) == binary, "compiler changed during edge suite")
     report = {
         "binary_sha256": binary,
@@ -171,23 +160,7 @@ def run(
 
 
 def compare_models(blender, work, jobs, rows):
-    (work / "lights.json").write_text(json.dumps(jobs), encoding="utf-8")
-    subprocess.run(
-        [
-            blender,
-            "-b",
-            "--factory-startup",
-            "--disable-autoexec",
-            "--python-exit-code",
-            "1",
-            "--python",
-            ROOT / "scripts/verify_lighting.py",
-            "--",
-            work,
-            "--straight-alpha",
-        ],
-        check=True,
-    )
+    render_lighting(blender, work, jobs, straight_alpha=True)
     verify_geometry(blender, work, jobs, rows, colors=True)
     for job in jobs:
         key = job["id"]

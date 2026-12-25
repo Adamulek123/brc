@@ -21,7 +21,11 @@ class MobileEvidence(unittest.TestCase):
 
     def test_duplicate_support_before_acquisition(self):
         files = [{"member": name} for name in ("License.txt", "Textures/colormap.png")]
-        source = dict(url="https://kenney.nl/assets/kit", prefix="", files=files * 2)
+        source = {
+            "url": "https://kenney.nl/assets/kit",
+            "prefix": "",
+            "files": files * 2,
+        }
         for fetch in (False, True):
             with self.assertRaisesRegex(ValueError, "supporting files"):
                 mobile_assets.verify_family("kit", source, [], fetch)
@@ -57,28 +61,51 @@ class MobileEvidence(unittest.TestCase):
                 suite.packet_cost(module)
         write()
         actual, digest = suite.packet_cost(module)
-        model = dict(path="sample.glb", sha256="test")
-        metrics = dict(iou=0.98, color=0.02)
-        selected = dict(
-            module=module.name, actual=actual, metrics=metrics, visual_passed=True,
-            violations=[], atlas_size=32, issue_counts={},
-        )
-        result = dict(
-            input=str(suite.ROOT / model["path"]), limits=actual, selected=selected,
-            control=dict(source_triangles=1, texture_rgba_bytes=4, rgb_sha256="test"),
-            candidates=[], gate_passed=True, resource_passed=True, visual="coverage_control",
-        )
-        limits = dict(
-            triangles=1, parts=1, texture_bytes=4, packet_bytes=actual["packet_bytes"]
-        )
+        model = {"path": "sample.glb", "sha256": "test"}
+        metrics = {"iou": 0.98, "color": 0.02}
+        selected = {
+            "module": module.name,
+            "actual": actual,
+            "metrics": metrics,
+            "visual_passed": True,
+            "violations": [],
+            "atlas_size": 32,
+            "issue_counts": {},
+        }
+        result = {
+            "input": str(suite.ROOT / model["path"]),
+            "limits": actual,
+            "selected": selected,
+            "control": {
+                "source_triangles": 1,
+                "texture_rgba_bytes": 4,
+                "rgb_sha256": "test",
+            },
+            "candidates": [],
+            "gate_passed": True,
+            "resource_passed": True,
+            "visual": "coverage_control",
+        }
+        limits = {
+            "triangles": 1,
+            "parts": 1,
+            "texture_bytes": 4,
+            "packet_bytes": actual["packet_bytes"],
+        }
 
         def verify(coverage, prefix="model/1-"):
             selected["coverage"] = coverage
-            manifest = dict(
-                studio_key=prefix + digest, source_sha256=model["sha256"],
-                resources=dict(actual=actual), gate_passed=True,
-                comparison=dict(method=result["visual"], metrics=metrics, coverage=coverage),
-            )
+            manifest = {
+                "studio_key": prefix + digest,
+                "source_sha256": model["sha256"],
+                "resources": {"actual": actual},
+                "gate_passed": True,
+                "comparison": {
+                    "method": result["visual"],
+                    "metrics": metrics,
+                    "coverage": coverage,
+                },
+            }
             (self.work / "manifest.json").write_text(
                 json.dumps(manifest), encoding="utf-8"
             )
@@ -98,7 +125,7 @@ class MobileEvidence(unittest.TestCase):
         result.update(selected=None, gate_passed=False)
         with self.assertRaisesRegex(ValueError, "limits"):
             suite.verify_fit(model, "standard", self.work, module, 1, result)
-        result.update(visual="coverage_control", candidates=[dict(metrics=metrics)])
+        result.update(visual="coverage_control", candidates=[{"metrics": metrics}])
         with self.assertRaisesRegex(ValueError, "coverage"):
             suite.verify_fit(
                 model, "standard", self.work, module, 1, result, limits=limits
@@ -106,11 +133,14 @@ class MobileEvidence(unittest.TestCase):
 
     def test_view_slots_and_scores(self):
         directions = [[1, -2, 3], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-2, 1, 1]]
-        score = dict(directions=directions, ious=[0.95] * 5, passed=True)
+        score = {"directions": directions, "ious": [0.95] * 5, "passed": True}
         self.assertTrue(suite.silhouette_passed(score))
         for change in (
-            dict(directions=directions[:1] * 5), dict(directions=directions[::-1]),
-            dict(ious=[True] * 5), dict(ious=[1.01] * 5), dict(passed=1),
+            {"directions": directions[:1] * 5},
+            {"directions": directions[::-1]},
+            {"ious": [True] * 5},
+            {"ious": [1.01] * 5},
+            {"passed": 1},
         ):
             with self.assertRaises(ValueError):
                 suite.silhouette_passed(score | change)
@@ -124,7 +154,7 @@ class MobileEvidence(unittest.TestCase):
             manifest.write_bytes(b'{"models":[{}]}')
             blender.write_bytes(b"before")
 
-            def run(*args):
+            def run(*args, target=target):
                 target.write_bytes(b'{"models":[{"id":"changed"}]}')
                 return {tier: {} for tier in suite.POLICIES}
 

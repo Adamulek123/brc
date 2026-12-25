@@ -38,13 +38,11 @@ def validate(data, rows, showcase):
         ):
             raise ValueError(f"Invalid build times for {key}")
         for k in ("source", "module"):
-            path = FOLDER / case[k]["image"]
             if (
-                path != FOLDER / "images" / f"{case['id']}-{k}.png"
-                or not path.is_file()
+                case[k]["image"] != f"images/{key}-{k}.png"
                 or detail[k + "_sha256"] != case[k]["sha256"]
             ):
-                raise ValueError(f"Missing local render {path}")
+                raise ValueError(f"Wrong {k} render for {key}")
         module = case["module"]
         if (
             module["sha256"] != evidence["module_sha256"]

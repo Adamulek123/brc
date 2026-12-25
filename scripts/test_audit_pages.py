@@ -18,7 +18,8 @@ class Pages(unittest.TestCase):
         page.generate(check=True)
         rows = self.chart_rows()
         svg = readme_chart.render(list(readme_chart.summarize(rows)))
-        self.assertEqual(svg, (page.FOLDER / "workflows.svg").read_text(encoding="utf-8"))
+        expected = (page.FOLDER / "workflows.svg").read_text(encoding="utf-8")
+        self.assertEqual(svg, expected)
 
     def test_showcase_rejects_drift(self):
         data = json.loads((page.FOLDER / "data.json").read_bytes())
@@ -38,6 +39,7 @@ class Pages(unittest.TestCase):
             (lamp, "trials_ms", [0, lamp["median_ms"], 1000]),
             (lamp, "trials_ms", [1, lamp["median_ms"], float("inf")]),
             (lamp, "median_ms", 0),
+            (lamp["module"], "image", "images/lamp-source.png"),
             (lamp["module"], "packet_bytes", 0),
             (lamp["module"], "mesh_parts", 0),
             (lamp["review"], "status", "typo"),
@@ -58,12 +60,14 @@ class Pages(unittest.TestCase):
 
     def test_chart_checks_every_trial(self):
         rows = self.chart_rows()
+        row = next(iter(rows.values()))
         for field in ("ms", "peak_bytes"):
-            row = next(iter(rows.values()))
             for value in (0, -1, float("inf"), float("nan"), True):
                 trials = [value, *row[field][1:]]
                 with patch.dict(row, {field: trials}), self.assertRaises(ValueError):
                     list(readme_chart.summarize(rows))
+        with patch.dict(row, source_sha256="changed"), self.assertRaises(ValueError):
+            list(readme_chart.summarize(rows))
 
     def test_grid_requires_default_mobile_run(self):
         with tempfile.TemporaryDirectory() as work, patch.object(
@@ -82,15 +86,22 @@ class Pages(unittest.TestCase):
             cases = []
             frames = {}
             for name, first in (("relative", None), ("absolute", 0)):
-                cases.append(dict(case=name, first_failure=first, regressions=[7],
-                                  status="REGRESSION", worst={}))
+                cases.append({
+                    "case": name,
+                    "first_failure": first,
+                    "regressions": [7],
+                    "status": "REGRESSION",
+                    "worst": {},
+                })
                 (root / name).mkdir()
                 for frame in (0, 7):
                     frames[f"{name}/{frame}"] = {}
                     (root / name / f"{frame}-compare.png").touch()
-            (root / "report.json").write_text(json.dumps(dict(backend="cpu", cases=cases)))
-            (root / "scores.json").write_text(json.dumps(dict(frames=frames)))
-            subprocess.run([sys.executable, page.ROOT / "scripts/review.py", root], check=True)
+            report = {"backend": "cpu", "cases": cases}
+            (root / "report.json").write_text(json.dumps(report))
+            (root / "scores.json").write_text(json.dumps({"frames": frames}))
+            script = page.ROOT / "scripts/review.py"
+            subprocess.run([sys.executable, script, root], check=True)
             html = (root / "review.html").read_text(encoding="utf-8")
             items, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
             self.assertEqual([item["first"] for item in items], [7, 0])

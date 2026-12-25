@@ -25,7 +25,9 @@ class Play(unittest.TestCase):
 
     def result(self):
         for preset, rows in self.run_data["trials"].items():
-            capture = dict(preset=preset, place_sha256=self.run_data["probe"]["place_sha256"], trials=rows)
+            capture = dict(
+                preset=preset, place_sha256=self.run_data["probe"]["place_sha256"], trials=rows
+            )
             (self.dest / (preset + ".json")).write_text(json.dumps(capture))
         return score(self.dest, self.dest)
 
@@ -60,10 +62,11 @@ class Play(unittest.TestCase):
 
     def test_invalid_measurements(self):
         metric = self.run_data["trials"]["iphone_17_pro"][0]["result"]
+        width = metric["viewport"][0]
         metric["viewport"][0] = 0
         with self.assertRaisesRegex(ValueError, "viewport"):
             self.result()
-        metric["viewport"][0] = 400
+        metric["viewport"][0] = width
         for key in ("frameMs", "stepMs"):
             original = metric[key]
             metric[key] = dict(p50=1, p95=3, max=2)

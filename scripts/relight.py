@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-from angles import capture, check_sources, reference_image
+from angles import capture, check_sources, matte, reference_image
 from runtime_probe import assemble_modules, run
 from test_scene import verify
 from test_worker import ask
@@ -46,20 +46,6 @@ def steps_for(rig):
     return ["dark", "light", "day", "east", "west", "environment", "return"]
 
 
-def matte(shots, label, prefix=""):
-    diff = (shots[prefix + "light"] - shots[prefix + "dark"]).mean(axis=2)
-    contrast = np.median(diff[:8])
-    mask = diff < contrast * 0.5
-    if (
-        contrast < 0.4
-        or mask.sum() < 100
-        or mask[[0, -1]].any()
-        or mask[:, [0, -1]].any()
-    ):
-        raise ValueError("bad matte " + label)
-    return mask
-
-
 # Explicitly select modern shadow maps in the disposable place only.
 LIGHTING = (
     b'<Item class="Lighting" referent="Relight"><Properties>'
@@ -68,13 +54,8 @@ LIGHTING = (
 )
 
 
-def build(name, models, direct=False, direct_blend=False):
-    out = run(name)
-    src = run(name + "-source")
-    if out.exists() or len(set(models)) != len(models):
-        raise ValueError("use a fresh name and distinct assets")
-    src.mkdir(parents=True)
-    with (src / "cycles.log").open("wb") as log:
+def relight_probe(folder, *, models=False):
+    with (folder / "cycles.log").open("wb") as log:
         subprocess.run(
             [
                 os.environ.get("BLENDER", "blender"),
@@ -86,13 +67,23 @@ def build(name, models, direct=False, direct_blend=False):
                 "--python",
                 "blender/relight_probe.py",
                 "--",
-                str(src.resolve()),
+                *(["models"] if models else []),
+                str(folder.resolve()),
                 json.dumps(SUN),
             ],
             check=True,
             stdout=log,
             stderr=subprocess.STDOUT,
         )
+
+
+def build(name, models, direct=False, direct_blend=False):
+    out = run(name)
+    src = run(name + "-source")
+    if out.exists() or len(set(models)) != len(models):
+        raise ValueError("use a fresh name and distinct assets")
+    src.mkdir(parents=True)
+    relight_probe(src)
     sources = [src / "rig.blend"]
     pins = json.loads(Path("assets/surfaces.json").read_bytes())["models"]
     for model in models:
@@ -189,26 +180,7 @@ def build(name, models, direct=False, direct_blend=False):
     )
     (out / "relight.json").write_text(json.dumps({"jobs": jobs, "sun": SUN}, indent=2))
     if models:
-        with (out / "cycles.log").open("wb") as stream:
-            subprocess.run(
-                [
-                    os.environ.get("BLENDER", "blender"),
-                    "-b",
-                    "--factory-startup",
-                    "--disable-autoexec",
-                    "--python-exit-code",
-                    "1",
-                    "--python",
-                    "blender/relight_probe.py",
-                    "--",
-                    "models",
-                    str(out.resolve()),
-                    json.dumps(SUN),
-                ],
-                check=True,
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-            )
+        relight_probe(out, models=True)
 
 
 def score(name):
@@ -277,10 +249,12 @@ def score(name):
             viewport = viewport or size
             if size != viewport:
                 raise ValueError("mixed viewports")
-        mask = matte(shots, label)
+        mask = matte(shots["light"], shots["dark"], label)
         masks = {k: mask for k in steps}
         if rig:
-            masks["oblique"] = masks["cross"] = matte(shots, label, "tilt")
+            masks["oblique"] = masks["cross"] = matte(
+                shots["tiltlight"], shots["tiltdark"], label
+            )
         for step in DIRECT if rig else ("day", "east", "west"):
             reference = (
                 run(name + "-source") / (step + ".png")

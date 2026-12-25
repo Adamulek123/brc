@@ -52,6 +52,17 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def work_env(work):
+    return dict(
+        os.environ,
+        TEMP=str(work),
+        TMP=str(work),
+        TMPDIR=str(work),
+        BLENDER_USER_RESOURCES=str(work / "user"),
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+
+
 def valid_fraction(value):
     return type(value) in (float, int) and 0 <= value <= 1
 
@@ -68,7 +79,7 @@ def check_coverage(candidate):
     )
 
 
-def packet_cost(module):
+def read_packet(module):
     xml = ET.parse(module)
     (script,) = xml.findall("./Item[@class='ModuleScript']")
     (first,) = script.findall("./Item[@class='StringValue']")
@@ -83,6 +94,11 @@ def packet_cost(module):
     require(first.findtext(name) == "model/1-" + key, "packet digest mismatch")
     packet = json.loads(raw)
     require(packet["parts"] and packet["maps"], "empty module")
+    return raw, packet, key
+
+
+def packet_cost(module):
+    raw, packet, key = read_packet(module)
     triangles = parts = maps = 0
     for part in packet["parts"]:
         (indices,) = part["levels"]
@@ -104,19 +120,19 @@ def packet_cost(module):
 
 
 def trial(exe, model, tier, work, module, measure=invoke, automatic=False):
-    policy = POLICIES[tier]
-    spec = {"input": str(ROOT / model["path"]), **policy}
-    request = {"fit": spec, "brief": True}
+    source = str(ROOT / model["path"])
     if automatic:
         (work / "brc.json").write_text(
             json.dumps({"version": 1, "profiles": POLICIES}), encoding="utf-8"
         )
         request = {
             "op": "optimize",
-            "input": spec["input"],
+            "input": source,
             "profile": tier,
             "brief": True,
         }
+    else:
+        request = {"fit": {"input": source, **POLICIES[tier]}, "brief": True}
     code, result, sample = measure(exe, work, request)
     if automatic:
         require(
@@ -346,7 +362,9 @@ def run_packs(args, tasks, workspace):
                 ):
                     module = workspace / f"{start + i}.rbxmx"
                     fit = reply["result"]
-                    require(fit["visual"] == "compiler_control", "wrong visual strategy")
+                    require(
+                        fit["visual"] == "compiler_control", "wrong visual strategy"
+                    )
                     row = verify_fit(model, tier, work, module, reply["exit"], fit)
                     require(not n or rows[key] == row, "unstable packed fit")
                     rows[key] = row
@@ -489,10 +507,11 @@ def main():
     args.exe = args.exe.resolve(strict=True)
     if args.output.exists():
         parser.error("choose a fresh report path")
-    if not args.compile_only and not shutil.which(args.blender):
-        parser.error("set BLENDER or --blender")
     if not args.compile_only:
-        args.blender = str(Path(shutil.which(args.blender)).resolve())
+        blender = shutil.which(args.blender)
+        if not blender:
+            parser.error("set BLENDER or --blender")
+        args.blender = str(Path(blender).resolve())
     catalog = MANIFEST.read_bytes()
     manifest_digest = hashlib.sha256(catalog).hexdigest()
     subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)

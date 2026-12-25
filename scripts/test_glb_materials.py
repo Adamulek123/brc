@@ -136,7 +136,10 @@ def check(w):
     assert not any((Path("runs") / job["name"]).exists() for job in unused)
     caps = ask(w, {"capabilities": True})
     assert caps["direct_glb_materials"]["blender_atlas"] and caps["conservative_lods"]
-    ask(w, {"input": "pose.json", "conservative_lods": True, "check": True}, 2)
+    ask(
+        w, {"input": "pose.json", "conservative_lods": True, "check": True}, 2,
+        error="scene options require .blend, .glb or .gltf input",
+    )
 
     # Fully occluded, but the green component still emits.
     mat["occlusionTexture"]["strength"] = 1
@@ -281,11 +284,11 @@ def check(w):
     write_scene(path, dict(base, normalTexture=shared, occlusionTexture=shared), uv1=True)
     ask(w, dict(req, name="mixed-normal-ao"), 2)
 
-    def extension(name, values, **fields):
+    def extension(name, values, *, suffix="", **fields):
         key = "KHR_materials_" + name
         fields["extensions"] = {key: values}
         write_scene(path, fields)
-        name = name.replace("_", "-")
+        name = name.replace("_", "-") + suffix
         row = ask(w, dict(req, name=name))
         assert key in row["material_blockers"]
         ask(w, dict(req, name=name + "-strict", native_materials_only=True), 2)
@@ -296,18 +299,19 @@ def check(w):
     packet = extension("emissive_strength", {"emissiveStrength": 4}, emissiveFactor=[0.5, 0.25, 0])
     assert pixel(packet, "ColorMap") == (255, 188, 0, 255)
     assert pixel(packet, "EmissiveMask")[0] == 255
-    packet = extension("transmission", {"transmissionFactor": 1, "transmissionTexture": texture})
+    transmission = {"transmissionFactor": 1, "transmissionTexture": texture}
+    packet = extension("transmission", transmission)
     assert pixel(packet, "ColorMap")[3] == 31
     packet = extension("diffuse_transmission", {
         "diffuseTransmissionFactor": 1, "diffuseTransmissionTexture": texture,
         "diffuseTransmissionColorFactor": [0, 1, 1],
     })
     assert pixel(packet, "ColorMap") == (187, 255, 255, 255)
+    # A black indirect-occlusion map should not black out transmitted light.
+    Image.new("RGBA", (1, 1), (0, 0, 0, 255)).save(glow)
     for channel, field in (("transmission", "transmissionFactor"),
                            ("diffuse_transmission", "diffuseTransmissionFactor")):
         key = "KHR_materials_" + channel
-        # A black indirect-occlusion map should not black out transmitted light.
-        Image.new("RGBA", (1, 1), (0, 0, 0, 255)).save(glow)
         write_scene(path, {"extensions": {key: {field: 0.5}}, "occlusionTexture": texture})
         name = "thin-" + channel.replace("_", "-")
         row = ask(w, dict(req, name=name))
@@ -320,10 +324,11 @@ def check(w):
         "thicknessFactor": 1, "attenuationDistance": 1, "attenuationColor": [0.5, 1, 1],
     })
     assert pixel(packet, "ColorMap") == (188, 255, 255, 255)
-    packet = extension("clearcoat", {
+    clearcoat = {
         "clearcoatFactor": 1, "clearcoatRoughnessFactor": 1, "clearcoatTexture": texture,
         "clearcoatRoughnessTexture": texture,
-    })
+    }
+    packet = extension("clearcoat", clearcoat)
     assert pixel(packet, "RoughnessMap")[0] == 64
     packet = extension("sheen", {
         "sheenColorFactor": [1, 1, 1], "sheenColorTexture": texture,
@@ -331,6 +336,12 @@ def check(w):
     })
     assert pixel(packet, "RoughnessMap")[0] == 236
     assert pixel(packet, "ColorMap")[0] > pixel(packet, "ColorMap")[1]
+    # Red scales strength independently of green roughness and alpha.
+    Image.new("RGBA", (1, 1), (96, 64, 0, 128)).save(glow)
+    packet = extension("transmission", transmission, suffix="-partial")
+    assert pixel(packet, "ColorMap")[3] == round(255 - 0.88 * 96)
+    packet = extension("clearcoat", clearcoat, suffix="-partial")
+    assert pixel(packet, "RoughnessMap")[0] == round(255 + (64 - 255) * 96 / 255)
     Image.new("RGBA", (1, 1), (0, 0, 0, 128)).save(glow)
     sheen = {"sheenColorFactor": [1, 1, 1], "sheenRoughnessFactor": 0.5}
     write_scene(path, {"extensions": {"KHR_materials_sheen": sheen}})
@@ -373,8 +384,8 @@ def public_models(exe, repo):
             assert before["triangles"][0] == after["triangles"][0]
             assert set(packet["maps"]) == set(reference["maps"])
             assert ("EmissiveMask" in packet["maps"]) == (name in {"BoomBox", "Lantern", "WaterBottle"})
-            metrics = {"unlit": after["comparison"]["metrics"]}
-            for level in ("1", "lod1", "lod2"):
+            metrics = {}
+            for level in ("unlit", "1", "lod1", "lod2"):
                 def read(folder, level=level):
                     with Image.open(folder / "model" / f"{level}.png") as image:
                         return np.asarray(image.convert("RGB"), dtype=np.int16)
@@ -387,6 +398,9 @@ def public_models(exe, repo):
                     "iou": float((on_a & on_b).sum() / union.sum()),
                     "color": float(np.abs(a - b)[union].mean() / 255),
                 }
+            metrics["unlit"]["motion"] = 0.0  # Static comparison without a preceding frame.
+            for stat, expected in metrics["unlit"].items():
+                assert abs(after["comparison"]["metrics"][stat] - expected) < 1e-14
             views = {k: str(ref / "model" / f"{k}.png") for k in metrics}
             verdict = json.loads(subprocess.check_output([
                 *args, "--direct-glb", "--blender-atlas", "--verdict-only",

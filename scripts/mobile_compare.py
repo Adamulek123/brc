@@ -1,7 +1,6 @@
 """Cold Windows GLB comparison. Run with python -B scripts/mobile_compare.py."""
 
 import argparse
-import ctypes
 import hashlib
 import json
 import os
@@ -17,9 +16,11 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from bench import Memory, stats
+from bench import process_memory
 from bench_mobile import ROOT, source
-from mobile_suite import silhouette_passed, verify_views
+from mobile_suite import sha as digest
+from mobile_suite import silhouette_passed, verify_views, work_env
+from production_khronos import scene_triangles
 
 OUT = ROOT / ".local/mobile/compare"
 BRC = ROOT / "target/release/brc.exe"
@@ -47,11 +48,6 @@ METHODS = ["brc", "blender", "gltfpack"]
 ORIGINALS = {"WaterBottle", "BoomBox", "Lantern", "BarramundiFish"}
 
 
-def digest(path):
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
-
-
 def install_pack(fetch):
     archive = OUT / "gltfpack-windows-v1.3.zip"
     if not archive.exists() and fetch:
@@ -75,35 +71,14 @@ def triangles(path):
         if (magic, version, size, kind) != (b"glTF", 2, path.stat().st_size, b"JSON"):
             raise ValueError("Invalid GLB")
         doc = json.loads(f.read(n))
-    count = 0
-    pending = list(doc["scenes"][doc.get("scene", 0)]["nodes"])
-    while pending:
-        node = doc["nodes"][pending.pop()]
-        pending.extend(node.get("children", []))
-        if "EXT_mesh_gpu_instancing" in node.get("extensions", {}):
-            raise ValueError("Unsupported instancing")
-        if "mesh" not in node:
-            continue
-        for prim in doc["meshes"][node["mesh"]]["primitives"]:
-            index = prim.get("indices", prim["attributes"]["POSITION"])
-            length = doc["accessors"][index]["count"]
-            if prim.get("mode", 4) != 4 or length % 3:
-                raise ValueError("Expected triangle lists")
-            count += length // 3
+    count = scene_triangles(doc, reject_instancing=True)
     if not count:
         raise ValueError("No triangles")
     return count
 
 
 def invoke(work, stage, command, sample):
-    env = dict(
-        os.environ,
-        TEMP=str(work),
-        TMP=str(work),
-        TMPDIR=str(work),
-        BLENDER_USER_RESOURCES=str(work / "user"),
-        PYTHONDONTWRITEBYTECODE="1",
-    )
+    env = work_env(work)
     log = work / (stage + ".log")
     with log.open("wb") as stream:
         start = time.perf_counter_ns()
@@ -117,9 +92,7 @@ def invoke(work, stage, command, sample):
                 proc.wait()
                 code = -1
             wall = (time.perf_counter_ns() - start) / 1e6
-            memory = Memory(size=ctypes.sizeof(Memory))
-            if not stats(int(proc._handle), ctypes.byref(memory), memory.size):
-                raise ctypes.WinError()
+            memory = process_memory(proc)
     sample[stage] = {
         "wall_ms": round(wall, 3),
         "peak_bytes": memory.peak_ws,
@@ -130,39 +103,44 @@ def invoke(work, stage, command, sample):
     return log.read_bytes()
 
 
+def reducer_command(method, source, path, count, target):
+    if method == "blender":
+        return [
+            BLENDER,
+            "-b",
+            "--factory-startup",
+            "--disable-autoexec",
+            "--python-exit-code",
+            "1",
+            "--python",
+            ROOT / "blender/mobile_decimate.py",
+            "--",
+            source,
+            path,
+            str(count),
+            str(target),
+        ]
+    if method == "gltfpack":
+        return [
+            PACK,
+            "-i",
+            source,
+            "-o",
+            path,
+            "-noq",
+            "-si",
+            str(target / count),
+            "-se",
+            "0.02",
+        ]
+    raise ValueError(f"Unknown reducer: {method}")
+
+
 def trial(work, name, method, original, count, sample, evidence):
     path = original
     if method != "brc":
         path = work / "reduced.glb"
-        if method == "blender":
-            cmd = [
-                BLENDER,
-                "-b",
-                "--factory-startup",
-                "--disable-autoexec",
-                "--python-exit-code",
-                "1",
-                "--python",
-                ROOT / "blender/mobile_decimate.py",
-                "--",
-                original,
-                path,
-                str(count),
-                str(TARGET),
-            ]
-        else:
-            cmd = [
-                PACK,
-                "-i",
-                original,
-                "-o",
-                path,
-                "-noq",
-                "-si",
-                str(TARGET / count),
-                "-se",
-                "0.02",
-            ]
+        cmd = reducer_command(method, original, path, count, TARGET)
         log = invoke(work, "reduce", cmd, sample)
         reduced = triangles(path)
         evidence.update(
@@ -271,10 +249,11 @@ def compare(run, args, lock, inputs, binaries):
         "trials": args.trials,
         "results": rows,
     }
+    indexed = list(enumerate(inputs))
     for i in range(args.trials):
-        for path in inputs if i % 2 == 0 else reversed(inputs):
+        for index, path in indexed if i % 2 == 0 else reversed(indexed):
             count = triangles(path)
-            offset = (i + inputs.index(path)) % len(METHODS)
+            offset = (i + index) % len(METHODS)
             for method in METHODS[offset:] + METHODS[:offset]:
                 name = f"{path.stem}_{method}"
                 row = rows.setdefault(name, {"source_triangles": count, "samples": []})
@@ -347,9 +326,9 @@ def compare(run, args, lock, inputs, binaries):
         ("quality.json", scores),
         ("summary.json", summary),
     ]:
-        artifact = run / filename
-        artifact.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        (OUT / filename).write_bytes(artifact.read_bytes())
+        report = json.dumps(data, indent=2) + "\n"
+        for folder in (run, OUT):
+            (folder / filename).write_text(report, encoding="utf-8")
     print(run if args.keep else OUT / "summary.json")
     return int(
         len(views) != len(inputs) * len(METHODS)

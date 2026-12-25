@@ -23,6 +23,15 @@ from production_suite import (
 )
 
 
+def expected_limits(policy):
+    return {
+        "triangles": policy["triangles"],
+        "mesh_parts": policy["parts"],
+        "texture_rgba_bytes": policy["texture_bytes"],
+        "packet_bytes": policy["packet_bytes"],
+    }
+
+
 class Production(unittest.TestCase):
     def test_color_gate(self):
         row = {"status": "passed", "directions": [[a, 0, 1] for a in range(5)]}
@@ -57,11 +66,13 @@ class Production(unittest.TestCase):
         # additional, unused mesh must not contribute to the active scene.
         mesh = {"primitives": [{"indices": 0}]}
         doc = {
-            "accessors": [{"count": 9, "componentType": 5123, "bufferView": 0}],
+            "accessors": [
+                {"count": n, "componentType": 5123, "bufferView": 0} for n in (9, 3)
+            ],
             "bufferViews": [{"byteOffset": 4}],
             "scenes": [{"nodes": [0]}],
             "nodes": [{"mesh": 0, "children": [1]}, {"mesh": 0}, {"mesh": 1}],
-            "meshes": [mesh, mesh],
+            "meshes": [mesh, {"primitives": [{"indices": 1}]}],
         }
         body = json.dumps(doc).encode()
         body += b" " * (-len(body) % 4)
@@ -126,12 +137,7 @@ class Production(unittest.TestCase):
         if route == "saved-blend":
             self.digest(row["blend_sha256"])
             self.assertGreater(row["blend_bytes"], 0)
-        limits = {
-            "triangles": policy["triangles"],
-            "mesh_parts": policy["parts"],
-            "texture_rgba_bytes": policy["texture_bytes"],
-            "packet_bytes": policy["packet_bytes"],
-        }
+        limits = expected_limits(policy)
         if row["status"] in ("visual", "budget"):
             self.assertNotIn("module_sha256", row)
             self.assertEqual(12, row["attempts"])
@@ -170,7 +176,11 @@ class Production(unittest.TestCase):
         self.assertTrue(all(0 < row["actual"][k] <= v for k, v in limits.items()))
         self.assertGreater(row["module_bytes"], row["actual"]["packet_bytes"])
         self.assertTrue(0.95 <= row["iou"] <= 1 and 0 <= row["color"] <= 0.06)
+        self.assertEqual(row["status"], self.independent_status(row))
+
+    def independent_status(self, row):
         self.assertEqual(len(row["views"]), 5)
+        self.assertEqual(len(row["directions"]), 5)
         self.assertEqual(len({tuple(d) for d in row["directions"]}), 5)
         self.assertTrue(all(0 <= v <= 1 for v in row["views"]))
         status = "passed" if min(row["views"]) >= 0.95 else "silhouette"
@@ -179,7 +189,7 @@ class Production(unittest.TestCase):
             proof = dict(row["base_color"], id="case", directions=row["directions"])
             apply_colors({"case": check}, [proof])
             status = check["status"]
-        self.assertEqual(row["status"], status)
+        return status
 
     def test_diagnostic(self):
         self.check_diagnostic("production-diagnostic", "production-v2")
@@ -240,16 +250,7 @@ class Production(unittest.TestCase):
         if native_file in ("production-v3", "production-v4"):
             self.assertEqual(native["blender_sha256"], r["cycles_blender_sha256"])
         self.assertEqual(list(r["rows"]), native["models"])
-        policy = POLICIES["standard"]
-        self.assertEqual(
-            r["limits"],
-            {
-                "triangles": policy["triangles"],
-                "mesh_parts": policy["parts"],
-                "texture_rgba_bytes": policy["texture_bytes"],
-                "packet_bytes": policy["packet_bytes"],
-            },
-        )
+        self.assertEqual(r["limits"], expected_limits(POLICIES["standard"]))
         for name, row in r["rows"].items():
             with self.subTest(name=name):
                 self.assertNotIn("gate_passed", row)
@@ -269,17 +270,13 @@ class Production(unittest.TestCase):
                     self.assertTrue(0 < row["actual"][k] <= limit)
                 for k in ("module_sha256", "packet_sha256"):
                     self.digest(row[k])
-                self.assertEqual(len(row["views"]), 5)
-                self.assertTrue(all(0 <= v <= 1 for v in row["views"]))
-                status = "passed" if min(row["views"]) >= 0.95 else "silhouette"
-                check = {"status": status, "directions": row["directions"]}
-                proof = dict(row["base_color"], id="case", directions=row["directions"])
-                apply_colors({"case": check}, [proof])
-                self.assertEqual(row["independent_only"], check["status"])
+                self.assertIn("base_color", row)
+                self.assertEqual(row["independent_only"], self.independent_status(row))
                 if "cycles" in row:
                     lit = row["cycles"]
                     self.assertEqual(lit["scope"], "cycles_agx_rgba")
-                    self.assertCountEqual(
+                    self.assertEqual(lit["samples"], 16)
+                    self.assertEqual(
                         [
                             (v["pitch"], v["yaw"], v["light_scale"])
                             for v in lit["views"]
@@ -335,6 +332,7 @@ class Production(unittest.TestCase):
                 self.assertCountEqual([s["scene"] for s in samples], list(expected))
                 for sample in samples:
                     result = sample["result"]
+                    self.assertIs(type(sample["ok"]), bool)
                     if not sample["ok"]:
                         self.assertTrue(isinstance(result, str) and result)
                         continue
@@ -345,15 +343,12 @@ class Production(unittest.TestCase):
                         expected[sample["scene"]]["actual"]["mesh_parts"],
                     )
                     self.assertEqual(result["samples"], 120)
-                    self.assertTrue(
-                        0
-                        < result["frameMs"]["p50"]
-                        <= result["frameMs"]["p95"]
-                        <= result["frameMs"]["max"]
-                    )
-                    self.assertIs(
-                        result["frameBudget30"], result["frameMs"]["p95"] <= 1000 / 30
-                    )
+                    frame = result["frameMs"]
+                    for key in ("p50", "p95", "max"):
+                        self.assertIn(type(frame[key]), (int, float))
+                        self.assertTrue(math.isfinite(frame[key]))
+                    self.assertTrue(0 < frame["p50"] <= frame["p95"] <= frame["max"])
+                    self.assertIs(result["frameBudget30"], frame["p95"] <= 1000 / 30)
 
     def test_reports(self):
         manifests = {n: ROOT / "assets/production" / (n + ".json") for n in SOURCES}
@@ -375,6 +370,8 @@ class Production(unittest.TestCase):
         ):
             r = json.loads((ROOT / "docs/measurements" / (file + ".json")).read_bytes())
             self.assertEqual(route, r["route"])
+            if "coverage" in file:
+                self.assertEqual(r["control_method"], "coverage_control")
             if "v2" in file or "v3" in file or "v4" in file:
                 self.assertEqual(
                     r["color_gate"],
@@ -403,14 +400,14 @@ class Production(unittest.TestCase):
                             if attempt.get("metrics") or "iou" in attempt:
                                 coverage = attempt["coverage"]
                                 if "coverage" in file:
-                                    self.assertEqual(
-                                        r["control_method"], "coverage_control"
-                                    )
                                     metric = attempt.get("metrics", attempt)
                                     for k in ("color", "iou"):
                                         self.assertEqual(metric[k], coverage[k])
                                     original = attempt["brightness"]
                                     score = original["metrics"]
+                                    for k in ("color", "iou"):
+                                        self.assertIn(type(score[k]), (float, int))
+                                        self.assertTrue(0 <= score[k] <= 1)
                                     self.assertIs(
                                         original["passed"],
                                         score["iou"] >= 0.95 and score["color"] <= 0.06,

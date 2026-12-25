@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import struct
 import sys
 import xml.etree.ElementTree as ET
 from functools import lru_cache
@@ -130,7 +131,7 @@ def check(row, key, actual):
     return actual
 
 
-def compare(row):
+def job_paths(row):
     source, module = Path(row["source"]), Path(row["module"])
     if (
         not source.is_absolute()
@@ -138,6 +139,11 @@ def compare(row):
         or source.suffix.lower() != ".glb"
     ):
         raise ValueError("expected absolute GLB and module paths")
+    return source, module
+
+
+def compare(row):
+    source, module = job_paths(row)
     digest = check(row, "source_sha256", sha(source))
     count, views = references(source, digest)
     data = module.read_bytes()
@@ -165,30 +171,39 @@ def compare(row):
     }
 
 
+def run_jobs(rows, destination, compare_job, *, colors=False):
+    errors = (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        RuntimeError,
+        ET.ParseError,
+    )
+    if colors:
+        errors += (OverflowError, AttributeError, struct.error)
+    results = []
+    for index, row in enumerate(rows):
+        result = {"id": None, "ious": [], "passed": False}
+        if colors:
+            result["colors"] = []
+        try:
+            result["id"] = row["id"]
+            result.update(compare_job(row, index))
+        except errors as exc:
+            result["error"] = f"{type(exc).__name__}: {exc}"
+        results.append(result)
+    with destination.open("x", encoding="utf-8") as file:
+        json.dump(results, file, indent=2, allow_nan=False)
+
+
 def main():
     source, destination = map(Path, sys.argv[sys.argv.index("--") + 1 :])
     rows = json.loads(source.read_bytes())
     if not isinstance(rows, list) or not rows:
         raise ValueError("expected a nonempty list of jobs")
-    results = []
-    for row in rows:
-        result = {"id": None, "ious": [], "passed": False}
-        try:
-            result["id"] = row["id"]
-            result.update(compare(row))
-        except (
-            OSError,
-            ValueError,
-            TypeError,
-            KeyError,
-            IndexError,
-            RuntimeError,
-            ET.ParseError,
-        ) as exc:
-            result["error"] = f"{type(exc).__name__}: {exc}"
-        results.append(result)
-    with destination.open("x", encoding="utf-8") as file:
-        json.dump(results, file, indent=2, allow_nan=False)
+    run_jobs(rows, destination, lambda row, _: compare(row))
 
 
 if __name__ == "__main__":

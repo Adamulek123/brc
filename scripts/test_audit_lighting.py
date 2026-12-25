@@ -194,6 +194,22 @@ class Evidence(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Cycles"):
                 diagnose("lighting")
 
+            views = [
+                dict(pitch=p, yaw=y, light_scale=w)
+                for p, y in noise.ANGLES for w in noise.POWERS
+            ]
+            clear = np.zeros((1, 2, 4))
+            clear[0, 0, 3] = 1
+            changed = clear.copy()
+            changed[0, 1, 0] = 1
+            self.assertEqual(lighting.measure(clear, changed), (1, 0))
+            with patch.object(noise, "read_png", return_value=clear) as read:
+                self.assertTrue(noise.same_seed_exact(Path("."), views))
+                read.side_effect = [clear] * 11 + [changed]
+                self.assertFalse(noise.same_seed_exact(Path("."), views))
+                with self.assertRaises(ValueError):
+                    noise.same_seed_exact(Path("."), views[:-1])
+
 
 if __name__ == "__main__":
     unittest.main()

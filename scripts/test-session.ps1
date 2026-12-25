@@ -13,7 +13,7 @@ function New-TestRun($expiry, $source='Benchmark.rbxlx') {
     $run | ConvertTo-Json | Set-Content "$dir/run.json"
     return $id
 }
-function Invoke-TestRun($Action, $RunId) { . $runtime }
+function Invoke-TestRun($Action, $RunId) { . $runtime -root $root }
 $client = New-TestRun 1 'ClientProbe.rbxlx'
 $clientRecord = "$root/$client/run.json"
 $original = Get-Content -Raw $clientRecord

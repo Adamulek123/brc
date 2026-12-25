@@ -1,6 +1,5 @@
 """Check module resource limits via the CLI, JSONL worker and embedded host."""
 
-import ctypes
 import hashlib
 import json
 import os
@@ -9,6 +8,9 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from test_source import cli_request
+from test_worker import binary_request, embedded
 
 
 def control(row):
@@ -25,6 +27,7 @@ def control(row):
     raw = "".join(v.text for v in ET.fromstring(module).iter("string") if v.get("name") == "Value").encode()
     packet = json.loads(raw)
     assert len(raw) == actual["packet_bytes"]
+    assert row["parts"] == len(packet["parts"])
     assert sum(m["size"] ** 2 * 4 for m in packet["maps"].values()) == actual["texture_rgba_bytes"]
     levels = list(zip(*(p["levels"] for p in packet["parts"]), strict=True))
     assert max(sum(len(f) // 3 for f in lod) for lod in levels) == actual["triangles"]
@@ -155,25 +158,7 @@ def exercise(ask, repo, agent):
 
 
 def cli(exe, repo):
-    def ask(payload, code=0):
-        args = [exe]
-        for key, value in payload.items():
-            if value is False:
-                continue
-            args.append("--" + key.replace("_", "-"))
-            if key == "batch":
-                Path("jobs.json").write_text(json.dumps(value), encoding="utf-8")
-                args.append("jobs.json")
-            elif key == "resource_limits":
-                args.append(json.dumps(value))
-            elif value is not True:
-                args.append(str(value))
-        proc = subprocess.run(args, capture_output=True)
-        assert proc.returncode == code, (args, proc.returncode, proc.stdout, proc.stderr)
-        if code != 2:
-            return json.loads(proc.stdout)
-
-    exercise(ask, repo, False)
+    exercise(cli_request(exe, Path.cwd()), repo, False)
 
 
 def agent_checks(request, repo):
@@ -188,33 +173,10 @@ def agent_checks(request, repo):
     exercise(ask, repo, True)
 
 
-def embedded(bridge, repo):
-    lib = ctypes.CDLL(bridge)
-    lib.brc_call.argtypes = [ctypes.c_char_p]
-    lib.brc_call.restype = ctypes.c_void_p
-    lib.brc_free.argtypes = [ctypes.c_void_p]
-    lib.brc_free.restype = None
-
-    def request(data):
-        ptr = lib.brc_call(data)
-        assert ptr
-        try:
-            return ctypes.string_at(ptr)
-        finally:
-            lib.brc_free(ptr)
-
-    agent_checks(request, repo)
-
-
 def worker(exe, repo):
     with subprocess.Popen([exe, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as w:
-        def request(data):
-            w.stdin.write(data + b"\n")
-            w.stdin.flush()
-            return w.stdout.readline()
-
         try:
-            agent_checks(request, repo)
+            agent_checks(binary_request(w), repo)
         finally:
             w.stdin.close()
     assert w.returncode == 0
@@ -222,7 +184,7 @@ def worker(exe, repo):
 
 def main():
     if sys.argv[1:2] == ["--embedded"]:
-        embedded(sys.argv[2], Path(sys.argv[3]))
+        agent_checks(embedded(sys.argv[2]), Path(sys.argv[3]))
         return
     exe, bridge = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
     repo = Path.cwd()

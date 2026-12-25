@@ -163,39 +163,26 @@ def invoke(exe, work, request, *, allow_fit_errors=False, timeout=120):
 
 
 def trial(exe, path, measure=invoke):
+    # mobile_suite imports our transports. Load the verifier only for this harness.
+    from mobile_suite import require, sha, verify_fit
+
     with tempfile.TemporaryDirectory(dir=ROOT / ".local") as tmp:
         work = Path(tmp)
         spec = dict(POLICY, input=str(path))
         code, r, sample = measure(exe, work, {"fit": spec, "brief": True})
         selected = r["selected"]
-        assert bool(selected) == (code == 0)
+        require(r["visual"] == "compiler_control", "wrong visual strategy")
         modules = list(work.rglob("Scene.rbxmx"))
-        assert len(modules) == int(code == 0)
-        if selected:
-            assert selected["visual_passed"] and not selected["violations"]
-            p = work / selected["module"]
-            manifest = json.loads((p.parent / "manifest.json").read_bytes())
-            assert (
-                manifest["resources"]["actual"] == selected["actual"]
-                and manifest["gate_passed"]
+        require(len(modules) == int(code == 0), "unexpected module count")
+        module = modules[0] if modules else None
+        if module is not None:
+            require(
+                selected is not None
+                and (work / selected["module"]).resolve(strict=True) == module.resolve(),
+                "selected path differs from created module",
             )
-            source_digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            assert manifest["source_sha256"] == source_digest
-            for field, key in [
-                ("triangles", "triangles"),
-                ("texture_rgba_bytes", "texture_bytes"),
-                ("packet_bytes", "packet_bytes"),
-                ("mesh_parts", "parts"),
-            ]:
-                assert selected["actual"][field] <= spec[key]
-            assert (
-                selected["metrics"]["iou"] >= 0.95
-                and selected["metrics"]["color"] <= 0.06
-            )
-            digest = hashlib.sha256(p.read_bytes()).hexdigest()
-        else:
-            assert r["gate_passed"] is False or r["resource_passed"] is False
-            digest = None
+        model = {"path": path, "sha256": sha(path)}
+        verified = verify_fit(model, "tight", work, module, code, r, limits=POLICY)
 
         def costs(row):
             return {
@@ -216,7 +203,7 @@ def trial(exe, path, measure=invoke):
             "exit": code,
             "control": {k: v for k, v in control.items() if k != "reference"},
             "selected": costs(selected) if selected else None,
-            "module_sha256": digest,
+            "module_sha256": verified.get("module_sha256"),
             "misses": list(map(costs, r["candidates"])),
         }, sample
 

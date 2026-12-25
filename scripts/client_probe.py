@@ -4,12 +4,14 @@ import argparse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from runtime_probe import run
+from runtime_probe import load_module, run
 
 
 def build(dest, modules, relight=False, freeze_static=False, *, phone=None):
     if freeze_static and not relight:
         raise ValueError("Use --freeze-static with --relight")
+    if phone is not None and not (relight and freeze_static):
+        raise ValueError("The phone probe requires static relighting")
     root = ET.Element("roblox", version="4")
     if relight:
         from relight import LIGHTING
@@ -22,19 +24,8 @@ def build(dest, modules, relight=False, freeze_static=False, *, phone=None):
         root, "Item", {"class": "ReplicatedFirst", "referent": "First"}
     )
     for i, src in enumerate(modules):
-        module = ET.parse(src / "Scene.rbxmx").find("Item")
-        if (
-            module is None
-            or module.get("class") != "ModuleScript"
-            or not module.findtext("./Properties/ProtectedString", "").startswith(
-                "local runtimeOnly=true"
-            )
-        ):
-            raise ValueError(f"Expected a runtime-only ModuleScript in {src}")
-        for j, item in enumerate(module.iter("Item")):
-            item.set("referent", f"S{i}_{j}")
-        module.find("./Properties/string[@name='Name']").text = src.name
-        storage.append(module)
+        storage.append(load_module(src, src.name, f"S{i}_"))
+    runner = "phone_runner.luau" if phone is not None else "client_runner.luau"
     for parent, kind, label, filename in [
         (
             storage,
@@ -42,21 +33,17 @@ def build(dest, modules, relight=False, freeze_static=False, *, phone=None):
             "Profile",
             "relight_profile.luau" if relight else "client_profile.luau",
         ),
-        (first, "LocalScript", "Runner", "client_runner.luau"),
+        (first, "LocalScript", "Runner", runner),
     ]:
         entry = ET.SubElement(parent, "Item", {"class": kind, "referent": label})
         props = ET.SubElement(entry, "Properties")
         ET.SubElement(props, "string", name="Name").text = label
-        ET.SubElement(props, "ProtectedString", name="Source").text = Path(
-            "scripts", filename
-        ).read_text()
+        source = Path("scripts", filename).read_text(encoding="utf-8")
         if label == "Runner" and phone is not None:
-            if not (relight and freeze_static):
-                raise ValueError("The phone probe requires static relighting")
-            source = Path("scripts/phone_runner.luau").read_text(encoding="utf-8")
-            props.find("ProtectedString").text = (
+            source = (
                 'local config = game:GetService("HttpService"):JSONDecode([[' + phone + ']])\n' + source
             )
+        ET.SubElement(props, "ProtectedString", name="Source").text = source
         if label == "Profile" and freeze_static:
             marker = ET.SubElement(
                 entry, "Item", {"class": "BoolValue", "referent": "Mode"}

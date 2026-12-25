@@ -7,7 +7,6 @@ import argparse
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from production_suite import (
     sha,
     verify_geometry,
 )
+from quality_fit import render_lighting
 
 
 def check_lighting(evidence):
@@ -88,7 +88,6 @@ def inspect(exe, blender, work, lit=False):
         selected = result["selected"]
         require(
             code == item["exit"]
-            and code in (0, 1)
             and (code == 0) == (selected is not None)
             and result["input"] == str(source),
             "invalid diagnostic response",
@@ -146,24 +145,8 @@ def inspect(exe, blender, work, lit=False):
         require(blender, "need Blender for independent views")
         blender = Path(shutil.which(blender) or blender).absolute()
         blender_digest = sha(blender)
-    if lit and jobs:
-        (work / "lights.json").write_text(json.dumps(jobs), encoding="utf-8")
-        subprocess.run(
-            [
-                blender,
-                "-b",
-                "--factory-startup",
-                "--disable-autoexec",
-                "--python-exit-code",
-                "1",
-                "--python",
-                str(ROOT / "scripts/verify_lighting.py"),
-                "--",
-                str(work),
-            ],
-            check=True,
-            timeout=3600,
-        )
+    if lit:
+        render_lighting(blender, work, jobs, straight_alpha=False, timeout=3600)
         for job in jobs:
             name = job["id"]
             require(

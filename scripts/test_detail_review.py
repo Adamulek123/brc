@@ -105,6 +105,8 @@ class Details(unittest.TestCase):
             root = Path(name)
             source = root / "case-source.png"
             Image.new("RGBA", (64, 64), "white").save(source)
+            module = root / "case-module.png"
+            module.write_bytes(source.read_bytes())
             digest = hashlib.sha256(source.read_bytes()).hexdigest()
             Image.new("RGBA", (64, 64), "black").save(root / "fresh.png")
             spec = {"xywh": [0, 0, 8, 8], "min_iou": 0.95, "max_color": 0.06}
@@ -114,12 +116,18 @@ class Details(unittest.TestCase):
                 "pitch": 0,
                 "yaw": 0,
                 "source": {"sha256": "src", "image": "fresh.png"},
-                "module": {"sha256": "module", "image": "case-source.png"},
+                "module": {"sha256": "module", "image": module.name},
             }
             (root / "data.json").write_text(json.dumps({"cases": [case], "render": {}}))
             with self.assertRaises(ValueError):
                 review(root, policy)
             self.assertTrue(review(root, policy, root)["regions_passed"])
+            changed = Image.new("RGBA", (64, 64), "white")
+            changed.paste("black", (0, 0, 8, 8))
+            changed.save(module)
+            mismatch = review(root, policy, root)
+            self.assertFalse(mismatch["regions_passed"])
+            self.assertFalse(mismatch["cases"]["case"]["regions"]["plate"]["passed"])
             source.write_bytes((root / "fresh.png").read_bytes())
             with self.assertRaises(ValueError):
                 review(root, policy, root)

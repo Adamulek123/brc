@@ -63,29 +63,30 @@ def measure(a, b, regions=None, *, edges=False):
     side = min(height, width) // 8
     stride = side // 2
 
-    def metrics(x, y, w, h, exact=False):
+    def metrics(x, y, w, h, *, exact=False, area=None):
         r = np.s_[y : y + h, x : x + w]
-        area = union[r].sum()
-        if exact:
-            if left[r].sum() < 1:
-                raise ValueError("Region misses the source")
-            return {
-                "iou": float(overlap[r].sum() / area),
-                "color": float(error[r].sum() / area),
-            }
+        if exact and left[r].sum() < 1:
+            raise ValueError("Region misses the source")
+        if area is None:
+            area = union[r].sum()
+        iou = float(overlap[r].sum() / area)
+        color = float(error[r].sum() / area)
         return {
-            "iou": round(float(overlap[r].sum() / area), 6),
-            "color": round(float(error[r].sum() / area), 6),
+            "iou": iou if exact else round(iou, 6),
+            "color": color if exact else round(color, 6),
         }
 
     def starts(n):
         return sorted(set(range(0, n - side + 1, stride)) | {n - side})
 
     windows = []
+    columns = starts(width)
     for y in starts(height):
-        for x in starts(width):
-            if union[y : y + side, x : x + side].sum() >= side * side / 4:
-                windows.append(dict(x=x, y=y, size=side, **metrics(x, y, side, side)))
+        for x in columns:
+            area = union[y : y + side, x : x + side].sum()
+            if area >= side * side / 4:
+                values = metrics(x, y, side, side, area=area)
+                windows.append(dict(x=x, y=y, size=side, **values))
     result = {
         "frame": metrics(0, 0, width, height),
         "worst_color": max(windows, key=lambda r: r["color"], default=None),
@@ -137,7 +138,9 @@ def measure(a, b, regions=None, *, edges=False):
                 failures.append("color")
             if "min_edge_f1" in spec and values["edge_f1"] < spec["min_edge_f1"]:
                 failures.append("edge_f1")
-            scores[name] = dict(**spec, **values, failed_checks=failures, passed=not failures)
+            scores[name] = dict(
+                **spec, **values, failed_checks=failures, passed=not failures
+            )
         result.update(
             regions=scores, regions_passed=all(s["passed"] for s in scores.values())
         )

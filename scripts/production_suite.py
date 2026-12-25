@@ -108,7 +108,7 @@ def check_miss(attempt, limits):
 
 
 def refusal(row, result):
-    attempts = row.pop("misses")
+    attempts = row["misses"]
     scores = [m["metrics"] for m in attempts if m["metrics"] is not None]
     require(
         bool(attempts) and result["resource_passed"] is bool(scores),
@@ -129,7 +129,6 @@ def refusal(row, result):
     row["violations"] = dict(
         collections.Counter(v for m in attempts for v in m["violations"])
     )
-    row["misses"] = attempts
 
 
 def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
@@ -159,10 +158,9 @@ def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
         )
         if selected:
             path = work / selected["module"]
+            manifest = json.loads(path.with_name("manifest.json").read_bytes())
             if coverage:
-                data = json.loads(path.with_name("manifest.json").read_bytes())[
-                    "comparison"
-                ]
+                data = manifest["comparison"]
                 require(
                     data["method"] == "coverage_control"
                     and data["brightness"] == selected["brightness"]
@@ -176,9 +174,7 @@ def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
             require(path not in published, "shared output")
             published.add(path)
             row["module_bytes"] = path.stat().st_size
-            row["packet_sha256"] = json.loads(
-                path.with_name("manifest.json").read_bytes()
-            )["studio_key"].removeprefix("model/1-")
+            row["packet_sha256"] = manifest["studio_key"].removeprefix("model/1-")
         else:
             if coverage:
                 for miss, attempt in zip(
@@ -232,8 +228,6 @@ def native(exe, model, dest, trials, index, coverage=False):
 
 
 def check_views(jobs, results, rows):
-    if not jobs:
-        return
     for job, result in zip(jobs, results, strict=True):
         require("error" not in result, str(result))
         require(job["id"] == result["id"], "view id mismatch")
@@ -416,8 +410,8 @@ def main():
         "bench_mobile",
         "production_views",
         "mobile_views",
+        "production_blend",
     ]
-    scripts.append("production_blend")
     if args.colors:
         scripts.append("production_colors")
     digests = {s: sha(ROOT / "scripts" / (s + ".py")) for s in scripts}

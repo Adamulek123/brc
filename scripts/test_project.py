@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_kit import fixture
+from test_kit import fixture, runner
 
 
 def check_mobile_target(exe, work):
@@ -17,25 +17,24 @@ def check_mobile_target(exe, work):
     args = ("optimize", "prop.glb", "--target", mobile)
     spec = {"op": "optimize", "input": "prop.glb", "target": mobile, "plan": True}
     config = work / "brc.json"
-    caps = run("--capabilities")["optimize"]["targets"][mobile]
-    fast_caps = run("--capabilities")
-    assert fast_caps["optimize"]["fast"]["visual"] == "disabled"
+    optimize = run("--capabilities")["optimize"]
+    caps = optimize["targets"][mobile]
+    assert optimize["fast"]["visual"] == "disabled"
     assert caps["profile"] == "standard"
-    run("optimize", "prop.glb", expected=2)
-    run(*args, "--profile", "standard", expected=2)
-    run(*args, "--target", mobile, expected=2)
-    run(*args, "--triangles", "42", expected=2)
-    run(*args, "--reference", "missing.png", expected=2)
-    run("optimize", "prop.glb", "--target", "unknown", expected=2)
-    run("estimate", "prop.glb", "--target", mobile, expected=2)
+    run("optimize", "prop.glb", code=2)
+    run(*args, "--profile", "standard", code=2)
+    run(*args, "--target", mobile, code=2)
+    run(*args, "--triangles", "42", code=2)
+    run(*args, "--reference", "missing.png", code=2)
+    run("optimize", "prop.glb", "--target", "unknown", code=2)
+    run("estimate", "prop.glb", "--target", mobile, code=2)
     for invalid in [
         dict(spec, profile="standard"),
-        dict(spec, target=None),
         dict(spec, target="unknown"),
         dict(spec, op="estimate"),
         dict(spec, triangles=42),
     ]:
-        run("-", wire=json.dumps(invalid), expected=2)
+        run("-", request=invalid, code=2)
     plan = run(*args, "--plan")
     assert plan["policy"] == {
         "target": mobile,
@@ -49,7 +48,7 @@ def check_mobile_target(exe, work):
         "texture_rgba_bytes": 1310720,
         "packet_bytes": 3200000,
     }
-    request_plan = run("-", wire=json.dumps(spec))
+    request_plan = run("-", request=spec)
     assert request_plan["policy"] == plan["policy"]
     assert not config.exists() and not (work / "runs").exists()
     draft_plan = run(*args, "--fast", "--plan")
@@ -99,7 +98,7 @@ def check_mobile_target(exe, work):
     conflict, fast, error, reply = map(json.loads, output.splitlines())
     assert conflict["exit"] == 2 and "conflicts" in conflict["error"]
     assert fast["exit"] == 0 and fast["result"]["selected"]["visual_passed"] is None
-    run(*args, "--fast", "--reference", built["control"]["reference"], expected=2)
+    run(*args, "--fast", "--reference", built["control"]["reference"], code=2)
     assert error["exit"] == 2 and reply["exit"] == 0
     result = reply["result"]
     assert result["visual"] == "provided_reference" and result["gate_passed"]
@@ -110,84 +109,66 @@ def check_mobile_target(exe, work):
     assert caps["fallback"] == policy["profiles"]["standard"]
     default = run("optimize", "prop.glb", "--plan")
     assert default["limits"] == plan["limits"]
+    run("-", request=dict(spec, target=None), code=2)
     policy["profiles"]["standard"]["texture_bytes"] = 0
     data = json.dumps(policy).encode()
     config.write_bytes(data)
-    blocked = run("optimize", "prop.glb", "--profile", "standard", "--fast", expected=1)
+    blocked = run("optimize", "prop.glb", "--profile", "standard", "--fast", code=1)
     assert blocked["selected"] is None and blocked["resource_passed"] is False
     assert (
         blocked["gate_passed"] is None and blocked["limits"]["texture_rgba_bytes"] == 0
     )
-    run("-", wire=json.dumps(dict(spec, fast="yes")), expected=2)
+    run("-", request=dict(spec, fast="yes"), code=2)
     run(
         "-",
-        wire=json.dumps({"op": "estimate", "input": "prop.glb", "fast": True}),
-        expected=2,
+        request={"op": "estimate", "input": "prop.glb", "fast": True},
+        code=2,
     )
-    rejected = run(*args, "--brief", expected=1)
+    rejected = run(*args, "--brief", code=1)
     assert rejected["selected"] is None and not rejected["resource_passed"]
     assert rejected["limits"]["texture_rgba_bytes"] == 0
     assert rejected["policy"] == dict(
         plan["policy"], source="brc.json", sha256=hashlib.sha256(data).hexdigest()
     )
-    request_plan = run("-", wire=json.dumps(spec))
+    request_plan = run("-", request=spec)
     assert request_plan["limits"] == rejected["limits"]
     assert config.read_bytes() == data
     del policy["profiles"]["standard"]
     for bad in [json.dumps(policy), "not json"]:
         config.write_text(bad)
-        run(*args, expected=2)
+        run(*args, code=2)
         assert config.read_text() == bad
-
-
-def runner(exe, work):
-    def run(*args, expected=0, wire=None):
-        p = subprocess.run(
-            [exe, "--json", *args],
-            input=wire,
-            cwd=work,
-            text=True,
-            capture_output=True,
-            timeout=60,
-            check=False,
-        )
-        assert p.returncode == expected, (args, p.stdout, p.stderr)
-        reply = json.loads(p.stdout)
-        assert reply["exit"] == expected, reply
-        return reply.get("result", reply)
-
-    return run
 
 
 def check(exe, work):
     run = runner(exe, work)
     fixture(work / "prop.glb")
-    run("estimate", "prop.glb", expected=2)
+    run("estimate", "prop.glb", code=2)
     result = run("init")
     config = work / "brc.json"
     data = config.read_bytes()
     assert result["policy"] == json.loads(data)
-    run("init", expected=2)
+    run("init", code=2)
     assert config.read_bytes() == data
-    run("optimize", "prop.glb", "--profile", "unknown", expected=2)
+    run("optimize", "prop.glb", "--profile", "unknown", code=2)
     spec = {"op": "estimate", "input": "prop.glb", "profile": "tight"}
-    estimate = run("-", wire=json.dumps(spec))
+    estimate = run("-", request=spec)
     assert estimate["estimates"][0]["max_full_maps"] == 2
     assert estimate["policy"]["sha256"] == hashlib.sha256(data).hexdigest()
     run("optimize", "prop.glb", "--plan")
     for invalid in [
-        '{"op":"init","op":"estimate","input":"prop.glb"}',
+        '{"op":"estimate",' + json.dumps(spec)[1:],
         json.dumps(dict(spec, profile=None)),
         json.dumps(dict(spec, typo=True)),
     ]:
-        run("-", expected=2, wire=invalid)
+        run("-", code=2, wire=invalid)
     for invalid in [
         "[1,{}]",
         '{"version":1,"profiles":{"standard":[1,2,3,4]}}',
-        '{"version":1,"version":1,"profiles":{}}',
+        '{"version":1,' + json.dumps(result["policy"])[1:],
     ]:
         config.write_text(invalid)
-        run("estimate", "prop.glb", expected=2)
+        run("estimate", "prop.glb", code=2)
     assert not (work / "runs").exists()
     config.write_bytes(data)
     built = run("optimize", "prop.glb", "--profile", "tight", "--brief")
@@ -198,19 +179,19 @@ def check(exe, work):
     policy = json.loads(data)
     policy["profiles"]["tight"]["texture_bytes"] = 0
     config.write_text(json.dumps(policy))
-    denied = run("-", wire=json.dumps(dict(spec, op="optimize")), expected=1)
+    denied = run("-", request=dict(spec, op="optimize"), code=1)
     assert denied["selected"] is None and not denied["resource_passed"]
     clean = run("clean")
     assert clean["count"] == 0
 
-    def plan(*args, expected=0):
-        return run("clean", "--days", "0", *args, expected=expected)
+    def plan(*args, code=0):
+        return run("clean", "--days", "0", *args, code=code)
 
     before = plan()
     assert not before["applied"] and before["count"] == len(denied["candidates"]) > 1
     keep = work / "runs" / before["directories"][0]
     (keep / "user-file").write_bytes(b"keep")
-    plan("--apply", before["digest"], expected=2)
+    plan("--apply", before["digest"], code=2)
     after = plan()
     assert after["count"] == before["count"] - 1
     applied = plan("--apply", after["digest"])

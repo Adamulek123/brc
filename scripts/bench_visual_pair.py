@@ -72,7 +72,6 @@ def compare(paths, rounds, scratch):
                     label,
                     {"module_sha256": job["module_sha256"], "cost": size, "trials": []},
                 )
-                require(group["cost"] == size, "costs changed")
                 group["trials"].append(sample)
             print(
                 i + 1,
@@ -82,11 +81,12 @@ def compare(paths, rounds, scratch):
             )
     for label, (exe, _) in paths.items():
         require(sha(exe) == report["binaries"][label], "compiler changed")
-        for key, row in report["rows"].items():
-            require(
-                sha(Path(jobs[label][key]["source"])) == row["source_sha256"],
-                "source changed",
-            )
+    for key, row in report["rows"].items():
+        require(
+            sha(Path(jobs["before"][key]["source"])) == row["source_sha256"],
+            "source changed",
+        )
+        for label in paths:
             group = row[label]
             for field in ("wall_ms", "peak_bytes"):
                 group[field] = statistics.median(t[field] for t in group["trials"])

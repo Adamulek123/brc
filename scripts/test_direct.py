@@ -3,18 +3,18 @@
 import hashlib
 import io
 import json
-import os
 import shutil
 import struct
-import subprocess
 import sys
 import tempfile
+from contextlib import chdir
 from pathlib import Path
 from types import SimpleNamespace
 
 from score_holdout import generate
 from test_scene import verify
-from test_worker import ask
+from test_source import encode_glb
+from test_worker import ask, text_worker
 
 MODELS = ("CompareMetallic", "CompareClearcoat", "CompareSheen")
 
@@ -76,17 +76,7 @@ def triangle(path, extra=False, index_type=5123):
             },
         ],
     }
-    data = json.dumps(scene).encode()
-    data += b" " * (-len(data) % 4)
-    path.write_bytes(
-        struct.pack(
-            "<4sIII4s", b"glTF", 2, 28 + len(data) + len(binary), len(data), b"JSON"
-        )
-        + data
-        + struct.pack("<I4s", len(binary), b"BIN\0")
-        + binary
-    )
-
+    path.write_bytes(encode_glb(scene, binary))
 
 def check_retry():
     req = {
@@ -175,11 +165,7 @@ def check_pairs(w, path, shape, batch, baseline):
     current = list(reversed(profiles("precedence")))
     current[1]["reference"] = "runs/shape-0/model/ColorMap.png"
     path.write_text(json.dumps({"direct_glbs": current + missing}))
-    print(json.dumps({"batch": str(path)}), file=w.stdin, flush=True)
-    response = json.loads(w.stdout.readline())
-    assert response["exit"] == 2 and "resolution mismatch" in response["error"], (
-        response
-    )
+    ask(w, {"batch": str(path)}, 2, error="resolution mismatch")
     result = submit(tail)
     assert [r["studio_key"] for r in result["jobs"]] == [r["studio_key"] for r in after]
 
@@ -197,10 +183,7 @@ def check_runs(w, path, shape):
     mesh = scene["meshes"][0]
     primitive = mesh["primitives"][0]
     mesh["primitives"] = [dict(primitive, material=i) for i in range(17)]
-    data = json.dumps(scene).encode()
-    data += b" " * (-len(data) % 4)
-    header = struct.pack("<II", 20 + len(data) + len(raw) - end, len(data))
-    shape.write_bytes(raw[:8] + header + b"JSON" + data + raw[end:])
+    shape.write_bytes(encode_glb(scene, raw[end + 8:]))
 
     base = dict(input=str(shape), direct_glb=True)
 
@@ -214,9 +197,7 @@ def check_runs(w, path, shape):
         dirs = [Path("runs") / job["name"] for job in tail]
         before = [d.exists() for d in dirs]
         path.write_text(json.dumps({"direct_glbs": current + tail}))
-        print(json.dumps({"batch": str(path)}), file=w.stdin, flush=True)
-        response = json.loads(w.stdout.readline())
-        assert response["exit"] == 2 and message in response["error"], response
+        ask(w, {"batch": str(path)}, 2, error=message)
         assert [d.exists() for d in dirs] == before
         for job in current:
             if "reference" not in job:
@@ -256,9 +237,13 @@ def check_runs(w, path, shape):
     changed = profiles("changed", [64, 64, 64])
     actual = ask(w, {"batch": {"direct_glbs": changed}})["jobs"]
     revised = hashlib.sha256(shape.read_bytes()).hexdigest()
-    assert revised != digest and all(r["source_sha256"] == revised for r in actual)
-    assert all(r["studio_key"] != rows[0]["studio_key"] for r in actual)
-
+    assert revised != digest
+    for job, row in zip(changed, actual, strict=True):
+        root = Path("runs") / job["name"]
+        assert Path(row["evidence"]) == root
+        manifest = json.loads((root / "manifest.json").read_bytes())
+        assert row["source_sha256"] == manifest["source_sha256"] == revised
+        assert row["studio_key"] == manifest["studio_key"] != rows[0]["studio_key"]
 
 def check(w, path):
     check_retry()
@@ -273,8 +258,7 @@ def check(w, path):
     assert reply["studio_key"] == control["studio_key"]
     pins = json.loads(Path("assets/surfaces.json").read_bytes())["models"]
     batch = jobs("full")
-    for job in batch:
-        f = Path(job["input"])
+    for f in {Path(job["input"]) for job in batch}:
         assert hashlib.sha256(f.read_bytes()).hexdigest() == pins[f.stem]
     path.write_text(json.dumps(batch))
     for bad in [{"name": "bad"}, {"module_only": True}, {"all": True}]:
@@ -304,10 +288,16 @@ def check(w, path):
             ),
         )
         assert Path(replay["game_module"]).read_bytes() == expected
+    duplicate = dict(batch[0], name="duplicate")
+    for invalid in (
+        [duplicate, dict(duplicate, name="DUPLICATE")],
+        [dict(batch[0], name="wrong-route", direct_glb=False)],
+    ):
+        path.write_text(json.dumps(invalid))
+        ask(w, {"batch": str(path)}, 2, error=f"job {len(invalid) - 1}: expected uniquely named")
+        assert not any((Path("runs") / job["name"]).exists() for job in invalid)
     for invalid in [
         [],
-        [batch[0], dict(batch[0], name=batch[0]["name"].upper())],
-        [dict(batch[0], direct_glb=False)],
         [
             dict(batch[0], name="parallel-sibling"),
             dict(batch[1], name="missing", input="missing.glb"),
@@ -324,7 +314,7 @@ def check(w, path):
             {"native_materials_only": True},
         ]
     ):
-        ask(w, dict(dict(batch[2], name=f"bad-{i}"), **bad), 2)
+        ask(w, {**batch[2], "name": f"bad-{i}", **bad}, 2)
     reply = ask(w, dict(batch[0], name="recovered"))
     assert reply["direct_glb"]
 
@@ -345,21 +335,8 @@ if __name__ == "__main__":
         shutil.copy(catalog, root / "assets")
         for model in MODELS:
             shutil.copy(source / (model + ".glb"), root / ".local/surfaces")
-        os.chdir(root)
-        try:
-            with subprocess.Popen(
-                [exe, "--worker"],
-                text=True,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-            ) as w:
-                try:
-                    check(w, root / "batch.json")
-                finally:
-                    w.stdin.close()
-            assert w.returncode == 0
-        finally:
-            os.chdir(root.parent.parent)
+        with chdir(root), text_worker(exe) as w:
+            check(w, root / "batch.json")
     print(
         "Six direct modules, packet parity, replay, batch isolation and worker recovery passed"
     )

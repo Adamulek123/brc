@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import bench_agent as agent
+import bench_drafts as drafts
 import bench_mobile as mobile
 import bench_visual_pair as pair
 import holdout
@@ -20,9 +21,23 @@ import score_holdout as scorer
 
 @unittest.skipUnless(sys.platform == "win32", "Windows preview harness")
 class PreviewTests(unittest.TestCase):
-    def test_shared_windows_counters(self):
+    def test_verification_needs_another_run(self):
         import bench
 
+        with patch.object(bench, "outputs", return_value={"a": b"x"}) as read, \
+             redirect_stdout(io.StringIO()) as log:
+            bench.verify_outputs([[{"name": "first"}]])
+            read.assert_called_once_with("first")
+            self.assertIn("no cross-run comparison", log.getvalue())
+            read.side_effect = [{"a": b"x"}, {"a": b"y"}]
+            with self.assertRaisesRegex(RuntimeError, "second differs"):
+                bench.verify_outputs([[{"name": "first"}], [{"name": "second"}]])
+
+    def test_shared_windows_counters(self):
+        import bench
+        import runpy
+
+        runpy.run_path(bench.__file__)
         with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
             child.wait()
             sample = mobile._sample(child, None, b"", 0)
@@ -89,6 +104,31 @@ os.close(1)
              patch.object(mobile, "trial", replace), self.assertRaisesRegex(ValueError, "compiler changed"):
             mobile.main()
 
+    def test_selection_must_name_the_only_module(self):
+        (self.work / ".local").mkdir()
+        other = self.work / "Scene.rbxmx"
+        other.touch()
+
+        def fake(exe, work, request):
+            (work / "Scene.rbxmx").touch()
+            return 0, dict(visual="compiler_control", selected={"module": str(other)}), {}
+
+        with patch.object(mobile, "ROOT", self.work), self.assertRaisesRegex(ValueError, "selected path"):
+            mobile.trial("brc", self.work / "input.glb", fake)
+
+    def test_draft_rechecks_decoded_limit(self):
+        (self.work / ".local").mkdir()
+        cost = dict(triangles=6001, mesh_parts=1, packet_bytes=80, texture_rgba_bytes=4)
+
+        def fake(exe, work, request):
+            (work / "manifest.json").write_text('{"source_sha256":"input"}')
+            selected = dict(module="Scene.rbxmx", actual=cost)
+            return 0, dict(resource_passed=True, gate_passed=None, selected=selected), {}
+
+        with patch.object(drafts, "ROOT", self.work), patch.object(drafts, "packet_cost", return_value=(cost, "key")):
+            with self.assertRaisesRegex(ValueError, "triangles"):
+                drafts.measure("brc", {"path": "input.glb", "sha256": "input"}, {}, fake)
+
     def test_optimized_entrypoint(self):
         result = subprocess.run([sys.executable, "-B", "-O", mobile.__file__, "--help"],
                                 capture_output=True)
@@ -129,6 +169,17 @@ os.close(1)
         with patch.object(holdout, "ROOT", self.work), self.assertRaisesRegex(ValueError, "split key"):
             holdout.prepare()
         self.assertEqual(key.read_bytes(), b"short")
+
+    def test_pinned_download(self):
+        with patch("urllib.request.build_opener") as opener:
+            responses = opener.return_value.open
+            responses.side_effect = [io.BytesIO(b'data-download-id="1ab"'),
+                                     io.BytesIO(b'{"url":"https://kenney.nl/download/test"}'),
+                                     io.BytesIO(b"archive"), io.BytesIO(bytes(1024 * 1024 + 1))]
+            expected = hashlib.sha256(b"archive").hexdigest()
+            self.assertEqual(holdout.download_archive("test", expected), b"archive")
+            with self.assertRaisesRegex(ValueError, "Oversized"):
+                holdout.download_archive("test", expected)
 
     def test_hybrid_preflight_and_private_diagnostic(self):
         root = self.work / "set"

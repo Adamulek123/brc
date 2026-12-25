@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from PIL import Image, ImageChops
-from test_worker import ask
+from test_worker import ask, text_worker
 
 native = {"CompareMetallic", "MetalRoughSpheres", "MetalRoughSpheresNoTextures"}
 cache = Path(".local/surfaces")
@@ -38,49 +38,38 @@ def check(args):
     out = Path("runs") / args.name
     out.mkdir(parents=True)
     results = {}
-    with subprocess.Popen(
-        [str(Path(args.binary).resolve()), "--worker"],
-        text=True,
-        encoding="utf-8",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as w:
-        try:
-            for name in names:
-                src = cache / (name + ".glb")
-                job = args.name + "-" + name
-                result = ask(w, {"input": str(src), "name": job, "atlas_size": 256})
-                blockers = result["material_blockers"]
-                assert (not blockers) == (name in native), (name, blockers)
-                if name.startswith("Iridescence") or name == "CompareIridescence":
-                    assert "KHR_materials_iridescence" in blockers
-                stage = Path(result["evidence"]) / "stage/scene.brcstage"
-                strict = ask(
-                    w,
-                    {
-                        "input": str(stage),
-                        "name": job + "-strict",
-                        "native_materials_only": True,
-                    },
-                    0 if name in native else 2,
-                )
-                if strict:
-                    assert strict["studio_key"] == result["studio_key"]
-                else:
-                    assert not (
-                        Path("runs") / (job + "-strict") / "Scene.rbxmx"
-                    ).exists()
-                results[name] = {
-                    "blockers": blockers,
-                    "triangles": result["source_triangles"],
-                }
-                print(
-                    name, "requires translation" if blockers else "native", flush=True
-                )
-        finally:
-            w.stdin.close()
-    if w.returncode:
-        raise RuntimeError(f"worker exited with {w.returncode}")
+    with text_worker(args.binary) as w:
+        for name in names:
+            src = cache / (name + ".glb")
+            job = args.name + "-" + name
+            result = ask(w, {"input": str(src), "name": job, "atlas_size": 256})
+            blockers = result["material_blockers"]
+            assert (not blockers) == (name in native), (name, blockers)
+            if name.startswith("Iridescence") or name == "CompareIridescence":
+                assert "KHR_materials_iridescence" in blockers
+            stage = Path(result["evidence"]) / "stage/scene.brcstage"
+            strict = ask(
+                w,
+                {
+                    "input": str(stage),
+                    "name": job + "-strict",
+                    "native_materials_only": True,
+                },
+                0 if name in native else 2,
+            )
+            if strict:
+                assert strict["studio_key"] == result["studio_key"]
+            else:
+                assert not (
+                    Path("runs") / (job + "-strict") / "Scene.rbxmx"
+                ).exists()
+            results[name] = {
+                "blockers": blockers,
+                "triangles": result["source_triangles"],
+            }
+            print(
+                name, "requires translation" if blockers else "native", flush=True
+            )
     if args.views:
         with (out / "views.log").open("wb") as stream:
             subprocess.run(
@@ -103,13 +92,18 @@ def check(args):
                 check=True,
             )
         for name in names:
-            frames = [
-                Image.open(out / f"{name}-{i}.png").convert("RGB") for i in range(3)
-            ]
-            assert all(
-                im.size == (256, 256) and im.convert("L").getextrema()[1] > 30
-                for im in frames
-            ), name
+            cameras = json.loads((out / f"{name}-cameras.json").read_bytes())
+            assert len(cameras) == len({tuple(map(tuple, m)) for m in cameras}) == 3, name
+            frames = []
+            for i in range(3):
+                with Image.open(out / f"{name}-{i}.png") as image:
+                    assert image.size == (256, 256) and image.mode == "RGBA", name
+                    alpha = image.getchannel("A")
+                    assert alpha.getbbox(), name
+                    frame = Image.new("RGB", image.size)
+                    frame.paste(image, mask=alpha)
+                    assert frame.convert("L").getextrema()[1] > 30, name
+                    frames.append(frame)
             assert all(
                 ImageChops.difference(a, b).getbbox()
                 for a, b in itertools.pairwise(frames)

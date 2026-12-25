@@ -1,5 +1,4 @@
 """Check both agent transports against real file and inline batches."""
-import ctypes
 import hashlib
 import json
 import struct
@@ -7,29 +6,31 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-import zlib
+from contextlib import chdir
 from pathlib import Path
 
+from PIL import Image
 from test_direct import triangle
+from test_source import rgb_png
+from test_worker import binary_request, embedded
+
+
+def check_packet(root, packet):
+    xml = ET.parse(root / "Benchmark.rbxlx")
+    chunks = xml.findall(".//Item[@class='StringValue']/Properties/string[@name='Value']")
+    assert "".join(node.text for node in chunks).encode() == packet
 
 
 def check_packet_spill(ask, job):
-    def chunk(name, data):
-        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-
     width = 800
-    header = struct.pack(">IIBBBBB", width, width, 8, 2, 0, 0, 0)
-    pixels = (b"\x00" + bytes([17, 81, 234]) * width) * width
-    Path("oversize.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-                                     + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    pixels = bytes([17, 81, 234]) * width
+    Path("oversize.png").write_bytes(rgb_png(width, width, [pixels] * width))
     row = ask(dict(job, name="spill", albedo="oversize.png"))
     root = Path(row["evidence"])
     packet = (root / "model/1.json").read_bytes()
     assert len(packet) > 3 * 1024 * 1024
     assert hashlib.sha256(packet).hexdigest() == row["packet_sha256"]
-    xml = ET.parse(root / "Benchmark.rbxlx")
-    chunks = [node.text for node in xml.findall(".//Item[@class='StringValue']/Properties/string[@name='Value']")]
-    assert "".join(chunks).encode() == packet
+    check_packet(root, packet)
     pair = [dict(job, name="before-spill"), dict(job, name="batch-spill", albedo="oversize.png")]
     spill = ask({"batch": pair})["jobs"][1]
     assert spill["studio_key"] == row["studio_key"]
@@ -146,14 +147,8 @@ def binary_checks(ask):
 
 
 def preview_checks(ask, first, second):
-    def chunk(name, data):
-        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-
-    header = struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)
-    pixels = (b"\x00" + bytes([255, 0, 0]) * 256) * 256
-    Path("keyed.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-                                  + chunk(b"tRNS", struct.pack(">3H", 255, 0, 0))
-                                  + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    red = (255, 0, 0)
+    Image.new("RGB", (256, 256), red).save("keyed.png", transparency=red)
     cloth = dict(first, name="quick-cloth", reference="runs/cloth/model/1.png")
     shoe = dict(second, name="quick-shoe")
     before = set(Path("runs").iterdir())
@@ -183,7 +178,9 @@ def preview_checks(ask, first, second):
         assert files == {"model/1.png", "manifest.json"}
         manifest = json.loads((root / "manifest.json").read_bytes())
         assert not {"studio_key", "packet_sha256"} & manifest.keys()
-        png = Path(row["preview"]).read_bytes()
+        preview = root / "model/1.png"
+        assert Path(row["preview"]) == preview
+        png = preview.read_bytes()
         assert png == Path("runs", original["name"], "model/1.png").read_bytes()
         assert row["preview_only"] and "source_sha256" not in row
         assert row["preview_sha256"] == manifest["preview_sha256"] == hashlib.sha256(png).hexdigest()
@@ -197,9 +194,8 @@ def preview_checks(ask, first, second):
     miss = ask(dict(batch, batch=[bad, dict(shoe, name="quick-again")], brief=True), 1)["result"]
     assert miss["gate_passed"] is False and not miss["jobs"][0]["comparison"]["passed"]
     assert len(miss["jobs"]) == 2
-    jobs = [dict(bad, name="quick-first"), dict(shoe, reference="keyed.png"),
+    jobs = [dict(bad, name="quick-first"), dict(shoe, name="quick-invalid", reference="keyed.png"),
             dict(shoe, name="quick-untouched")]
-    jobs[1]["name"] = "quick-invalid"
     recovery = ask(dict(batch, batch=jobs, recover=True), 2)["progress"]
     done, = recovery["completed"]
     assert done["gate_passed"] is False and done["comparison"] == miss["jobs"][0]["comparison"]
@@ -246,10 +242,12 @@ def verdict_checks(ask, cloth, bad, shoe, good, miss):
         dict(batch=[dict(cloth, verdict_only=True)]), dict(batch=[cloth], fail_fast=True, check=True),
         dict(batch=[cloth, dict(cloth, name=cloth["name"].upper())]),
         dict(batch=[dict(cloth, name=str(i)) for i in range(65)]), dict(batch=[]),
-        dict(batch={"sequence": dict(directory="poses", prefix="take", frames=[1])}),
         dict(invalid, check=True), invalid,
     ]:
         ask(dict(options, verdict_only=True), 2)
+    missing = dict(directory="poses", prefix="take", frames=[0])
+    error = ask(dict(batch={"sequence": missing}, verdict_only=True), 2)
+    assert "job 0: verdict_only requires a reference" in error["error"], error
     for check in (True, False):
         item = ask(dict(cloth, verdict_only=True, check=check))
         if check:
@@ -257,7 +255,9 @@ def verdict_checks(ask, cloth, bad, shoe, good, miss):
         else:
             assert item["gate_passed"] and item["comparison"] == good["comparison"]
             digest = item["rgb_sha256"]
-            assert len(bytes.fromhex(digest)) == 32
+            with Image.open(good["preview"]) as image:
+                assert image.mode == "RGB" and image.size == (256, 256)
+                assert digest == hashlib.sha256(image.tobytes()).hexdigest()
         assert item["name"] == cloth["name"] and item["verdict_only"]
         assert not {"evidence", "preview", "preview_sha256", "studio_key"} & item.keys()
     early = ask(dict(request, fail_fast=True, brief=True), 1)["result"]
@@ -322,9 +322,7 @@ def snapshots(ask):
         assert full["studio_key"] == row["studio_key"]
         packet = (folder / "model/1.json").read_bytes()
         assert hashlib.sha256(packet).hexdigest() == full["packet_sha256"]
-        xml = ET.parse(folder / "Benchmark.rbxlx")
-        chunks = xml.findall(".//Item[@class='StringValue']/Properties/string[@name='Value']")
-        assert "".join(node.text for node in chunks).encode() == packet
+        check_packet(folder, packet)
         for file in ("Benchmark.rbxlx", "model/1.png", "model/1.json"):
             assert (folder / file).read_bytes() == (Path(full["evidence"]) / file).read_bytes()
     missing = [dict(first, name=f"miss{i}", input=f"absent{i}.json") for i in range(2)]
@@ -363,25 +361,32 @@ def exercise(request, embedded):
         return response.get("result") if not exit_code else response
 
     caps = ask({"capabilities": True})
-    assert caps["protocol"] == 1 and caps["benchmark_suites"] != embedded
-    assert caps["scores_only"] != embedded
-    assert caps["focus"] != embedded
+    assert caps["protocol"] == 1
+    for key in ("benchmark_suites", "scores_only", "focus", "keep_blender"):
+        assert caps[key] is (not embedded), key
+    assert caps["fit"]["keep_blender_jsonl"] is (not embedded)
     assert caps["snapshot_preview_only"] and caps["snapshot_reference"]
     assert caps["snapshot_samples"] == {"default": 32, "minimum": 4}
     assert caps["snapshot_sequence"] and caps["snapshot_recovery"]
     if embedded:
         ask({"focus": ["burst/6"]}, 2)
         ask({"scores_only": True, "all": True}, 2)
-    assert caps["keep_blender"] != embedded and "object" in caps["batch"]
-    assert caps["fit"]["keep_blender_jsonl"] != embedded
+    assert "object" in caps["batch"]
     triangle(Path("shape.glb"))
     fit = dict(input="shape.glb", triangles=3000, texture_bytes=524288, packet_bytes=1600000)
     reply = ask({"fit": fit, "check": True})
     assert reply["plan"]["control"]
     for bad in ([fit, dict(fit, parts=None)], [fit, dict(fit, extra=True)], [fit] * 65):
         ask(bad, 2)
+    Path("source.blend").write_bytes(b"preflight only")
     if embedded:
-        ask({"fit": dict(fit, input="source.blend"), "keep_blender": True}, 2)
+        error = ask({"fit": dict(fit, input="source.blend"), "keep_blender": True}, 2)
+        assert "keep_blender requires a .blend input on the JSON Lines worker" in error["error"], error
+    Path("source.brcstage").write_bytes(b"preflight only")
+    error = ask({"input": "source.brcstage", "frames": "1:2"}, 2)
+    assert "stage already sampled" in error["error"], error
+    error = ask({"input": "source.blend", "frames": "2:1", "check": True}, 2)
+    assert "expected START:END[:STEP]" in error["error"], error
     ask({"fit": dict(fit, triangles=1)}, 2)
     a = dict(name="first", input="shape.glb", direct_glb=True, atlas_size=64)
     b = dict(a, name="second", mobile=True, module_only=True)
@@ -396,8 +401,6 @@ def exercise(request, embedded):
         {"batch": [a, dict(b, input="absent.glb")], "check": True},
         {"batch": [a], "check": True, "brief": True},
         {"input": "shape.glb", "direct_glb": True, "reference": "absent.png", "check": True},
-        {"input": "missing.brcstage", "frames": "1:2"},
-        {"input": "missing.blend", "frames": "2:1"},
         {"capabilities": True, "input": "shape.glb"},
         {"check": True},
     ]:
@@ -420,6 +423,7 @@ def exercise(request, embedded):
     assert caps["direct_glb_decode_plan"]
     assert [row["decode_job"] for row in plan["jobs"]] == [0, 0]
     independent = ask({"batch": [a, b], "check": True})
+    assert [row["budget"] for row in independent["jobs"]] == [18000, 6000]
     assert all("decode_job" not in row for row in independent["jobs"])
     # Distinct spellings are independent, even when they resolve to the same file.
     paths = ["shape.glb", "./shape.glb"]
@@ -429,19 +433,24 @@ def exercise(request, embedded):
     ]
     grouped = ask({"batch": {"direct_glbs": entries}, "check": True})
     assert [j["decode_job"] for j in grouped["jobs"]] == [0, 0, 0, 0, 4, 5, 6, 6, 6]
-    Path("source.blend").write_bytes(b"preflight only")
     profiles = [dict(name=f"blend-{i}", input="source.blend", direct_blend=True) for i in range(2)]
     mixed = ask({"batch": dict(batch, profiles=profiles), "check": True})
     assert [j.get("decode_job") for j in mixed["jobs"]] == [None, None, 2, 2]
     assert not Path("runs").exists()
     full = ask({"batch": batch})
     fitted = ask({"fit": fit, "brief": True})
-    assert fitted["selected"]["visual_passed"] and Path(fitted["selected"]["module"]).is_file()
+    assert fitted["selected"]["visual_passed"]
+    original = Path(fitted["selected"]["module"]).resolve(strict=True)
+    expected = original.read_bytes()
     packed = ask([fit, dict(fit, packet_bytes=1), fit], 1)["result"]["fits"]
     assert [r["exit"] for r in packed] == [0, 1, 0]
-    original = Path(fitted["selected"]["module"]).read_bytes()
-    for row in (packed[0], packed[2]):
-        assert Path(row["result"]["selected"]["module"]).read_bytes() == original
+    modules = [original] + [
+        Path(row["result"]["selected"]["module"]).resolve(strict=True)
+        for row in (packed[0], packed[2])
+    ]
+    assert len({path.parent for path in modules}) == 3
+    for path in modules:
+        assert path.read_bytes() == expected
     src = Path(fit["input"])
     data = src.read_bytes()
     src.write_bytes(b"broken")
@@ -487,42 +496,17 @@ def exercise(request, embedded):
 
 def main():
     if len(sys.argv) == 2:
-        lib = ctypes.CDLL(sys.argv[1])
-        lib.brc_call.argtypes = [ctypes.c_char_p]
-        lib.brc_call.restype = ctypes.c_void_p
-        lib.brc_free.argtypes = [ctypes.c_void_p]
-        lib.brc_free.restype = None
-
-        def request(data):
-            ptr = lib.brc_call(data)
-            assert ptr
-            try:
-                return ctypes.string_at(ptr)
-            finally:
-                lib.brc_free(ptr)
-
-        exercise(request, True)
+        exercise(embedded(sys.argv[1]), True)
         return
     exe, bridge = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
-    for embedded in (False, True):
+    for use_bridge in (False, True):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
-            if embedded:
+            if use_bridge:
                 subprocess.run([sys.executable, Path(__file__).resolve(), bridge], cwd=temp, check=True)
                 continue
             with subprocess.Popen([exe, "--worker"], cwd=temp, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as w:
-                def request(data):
-                    w.stdin.write(data + b"\n")
-                    w.stdin.flush()
-                    return w.stdout.readline()
-
-                import os
-                original = Path.cwd()
-                try:
-                    os.chdir(temp)
-                    exercise(request, False)
-                finally:
-                    os.chdir(original)
-                    w.stdin.close()
+                with w.stdin, chdir(temp):
+                    exercise(binary_request(w), False)
             assert w.returncode == 0
             caps = subprocess.check_output([exe, "--capabilities"], cwd=temp)
             assert json.loads(caps)["protocol"] == 1

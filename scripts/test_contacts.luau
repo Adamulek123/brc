@@ -86,7 +86,8 @@ local function moving(name,enabled)
         end
     end
     local s=h("stats")
-    s.meshDepth,s.checked,s.stepMs=depth,checks,cpu*1000/72
+    if checks>0 then s.meshDepth=depth end
+    s.checked,s.stepMs=checks,cpu*1000/72
     s.travel=(obstacle.CFrame*center-initial).Magnitude
     h("clear")
     return s

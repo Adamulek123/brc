@@ -6,10 +6,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $entry = $PSCommandPath
-$repo = Split-Path $PSScriptRoot
-$gitDir = git -C $repo rev-parse --path-format=absolute --git-common-dir
-if (!$gitDir) { throw 'Cannot locate shared run directory.' }
-$root = Join-Path (Split-Path $gitDir) '.local/StudioRuns'
 $placeKind = 'ClientProbe'
 $Owner = 'compiler-client'
 $LeaseMinutes = 20

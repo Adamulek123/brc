@@ -4,7 +4,6 @@ Run from the checkout with Python 3.11+, the release CLI and the embedded librar
 Optionally supply a third argument, rig.blend from blender/relight_probe.py, for
 mixed direct Blender, GLB and stage batches.
 """
-import ctypes
 import hashlib
 import json
 import struct
@@ -16,6 +15,7 @@ from functools import cache
 from pathlib import Path
 
 from PIL import Image, ImageChops
+from test_worker import binary_request, embedded
 
 
 def cli(exe, *args, code=0):
@@ -146,8 +146,9 @@ def exercise(request, jobs, bad, lit, legacy, models):
     def ask(payload, code=0):
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         reply = json.loads(request(raw.encode()))
-        assert reply["exit"] == code, (payload, reply)
-        if code == 2:
+        allowed = code if isinstance(code, tuple) else (code,)
+        assert reply["exit"] in allowed, (payload, reply)
+        if reply["exit"] == 2:
             assert reply["error"] and "result" not in reply
             return reply
         return reply["result"]
@@ -199,12 +200,8 @@ def exercise(request, jobs, bad, lit, legacy, models):
     # The second job reads the same source with a different atlas. Compare
     # to an independent request, then check a reference failure on that job.
     other = dict(metal, name="second", mobile=True, lods=1, atlas_size=32, scene_views={"1": ref})
-    def measured(payload):
-        reply = json.loads(request(json.dumps(payload).encode()))
-        assert reply["exit"] in (0, 1)
-        return reply["result"]
-    separate = measured(dict(other, verdict_only=True))
-    pair = measured(dict(batch, batch=[metal, other]))
+    separate = ask(dict(other, verdict_only=True), (0, 1))
+    pair = ask(dict(batch, batch=[metal, other]), (0, 1))
     assert pair["jobs"][1] == separate
     missing = dict(other, scene_views={"1": "../missing.png"})
     interrupted = ask(dict(batch, batch=[metal, missing], recover=True), 2)["progress"]
@@ -234,24 +231,6 @@ def exercise(request, jobs, bad, lit, legacy, models):
     check_batch(result, retry, models)
     assert result["jobs"][0]["views"]["unlit"]["passed"]
     assert not result["jobs"][0]["views"]["2"]["passed"]
-
-
-def embedded(bridge):
-    lib = ctypes.CDLL(str(bridge))
-    lib.brc_call.argtypes = [ctypes.c_char_p]
-    lib.brc_call.restype = ctypes.c_void_p
-    lib.brc_free.argtypes = [ctypes.c_void_p]
-    lib.brc_free.restype = None
-
-    def request(data):
-        ptr = lib.brc_call(data)
-        assert ptr
-        try:
-            return ctypes.string_at(ptr)
-        finally:
-            lib.brc_free(ptr)
-
-    return request
 
 
 def command_line(exe, jobs, bad, lit, models):
@@ -293,12 +272,7 @@ def main():
         with chdir("blocked"):
             block = command_line(exe, jobs, bad, lit, models)
             with subprocess.Popen([exe, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as w:
-                def request(data):
-                    w.stdin.write(data + b"\n")
-                    w.stdin.flush()
-                    return w.stdout.readline()
-
-                exercise(request, *cases)
+                exercise(binary_request(w), *cases)
             assert w.returncode == 0
             exercise(embedded(bridge), *cases)
             assert list(Path(".").iterdir()) == [block] and block.read_bytes() == b"occupied"

@@ -1,17 +1,37 @@
 """Blender diagnostic for a named edge_suite job. Never replaces the 16-sample verdict."""
 
-import hashlib
 import json
 import sys
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from production_views import sha
 from verify_lighting import ANGLES, POWERS, compare, measure, read_png
 
 
-def digest(path):
-    with open(path, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+def verify(job, expected=None):
+    for label in ("source", "module"):
+        field = label + "_sha256"
+        if expected is not None and job[field] != expected[field]:
+            raise ValueError(f"{label} does not match the screened artifact")
+        if sha(Path(job[label])) != job[field]:
+            raise ValueError(f"{label} bytes changed")
+
+
+def same_seed_exact(folder, views):
+    expected = [(p, y, power) for p, y in ANGLES for power in POWERS]
+    if [(v["pitch"], v["yaw"], v["light_scale"]) for v in views] != expected:
+        raise ValueError("incomplete same-seed control")
+    # Include RGB under zero alpha, which the visible-error metric ignores.
+    for i in range(1, len(ANGLES) + 1):
+        for j in range(1, len(POWERS) + 1):
+            source = read_png(folder / f"source-{i}-{j}.png")
+            repeat = read_png(folder / f"module-{i}-{j}.png")
+            if not np.array_equal(source, repeat):
+                return False
+    return True
 
 
 def source_control(dest):
@@ -39,15 +59,7 @@ def main(directory, key, dest, expected=None):
     jobs = json.loads((directory / "lights.json").read_bytes())
     (job,) = [j for j in jobs if j["id"] == key]
 
-    def check():
-        for label in ("source", "module"):
-            field = label + "_sha256"
-            if expected is not None and job[field] != expected[field]:
-                raise ValueError(f"{label} does not match the screened artifact")
-            if digest(job[label]) != job[field]:
-                raise ValueError(f"{label} bytes changed")
-
-    check()
+    verify(job, expected)
     dest.mkdir(parents=True)
     results = {}
     for samples in (16, 256):
@@ -60,15 +72,15 @@ def main(directory, key, dest, expected=None):
             )
             results[label] = rows
             print(label, max(v["color"] for v in rows["views"]), flush=True)
-    check()
+    verify(job, expected)
     report = {
         "id": key,
         "source_sha256": job["source_sha256"],
         "module_sha256": job["module_sha256"],
         "reference_seed": 7,
         "source_16_vs_256": source_control(dest),
-        "same_seed_exact": all(
-            r["color"] == 0 and r["iou"] == 1 for r in results["16-source-7"]["views"]
+        "same_seed_exact": same_seed_exact(
+            dest / "16-source-7", results["16-source-7"]["views"]
         ),
         "diagnostic": True,
         "results": results,

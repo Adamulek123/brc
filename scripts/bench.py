@@ -16,7 +16,8 @@ class Memory(Structure):
                                     'peak_nonpaged', 'nonpaged', 'commit', 'peak_commit')]
 
 
-stats = windll.psapi.GetProcessMemoryInfo
+# Keep the signature local to this Memory type, even if loaded as __main__ too.
+stats = windll.psapi['GetProcessMemoryInfo']
 stats.argtypes = [HANDLE, POINTER(Memory), DWORD]
 stats.restype = BOOL
 
@@ -48,12 +49,20 @@ def measure(exe, name, extra):
     if not report['gate_passed'] or report['completed'] != report['selected']:
         raise RuntimeError(log)
     frames = len(json.loads((root / 'scores.json').read_bytes())['frames'])
-    result = dict(name=name, wall_ms=round(elapsed, 2), engine_ms=report['ms'], frames=frames,
-                  reused=report.get('reused', 0),
-                  peak_ws=mem.peak_ws, peak_commit=mem.peak_commit)
+    return record(name, elapsed, report['ms'], frames, report.get('reused', 0), mem)
+
+
+def record(name, wall_ms, engine_ms, frames, reused, mem):
+    result = dict(name=name, wall_ms=round(wall_ms, 2), engine_ms=engine_ms, frames=frames,
+                  reused=reused, peak_ws=mem.peak_ws, peak_commit=mem.peak_commit)
     print(result, flush=True)
-    (root/'timing.json').write_text(json.dumps(result, indent=2))
+    (Path('runs') / name / 'timing.json').write_text(json.dumps(result, indent=2))
     return result
+
+
+def medians(results):
+    return {k: statistics.median(r[k] for r in results)
+            for k in ('wall_ms', 'engine_ms', 'peak_ws', 'peak_commit')}
 
 
 def outputs(name):
@@ -65,6 +74,22 @@ def outputs(name):
             with path.open('rb') as f:
                 files[path.relative_to(root)] = hashlib.file_digest(f, 'sha256').digest()
     return files
+
+
+def verify_outputs(groups):
+    names = (row['name'] for group in groups for row in group)
+    reference = outputs(next(names))
+    compared = False
+    for name in names:
+        files = outputs(name)
+        diff = [str(p) for p in files.keys() | reference.keys() if files.get(p) != reference.get(p)]
+        if diff:
+            raise RuntimeError(f"{name} differs in {len(diff)} files, including {diff[:5]}")
+        compared = True
+    if compared:
+        print(f'{len(reference)} identical outputs per run')
+    else:
+        print('Only one run, no cross-run comparison')
 
 
 if __name__ == '__main__':
@@ -99,14 +124,6 @@ if __name__ == '__main__':
                 raise RuntimeError(f"Unexpected reuse in {result['name']}")
             times[j].append(result)
     for (exe, extra), results in zip(modes, times):
-        print(exe, extra, {k: statistics.median(r[k] for r in results)
-                    for k in ('wall_ms','engine_ms','peak_ws','peak_commit')})
+        print(exe, extra, medians(results))
     if args.verify:
-        reference = outputs(times[0][0]['name'])
-        for results in times:
-            for result in results:
-                files = outputs(result['name'])
-                diff = [str(p) for p in files.keys() | reference.keys() if files.get(p) != reference.get(p)]
-                if diff:
-                    raise RuntimeError(f"{result['name']} differs in {len(diff)} files, including {diff[:5]}")
-        print(f'{len(reference)} identical outputs per run')
+        verify_outputs(times)

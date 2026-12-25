@@ -100,11 +100,16 @@ def check_profile_images():
             data[:] = np.arange(data.size) % 251 / 250
 
     targets = [(None, size) for size in (512, 256, 128, 64, 32)]
-    for count in (1, 4, 25):
+    for count, widths in (
+        (1, [28, 60, 124, 252, 508]),
+        (4, [12, 28, 60, 124, 252]),
+        (25, [8, 21, 47, 98]),
+    ):
         profiles = ProfileImages(targets, count)
         image = Source()
         expected = Source()
-        for side in reversed(profiles.widths):
+        assert profiles.widths == widths
+        for side in reversed(widths):
             tiles = TileImages(side, profiles)
             tile = tiles[image]
             cached = tiles[image]
@@ -263,7 +268,7 @@ def address_cases(root):
 
 
 def test(binary, rig, stress_seed):
-    from test_worker import ask
+    from test_worker import ask, text_worker
 
     tag = "blend-" + uuid.uuid4().hex[:8]
     root = Path("runs", tag).resolve()
@@ -290,162 +295,149 @@ def test(binary, rig, stress_seed):
     (root / "broken.blend").write_bytes((root / "flat.blend").read_bytes()[:64])
     address_cases(root)
     batch = root / "batch.json"
-    with subprocess.Popen(
-        [str(binary.resolve()), "--worker"],
-        text=True,
-        encoding="utf-8",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as w:
-        try:
+    with text_worker(binary) as w:
 
-            def job(name, frames="2:12:5"):
-                return {
-                    "input": str(root / (name + ".blend")),
-                    "relightable": True,
-                    "frames": frames,
-                    "name": f"{tag}-{name}",
-                }
+        def job(name, frames="2:12:5"):
+            return {
+                "input": str(root / (name + ".blend")),
+                "relightable": True,
+                "frames": frames,
+                "name": f"{tag}-{name}",
+            }
 
-            policy = {"triangles": 3000, "texture_bytes": 524288, "packet_bytes": 1600000}
+        policy = {"triangles": 3000, "texture_bytes": 524288, "packet_bytes": 1600000}
 
-            def fit(name, keep=True):
-                request = {
-                    "fit": dict(policy, input=job(name)["input"]),
-                    "keep_blender": keep,
-                }
-                result = ask(w, request)
-                assert result["gate_passed"] and result["resource_passed"]
-                return (
-                    result["control"]["rgb_sha256"],
-                    result["selected"]["metrics"],
-                    Path(result["selected"]["module"]).read_bytes(),
-                )
+        def fit(name, keep=True):
+            request = {
+                "fit": dict(policy, input=job(name)["input"]),
+                "keep_blender": keep,
+            }
+            result = ask(w, request)
+            assert result["gate_passed"] and result["resource_passed"]
+            return (
+                result["control"]["rgb_sha256"],
+                result["selected"]["metrics"],
+                Path(result["selected"]["module"]).read_bytes(),
+            )
 
-            original = fit("flat", False)
-            kept = fit("flat")
-            assert kept == original
-            broken = dict(policy, input=job("broken")["input"])
-            ask(w, {"fit": broken, "keep_blender": True}, 2)
-            kept = fit("flat")
-            assert kept == original
-            fresh = fit("flat", False)
-            assert fresh == original
+        original = fit("flat", False)
+        kept = fit("flat")
+        assert kept == original
+        broken = dict(policy, input=job("broken")["input"])
+        ask(w, {"fit": broken, "keep_blender": True}, 2)
+        kept = fit("flat")
+        assert kept == original
+        fresh = fit("flat", False)
+        assert fresh == original
 
-            for name, reason in [
-                ("broken", "truncated"),
-                ("duplicate", "duplicate .blend block address"),
-                ("bad-render", "invalid .blend RenderInfo"),
-                ("curved", "nonlinear"),
-                ("modifier", "modifiers"),
-                ("coat", "Coat Weight"),
-                ("uv", "UV range"),
-                ("linked", "light_linking"),
-            ]:
-                print(
-                    json.dumps(dict(job(name), direct_blend=True)),
-                    file=w.stdin,
-                    flush=True,
-                )
-                err = json.loads(w.stdout.readline())
-                assert err["exit"] == 2 and reason in err["error"], err
-            inputs = [job("flat", "1:1"), job("linear"), job("shared")]
-            if rig:
-                inputs.append(dict(job("rig", "1:25:24"), input=str(rig.resolve())))
-            if stress_seed is not None:
-                inputs.extend(job(f"stress{i}", "1:9:8") for i in range(STRESS_CASES))
-            for req in inputs:
-                digest = hashlib.sha256(Path(req["input"]).read_bytes()).hexdigest()
-                stress = req["name"].startswith(f"{tag}-stress")
-                pair = [
-                    dict(req, mobile=m, name=req["name"] + str(int(m)))
-                    for m in (False, True)
-                ]
-                if stress:
-                    for r in pair:
-                        r["atlas_size"] = 128 if r["mobile"] else 256
-                batch.write_text(json.dumps({"profiles": pair}))
-                base = ask(w, {"batch": str(batch), "keep_blender": True})["jobs"]
-                native = [
-                    dict(r, direct_blend=True, name=r["name"] + "-native") for r in pair
-                ]
-                batch.write_text(json.dumps({"profiles": native}))
-                ask(w, {"batch": str(batch), "keep_blender": True}, 2)
-                result = ask(w, {"batch": str(batch)})
-                assert result["shared_evaluation"]
-                for left, right in zip(base, result["jobs"], strict=True):
-                    compare(left, right)
-                    assert right["source_sha256"] == digest
-                if stress:
-                    print(req["name"], "passed")
-                    continue
-                single = ask(w, dict(native[0], name=req["name"] + "-solo"))
-                assert single["source_sha256"] == digest
-                assert single["studio_key"] == result["jobs"][0]["studio_key"]
-                replay = ask(
-                    w,
-                    {
-                        "input": str(Path(single["evidence"]) / "stage/scene.brcstage"),
-                        "relightable": True,
-                        "name": req["name"] + "-replay",
-                    },
-                )
-                assert single["studio_key"] == replay["studio_key"]
-                stage = Path(single["evidence"]) / "stage/scene.brcstage"
-                assert replay["source_sha256"] == hashlib.sha256(stage.read_bytes()).hexdigest()
-                gated = [
-                    dict(job, name=job["name"] + "-gated", module_only=True,
-                         resource_limits={"packet_bytes": 0 if i == 0 else result["jobs"][i]["packet_bytes"]})
-                    for i, job in enumerate(native)
-                ]
-                decision = ask(w, {"batch": {"profiles": gated}, "brief": True}, 1)
-                assert decision["resource_passed"] is False and decision["gate_passed"] is None
-                rejected, accepted = decision["jobs"]
-                for row in (rejected, accepted):
-                    manifest = Path(row["evidence"]) / "manifest.json"
-                    assert json.loads(manifest.read_bytes())["source_sha256"] == digest
-                assert "game_module" not in rejected
-                assert not (Path(rejected["evidence"]) / "Scene.rbxmx").exists()
-                assert rejected["resources"]["actual"]["packet_bytes"] == single["packet_bytes"]
-                assert accepted["resources"]["passed"] and accepted["studio_key"] == result["jobs"][1]["studio_key"]
-                assert Path(accepted["game_module"]).read_bytes() == Path(result["jobs"][1]["game_module"]).read_bytes()
-                stage_check = ask(w, {
-                    "input": str(Path(single["evidence"]) / "stage/scene.brcstage"),
-                    "relightable": True, "module_only": True, "resource_limits": {"texture_rgba_bytes": 0},
-                    "name": req["name"] + "-stage-check",
-                }, 1)
-                assert stage_check["resources"]["actual"]["texture_rgba_bytes"] == single["texture_rgba_bytes"]
-                assert stage_check["resources"]["actual"]["packet_bytes"] is None
-                if req == inputs[0]:
-                    alias = ask(w, dict(job("render-alias", "1:1"), direct_blend=True))
-                    assert alias["studio_key"] == single["studio_key"]
-                    # Exercise both sides of the in-request buffer limit.
-                    # A second desktop atlas exceeds the remaining budget.
-                    # The smaller third profile must still use its own stage.
-                    more = [
-                        dict(native[0], name=req["name"] + "-first"),
-                        dict(native[0], name=req["name"] + "-large"),
-                        dict(native[1], name=req["name"] + "-last"),
-                    ]
-                    batch.write_text(json.dumps({"profiles": more}))
-                    rows = ask(w, {"batch": str(batch)})["jobs"]
-                    assert [row["studio_key"] for row in rows] == [
-                        result["jobs"][i]["studio_key"] for i in (0, 0, 1)
-                    ]
-                    for i, row in enumerate(rows):
-                        assert row["source_sha256"] == digest
-                        stage = Path(row["evidence"]) / "stage/scene.brcstage"
-                        again = ask(w, {
-                            "input": str(stage),
-                            "name": more[i]["name"] + "-replay",
-                            "mobile": more[i]["mobile"],
-                            "relightable": True,
-                        })
-                        assert row["studio_key"] == again["studio_key"]
+        for name, reason in [
+            ("broken", "truncated"),
+            ("duplicate", "duplicate .blend block address"),
+            ("bad-render", "invalid .blend RenderInfo"),
+            ("curved", "nonlinear"),
+            ("modifier", "modifiers"),
+            ("coat", "Coat Weight"),
+            ("uv", "UV range"),
+            ("linked", "light_linking"),
+        ]:
+            ask(w, dict(job(name), direct_blend=True), 2, error=reason)
+        inputs = [job("flat", "1:1"), job("linear"), job("shared")]
+        if rig:
+            inputs.append(dict(job("rig", "1:25:24"), input=str(rig.resolve())))
+        if stress_seed is not None:
+            inputs.extend(job(f"stress{i}", "1:9:8") for i in range(STRESS_CASES))
+        for req in inputs:
+            digest = hashlib.sha256(Path(req["input"]).read_bytes()).hexdigest()
+            stress = req["name"].startswith(f"{tag}-stress")
+            pair = [
+                dict(req, mobile=m, name=req["name"] + str(int(m)))
+                for m in (False, True)
+            ]
+            if stress:
+                for r in pair:
+                    r["atlas_size"] = 128 if r["mobile"] else 256
+            batch.write_text(json.dumps({"profiles": pair}))
+            base = ask(w, {"batch": str(batch), "keep_blender": True})["jobs"]
+            native = [
+                dict(r, direct_blend=True, name=r["name"] + "-native") for r in pair
+            ]
+            batch.write_text(json.dumps({"profiles": native}))
+            ask(w, {"batch": str(batch), "keep_blender": True}, 2)
+            result = ask(w, {"batch": str(batch)})
+            assert result["shared_evaluation"]
+            for left, right in zip(base, result["jobs"], strict=True):
+                compare(left, right)
+                assert right["source_sha256"] == digest
+            if stress:
                 print(req["name"], "passed")
-        finally:
-            w.stdin.close()
-    assert w.returncode == 0
+                continue
+            single = ask(w, dict(native[0], name=req["name"] + "-solo"))
+            assert single["source_sha256"] == digest
+            assert single["studio_key"] == result["jobs"][0]["studio_key"]
+            stage = Path(single["evidence"]) / "stage/scene.brcstage"
+            replay = ask(
+                w,
+                {
+                    "input": str(stage),
+                    "relightable": True,
+                    "name": req["name"] + "-replay",
+                },
+            )
+            assert single["studio_key"] == replay["studio_key"]
+            assert replay["source_sha256"] == hashlib.sha256(stage.read_bytes()).hexdigest()
+            gated = [
+                dict(job, name=job["name"] + "-gated", module_only=True,
+                     resource_limits={"packet_bytes": 0 if i == 0 else result["jobs"][i]["packet_bytes"]})
+                for i, job in enumerate(native)
+            ]
+            decision = ask(w, {"batch": {"profiles": gated}, "brief": True}, 1)
+            assert decision["resource_passed"] is False and decision["gate_passed"] is None
+            rejected, accepted = decision["jobs"]
+            for row in (rejected, accepted):
+                manifest = Path(row["evidence"]) / "manifest.json"
+                assert json.loads(manifest.read_bytes())["source_sha256"] == digest
+            assert "game_module" not in rejected
+            assert not (Path(rejected["evidence"]) / "Scene.rbxmx").exists()
+            assert rejected["resources"]["actual"]["packet_bytes"] == single["packet_bytes"]
+            assert accepted["resources"]["passed"] and accepted["studio_key"] == result["jobs"][1]["studio_key"]
+            assert Path(accepted["game_module"]).read_bytes() == Path(result["jobs"][1]["game_module"]).read_bytes()
+            stage_check = ask(w, {
+                "input": str(stage),
+                "relightable": True, "module_only": True, "resource_limits": {"texture_rgba_bytes": 0},
+                "name": req["name"] + "-stage-check",
+            }, 1)
+            assert stage_check["resources"]["actual"]["texture_rgba_bytes"] == single["texture_rgba_bytes"]
+            assert stage_check["resources"]["actual"]["packet_bytes"] is None
+            if req == inputs[0]:
+                alias = ask(w, dict(job("render-alias", "1:1"), direct_blend=True))
+                assert alias["studio_key"] == single["studio_key"]
+                # Exercise both sides of the in-request buffer limit.
+                # A second desktop atlas exceeds the remaining budget.
+                # The smaller third profile must still use its own stage.
+                more = [
+                    dict(native[0], name=req["name"] + "-first"),
+                    dict(native[0], name=req["name"] + "-large"),
+                    dict(native[1], name=req["name"] + "-last"),
+                ]
+                batch.write_text(json.dumps({"profiles": more}))
+                rows = ask(w, {"batch": str(batch)})["jobs"]
+                assert [row["studio_key"] for row in rows] == [
+                    result["jobs"][i]["studio_key"] for i in (0, 0, 1)
+                ]
+                for i, row in enumerate(rows):
+                    assert row["source_sha256"] == digest
+                    stage = Path(row["evidence"]) / "stage/scene.brcstage"
+                    again = ask(w, {
+                        "input": str(stage),
+                        "name": more[i]["name"] + "-replay",
+                        "mobile": more[i]["mobile"],
+                        "relightable": True,
+                    })
+                    assert row["studio_key"] == again["studio_key"]
+            print(req["name"], "passed")
+    if rig:
+        # Even a file named stress-rig.blend must complete the full replay path.
+        assert Path("runs", f"{tag}-rig-replay", "manifest.json").is_file()
 
 
 if __name__ == "__main__":
