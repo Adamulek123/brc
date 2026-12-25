@@ -32,6 +32,13 @@ def check_kit(kit):
             ), identity
     for path in [*legal, *licenses, "blender/scene_export.py"]:
         assert (kit / path).read_bytes() == (ROOT / path).read_bytes(), path
+    for tool in ("compare_glb", "mobile_views", "production_views", "production_colors"):
+        script = tool + ".py"
+        assert (kit / "review" / script).read_bytes() == (ROOT / "scripts" / script).read_bytes()
+    subprocess.run(
+        [sys.executable, "-B", kit / "review/compare_glb.py", "--help"],
+        check=True, capture_output=True,
+    )
     assert not (kit / "scripts").exists()
     start = kit / "START.md"
     if os.name == "nt":

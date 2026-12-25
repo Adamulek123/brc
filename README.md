@@ -23,7 +23,7 @@ Use a writable asset directory. The mobile target uses the [project's standard p
 ## Choose a workflow
 
 - For a repeatable project policy, run `brc init --json` once. Review `brc.json`, then use `brc estimate prop.glb --profile tight --json` and `brc optimize prop.glb --profile tight --json`.
-- To check a shipped module against its source from five angles, run the [independent verifier](docs/verify-asset.md). Use `brc verify` for the faster structural check.
+- To check a shipped module against its source from five angles, use the [installed image comparison](docs/verify-asset.md#installed-kit) or the full checkout verifier. Use `brc verify` for the faster structural check.
 - For [animation and cloth](docs/scenes.md) use the Blender bridge with a frame range. Inspect sampled fallbacks and test [contacts](docs/contacts.md) at runtime.
 - For [feathers and fabric](docs/fabrics.md), [lightning and particle effects](docs/effects.md) or varying topology, use [evaluated snapshots](docs/brcmesh.md) to compare sampled appearance and motion.
 - Use [dynamic lighting](docs/relighting.md) for a moving camera or changing lights. [Fixed lighting and shader fitting](docs/advanced.md) are specialist options.

@@ -82,6 +82,8 @@ def contents():
     ):
         name = f"blender/{script}.py"
         files[name] = root / name
+    for tool in ("compare_glb", "mobile_views", "production_views", "production_colors"):
+        files[f"review/{tool}.py"] = root / "scripts" / f"{tool}.py"
     for doc in (
         "quickstart",
         "fit-glb",
