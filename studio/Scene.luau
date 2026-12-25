@@ -310,10 +310,24 @@ local function player()
     local function seek(seconds,teleport)
         local scene = active.scene
         local times = scene.times
-        local frame = math.clamp(times[1]+seconds*scene.fps,times[1],times[#times])
-        local a = 1
-        while a < #times and times[a+1] <= frame do a += 1 end
-        local b = math.min(a+1,#times)
+        local n = #times
+        local frame = math.clamp(times[1]+seconds*scene.fps,times[1],times[n])
+        -- Playback usually stays in the current interval or moves one sample.
+        local a = active.a or 1
+        local hi
+        if a < n and times[a+1] <= frame then
+            a += 1
+            if a < n and times[a+1] <= frame then hi = n+1 end
+        elseif a > 1 and not (times[a] <= frame) then
+            a -= 1
+            if not (times[a] <= frame) then hi,a = a,1 end
+        end
+        -- For larger jumps, find the last timestamp <= frame below exclusive hi.
+        while hi and a+1 < hi do
+            local mid = math.floor((a+hi)/2)
+            if times[mid] <= frame then a = mid else hi = mid end
+        end
+        local b = math.min(a+1,n)
         local weight = a==b and 0 or (frame-times[a])/(times[b]-times[a])
         if active.sim then moveShapes(active.sim,a,b,weight,teleport) end
         seekLamps(active,a,b,weight)
