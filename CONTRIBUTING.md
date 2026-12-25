@@ -6,6 +6,14 @@ Use a small, reproducible example. For a fit failure include the exact CLI or JS
 
 Use stable Rust with Cargo, a C++ compiler and Python 3.11+. Run from the checkout root.
 
+For quick feedback between edits, use the optional incremental profile. After the first build, rerun this command following each change. Cargo keeps the binary and incremental state under `target/iterate`.
+
+```sh
+cargo run --locked --profile iterate --bin brc -- --focus burst/6 --scores-only --against baselines/preview.json --json
+```
+
+This profile disables link-time optimization and lowers optimization for the local crate. It needs a separate initial build and extra disk space, and the executable can run more slowly. Keep the release profile for comparisons, performance measurements, packaging and final validation. Run all of the following checks before submitting changes.
+
 ```sh
 cargo fmt --check
 cargo clippy --release --all-targets --locked -- -D warnings
