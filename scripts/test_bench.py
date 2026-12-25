@@ -239,7 +239,13 @@ os.close(1)
                                         '{"exit":0,"result":{"comparison":{"metrics":{"iou":1,"color":0}}}}\n')
             worker.wait.return_value = 0
             self.assertEqual(scorer.score("private", "set", "ok", "brc", hybrid=True), 0)
+            self.assertEqual(launch.call_args.kwargs["cwd"], root / "results/ok")
+            self.assertEqual(list(Path("runs/ok").iterdir()), [Path("runs/ok/summary.json")])
             self.assertNotIn("diagnostic", Path("runs/ok/summary.json").read_text())
+            (root / "results/taken").mkdir()
+            with self.assertRaises(FileExistsError):
+                scorer.score("private", "set", "taken", "brc", hybrid=True)
+            self.assertFalse(Path("runs/taken").exists())
             self.assertEqual(json.loads((root / "native-errors.jsonl").read_text())["reply"]["error"],
                              "diagnostic")
             for path in ("bad-0", "retry-0-blender"):

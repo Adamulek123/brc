@@ -72,13 +72,11 @@ jobs:
       - run: python -m pip install numpy pillow
       - run: python scripts/test_detail_review.py
       - run: python scripts/showcase_page.py --check
-      - name: Check offline benchmark, evidence and test driver regressions
-        shell: bash
-        run: |
-          for test in bench captures gallery gates lighting mobile pages production tests1 tests2 tests3; do
-            echo "Testing $test"
-            python "scripts/test_audit_$test.py"
-          done
+      - run: python scripts/test_bench.py
+      - run: python scripts/test_drivers.py
+      - run: python scripts/test_gallery.py
+      - run: python scripts/test_lighting.py
+      - run: python scripts/test_pages.py
       - run: python scripts/test_capture_cache.py
       - run: node scripts/test-managed.js
       - name: Test Windows session ownership with simulated Studio processes

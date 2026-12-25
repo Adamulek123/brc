@@ -88,15 +88,21 @@ class GalleryTests(unittest.TestCase):
             patch.object(gallery, "jobs", return_value=[{"model": self.model}]),
             patch.object(gallery.subprocess, "run"),
         ):
-            for field in ("geometry_passed", "median_ms"):
+            summary = (folder / "summary.json").read_bytes
+            summary.return_value = json.dumps(self.report)
+            gallery.evaluate(folder, blender, work)
+            for field, reason in (
+                ("geometry_passed", "inconsistent pass/fail verdict"),
+                ("median_ms", "invalid module timing or memory summary"),
+            ):
                 report = deepcopy(self.report)
                 row = report["results"]["BoomBox_brc"]
                 if field == "geometry_passed":
                     row[field] = False
                 else:
                     row["module"][field] += 1
-                (folder / "summary.json").read_bytes.return_value = json.dumps(report)
-                with self.subTest(field=field), self.assertRaises(ValueError):
+                summary.return_value = json.dumps(report)
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, reason):
                     gallery.evaluate(folder, blender, work)
 
 

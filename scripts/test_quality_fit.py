@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import check_visual_release as release
+import edge_suite
 import quality_fit as fit
 
 
@@ -384,6 +385,57 @@ class ReleaseGate(unittest.TestCase):
                 mutate(report)
                 with self.assertRaises(ValueError):
                     release.check(report, require_repairs=False)
+
+
+class ReleaseEvidence(unittest.TestCase):
+    def setUp(self):
+        path = release.PIN.with_name("visual-fittings-windows.json")
+        self.report = json.loads(path.read_bytes())
+
+    def test_require_camera_scope_output_hashes_and_derived_scores(self):
+        key = "khronos-carconcept"
+        for branch in ("rows", "standard_retry"):
+            for change in (
+                lambda r: r["directions"].reverse(),
+                lambda r: r.update(directions=[[1, 0, 0]] * 5),
+                lambda r: r["base_color"].update(scope="other"),
+                lambda r: r.pop("module_sha256"),
+                lambda r: r.update(packet_sha256="g" * 64),
+                lambda r: r.update(worst_fraction=-1),
+                lambda r: r.update(independent_only="unknown"),
+            ):
+                report = deepcopy(self.report)
+                change(report[branch][key])
+                with self.subTest(branch=branch, change=change), self.assertRaises(ValueError):
+                    with redirect_stdout(io.StringIO()):
+                        release.check(report)
+
+    def test_retry_cannot_lose_a_passing_light(self):
+        row = self.report["standard_retry"]["khronos-carconcept"]
+        dim = next(
+            v for v in row["cycles"]["views"]
+            if v["pitch"] == -15 and v["light_scale"] == 0.25
+        )
+        self.assertTrue(dim["passed"])
+        dim.update(color=0.061, passed=False)
+        with (
+            redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(ValueError, "lost lighting color"),
+        ):
+            release.check(self.report)
+
+    def test_wrong_automatic_mode(self):
+        result = dict(
+            adaptive=True, bake_normals=True, visual="coverage_control",
+            policy=dict(source="builtin", target="roblox-mobile", profile="standard"),
+        )
+        edge_suite.check_strategy(result, automatic=True)
+        for key in ("profile", "target", "source"):
+            bad = dict(result, policy={**result["policy"], key: "wrong"})
+            with self.assertRaisesRegex(ValueError, "policy"):
+                edge_suite.check_strategy(bad, automatic=True)
+        with self.assertRaisesRegex(ValueError, "strategy"):
+            edge_suite.check_strategy(dict(result, visual="disabled"), automatic=True)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from edge_client import ROOT, score, sha
 
@@ -78,6 +79,17 @@ class Play(unittest.TestCase):
         (self.dest / "ClientProbe.rbxlx").write_bytes(b"changed")
         with self.assertRaises(ValueError):
             self.result()
+
+    def test_mesh_count_types_and_storage(self):
+        trial = next(
+            t for t in self.run_data["trials"]["iphone_17_pro"] if t["result"]["meshes"] == 1
+        )
+        self.assertTrue(self.result()["studio_runtime_passed"])
+        for bad in ({"meshes": True}, {"opaqueMeshes": True}, {"opaqueMeshes": 2}):
+            with patch.dict(trial["result"], bad), self.assertRaisesRegex(ValueError, "mesh counts"):
+                self.result()
+        trial["result"]["opaqueMeshes"] = 0
+        self.assertFalse(self.result()["studio_runtime_passed"])
 
 
 if __name__ == "__main__":

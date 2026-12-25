@@ -4,6 +4,7 @@ import argparse
 import json
 import shutil
 import uuid
+from contextlib import chdir
 from pathlib import Path
 
 from runtime_probe import run
@@ -146,9 +147,7 @@ def check_profiles(worker, path, jobs, independent, tag):
         assert not (folder / "Benchmark.rbxlx").exists()
 
 
-def check(worker, name, check_batch=False):
-    tag = "relight-test-" + uuid.uuid4().hex[:8]
-    root = run(name + "-R0mobile")
+def check(worker, tag, root, rig_path):
     stage = root / "stage/scene.brcstage"
     request = {"input": str(stage), "mobile": True, "name": tag}
     for i, options in enumerate(
@@ -214,10 +213,10 @@ def check(worker, name, check_batch=False):
     _, plain_packet = verify(plain)
     assert "rig" not in plain_packet
     assert any(i["code"] == "ignored_lights" for i in plain["issues"])
-    if check_batch:
+    if rig_path is not None:
         jobs = [
             {
-                "input": str(run(name + "-source") / "rig.blend"),
+                "input": str(rig_path),
                 "name": tag + "-pair-" + tier,
                 "frames": "1:25:24",
                 "mobile": tier == "mobile",
@@ -273,8 +272,17 @@ if __name__ == "__main__":
     p.add_argument("name")
     p.add_argument("--check-batch", action="store_true")
     options = p.parse_args()
-    with text_worker("target/release/brc") as w:
-        check(w, options.name, options.check_batch)
+    binary = Path("target/release/brc").resolve()
+    root = run(options.name + "-R0mobile").resolve(strict=True)
+    rig_path = None
+    if options.check_batch:
+        rig_path = (run(options.name + "-source") / "rig.blend").resolve(strict=True)
+    tag = "relight-test-" + uuid.uuid4().hex[:8]
+    work = run(tag)
+    work.mkdir()
+    (work / "runs").mkdir()
+    with chdir(work), text_worker(binary) as w:
+        check(w, tag, root, rig_path)
     print("Light tracks, rejected inputs and mobile replay passed")
     if options.check_batch:
         print("Native profile isolation passed")

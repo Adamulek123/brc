@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import uuid
+from contextlib import chdir
 from pathlib import Path
 
 STRESS_CASES = 18
@@ -270,6 +271,9 @@ def address_cases(root):
 def test(binary, rig, stress_seed):
     from test_worker import ask, text_worker
 
+    binary = binary.resolve()
+    if rig:
+        rig = rig.resolve(strict=True)
     tag = "blend-" + uuid.uuid4().hex[:8]
     root = Path("runs", tag).resolve()
     root.mkdir(parents=True)
@@ -295,7 +299,8 @@ def test(binary, rig, stress_seed):
     (root / "broken.blend").write_bytes((root / "flat.blend").read_bytes()[:64])
     address_cases(root)
     batch = root / "batch.json"
-    with text_worker(binary) as w:
+    # CI consumes flat.blend here. Keep the worker's runs beside it.
+    with chdir(root), text_worker(binary) as w:
 
         def job(name, frames="2:12:5"):
             return {
@@ -343,7 +348,7 @@ def test(binary, rig, stress_seed):
             ask(w, dict(job(name), direct_blend=True), 2, error=reason)
         inputs = [job("flat", "1:1"), job("linear"), job("shared")]
         if rig:
-            inputs.append(dict(job("rig", "1:25:24"), input=str(rig.resolve())))
+            inputs.append(dict(job("rig", "1:25:24"), input=str(rig)))
         if stress_seed is not None:
             inputs.extend(job(f"stress{i}", "1:9:8") for i in range(STRESS_CASES))
         for req in inputs:
@@ -437,7 +442,7 @@ def test(binary, rig, stress_seed):
             print(req["name"], "passed")
     if rig:
         # Even a file named stress-rig.blend must complete the full replay path.
-        assert Path("runs", f"{tag}-rig-replay", "manifest.json").is_file()
+        assert (root / "runs" / f"{tag}-rig-replay" / "manifest.json").is_file()
 
 
 if __name__ == "__main__":

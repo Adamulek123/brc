@@ -1,19 +1,22 @@
 """Exercise direct import, sampled deformation, LODs, material maps, repro and diagnostics."""
 
+import argparse
 import base64
 import hashlib
 import json
 import os
 import struct
 import subprocess
-import sys
 import tempfile
 import uuid
 import xml.etree.ElementTree as ET
+from contextlib import chdir
 from pathlib import Path
 
 from PIL import Image
 from test_worker import ask, text_worker
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def verify(result):
@@ -108,7 +111,7 @@ def check(worker, dest):
         },
     )
     verify(gltf)
-    fox = Path(".local/rigs/glb/Fox.glb")
+    fox = ROOT / ".local/rigs/glb/Fox.glb"
     if fox.exists():
         rig = ask(
             worker,
@@ -172,7 +175,7 @@ def lighting(worker, dest, prefix):
         "--python-exit-code",
         "1",
         "--python",
-        "blender/lighting_probe.py",
+        str(ROOT / "blender/lighting_probe.py"),
         "--",
         str(dest),
     ]
@@ -229,6 +232,13 @@ def lighting(worker, dest, prefix):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument(
+        "--keep-runs", action="store_true", help="retain named runs for Studio probes"
+    )
+    args = parser.parse_args()
+    binary = args.binary.resolve()
     Path(".local").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
         subprocess.run(
@@ -240,12 +250,12 @@ if __name__ == "__main__":
                 "--python-exit-code",
                 "1",
                 "--python",
-                "blender/scene_probe.py",
+                str(ROOT / "blender/scene_probe.py"),
                 "--",
                 temp,
             ],
             check=True,
         )
-        with text_worker(sys.argv[1]) as worker:
+        with chdir(Path.cwd() if args.keep_runs else temp), text_worker(binary) as worker:
             root = check(worker, Path(temp))
-        print("Scene tests passed in", root)
+        print(f"Scene tests passed in {root}" if args.keep_runs else "Scene tests passed")

@@ -1,8 +1,8 @@
 """Audit mobile reports and exercise negative controls without a compiler or downloads."""
 
-import base64
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,10 +10,35 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import mobile_assets
 import mobile_suite as suite
 
 
+def write_packet(module, counts=(1,), size=1, numbers=("2", "1"), prefix="model/1-", digest=None):
+    def chunk(name, value, children=""):
+        return (
+            f'<Item class="StringValue"><Properties><string name="Name">{name}</string>'
+            f'<string name="Value">{value}</string></Properties>{children}</Item>'
+        )
+
+    raw = json.dumps({
+        "parts": [{"levels": [[0, 1, 2] * n]} for n in counts],
+        "maps": {"ColorMap": {"size": size, "rgba": "AAAAAA=="}},
+    })
+    key = prefix + (digest or hashlib.sha256(raw.encode()).hexdigest())
+    # Store chunks in reverse order to exercise reconstruction by number.
+    rest = "".join(chunk(n, value) for n, value in zip(numbers, (raw[25:], raw[10:25])))
+    module.write_text(
+        '<roblox><Item class="ModuleScript">' + chunk(key, raw[:10], rest) + "</Item></roblox>",
+        encoding="utf-8",
+    )
+    return raw.encode()
+
+
 class MobileTests(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory(dir=suite.ROOT)))
+
     def test_ready_worker_transport(self):
         # A measured refusal has process exit 0 and request exit 1.
         child = """
@@ -48,52 +73,30 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
             measure("raise SystemExit(2)")
 
     def test_packet_accounting(self):
-        with tempfile.TemporaryDirectory(dir=suite.ROOT) as folder:
-            module = Path(folder) / "Scene.rbxmx"
-            packet = {
-                "parts": [{"levels": [[0, 1, 2] * n]} for n in (1, 16000, 16001)],
-                "maps": {
-                    "ColorMap": {"size": 1, "rgba": base64.b64encode(bytes(4)).decode()}
-                },
-            }
-
-            def write(number="1", digest=None):
-                raw = json.dumps(packet)
-                key = digest or hashlib.sha256(raw.encode()).hexdigest()
-                module.write_text(
-                    '<roblox version="4"><Item class="ModuleScript">'
-                    '<Item class="StringValue"><Properties>'
-                    f'<string name="Name">model/1-{key}</string>'
-                    f'<string name="Value">{raw[:918]}</string></Properties>'
-                    '<Item class="StringValue"><Properties>'
-                    f'<string name="Name">{number}</string>'
-                    f'<string name="Value">{raw[918:]}</string></Properties>'
-                    '</Item></Item></Item></roblox>',
-                    encoding="utf-8",
-                )
-                return raw.encode()
-
-            raw = write()
-            costs, key = suite.packet_cost(module)
-            self.assertEqual(
-                costs,
-                {
-                    "triangles": 32002,
-                    "mesh_parts": 4,
-                    "packet_bytes": len(raw),
-                    "texture_rgba_bytes": 4,
-                },
-            )
-            self.assertEqual(key, hashlib.sha256(raw).hexdigest())
-            write(number="2")
-            with self.assertRaisesRegex(ValueError, "missing or duplicate packet chunk"):
-                suite.packet_cost(module)
-            write(digest="0" * 64)
-            with self.assertRaisesRegex(ValueError, "packet digest mismatch"):
-                suite.packet_cost(module)
-            packet["maps"]["ColorMap"]["size"] = 2
-            write()
-            with self.assertRaisesRegex(ValueError, "bad map size"):
+        module = self.work / "Scene.rbxmx"
+        raw = write_packet(module, counts=(1, 16000, 16001))
+        costs, key = suite.packet_cost(module)
+        self.assertEqual(
+            costs,
+            {
+                "triangles": 32002,
+                "mesh_parts": 4,
+                "packet_bytes": len(raw),
+                "texture_rgba_bytes": 4,
+            },
+        )
+        self.assertEqual(key, hashlib.sha256(raw).hexdigest())
+        for change, reason in (
+            ({"numbers": ("2",)}, "missing or duplicate packet chunk"),
+            ({"numbers": ("2", "2")}, "missing or duplicate packet chunk"),
+            ({"digest": "0" * 64}, "packet digest mismatch"),
+            ({"prefix": ""}, "packet digest mismatch"),
+            ({"size": 2}, "bad map size"),
+            ({"size": True}, "bad map dimensions"),
+            ({"size": 1.0}, "bad map dimensions"),
+        ):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, reason):
+                write_packet(module, **change)
                 suite.packet_cost(module)
 
     def test_missing_and_failed_views(self):
@@ -266,6 +269,152 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
             self.assertIs(views["passed"], True)
             self.assertNotIn("error", views)
             self.check_views(views["ious"], views["directions"])
+
+    def test_duplicate_support_before_acquisition(self):
+        files = [{"member": name} for name in ("License.txt", "Textures/colormap.png")]
+        source = {
+            "url": "https://kenney.nl/assets/kit",
+            "prefix": "",
+            "files": files * 2,
+        }
+        for fetch in (False, True):
+            with self.assertRaisesRegex(ValueError, "supporting files"):
+                mobile_assets.verify_family("kit", source, [], fetch)
+
+    def test_coverage_control(self):
+        module = self.work / "Scene.rbxmx"
+        write_packet(module)
+        actual, digest = suite.packet_cost(module)
+        model = {"path": "sample.glb", "sha256": "test"}
+        metrics = {"iou": 0.98, "color": 0.02}
+        selected = {
+            "module": module.name,
+            "actual": actual,
+            "metrics": metrics,
+            "visual_passed": True,
+            "violations": [],
+            "atlas_size": 32,
+            "issue_counts": {},
+        }
+        result = {
+            "input": str(suite.ROOT / model["path"]),
+            "limits": actual,
+            "selected": selected,
+            "control": {
+                "source_triangles": 1,
+                "texture_rgba_bytes": 4,
+                "rgb_sha256": "test",
+            },
+            "candidates": [],
+            "gate_passed": True,
+            "resource_passed": True,
+            "visual": "coverage_control",
+        }
+        limits = {
+            "triangles": 1,
+            "parts": 1,
+            "texture_bytes": 4,
+            "packet_bytes": actual["packet_bytes"],
+        }
+
+        def verify(coverage, prefix="model/1-"):
+            selected["coverage"] = coverage
+            manifest = {
+                "studio_key": prefix + digest,
+                "source_sha256": model["sha256"],
+                "resources": {"actual": actual},
+                "gate_passed": True,
+                "comparison": {
+                    "method": result["visual"],
+                    "metrics": metrics,
+                    "coverage": coverage,
+                },
+            }
+            (self.work / "manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            return suite.verify_fit(
+                model, "standard", self.work, module, 0, result, limits=limits
+            )
+
+        good = dict(metrics, union_samples=100)
+        self.assertEqual(verify(good)["status"], "compiled")
+        with self.assertRaisesRegex(ValueError, "packet hash"):
+            verify(good, "")
+        for coverage in (None, dict(good, iou=0.5), dict(good, color=0.5)):
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                verify(coverage)
+        result["visual"] = "compiler_control"
+        self.assertEqual(verify(dict(good, color=0.5))["status"], "compiled")
+        result.update(selected=None, gate_passed=False)
+        with self.assertRaisesRegex(ValueError, "limits"):
+            suite.verify_fit(model, "standard", self.work, module, 1, result)
+        result.update(visual="coverage_control", candidates=[{"metrics": metrics}])
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            suite.verify_fit(
+                model, "standard", self.work, module, 1, result, limits=limits
+            )
+
+    def test_view_slots_and_scores(self):
+        directions = [[1, -2, 3], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-2, 1, 1]]
+        score = {"directions": directions, "ious": [0.95] * 5, "passed": True}
+        self.assertTrue(suite.silhouette_passed(score))
+        for change in (
+            {"directions": directions[::-1]},
+            {"ious": [True] * 5},
+            {"ious": [1.01] * 5},
+            {"passed": 1},
+        ):
+            with self.assertRaises(ValueError):
+                suite.silhouette_passed(score | change)
+
+    def test_changed_evidence_blocks_report(self):
+        manifest = self.work / "sources.json"
+        blender = self.work / "blender.exe"
+        output = self.work / "report.json"
+        argv = ["suite", sys.executable, str(output)]
+        for target in (manifest, blender):
+            manifest.write_bytes(b'{"models":[{}]}')
+            blender.write_bytes(b"before")
+
+            def run(*args, target=target):
+                target.write_bytes(b'{"models":[{"id":"changed"}]}')
+                return {tier: {} for tier in suite.POLICIES}
+
+            with (
+                patch.object(suite, "MANIFEST", manifest),
+                patch.object(suite, "SCRATCH", self.work),
+                patch.object(suite, "run", run),
+                patch("subprocess.run"),
+                patch("shutil.which", return_value=str(blender)),
+                patch.object(sys, "argv", argv),
+                self.assertRaisesRegex(ValueError, "changed"),
+            ):
+                suite.main()
+            self.assertFalse(output.exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows comparison")
+    def test_compare_inputs_and_blender_path(self):
+        import mobile_compare as compare
+
+        with (
+            patch.dict(os.environ, BLENDER=""),
+            patch("shutil.which", return_value=sys.executable),
+        ):
+            self.assertEqual(compare.resolve_blender(), Path(sys.executable).resolve())
+        manifest = self.work / "assets/library/sources.json"
+        manifest.parent.mkdir(parents=True)
+        for names in ([], ["BoomBox"] * 4):
+            models = {i: {"name": name} for i, name in enumerate(names)}
+            manifest.write_text(json.dumps({"models": models}), encoding="utf-8")
+            with (
+                patch.object(compare, "ROOT", self.work),
+                patch.object(compare, "OUT", self.work),
+                patch.object(compare, "install_pack"),
+                patch.object(sys, "argv", ["compare"]),
+                self.assertRaisesRegex(ValueError, "four distinct"),
+            ):
+                compare.main()
 
 
 if __name__ == "__main__":

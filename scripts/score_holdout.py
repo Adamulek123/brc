@@ -45,7 +45,7 @@ def generate(worker, request, fallback, *, on_retry=None):
 
 def score(split, name, prefix, binary, fresh=False, direct_glb=False, hybrid=False):
     sets = prepare(fresh)
-    root = directory(fresh) / name
+    root = directory(fresh).resolve() / name
     sources = json.loads((root / "sources.json").read_text())
     if (
         not sources
@@ -59,7 +59,12 @@ def score(split, name, prefix, binary, fresh=False, direct_glb=False, hybrid=Fal
             path = report.with_name(f"{prefix}-{i}{suffix}")
             if path.exists() or path.is_symlink():
                 raise FileExistsError(path)
+    # Keep case artifacts with the private inputs. Only the aggregate is shareable.
+    work = root / "results" / prefix
+    if work.exists() or work.is_symlink():
+        raise FileExistsError(work)
     report.mkdir(parents=True)
+    work.mkdir(parents=True)
 
     # Keep source-specific diagnostics with the local references, out of the
     # public summary even when the second conversion succeeds.
@@ -72,6 +77,7 @@ def score(split, name, prefix, binary, fresh=False, direct_glb=False, hybrid=Fal
     retries = 0
     with subprocess.Popen(
         [str(Path(binary).resolve()), "--worker"],
+        cwd=work,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,

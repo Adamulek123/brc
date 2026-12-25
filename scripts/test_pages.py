@@ -14,8 +14,7 @@ import showcase_page as page
 
 
 class Pages(unittest.TestCase):
-    def test_archived_outputs_are_current(self):
-        page.generate(check=True)
+    def test_archived_chart_is_current(self):
         rows = self.chart_rows()
         svg = readme_chart.render(list(readme_chart.summarize(rows)))
         expected = (page.FOLDER / "workflows.svg").read_text(encoding="utf-8")
