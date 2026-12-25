@@ -33,6 +33,20 @@ nodeRepl.write(lines("src/scene/mod.rs", 1708, 1763))
 
 Use this for small UTF-8 source files. It reads the whole file into memory. For large logs, generated modules or binaries, use a streaming reader or a targeted search. The REPL is optional. In a shell, group independent reads into one invocation to share startup time.
 
+## Search specific files and read live logs
+
+For repeated literal searches or quick progress checks, load the optional helpers once in a persistent Node REPL from the checkout root.
+
+```js
+const inspect = await import((await import("node:url")).pathToFileURL("scripts/inspect.mjs").href)
+console.log(inspect.findText("pub(super) fn", "src/focus.rs", "src/preview.rs"))
+console.log(inspect.tail("runs/example/clippy.log", 10)) // substitute your log path
+```
+
+Both helpers reopen the UTF-8 files on every call. `findText` searches explicit paths in argument order, matches case exactly and prints one-based line numbers. It rejects files over 2 MiB and marks results clipped at 100 matches or 32,768 UTF-16 code units. Use `rg` for recursive searches, regular expressions and larger files.
+
+`tail` reads at most the last 64 KiB and defaults to ten lines. It marks a clipped first line and includes any unfinished last line. Check the actual command exit status before reporting success.
+
 ## Suggested parallel branches
 
 | Branch | Owns | First task |
