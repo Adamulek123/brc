@@ -23,6 +23,25 @@ local function load(key)
     return scene
 end
 
+-- A cold allocation can yield. Join its result (including failures) instead
+-- of allocating again. Only successes stay cached for subsequent mounts.
+local function sharedValue(entry,create,...)
+    if entry.value then return entry.value end
+    local ok,value
+    if entry.waiters then
+        table.insert(entry.waiters,coroutine.running())
+        ok,value=coroutine.yield()
+    else
+        entry.waiters={}
+        ok,value=pcall(create,...)
+        if ok then entry.value=value end
+        for _,thread in entry.waiters do task.defer(thread,ok,value) end
+        entry.waiters=nil
+    end
+    if not ok then error(value,0) end
+    return value
+end
+
 local function player()
     local active
     local function stop()
@@ -101,14 +120,7 @@ local function player()
         active.lightConnection=Run.Heartbeat:Connect(refresh)
     end
 
-    local function appearance(scene)
-        -- Native maps are immutable across instances. Only the fitted
-        -- turntable needs a private writable texture for each camera.
-        if scene[active.slot] then
-            active.shared=scene[active.slot]
-            active.shared.count+=1
-            return active.shared.surface
-        end
+    local function createSurface(scene)
         local maps = {}
         for name, map in scene.maps do
             local size = Vector2.new(map.size, map.size)
@@ -124,14 +136,24 @@ local function player()
         end
         local surface = own(Assets:CreateSurfaceAppearanceAsync(maps))
         surface.AlphaMode = Enum.AlphaMode.Transparency
-        if scene.rig then
-            -- Publish only once all yielding creation calls have succeeded.
-            -- At this point active.resources contains just the maps and surface.
-            active.shared={count=1,surface=surface,resources=active.resources,templates={}}
+        if active.shared then
+            -- Transfer the maps and surface only after creation succeeds.
+            active.shared.resources=active.resources
             active.resources={}
-            scene[active.slot]=active.shared
         end
         return surface
+    end
+
+    local function appearance(scene)
+        -- Fitted turntables need private writable textures for each camera.
+        if not scene.rig then return createSurface(scene) end
+        -- Reserve before waiting so even an immediate clear by the builder
+        -- cannot destroy resources still needed by another mount.
+        local shared=scene[active.slot] or {count=0,resources={},templates={}}
+        scene[active.slot]=shared
+        active.shared=shared
+        shared.count+=1
+        return sharedValue(shared,createSurface,scene)
     end
 
     local function vector(bytes, offset, scale)
@@ -190,27 +212,8 @@ local function player()
         end
     end
 
-    local function build(source, level, surface)
+    local function createTrack(source, level, surface, static)
         local indices = assert(source.levels[level],"Missing LOD")
-        -- Clone static parts that reference the same mesh content. Keep
-        -- their template alive until the last instance releases the scene.
-        local cache
-        local static=#source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider
-        if active.shared and static then
-            local templates=active.shared.templates
-            templates[source]=templates[source] or {}
-            cache=templates[source]
-            if cache[level] then
-                local pieces={}
-                for _,template in cache[level] do
-                    local part=template:Clone()
-                    part.CFrame=active.pivot
-                    part.Parent=active.model
-                    table.insert(pieces,{part=part})
-                end
-                return {source=source,pieces=pieces,firstKey=1,lastKey=1}
-            end
-        end
         local skin = not active.sampled and source.skin
         local bind = skin and decode(skin.bind)
         local bytes = not skin and decode(source.poses[1])
@@ -265,7 +268,21 @@ local function player()
             surface:Clone().Parent = part
             table.insert(track.pieces,{mesh=mesh,vertices=vertices,rig=rig,part=part})
         end
-        if cache and not cache[level] then
+        return track
+    end
+
+    local function build(source, level, surface)
+        local static=#source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider
+        if not active.shared or not static then return createTrack(source,level,surface,static) end
+
+        -- Each static source and LOD owns one set of mesh templates.
+        local cache=active.shared.templates
+        cache[source]=cache[source] or {}
+        local levels=cache[source]
+        levels[level]=levels[level] or {}
+        local track
+        local function createTemplates()
+            track=createTrack(source,level,surface,static)
             local templates={}
             for _,piece in track.pieces do
                 local template=piece.part:Clone()
@@ -277,9 +294,18 @@ local function player()
                 end
                 piece.vertices=nil
             end
-            cache[level]=templates
+            return templates
         end
-        return track
+        local templates=sharedValue(levels[level],createTemplates)
+        if track then return track end
+        local pieces={}
+        for _,template in templates do
+            local part=template:Clone()
+            part.CFrame=active.pivot
+            part.Parent=active.model
+            table.insert(pieces,{part=part})
+        end
+        return {source=source,pieces=pieces,firstKey=1,lastKey=1}
     end
 
     local function particles(a,b,t)

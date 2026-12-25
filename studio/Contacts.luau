@@ -205,7 +205,15 @@ local function collideFaces(sim,shapes)
                 if not normal then continue end
             else
                 local d=closest(a,b,c)
-                if d.Magnitude>=h.X or d.Magnitude<1e-8 then continue end
+                if d.Magnitude>=h.X then continue end
+                if d.Magnitude<1e-8 then
+                    -- At the center there is no radial direction. Preserve
+                    -- the previous side, using winding for a coplanar start.
+                    d=(b-a):Cross(c-a)
+                    if d:Dot(d)<=1e-14 then continue end
+                    local x,y,z=face[1].old,face[2].old,face[3].old
+                    if (x-s.previous.Position):Dot((y-x):Cross(z-x))<0 then d=-d end
+                end
                 normal,extent=d.Unit,h.X
             end
             for _,p in face do
