@@ -31,29 +31,27 @@ fn probe_contrast_counts_both_neighbors_at_every_corner() {
 }
 
 // Split the longer axis, retaining enough space for every leaf's gutter.
-fn divide(out: &mut [Rect], ids: &[(usize, f32)], rect: Rect) -> Option<()> {
+fn divide(out: &mut [Rect], ids: &[(usize, f32)], rect: Rect) {
     let (x, y, w, h) = rect;
-    if w < 8 || h < 8 {
-        return None;
-    }
+    debug_assert!(w >= 8 && h >= 8);
     if ids.len() == 1 {
         out[ids[0].0] = rect;
-        return Some(());
+        return;
     }
     let n = ids.len().div_ceil(2);
     let total = ids.iter().map(|p| p.1).sum::<f32>();
     let share = (ids[..n].iter().map(|p| p.1).sum::<f32>() / total).clamp(0.28, 0.72);
     let span = w.max(h);
-    if span < 16 {
-        return None;
-    }
+    // At most four splits from a 64px square. Before the last, at
+    // least one axis has been split at most once and spans >= 18px.
+    debug_assert!(span >= 16);
     let left = ((span as f32 * share).round() as usize).clamp(8, span - 8);
     let (a, b) = if w >= h {
         ((x, y, left, h), (x + left, y, w - left, h))
     } else {
         ((x, y, w, left), (x, y + left, w, h - left))
     };
-    divide(out, &ids[..n], a)?;
+    divide(out, &ids[..n], a);
     divide(out, &ids[n..], b)
 }
 
@@ -66,18 +64,39 @@ pub(super) fn plan(
         return None;
     }
     let mut weights = Vec::new();
-    let mut samples = Vec::new();
+    let compare = materials.len() == 2 && materials.iter().all(|m| m.tint.is_none());
+    let mut first = None;
+    let paint = |m: &Material, side| {
+        m.paint(
+            images,
+            [side, side],
+            &[],
+            super::ADAPTIVE,
+            true,
+            (None, None),
+        )
+    };
     for (i, m) in materials.iter().enumerate() {
-        let tile = m.paint(images, [32, 32], &[], super::ADAPTIVE, true, (None, None));
-        let score = contrast(&tile, 32);
+        let textured = m.textures().next().is_some();
+        let tile = (compare || (textured && m.tint.is_none())).then(|| paint(m, 32));
         // Reserve room for high-frequency text and for tints not in the probe.
         let weight = if m.tint.is_some() {
             6.0
-        } else if m.textures().next().is_none() {
-            0.5
+        } else if let Some(probe) = &tile
+            && textured
+        {
+            (contrast(probe, 32) + 1.).sqrt()
         } else {
-            (score + 1.).sqrt()
+            0.5
         };
+        if compare {
+            // A matching probe alone cannot establish equivalence.
+            if i == 0 {
+                first = tile;
+            } else if first == tile && paint(&materials[0], size) == paint(m, size) {
+                return Some(vec![(0, 0, size, size); 2]);
+            }
+        }
         // A textured dielectric volume shades both the shell and the
         // geometry seen through it. Allocate for both sampled interfaces.
         let weight = if m.textured_volume(images) {
@@ -86,38 +105,18 @@ pub(super) fn plan(
             weight
         };
         weights.push((i, weight));
-        samples.push(tile);
-    }
-    // Distinct samplers can still encode identical materials. A probe alone
-    // cannot prove this, so compare every channel at final resolution.
-    if materials.len() == 2
-        && materials.iter().all(|m| m.tint.is_none())
-        && samples[0] == samples[1]
-    {
-        let full = |i: usize| {
-            materials[i].paint(
-                images,
-                [size, size],
-                &[],
-                super::ADAPTIVE,
-                true,
-                (None, None),
-            )
-        };
-        if full(0) == full(1) {
-            return Some(vec![(0, 0, size, size); 2]);
-        }
     }
     weights.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut out = vec![(0, 0, 0, 0); materials.len()];
-    divide(&mut out, &weights, (0, 0, size, size))?;
+    divide(&mut out, &weights, (0, 0, size, size));
     Some(out)
 }
 
 // In a backlit atlas AO isn't baked into the direct light. AO-only materials
 // can share the constant column, preserving space for etched normal maps.
 pub(super) fn featured(materials: &[Material], main: usize, size: usize) -> Option<Vec<Rect>> {
-    if !(128..=512).contains(&size) || materials.len() > 16 {
+    debug_assert!(size >= 128 && main < materials.len());
+    if size > 512 || materials.len() > 16 {
         return None;
     }
     let (constant, detailed): (Vec<_>, Vec<_>) =
@@ -134,7 +133,7 @@ pub(super) fn featured(materials: &[Material], main: usize, size: usize) -> Opti
         return None;
     }
     let bottom = (size * 3 / 8).max(8 * constant.len());
-    if bottom > size / 2 || detailed.len() * 8 > size - 8 {
+    if bottom > size / 2 {
         return None;
     }
     let col = (bottom / constant.len())
@@ -192,22 +191,24 @@ fn reflective_trim_uses_only_spare_width() {
 
 #[test]
 fn tiling_preserves_area_and_guards() {
-    for count in 2..=16 {
-        let mut rects = vec![(0, 0, 0, 0); count];
-        let ids: Vec<_> = (0..count)
-            .map(|i| (i, if i == 0 { 10. } else { 1. }))
-            .collect();
-        divide(&mut rects, &ids, (0, 0, 256, 256)).unwrap();
-        let mut used = vec![false; 256 * 256];
-        for &(x, y, w, h) in &rects {
-            assert!(w >= 8 && h >= 8 && x + w <= 256 && y + h <= 256);
-            for row in y..y + h {
-                for col in x..x + w {
-                    assert!(!std::mem::replace(&mut used[row * 256 + col], true));
+    for side in [64, 256] {
+        for count in 2..=16 {
+            let mut rects = vec![(0, 0, 0, 0); count];
+            let ids: Vec<_> = (0..count)
+                .map(|i| (i, if i == 0 { 10. } else { 1. }))
+                .collect();
+            divide(&mut rects, &ids, (0, 0, side, side));
+            let mut used = vec![false; side * side];
+            for &(x, y, w, h) in &rects {
+                assert!(w >= 8 && h >= 8 && x + w <= side && y + h <= side);
+                for row in y..y + h {
+                    for col in x..x + w {
+                        assert!(!std::mem::replace(&mut used[row * side + col], true));
+                    }
                 }
             }
+            assert!(used.iter().all(|b| *b));
+            assert!(rects[0].2 * rects[0].3 > rects[count - 1].2 * rects[count - 1].3);
         }
-        assert!(used.iter().all(|b| *b));
-        assert!(rects[0].2 * rects[0].3 > rects[count - 1].2 * rects[count - 1].3);
     }
 }

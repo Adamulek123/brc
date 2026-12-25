@@ -86,7 +86,10 @@ pub(super) fn split(
     material: usize,
     name: &str,
 ) -> Option<Part> {
-    if !(96..=18000).contains(&baseline.len())
+    const MIN_OUTLINES: usize = 32;
+    const FAN: [u32; 9] = [0, 1, 2, 0, 2, 3, 0, 3, 4];
+    // Enough indices for the outlines and at least one parent triangle.
+    if !(MIN_OUTLINES * FAN.len() + 3..=18000).contains(&baseline.len())
         || source.len() < 4 * baseline.len()
         || source.len() > 3 * 128000
         || verts.len() > 256000
@@ -95,7 +98,7 @@ pub(super) fn split(
     }
     let pos: Vec<_> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
     let (groups, labels) = super::attachments::islands(source, &pos);
-    if !(32..=2048).contains(&groups.len()) {
+    if !(MIN_OUTLINES..=2048).contains(&groups.len()) {
         return None;
     }
     let mut counts = vec![0usize; pos.len()];
@@ -135,27 +138,22 @@ pub(super) fn split(
             continue;
         };
         let base = rows.len() as u32;
+        let center = patches[id]?.1;
+        let n = out.normal;
         for q in out.points {
-            tex.push(patches[id]?.1);
-            let n = out.normal;
+            tex.push(center);
             rows.push([q.x, q.y, q.z, n.x, n.y, n.z]);
         }
-        faces.extend([0, 1, 2, 0, 2, 3, 0, 3, 4].map(|i| base + i));
+        faces.extend(FAN.map(|i| base + i));
         selected[id] = true;
         freed += counts[id] * 3;
     }
     // Never exceed the old triangle count or consume the entire parent.
-    if rows.len() < 32 * 5 || faces.len() > freed || freed >= baseline.len() {
+    if faces.len() < MIN_OUTLINES * FAN.len() || faces.len() > freed || freed >= baseline.len() {
         return None;
     }
-    let kept: Vec<u32> = baseline
-        .chunks_exact(3)
-        .filter(|t| !selected[labels[t[0] as usize]])
-        .flatten()
-        .copied()
-        .collect();
-    let pose = super::pack(&rows, &(0..rows.len()).collect::<Vec<_>>());
-    *baseline = kept;
+    let pose = super::pack_all(&rows);
+    baseline.retain(|&i| !selected[labels[i as usize]]);
     Some(Part {
         name: name.to_owned(),
         material,
@@ -222,11 +220,19 @@ mod tests {
         let mut verts = vec![];
         let mut source = vec![];
         let mut base = vec![];
+        let mut uv = vec![];
+        let mut expected = vec![];
         for j in 0..32 {
             let b = verts.len() as u32;
-            for [x, y, z] in cloud() {
+            // Offset one shoulder so (12, 7, 18) is uniquely largest.
+            let mut points = cloud();
+            points[7] = [0.0207, -0.008, 0.001];
+            for (i, [x, y, z]) in points.into_iter().enumerate() {
                 verts.push([x + j as f32 * 0.05, y, z, 1., 0., 0.]);
+                uv.push([(32 * j + i) as f32 / 1024., (i * i) as f32 / 1024.]);
             }
+            let center = [(96 * j + 37) as f32 / 3072., 517. / 3072.];
+            expected.extend([center; 5]);
             for h in 0..4 {
                 for k in 0..6 {
                     let i = b + 1 + h * 6 + k;
@@ -240,13 +246,15 @@ mod tests {
             }
             base.extend([b, b + 1, b + 2, b + 2, b + 1, b, b + 1, b + 3, b + 6]);
         }
-        let uv = vec![[0.25, 0.75]; verts.len() + 3];
+        base.extend([0, 3, 4]);
         let before = base.clone();
         assert!(split(&source, &verts, &uv, &mut base, 0, "").is_none());
         assert_eq!(base, before);
+        base.truncate(base.len() - 3);
         let b = verts.len() as u32;
         for v in [Vec3::X, Vec3::Y, Vec3::Z] {
             verts.push([v.x, v.y, v.z, 0., 0., 1.]);
+            uv.push([0., 0.]);
         }
         let parent = [b, b + 1, b + 2];
         source.extend(parent);
@@ -254,7 +262,7 @@ mod tests {
         let p = split(&source, &verts, &uv, &mut base, 0, "").unwrap();
         assert_eq!(base, parent);
         assert!(p.double_sided);
-        assert_eq!(p.levels[0].len(), before.len());
-        assert_eq!(p.uv, vec![uv[0]; 160]);
+        assert_eq!(p.levels[0].len() + parent.len(), before.len());
+        assert_eq!(p.uv, expected);
     }
 }

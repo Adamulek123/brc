@@ -86,7 +86,6 @@ fn fit_bounded(
     if !(64..=MAX_FACES).contains(&count)
         || !good.len().is_multiple_of(3)
         || rows.is_empty()
-        || rows.len() > MAX_ROWS
         || levels.is_empty()
         || !levels.len().is_multiple_of(3)
         || levels.len() > good.len() / 4
@@ -257,6 +256,50 @@ mod tests {
         for row in &rows[5..] {
             assert!(row[5] < -0.99);
         }
+    }
+
+    #[test]
+    fn checks_winding_after_rounding_and_rejects_collapse_atomically() {
+        let (vertices, indices) = sheet(0.15);
+        let mut rows = corners(&vertices).to_vec();
+        // In grid units the oblique edge (4,2) has positive cross product
+        // with (2.51,1.4), but negative with its packed value (3,1).
+        for [x, y] in [[0., 0.], [4., 2.], [2.51, 1.4], [0.2, 0.3]] {
+            rows.push([x / 16383., y / 16383., 0., 0., 0., 1.]);
+        }
+        let mut uv: Vec<_> = rows.iter().map(|p| [p[0], p[1]]).collect();
+        let mut levels = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 5, 7];
+        assert!(face(&rows, &levels[6..9]).unwrap().cross.z > 0.);
+        assert!(face(&rows, &levels[9..]).unwrap().cross.z > 0.);
+        let before = (rows.clone(), uv.clone(), levels);
+        let mut work = SEARCH_LIMIT;
+        assert!(
+            fit(
+                &vertices,
+                &indices,
+                &mut rows,
+                &mut levels,
+                &mut uv,
+                &mut work
+            )
+            .is_none()
+        );
+        assert_eq!((&rows, &uv, levels), (&before.0, &before.1, before.2));
+        // Omit the collapsed face. Only the reversed face needs new normals.
+        assert_eq!(
+            fit(
+                &vertices,
+                &indices,
+                &mut rows,
+                &mut levels[..9],
+                &mut uv,
+                &mut work
+            ),
+            Some(8)
+        );
+        assert_eq!(levels[6..9], [8, 9, 10]);
+        assert_eq!(uv[8..], uv[4..7]);
+        assert!(rows[8..].iter().all(|row| row[5] < -0.99));
     }
 
     #[test]

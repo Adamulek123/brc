@@ -283,10 +283,7 @@ fn valid(vertices: &[[f32; 6]], indices: &[u32], limit: usize) -> bool {
         && indices.len() <= 3 * limit
         && vertices.len() <= 3 * limit
         && indices.iter().all(|&id| (id as usize) < vertices.len())
-        && vertices
-            .iter()
-            .flatten()
-            .all(|x| x.is_finite() && x.abs() <= 2.)
+        && vertices.iter().flatten().all(|x| x.abs() <= 2.)
 }
 
 /// Fit per-vertex shading directions without changing topology or positions.
@@ -305,7 +302,6 @@ pub(super) fn fit_bounded(
     work: &mut usize,
 ) -> Option<usize> {
     if *work < good.len() / 3
-        || levels.len() >= good.len()
         || !valid(bind, good, SOURCE_LIMIT)
         || !valid(rows, levels, TARGET_LIMIT)
     {

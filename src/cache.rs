@@ -30,18 +30,8 @@ pub struct Hit {
 
 impl Cache {
     pub fn new(root: PathBuf) -> Result<Self> {
-        let mut h = Sha256::new();
-        let mut reader = fs::File::open(std::env::current_exe()?)?;
-        let mut block = [0u8; 32768];
-        loop {
-            let n = reader.read(&mut block)?;
-            if n == 0 {
-                break;
-            }
-            h.update(&block[..n]);
-        }
         Ok(Self {
-            binary: crate::hex(&h.finalize()),
+            binary: crate::scene::digest_file(&std::env::current_exe()?)?,
             root,
             hits: 0,
         })
@@ -180,13 +170,15 @@ fn verify_all_inputs_and_cached_parts_before_reuse() -> Result<()> {
     let mut frame = Image::new(2, 1);
     frame.data[0] = [11, 120, 255];
     let image = frame.encode()?;
+    let panel = Image::new(3 * frame.w, frame.h).encode()?;
     let entry = cache.slot("case/1", "fixture", 4, Some(&frame));
-    entry.store(&source, &digest, &image, &image)?;
+    entry.store(&source, &digest, &image, &panel)?;
     let (result, key) = entry.load(&stem).unwrap().render(&stem)?;
     assert_eq!(key, digest);
     assert_eq!(fs::read(stem.with_extension("json"))?, packet);
     assert_eq!(result.data, frame.data);
-    assert_eq!(fs::read(root.join("output-compare.png"))?, image);
+    assert_eq!(fs::read(stem.with_extension("png"))?, image);
+    assert_eq!(fs::read(root.join("output-compare.png"))?, panel);
     for changed in [
         cache.slot("case/1", "fixture", 32, Some(&frame)),
         cache.slot("case/1", "different", 4, Some(&frame)),
@@ -220,11 +212,11 @@ fn verify_all_inputs_and_cached_parts_before_reuse() -> Result<()> {
     fs::write(&entry.path, &clean[..40])?;
     assert!(entry.load(&stem).is_none());
     assert_eq!(fs::read_dir(&root)?.count(), outputs);
-    entry.store(&source, &digest, &image, &image)?;
+    entry.store(&source, &digest, &image, &panel)?;
     assert!(entry.load(&stem).is_some());
     let blocked = cache.slot("case/2", "fixture", 4, None);
     fs::create_dir(&blocked.path)?;
-    assert!(blocked.store(&source, &digest, &image, &image).is_err());
+    assert!(blocked.store(&source, &digest, &image, &panel).is_err());
     assert_eq!(fs::read_dir(root.join("case"))?.count(), 2);
     fs::remove_dir_all(root)?;
     Ok(())

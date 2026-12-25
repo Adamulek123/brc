@@ -100,7 +100,7 @@ impl Image {
             .iter_mut()
             .zip(buf.chunks_exact(f.color_type.samples()))
         {
-            ensure!(src.len() == 3 || src[3] == 255, "captures must be opaque");
+            ensure!(src[3] == 255, "captures must be opaque");
             dst.copy_from_slice(&src[..3]);
         }
         Ok(img)
@@ -217,7 +217,7 @@ impl Resolver {
         if self.samples == 4 {
             const OFFSETS: &[u8; 256 * 256 * 8] = include_bytes!("../camera/cycles4.bin");
             let xy = |p: usize, q: u8| (p as f32 + 0.5 + q as i8 as f32 / 84.) * self.scale;
-            for k in range.start * size..range.end * size {
+            for k in first..range.end * size {
                 let mut sum = [0u32; 3];
                 for pair in OFFSETS[k * 8..k * 8 + 8].chunks_exact(2) {
                     let x = ((self.left + xy(k % size, pair[0])) as usize).min(src.w - 1);
@@ -338,15 +338,6 @@ impl Metrics {
         self.motion = self.motion.max(other.motion);
     }
 }
-pub fn compare<const PANEL: bool>(
-    a: &Image,
-    b: &Image,
-    prev: Option<&(Image, Image)>,
-) -> Result<(Metrics, Image)> {
-    let (metrics, panel, _) = compare_motion::<PANEL>(a, b, prev)?;
-    Ok((metrics, panel))
-}
-
 // Keep the pinned score unchanged. Relative error reveals missed small movements
 // even when most visible pixels remain still between the two frames.
 pub fn compare_motion<const PANEL: bool>(

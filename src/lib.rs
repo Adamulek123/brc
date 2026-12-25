@@ -168,7 +168,7 @@ struct Args {
     verdict_only: bool,
     /// Map scene preview stems to reference PNG paths (inline JSON object).
     #[arg(long, requires = "verdict_only")]
-    #[serde(default, deserialize_with = "scene::Views::present")]
+    #[serde(default, deserialize_with = "fit::optional")]
     scene_views: Option<scene::Views>,
     /// Match the Blender sample profile of an evaluated snapshot (default 32).
     #[arg(long)]
@@ -187,7 +187,8 @@ struct Args {
     only: Option<String>,
     /// Recheck exact CASE or CASE/FRAME targets. Repeat to combine them.
     #[arg(long, conflicts_with_all = ["all", "only", "input"])]
-    #[serde(deserialize_with = "focus::targets")]
+    // An explicit null must not silently expand a focused request to the smoke suite.
+    #[serde(deserialize_with = "fit::optional")]
     focus: Option<Vec<String>>,
     /// Stable 1-based partition of selected cases, e.g. 2/3
     #[arg(long)]
@@ -299,15 +300,13 @@ fn serialize_packet<const RETAIN: bool>(
     if RETAIN && !writer.get_ref().streamed {
         let (_, bytes) = writer.into_parts();
         let bytes = bytes.expect("serialization completed without panicking");
-        if let Some(mut file) = sink.file {
-            let (write, digest) = rayon::join(
-                || file.write_all(&bytes).and_then(|_| file.flush()),
-                || hash(&bytes),
-            );
-            write?;
-            return Ok((digest, Some(bytes)));
-        }
-        return Ok((hash(&bytes), Some(bytes)));
+        let mut file = sink.file.context("retained packet needs an output file")?;
+        let (write, digest) = rayon::join(
+            || file.write_all(&bytes).and_then(|_| file.flush()),
+            || hash(&bytes),
+        );
+        write?;
+        return Ok((digest, Some(bytes)));
     }
     writer.flush()?;
     drop(writer);
@@ -321,6 +320,14 @@ fn hex(data: &[u8]) -> String {
     }
     s
 }
+fn srgb(x: f32) -> f32 {
+    if x <= 0.0031308 {
+        12.92 * x
+    } else {
+        1.055 * x.powf(1. / 2.4) - 0.055
+    }
+}
+
 fn safe(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
@@ -472,7 +479,6 @@ fn evaluate(
         let (actual, digest, pending) = if let Some(hit) = hit {
             drop(source);
             let (actual, digest) = hit.render(&stem)?;
-            notify(&digest);
             cache.as_mut().unwrap().hits += 1;
             (actual, digest, false)
         } else {
@@ -483,15 +489,8 @@ fn evaluate(
                 let path = emit.then(|| stem.with_extension("json"));
                 serialize_packet::<false>(path.as_deref(), &packet).map(|p| p.0)
             };
-            let (digest, preview) = if parallel && captures.is_none() {
-                let (digest, image) = rayon::join(write, || {
-                    preview::render_with_workers(
-                        &packet,
-                        expected.w,
-                        samples,
-                        rayon::current_num_threads().min(4),
-                    )
-                });
+            let (digest, preview) = if parallel {
+                let (digest, image) = rayon::join(write, || preview::snapshot(&packet, samples));
                 (digest?, Some(image?))
             } else {
                 let digest = write()?;
@@ -759,7 +758,7 @@ fn deliver(
                 "triangles":triangles, "texture_size":texture_size, "scored":expected.is_some()
             });
             if let Some(expected) = expected {
-                let (metrics, _) = pixels::compare::<false>(&expected, &image, None)?;
+                let (metrics, _, _) = pixels::compare_motion::<false>(&expected, &image, None)?;
                 let passed = metrics.passes(LIMIT);
                 manifest["gate_passed"] = passed.into();
                 manifest["comparison"] = serde_json::json!({
@@ -987,15 +986,14 @@ fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Valu
         }
         Ok(results)
     };
-    let results = if paired && threads > rayon::current_num_threads() {
+    if paired && threads > rayon::current_num_threads() {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .build()?
-            .install(convert)?
+            .install(convert)
     } else {
-        convert()?
-    };
-    Ok(results)
+        convert()
+    }
 }
 
 // A worker can mix persistent fits and ordinary exports. Release its retained
@@ -1121,7 +1119,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 && !args.check,
             "capabilities is exclusive"
         );
-        return Ok(agent::capabilities(blender.is_some() || !args.worker));
+        return Ok(agent::capabilities(blender.is_some()));
     }
     ensure!(
         !args.check || ((args.input.is_some() || args.batch.is_some()) && !args.brief),
@@ -1311,18 +1309,17 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 results
             }
         };
-        let failed = results.iter().any(|r| r["gate_passed"] == false);
+        let failure = results.iter().position(|r| r["gate_passed"] == false);
         let passed = (args.preview_only || args.verdict_only)
             && results.iter().all(|r| r["gate_passed"] == true);
         // Move the per-job reports into the reply without walking every
         // diagnostic and animation frame through the serializer again.
-        let mut batch = serde_json::json!({"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{passed.then_some(true)}});
+        let mut batch = serde_json::json!({"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failure.is_some(){Some(false)}else{passed.then_some(true)}});
         if args.verdict_only {
             batch["verdict_only"] = true.into();
             batch["selected"] = selected.into();
             batch["completed"] = results.len().into();
-            batch["first_failure"] =
-                serde_json::json!(results.iter().position(|row| row["gate_passed"] == false));
+            batch["first_failure"] = failure.into();
         }
         if results.iter().any(|r| r.get("resources").is_some()) {
             batch["resource_passed"] = results
@@ -1474,11 +1471,9 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         if pipelined {
             // Alternate heavy work with the next file needed by the place writer.
             // Leave short sequences at the end so workers finish together.
-            let front = jobs.min(tasks.len());
-            let heavy = tasks.split_off(front);
+            let heavy = tasks.split_off(jobs);
             let mut ordered: BTreeMap<_, _> =
                 heavy.iter().map(|&task| (&task.1.id, task)).collect();
-            ensure!(ordered.len() == heavy.len(), "duplicate case id");
             let mut ranked = heavy.iter();
             while let Some((_, task)) = ordered.pop_first() {
                 tasks.push(task);
@@ -1692,6 +1687,10 @@ fn dispatch(line: &str, host: JsonHost<'_>) -> Result<serde_json::Value> {
     );
     args.worker = true;
     args.no_cache = true;
+    run_request(args, blender)
+}
+
+fn run_request(args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
     let compact = args.brief;
     let mut report = run(args, blender)?;
     if compact {
@@ -1782,12 +1781,7 @@ fn execute(mut args: Args, json: bool) -> Result<serde_json::Value> {
         None => (),
     }
     args.worker = json || args.brief;
-    let brief = args.brief;
-    let mut report = run(args, None)?;
-    if brief {
-        brief::project(&mut report);
-    }
-    Ok(report)
+    run_request(args, None)
 }
 
 fn quality_exit(report: &serde_json::Value) -> u8 {
@@ -1805,7 +1799,7 @@ fn quality_exit(report: &serde_json::Value) -> u8 {
     )
 }
 
-/// Command line entry point.
+/// Parses process arguments and initializes the global Rayon pool once per process.
 pub fn cli() -> ExitCode {
     let mut argv: Vec<_> = std::env::args_os().collect();
     let json = argv

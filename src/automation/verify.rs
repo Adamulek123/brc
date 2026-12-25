@@ -1,6 +1,7 @@
 //! Verify only the compiler's canonical local module format. No XML evaluator
 //! or Luau interpreter runs. An expected digest can pin the complete artifact.
 use super::*;
+use crate::studio::CHUNK_SIZE;
 use base64::prelude::*;
 
 // Serde structs also accept positional arrays. The player reads named fields.
@@ -52,7 +53,12 @@ struct Map<'a> {
     rgba: &'a str,
 }
 
-fn packet(xml: &str) -> Result<(String, bool)> {
+#[test]
+fn module_chunk_size_matches_wire_format() {
+    assert_eq!(CHUNK_SIZE, 180_000);
+}
+
+fn packet(xml: &str) -> Result<(String, bool, String)> {
     let body=xml.strip_prefix(r#"<roblox version="4"><Item class="ModuleScript" referent="RBX1"><Properties><string name="Name">CompiledScene</string><ProtectedString name="Source"><![CDATA["#).context("expected a BRC game module")?;
     let (tail, pack) = if let Some(tail) = body.strip_prefix(crate::pack::PLAYER) {
         (tail, true)
@@ -71,7 +77,6 @@ fn packet(xml: &str) -> Result<(String, bool)> {
     let mut expected = "";
     const END: &str = "</Item></Item></roblox>";
     const SUFFIX: &str = "]]></string></Properties>";
-    const MAX: usize = 180_000;
     for i in 0.. {
         let start = format!(
             r#"<Item class="StringValue" referent="RBX{}"><Properties><string name="Name">"#,
@@ -94,7 +99,10 @@ fn packet(xml: &str) -> Result<(String, bool)> {
         }
         let (chunk, end) = value.split_once(SUFFIX).context("unterminated chunk")?;
         ensure!(
-            !chunk.is_empty() && chunk.len() <= MAX && chunk.is_ascii() && !chunk.contains("]]>"),
+            !chunk.is_empty()
+                && chunk.len() <= CHUNK_SIZE
+                && chunk.is_ascii()
+                && !chunk.contains("]]>"),
             "invalid module chunk body"
         );
         data.push_str(chunk);
@@ -107,18 +115,19 @@ fn packet(xml: &str) -> Result<(String, bool)> {
             break;
         }
         ensure!(
-            chunk.len() == MAX,
+            chunk.len() == CHUNK_SIZE,
             "short non-final chunk or unexpected module content"
         );
     }
-    ensure!(hash(data.as_bytes()) == expected, "packet SHA-256 mismatch");
-    Ok((data, pack))
+    let digest = hash(data.as_bytes());
+    ensure!(digest == expected, "packet SHA-256 mismatch");
+    Ok((data, pack, digest))
 }
 
 pub(super) fn check(p: &Path, expected: Option<String>) -> Result<Value> {
     let xml = read(p, 128 << 20)?;
     let digest = hash(&xml);
-    let (data, pack) = packet(std::str::from_utf8(&xml)?)?;
+    let (data, pack, packet_digest) = packet(std::str::from_utf8(&xml)?)?;
     let module_size = xml.len();
     drop(xml);
     let mut answer = if pack {
@@ -132,7 +141,7 @@ pub(super) fn check(p: &Path, expected: Option<String>) -> Result<Value> {
     answer["module_sha256"] = json!(digest);
     answer["module_bytes"] = json!(module_size);
     answer["packet_bytes"] = json!(data.len());
-    answer["packet_sha256"] = json!(hash(data.as_bytes()));
+    answer["packet_sha256"] = json!(packet_digest);
     answer["packet_valid"] = json!(true);
     answer["visual_passed"] = Value::Null;
     Ok(answer)
@@ -176,20 +185,19 @@ fn scene_packet(data: &str) -> Result<Value> {
                 "invalid triangle indices"
             );
             triangles[i] += indices.len() / 3;
-            pieces[i] += indices.len().div_ceil(48_000);
+            pieces[i] += scene::resources::pieces(indices.len());
         }
     }
     let mut rgba = 0;
-    for name in ["ColorMap", "NormalMap", "MetalnessMap", "RoughnessMap"] {
+    const REQUIRED: [&str; 4] = ["ColorMap", "NormalMap", "MetalnessMap", "RoughnessMap"];
+    for name in REQUIRED {
         ensure!(packet.maps.contains_key(name), "missing {name}");
     }
     for (name, Object(map)) in &packet.maps {
         let size = map.size;
         ensure!(
-            matches!(
-                *name,
-                "ColorMap" | "NormalMap" | "MetalnessMap" | "RoughnessMap" | "EmissiveMask"
-            ) && (1..=1024).contains(&size)
+            (*name == "EmissiveMask" || REQUIRED.contains(name))
+                && (1..=1024).contains(&size)
                 && BASE64_STANDARD.decode(map.rgba)?.len() == size * size * 4,
             "invalid {name} map"
         );

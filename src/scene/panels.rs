@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 const EPS: f32 = 1e-5;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Rect {
     lo: Vec2,
     span: Vec2,
@@ -217,16 +217,9 @@ fn same_paint(a: &Grid, b: &Grid, uv: &[[f32; 2]], sample: &impl Fn([f32; 2]) ->
         && bias.unsigned_abs() as usize <= SIDE * SIDE * 2
 }
 
-#[derive(Clone, Debug)]
-struct Strip {
-    outer: Vec<u32>,
-    inner: Vec<u32>,
-}
-
-#[derive(Clone, Debug)]
 pub(super) struct Plan {
     pub(super) shelves: Vec<Shelf>,
-    strips: Vec<Strip>,
+    pairs: Vec<(u32, u32)>,
     charts: Vec<(Rect, Rect)>,
     packed: Vec<[f32; 2]>,
     indices: Vec<u32>,
@@ -251,7 +244,7 @@ impl Plan {
             .collect();
         Self {
             shelves: vec![],
-            strips: vec![],
+            pairs: vec![],
             charts,
             packed,
             indices: vec![],
@@ -273,7 +266,7 @@ impl Plan {
         let mut aliases = HashMap::<_, Vec<u32>>::new();
         let position = |i: u32| {
             let [x, y, z, ..] = verts[i as usize];
-            [x, y, z].map(|v| if v == 0. { 0 } else { v.to_bits() })
+            super::position_key([x, y, z])
         };
         for i in 0..verts.len() as u32 {
             let duplicates = aliases.entry(position(i)).or_default();
@@ -284,7 +277,7 @@ impl Plan {
         }
         let mut locations = vec![None; verts.len()];
         let mut ranked = Vec::new();
-        let mut strips = Vec::new();
+        let mut pairs = Vec::new();
         while let Some(a) = grids.pop() {
             let (j, flip) = grids
                 .iter()
@@ -310,9 +303,10 @@ impl Plan {
                     charts.push((a.rect.clone(), a.rect.clone()));
                     charts.len() - 1
                 });
-            for (p, q) in a.rows.iter().flatten().zip(b.rows.iter().flatten()) {
-                let local = a.rect.local(Vec2::from_array(uv[*p as usize]));
-                for &i in [p, q] {
+            for (&p, &q) in a.rows.iter().flatten().zip(b.rows.iter().flatten()) {
+                pairs.push((p, q));
+                let local = a.rect.local(Vec2::from_array(uv[p as usize]));
+                for i in [p, q] {
                     locations[i as usize] = Some((chart, local));
                 }
             }
@@ -327,12 +321,6 @@ impl Plan {
                 rows = transpose(&rows);
                 b.rows = transpose(&b.rows);
                 axis = 1;
-            }
-            for (p, q) in rows.iter().zip(&b.rows) {
-                strips.push(Strip {
-                    outer: p.clone(),
-                    inner: q.clone(),
-                });
             }
             // Collapse matching columns together. Choose the vertex with
             // the smallest interpolation error in texture coordinates.
@@ -392,19 +380,22 @@ impl Plan {
             }
         }
         let mut packed = vec![[0.; 2]; verts.len()];
-        for &id in idx {
-            let (chart, local) = locations[id as usize].or_else(|| {
-                aliases[&position(id)]
+        for (id, slot) in packed.iter_mut().enumerate() {
+            if owners[id] == usize::MAX {
+                continue;
+            }
+            let (chart, local) = locations[id].or_else(|| {
+                aliases[&position(id as u32)]
                     .iter()
                     .find_map(|&i| locations[i as usize])
             })?;
-            packed[id as usize] = charts[chart].1.at(local).to_array();
+            *slot = charts[chart].1.at(local).to_array();
         }
         ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
         Some(Self {
             shelves: Vec::new(),
             charts,
-            strips,
+            pairs,
             packed,
             indices: idx.to_vec(),
             cuts: ranked.into_iter().map(|(_, cut)| cut).collect(),
@@ -527,7 +518,6 @@ impl Plan {
     }
 }
 
-#[derive(Clone, Debug)]
 pub(super) struct Shelf {
     pub lo: Vec2,
     pub hi: Vec2,
@@ -588,7 +578,15 @@ mod tests {
             }
         }
         let plain = |_| ([127, 164, 255, 255], [0; 3]);
-        let plan = Plan::new(&indices, &vertices, &uv, plain).unwrap();
+        let gradient = |x: f32| ([(x * 600.).round() as u8, 164, 255, 255], [0; 3]);
+        let plan = Plan::new(&indices, &vertices, &uv, |[x, _]| gradient(x.min(1. - x))).unwrap();
+        // Both charts have the same mean. Only mirrored gradients match.
+        assert!(
+            Plan::new(&indices, &vertices, &uv, |[x, _]| {
+                gradient(if x > 0.5 { x - 0.6 } else { x })
+            })
+            .is_none()
+        );
         // These planar sheets have equal area. The stable area sort takes
         // the last chart as the representative, with its original winding.
         assert_eq!(plan.outer_faces(&vertices, 8).unwrap(), &indices[24..]);
@@ -596,6 +594,7 @@ mod tests {
         for (i, p) in uv.iter().enumerate().take(10) {
             assert_eq!(plan.packed(i), plan.packed(i + 10));
             let source = plan.source(plan.packed(i));
+            assert!((source[0] - (1. - p[0])).abs() < EPS);
             assert!((source[1] - p[1]).abs() < EPS);
         }
         let reduced = plan.reduce(12).unwrap();
@@ -638,39 +637,28 @@ impl Plan {
     /// geometric correspondence, including split UVs. Never drop faces on
     /// a rim that has visible texture area, or on unoriented surfaces.
     pub(super) fn outer_faces(&self, bind: &[[f32; 6]], budget: usize) -> Option<Vec<u32>> {
-        if bind.len() != self.packed.len() || budget == 0 || self.strips.is_empty() {
+        if bind.len() != self.packed.len() || budget == 0 || self.pairs.is_empty() {
             return None;
         }
         let mut sides = vec![0u8; bind.len()];
-        for strip in &self.strips {
-            if strip.outer.len() != strip.inner.len() {
+        for &(outer, inner) in &self.pairs {
+            let (a, b) = (outer as usize, inner as usize);
+            let x = bind.get(a)?;
+            let y = bind.get(b)?;
+            let gap = Vec3::from_slice(x) - Vec3::from_slice(y);
+            if gap.dot(Vec3::from_slice(&x[3..])) <= 0. || gap.dot(Vec3::from_slice(&y[3..])) >= 0.
+            {
                 return None;
             }
-            for (&outer, &inner) in strip.outer.iter().zip(&strip.inner) {
-                let (a, b) = (outer as usize, inner as usize);
-                let x = bind.get(a)?;
-                let y = bind.get(b)?;
-                let gap = Vec3::from_slice(x) - Vec3::from_slice(y);
-                if sides[a] != 0
-                    || sides[b] != 0
-                    || a == b
-                    || self.packed[a] != self.packed[b]
-                    || gap.dot(Vec3::from_slice(&x[3..])) <= 0.
-                    || gap.dot(Vec3::from_slice(&y[3..])) >= 0.
-                {
-                    return None;
-                }
-                sides[a] = 1;
-                sides[b] = 2;
-            }
+            sides[a] = 1;
+            sides[b] = 2;
         }
         let mut exterior = Vec::new();
-        let mut interior = 0;
         for tri in self.indices.chunks_exact(3) {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| i as usize);
             match (sides[a], sides[b], sides[c]) {
                 (1, 1, 1) => exterior.extend_from_slice(tri),
-                (2, 2, 2) => interior += 3,
+                (2, 2, 2) => {}
                 (0, 0, 0) => {
                     let [u, v, w] = [a, b, c].map(|i| Vec2::from_array(self.packed[i]));
                     if (v - u).perp_dot(w - u).abs() > EPS {
@@ -680,7 +668,7 @@ impl Plan {
                 _ => return None,
             }
         }
-        if exterior.is_empty() || exterior.len() != interior || exterior.len() / 3 > budget {
+        if exterior.is_empty() || exterior.len() / 3 > budget {
             return None;
         }
         Some(exterior)

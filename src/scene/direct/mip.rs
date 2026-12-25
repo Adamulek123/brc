@@ -20,6 +20,14 @@ impl Usage {
     }
 }
 
+pub(super) fn check_dimensions(width: usize, height: usize) -> Result<()> {
+    ensure!(
+        (1..=4096).contains(&width) && (1..=4096).contains(&height),
+        "invalid texture size"
+    );
+    Ok(())
+}
+
 pub(super) fn divisor(images: &[gltf::Image], usage: &[Usage], bin: &[u8]) -> Result<usize> {
     const MIB: usize = 1024 * 1024;
     let mut sizes = Vec::new();
@@ -49,10 +57,7 @@ pub(super) fn divisor(images: &[gltf::Image], usage: &[Usage], bin: &[u8]) -> Re
             }
             _ => anyhow::bail!("unsupported texture type"),
         };
-        ensure!(
-            (1..=4096).contains(&w) && (1..=4096).contains(&h),
-            "invalid texture size"
-        );
+        check_dimensions(w, h)?;
         let channels = 3 + usize::from(planes.alpha);
         total += w * h * channels;
         ensure!(total <= 512 * MIB, "texture decode work limit exceeded");

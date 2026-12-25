@@ -53,7 +53,8 @@ pub(super) struct Fit {
     pub brief: bool,
 }
 
-fn optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+// Accept an omitted field with serde(default), but reject an explicit null.
+pub(crate) fn optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
@@ -93,10 +94,15 @@ pub(super) fn schema(mcp: bool) -> Value {
 }
 
 impl Fit {
+    fn has_extension(&self, ext: &str) -> bool {
+        self.input
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+    }
+
     fn validate(&self) -> Result<bool> {
         ensure!(self.input.to_str().is_some(), "input path must be UTF-8");
-        let ext = self.input.extension().unwrap_or_default();
-        let direct = ext.eq_ignore_ascii_case("glb");
+        let direct = self.has_extension("glb");
         ensure!(
             !self.bake_normals || self.adaptive,
             "bake_normals requires adaptive"
@@ -106,7 +112,7 @@ impl Fit {
             "adaptive allocation requires a static GLB"
         );
         ensure!(
-            direct || ext.eq_ignore_ascii_case("blend"),
+            direct || self.has_extension("blend"),
             "fit expects .glb or .blend"
         );
         ensure!(
@@ -128,7 +134,7 @@ impl Fit {
         self.automatic = true;
         self.budget_only = fast;
         self.coverage_control = !fast && self.reference.is_none();
-        self.adaptive = self.validate()? && !fast;
+        self.adaptive = !fast && self.has_extension("glb");
         self.bake_normals = self.adaptive;
         self.run(brief)
     }
@@ -225,9 +231,9 @@ impl Fit {
                 "retry_without_transfer": self.bake_normals,
                 "control": report["visual"],
             });
-        }
-        if self.automatic && self.budget_only {
-            report["optimization"]["fast"] = true.into();
+            if self.budget_only {
+                report["optimization"]["fast"] = true.into();
+            }
         }
         if self.adaptive {
             report["adaptive"] = true.into();
@@ -267,13 +273,21 @@ pub(super) fn many(line: &str) -> Result<Value> {
     let started = Instant::now();
     let raw: agent::Jobs<&serde_json::value::RawValue> = serde_json::from_str(line)?;
     ensure!(!raw.0.is_empty(), "expected 1..64 fit jobs");
-    let jobs = raw
-        .0
-        .iter()
+    let jobs = raw.0.iter().enumerate().map(|(i, row)| -> Result<Fit> {
+        ensure!(row.get().starts_with('{'), "fit {i} requires an object");
+        serde_json::from_str(row.get()).with_context(|| format!("fit {i}"))
+    });
+    run_batch(jobs, started)
+}
+
+pub(super) fn run_batch(
+    jobs: impl Iterator<Item = Result<Fit>>,
+    started: Instant,
+) -> Result<Value> {
+    let jobs = jobs
         .enumerate()
-        .map(|(i, row)| -> Result<Fit> {
-            ensure!(row.get().starts_with('{'), "fit {i} requires an object");
-            let fit: Fit = serde_json::from_str(row.get()).with_context(|| format!("fit {i}"))?;
+        .map(|(i, job)| {
+            let fit = job?;
             ensure!(
                 fit.validate().with_context(|| format!("fit {i}"))? && !fit.plan,
                 "fit {i} requires a GLB build"

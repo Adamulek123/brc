@@ -15,6 +15,8 @@ use std::collections::{BTreeMap, HashMap};
 // In a 160px or wider material rectangle this leaves >=4 gutter texels.
 const START: f32 = 0.25;
 const END: f32 = START - 1. / 32.;
+const MIN_COMPONENT_FACES: usize = 64;
+const MAX_COMPONENT_SHARE_DENOMINATOR: usize = 3;
 
 #[derive(Clone, Debug)]
 pub(super) struct Plan {
@@ -25,14 +27,7 @@ pub(super) struct Plan {
     triangles: usize,
 }
 
-fn root(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-    i
-}
-
+use super::root;
 fn union(parent: &mut [usize], a: usize, b: usize) {
     let a = root(parent, a);
     let b = root(parent, b);
@@ -47,7 +42,7 @@ fn islands(idx: &[u32], verts: &[[f32; 6]]) -> BTreeMap<usize, Vec<usize>> {
     for &corner in idx {
         let i = corner as usize;
         let [x, y, z, ..] = verts[i];
-        let key = [x, y, z].map(|v| if v == 0. { 0 } else { v.to_bits() });
+        let key = super::position_key([x, y, z]);
         let first = *seen.entry(key).or_insert(i);
         union(&mut parent, first, i);
     }
@@ -109,12 +104,12 @@ fn folded_bounds(ids: &[usize], idx: &[u32], uv: &[[f32; 2]]) -> Option<(Vec2, V
 pub(super) fn plan(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Option<Plan> {
     if !idx.len().is_multiple_of(3)
         || idx.len() > 3 * 32768
-        || idx.len() < 3 * 128
+        || idx.len() < 3 * MIN_COMPONENT_FACES * MAX_COMPONENT_SHARE_DENOMINATOR
         || verts.len() > 32768
         || uv.len() != verts.len()
         || idx.iter().any(|&i| i as usize >= verts.len())
         || !verts.iter().flatten().all(|v| v.is_finite())
-        || !uv.iter().flatten().all(|v| v.is_finite() && v.abs() <= 64.)
+        || !uv.iter().flatten().all(|v| v.abs() <= 64.)
     {
         return None;
     }
@@ -142,7 +137,7 @@ pub(super) fn plan(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Option<P
     };
     let count = idx.len() / 3;
     let total: f64 = (0..count).map(area).sum();
-    if total <= 0. || !total.is_finite() {
+    if total <= 0. {
         return None;
     }
     // Large relief components are at risk when proportional face
@@ -150,7 +145,9 @@ pub(super) fn plan(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Option<P
     let mut best = None;
     let mut largest = 0.;
     for faces in groups.values() {
-        if faces.len() < 64 || faces.len() * 3 > count {
+        if faces.len() < MIN_COMPONENT_FACES
+            || faces.len() * MAX_COMPONENT_SHARE_DENOMINATOR > count
+        {
             continue;
         }
         let size: f64 = faces.iter().copied().map(area).sum();
@@ -243,11 +240,16 @@ impl Plan {
         current: &[u32],
         spare: usize,
     ) -> Option<Vec<u32>> {
-        let mut detail = Vec::with_capacity(self.triangles * 3);
+        if spare == 0 {
+            return None;
+        }
         let mut retained = Vec::new();
         for tri in current.chunks_exact(3) {
             let isolated = self.protected(tri[0] as usize);
-            if tri.iter().any(|&i| self.protected(i as usize) != isolated) {
+            if tri[1..]
+                .iter()
+                .any(|&i| self.protected(i as usize) != isolated)
+            {
                 return None;
             }
             if !isolated {
@@ -255,10 +257,11 @@ impl Plan {
             }
         }
         let count = (current.len() - retained.len()) / 3;
-        let goal = count + spare;
-        if count == 0 || goal <= count {
+        if count == 0 {
             return None;
         }
+        let goal = count.checked_add(spare)?;
+        let mut detail = Vec::with_capacity(self.triangles * 3);
         for tri in idx.chunks_exact(3) {
             if self.protected(tri[0] as usize) && survives_pack(verts, tri) {
                 detail.extend_from_slice(tri);
@@ -356,10 +359,19 @@ mod tests {
                     assert!(delta.abs().max_element() < 1e-5);
                 }
             }
-            assert!(p.refine(&m.idx, &m.verts, &m.uv, &m.idx, 0).is_none());
+            assert!(p.refine(&m.idx, &m.verts, &m.uv, &m.idx[3..], 0).is_none());
             let full = p.refine(&m.idx, &m.verts, &m.uv, &m.idx[3..], 1).unwrap();
             assert_eq!(full.len(), m.idx.len());
         }
+    }
+
+    #[test]
+    fn minimum_component_can_fill_exactly_one_third_of_the_mesh() {
+        let mut m = Mesh::repeated(1.);
+        m.idx.truncate(192 * 3);
+        assert_eq!(m.plan().unwrap().triangles, 64);
+        m.idx.truncate(191 * 3);
+        assert!(m.plan().is_none());
     }
 
     #[test]
@@ -395,6 +407,7 @@ mod tests {
     #[test]
     fn crossing_faces_and_unrelated_charts_stay_on_the_default_path() {
         assert!(Mesh::repeated(0.).plan().is_none());
+        assert!(Mesh::repeated(1.1).plan().is_none());
         let mut m = Mesh::repeated(1.);
         m.uv[0][0] += 1.;
         assert!(m.plan().is_none());

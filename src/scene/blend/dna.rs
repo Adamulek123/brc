@@ -235,7 +235,17 @@ impl<'a> Dna<'a> {
             .map(|(&addr, _)| addr)
             .collect()
     }
-    pub(super) fn require(&self, p: u64, ty: &str) -> Result<()> {
+    pub(super) fn actions_in_file_order(&self) -> impl Iterator<Item = u64> {
+        let mut actions: Vec<_> = self
+            .blocks
+            .iter()
+            .filter(|(_, b)| self.records[b.ty].ty == "bAction")
+            .map(|(&addr, b)| (b.data.as_ptr(), addr))
+            .collect();
+        actions.sort_unstable();
+        actions.into_iter().map(|(_, addr)| addr)
+    }
+    fn checked_block(&self, p: u64, ty: &str) -> Result<(&Block<'a>, usize)> {
         let (b, i) = self.block(p)?;
         let real = &self.records[b.ty];
         ensure!(
@@ -244,11 +254,13 @@ impl<'a> Dna<'a> {
             ty,
             real.ty
         );
-        Ok(())
+        Ok((b, i))
+    }
+    pub(super) fn require(&self, p: u64, ty: &str) -> Result<()> {
+        self.checked_block(p, ty).map(|_| ())
     }
     pub(super) fn item(&self, p: u64, ty: &str, index: usize) -> Result<u64> {
-        self.require(p, ty)?;
-        let (b, offset) = self.block(p)?;
+        let (b, offset) = self.checked_block(p, ty)?;
         let size = self.records[b.ty].size;
         ensure!(
             index < (b.data.len() - offset) / size,
@@ -257,8 +269,7 @@ impl<'a> Dna<'a> {
         Ok(p + (index * size) as u64)
     }
     pub(super) fn bytes(&self, p: u64, path: &str) -> Result<&'a [u8]> {
-        let (b, base) = self.block(p)?;
-        let mut offset = base;
+        let (b, mut offset) = self.block(p)?;
         if path.is_empty() {
             return Ok(&b.data[offset..]);
         }
@@ -277,11 +288,10 @@ impl<'a> Dna<'a> {
                 .with_context(|| format!("missing {}.{name}", record.ty))?;
             offset += field.offset;
             if pieces.peek().is_none() {
-                let bytes = b
+                return b
                     .data
                     .get(offset..offset + field.length)
-                    .context("bad field bounds")?;
-                return Ok(bytes);
+                    .context("bad field bounds");
             }
             record = &self.records[*self.index.get(field.ty).context("missing inline type")?];
             ensure!(
@@ -299,14 +309,14 @@ impl<'a> Dna<'a> {
                 .try_into()?,
         ))
     }
-    pub(super) fn text(&self, p: u64, path: &str) -> Result<String> {
+    pub(super) fn text(&self, p: u64, path: &str) -> Result<&'a str> {
         let bytes = self.bytes(p, path)?;
         let end = bytes
             .iter()
             .take(4096)
             .position(|&b| b == 0)
             .context("unterminated string")?;
-        Ok(std::str::from_utf8(&bytes[..end])?.to_owned())
+        Ok(std::str::from_utf8(&bytes[..end])?)
     }
     pub(super) fn i(&self, p: u64, path: &str) -> Result<i32> {
         let bytes = self.bytes(p, path)?;

@@ -43,6 +43,7 @@ impl Vertex {
     }
 }
 
+use super::packed_vector;
 fn classify(part: &Part) -> Option<(Vessel, Vec<u8>)> {
     let [pose] = part.poses.as_slice() else {
         return None;
@@ -52,9 +53,6 @@ fn classify(part: &Part) -> Option<(Vessel, Vec<u8>)> {
     };
     let count = part.uv.len();
     if part.double_sided
-        || part.cloth.is_some()
-        || part.skin.is_some()
-        || part.mesh_collider
         || !(32..=MAX_VERTICES).contains(&count)
         || pose.len() != count * 16
         || indices.len() > 6 * count
@@ -69,9 +67,8 @@ fn classify(part: &Part) -> Option<(Vessel, Vec<u8>)> {
     let mut points = Vec::with_capacity(count);
     let mut normals = Vec::with_capacity(count);
     for b in bytes.chunks_exact(12) {
-        let coord = |i: usize| i16::from_le_bytes([b[i], b[i + 1]]) as f32;
-        points.push(Vec3::new(coord(0), coord(2), coord(4)));
-        normals.push(Vec3::new(coord(6), coord(8), coord(10)).try_normalize()?);
+        points.push(packed_vector(b));
+        normals.push(packed_vector(&b[6..]).try_normalize()?);
     }
     Some((detect(&points, &normals, indices)?, bytes))
 }
@@ -100,7 +97,7 @@ fn symmetry(points: &[Vec3], indices: &[u32]) -> Option<(Vec3, Vec3)> {
         ids.push(id);
     }
     let faces = indices.len() / 3;
-    if faces == 0 || unique.len() * 2 != faces + 4 {
+    if unique.len() * 2 != faces + 4 {
         return None;
     }
     let mut edges = BTreeMap::new();
@@ -585,8 +582,7 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
                 } else {
                     continue;
                 };
-                let coord = |i: usize| i16::from_le_bytes([record[i], record[i + 1]]) as f32;
-                let packed = Vec3::new(coord(6), coord(8), coord(10));
+                let packed = packed_vector(&record[6..]);
                 let n = if bias > 0. {
                     packed.normalize()
                 } else {
@@ -701,11 +697,8 @@ mod tests {
             ranges: vec![],
             uv: vec![[0.; 2]; rows.len()],
             levels: vec![indices],
-            poses: vec![super::super::pack(
-                rows,
-                &(0..rows.len()).collect::<Vec<_>>(),
-            )],
-            keys: vec![0],
+            poses: vec![super::super::pack_all(rows)],
+            keys: vec![1],
         }
     }
 
@@ -799,15 +792,14 @@ mod tests {
     #[test]
     fn remap_needs_an_exclusive_tile_and_one_static_user() {
         let (rows, indices) = sweep(Some(0.475));
+        let neighbor = stage().tiles.remove(0);
         let mut stage = stage();
         let mut parts = vec![packed(&rows, indices.clone()), packed(&rows, indices)];
         let mut pixels = vec![17; 128 * 128 * 10];
         assert!(!apply(&mut stage, &mut parts[..1], &mut pixels));
         stage.tiles[0].clear_wall = Some(12. / 13.);
         assert!(!apply(&mut stage, &mut parts, &mut pixels));
-        stage
-            .tiles
-            .push(serde_json::from_value(serde_json::to_value(&stage.tiles[0]).unwrap()).unwrap());
+        stage.tiles.push(neighbor);
         assert!(!apply(&mut stage, &mut parts[..1], &mut pixels));
         assert!(pixels.iter().all(|&b| b == 17));
         assert!(stage.issues.is_empty());
@@ -822,8 +814,19 @@ mod tests {
                 .uv
                 .iter()
                 .flatten()
-                .all(|&c| (0.0..0.5).contains(&c))
+                .all(|&c| (2. / 128. - 1e-6..=62. / 128. + 1e-6).contains(&c))
         );
+        // Zero input shifts each strip left by 0.03. Check the two rims,
+        // cavity floor and solid foot in tile-local coordinates.
+        for (i, u, depth) in [
+            (SIDES, 0.89, 0.),
+            (2 * SIDES, 0.05, 0.),
+            (4 * SIDES + 1, 0.05, (1. - FLOOR) / 2.),
+            (4 * SIDES, 0.52, 1.),
+        ] {
+            let [x, y] = parts[0].uv[i].map(|c| (c * 128. - 2.) / 60.);
+            assert!((x - u).abs() < 1e-5 && (y - depth).abs() < 1e-4);
+        }
         for (i, p) in pixels.chunks_exact(10).enumerate() {
             assert_eq!(p == [17; 10], i % 128 >= 64 || i / 128 >= 64);
         }
@@ -918,6 +921,35 @@ mod tests {
                 "mode {mode}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_disconnected_shells_even_when_euler_characteristic_is_two() {
+        let (rows, mut faces) = sweep(None);
+        let mut points: Vec<_> = rows.iter().map(|p| Vec3::from_slice(p)).collect();
+        assert!(symmetry(&points, &faces).is_some());
+        // A separate closed torus adds zero to the Euler characteristic.
+        // Keep it on the same axis so the axial variance still dominates.
+        let start = points.len();
+        let id = |ring: usize, i: usize| (start + ring % 4 * SIDES + i % SIDES) as u32;
+        for (ring, (r, z)) in [(0.5, 3.), (0.5, 4.), (0.4, 4.), (0.4, 3.)]
+            .into_iter()
+            .enumerate()
+        {
+            for i in 0..SIDES {
+                let (s, c) = (std::f32::consts::TAU * i as f32 / SIDES as f32).sin_cos();
+                points.push(Vec3::new(r * c, r * s, z));
+                let [a, b, c, d] = [
+                    id(ring, i),
+                    id(ring, i + 1),
+                    id(ring + 1, i + 1),
+                    id(ring + 1, i),
+                ];
+                faces.extend([a, b, c, a, c, d]);
+            }
+        }
+        assert_eq!(points.len() * 2, faces.len() / 3 + 4);
+        assert!(symmetry(&points, &faces).is_none());
     }
 
     #[test]

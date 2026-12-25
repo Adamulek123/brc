@@ -78,7 +78,6 @@ pub(super) fn texture(t: gltf::Texture<'_>, set: u32, transform: Option<&Value>)
 pub(super) struct Sample<'a> {
     pub img: &'a Pixels,
     pub map: Map,
-    pub nearest: bool,
 }
 impl<'a> Sample<'a> {
     pub fn new(map: Map, images: &'a [Option<Pixels>], mips: &'a [(Map, Pixels)]) -> Self {
@@ -88,7 +87,6 @@ impl<'a> Sample<'a> {
                 |(_, pixels)| pixels,
             ),
             map,
-            nearest: map.nearest,
         }
     }
     fn get<const ALPHA: bool>(
@@ -101,7 +99,8 @@ impl<'a> Sample<'a> {
             uv = t.transform_point2(uv);
             bridge = bridge.map(|(_, _, s)| (None, None, s));
         }
-        self.img.sample::<ALPHA>(uv, self.nearest, decode, bridge)
+        self.img
+            .sample::<ALPHA>(uv, self.map.nearest, decode, bridge)
     }
     pub fn rgb(self, uv: Vec2, decode: Option<&[f32; 256]>, bridge: Bridge) -> Vec3 {
         self.get::<false>(uv, decode, bridge)
@@ -428,15 +427,7 @@ impl Layers {
         // light may pass unchanged. Thin sheets keep the bridge policy.
         let throughput = if self.thickness > 0. {
             let tint = volume_tint
-                * base.map_or(Vec3::ONE, |i| {
-                    i.rgb(uv, None, bridge).map(|c| {
-                        if c <= 0.04045 {
-                            c / 12.92
-                        } else {
-                            ((c + 0.055) / 1.055).powf(2.4)
-                        }
-                    })
-                });
+                * base.map_or(Vec3::ONE, |i| i.rgb(uv, None, bridge).map(super::linear));
             let d = self.thickness
                 * image(self.thickness_map).map_or(1., |i| i.rgb(uv, None, bridge).y);
             if d > 0. {

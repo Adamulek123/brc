@@ -79,14 +79,6 @@ impl<'de> Deserialize<'de> for Views {
     }
 }
 impl Views {
-    // Missing selectors are valid for exports. Explicit null must never
-    // silently turn an intended check into a request that creates files.
-    pub(crate) fn present<'de, D: serde::Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<Self>, D::Error> {
-        Self::deserialize(d).map(Some)
-    }
-
     pub(super) fn validate(&self, frames: Option<usize>, lods: usize) -> Result<()> {
         for &view in self.0.keys() {
             match view {

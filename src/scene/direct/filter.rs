@@ -139,9 +139,6 @@ pub(super) fn chart(
     if input.data.len() != 3 * pixels || (rgba && input.alpha.len() != pixels) {
         return None;
     }
-    let columns = kernels(input.width, lo[0], hi[0], width)?;
-    let rows = kernels(input.height, lo[1], hi[1], height)?;
-    let slots = ring_slots(&columns, &rows)?;
     // Preserve hidden RGB on an exact copy, including fully transparent texels.
     if lo == [0.; 2] && hi == [1.; 2] && (width, height) == (input.width, input.height) {
         return Some(Pixels {
@@ -152,6 +149,9 @@ pub(super) fn chart(
         });
     }
 
+    let columns = kernels(input.width, lo[0], hi[0], width)?;
+    let rows = kernels(input.height, lo[1], hi[1], height)?;
+    let slots = ring_slots(&columns, &rows)?;
     // One row of vertical sums plus a ring of at most 4 MiB. The vertical
     // window advances monotonically, so every contributing row is filtered once.
     let mut ring = vec![[0u8; 4]; width * slots];
@@ -283,7 +283,8 @@ mod tests {
         let wide = kernels(4096, 0., 1., 1024).unwrap();
         let tall = kernels(4096, 0., 1., 1).unwrap();
         // Many rows need to be retained at once.
-        assert!(ring_slots(&wide, &tall).is_none());
+        let narrow = kernels(1, 0., 1., 1024).unwrap();
+        assert!(ring_slots(&narrow, &tall).is_none());
         // Only a few rows retained, but too many source pixels to visit.
         assert!(ring_slots(&wide, &wide).is_none());
         let crop = kernels(4096, 0.1, 0.4, 256).unwrap();

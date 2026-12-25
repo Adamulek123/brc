@@ -6,6 +6,19 @@ use base64::prelude::*;
 use serde_json::json;
 use std::sync::Arc;
 
+pub(super) fn byte(x: f32) -> u8 {
+    (x * 255. + 0.5) as u8
+}
+
+pub(in crate::scene) use crate::srgb;
+
+pub(super) fn packed_normal(sample: Option<Vec3>, strength: f32) -> Vec3 {
+    sample.map_or(Vec3::new(0.5, 0.5, 1.), |rgb| {
+        let v = (rgb * 2. - Vec3::ONE) * Vec3::new(strength, strength, 1.);
+        v.normalize_or_zero() * 0.5 + Vec3::splat(0.5)
+    })
+}
+
 pub(in crate::scene) struct Plan {
     scale: Vec2,
     samples: Arc<[Vec<[f32; 6]>]>,
@@ -17,10 +30,20 @@ impl Plan {
         let [m] = scene.materials.as_ref() else {
             return None;
         };
-        if scene.objects.len() != 1
-            || m.tint.is_some()
+        if scene.objects.len() != 1 {
+            return None;
+        }
+        Some(Self {
+            scale: Self::periodic_scale(m)?,
+            samples: scene.samples.clone(),
+            materials: scene.materials.clone(),
+            images: scene.images.clone(),
+        })
+    }
+
+    fn periodic_scale(m: &Material) -> Option<Vec2> {
+        if m.tint.is_some()
             || m.layers.alpha_maps(m.color).any(|map| Some(map) == m.color)
-            || m.alpha != 255
             || m.layers.sheen == Vec3::ZERO
             || m.layers.transmission > 0.
             || m.layers.diffuse > 0.
@@ -38,7 +61,7 @@ impl Plan {
             || matrix.y_axis.x != 0.
             || scale.min_element() < 8.
             || scale.max_element() > 256.
-            || [m.mr, m.normal, m.emissive]
+            || [m.mr, m.normal]
                 .into_iter()
                 .flatten()
                 .chain(m.layers.textures())
@@ -46,12 +69,7 @@ impl Plan {
         {
             return None;
         }
-        Some(Self {
-            scale,
-            samples: scene.samples.clone(),
-            materials: scene.materials.clone(),
-            images: scene.images.clone(),
-        })
+        Some(scale)
     }
 
     pub(in crate::scene) fn apply(
@@ -79,19 +97,6 @@ impl Plan {
         {
             return false;
         }
-        let coords: Vec<_> = part
-            .uv
-            .iter()
-            .map(|&uv| {
-                let p = Vec2::from_array(uv);
-                let p = if fit {
-                    p
-                } else {
-                    (p * size as f32 - 2.) / (size - 4) as f32
-                };
-                p * self.scale
-            })
-            .collect();
         let Ok(bytes) = BASE64_STANDARD.decode(&*pose) else {
             return false;
         };
@@ -112,6 +117,19 @@ impl Plan {
             stage.issues.push(json!({"code":"periodic_surface_fit"}));
             result
         } else {
+            let coords: Vec<_> = part
+                .uv
+                .iter()
+                .map(|&uv| {
+                    let p = Vec2::from_array(uv);
+                    let p = if fit {
+                        p
+                    } else {
+                        (p * size as f32 - 2.) / (size - 4) as f32
+                    };
+                    p * self.scale
+                })
+                .collect();
             let Some((uv, ids, new_indices, copies)) = remap(&coords, indices) else {
                 return false;
             };
@@ -152,7 +170,6 @@ impl Plan {
         let ao =
             image(m.ao.filter(|map| map.transform == m.color.unwrap().transform && !m.ignored_ao));
         let normal = image(m.normal);
-        let byte = |x: f32| (x * 255. + 0.5) as u8;
         let decode = super::decode_table();
         for (i, p) in atlas.chunks_exact_mut(10).enumerate() {
             let q = (Vec2::new((i % size) as f32, (i / size) as f32) - 1.5) / (size - 4) as f32
@@ -187,18 +204,8 @@ impl Plan {
             let sheen = m.layers.sheen_color(q, None, decode, &image);
             let pigment_sheen = if adjusted { Vec3::ZERO } else { sheen };
             let base = m.layers.shade(base, pigment_sheen, q, None, decode, &image);
-            let c = (base * visible).to_array().map(|x| {
-                byte(if x <= 0.0031308 {
-                    12.92 * x
-                } else {
-                    1.055 * x.powf(1. / 2.4) - 0.055
-                })
-            });
-            let n = normal.map_or(Vec3::new(0.5, 0.5, 1.), |t| {
-                let v =
-                    (t.rgb(q, None, None) * 2. - Vec3::ONE) * Vec3::new(m.strength, m.strength, 1.);
-                v.normalize_or_zero() * 0.5 + Vec3::splat(0.5)
-            });
+            let c = (base * visible).to_array().map(|x| byte(srgb(x)));
+            let n = packed_normal(normal.map(|t| t.rgb(q, None, None)), m.strength);
             let r = mr.map_or(Vec3::ONE, |t| t.rgb(q, None, None));
 
             let metal = m.metal * r.z;
@@ -343,18 +350,7 @@ fn refine(
     fit(&source, &mut v, &mut f, &mut bins, scale)?;
     let mut locked = vec![false; v.len()];
     for _ in 0..7 {
-        let mut boundary = std::collections::HashSet::new();
-        for &[a, b, c] in &f {
-            for (x, y) in [(a, b), (b, c), (c, a)] {
-                if !boundary.remove(&(y, x)) {
-                    boundary.insert((x, y));
-                }
-            }
-        }
-        for (a, b) in boundary {
-            locked[a] = true;
-            locked[b] = true;
-        }
+        lock_boundary(&f, &mut locked);
         let n = distribute(&mut v, &mut f, &bins, &locked, scale, true);
         f.retain(|p| p[0] != p[1]);
         if n == 0 {
@@ -396,8 +392,9 @@ fn refine(
                 rv -= t * (shift.y / r);
             }
         })?;
-        let u = gram.inverse() * ru;
-        let w = gram.inverse() * rv;
+        let inverse = gram.inverse();
+        let u = inverse * ru;
+        let w = inverse * rv;
         let points: [Vec2; 3] = std::array::from_fn(|k| {
             (v[face[k]].1 + Vec2::new(u[k], w[k]).clamp(Vec2::splat(-0.0008), Vec2::splat(0.0008)))
                 * scale
@@ -555,6 +552,21 @@ fn adjust(v: &[Vertex], f: &mut [Face], bins: &[Vec<(Vertex, f32)>]) {
         }
     }
 }
+fn lock_boundary(f: &[Face], locked: &mut [bool]) {
+    let mut boundary = std::collections::HashSet::new();
+    for &[a, b, c] in f {
+        for (x, y) in [(a, b), (b, c), (c, a)] {
+            if !boundary.remove(&(y, x)) {
+                boundary.insert((x, y));
+            }
+        }
+    }
+    for (a, b) in boundary {
+        locked[a] = true;
+        locked[b] = true;
+    }
+}
+
 fn fit(
     source: &[Vertex],
     v: &mut [Vertex],
@@ -563,6 +575,7 @@ fn fit(
     scale: Vec2,
 ) -> Option<()> {
     let mut load = vec![0f32; source.len()];
+    let mut depth = vec![-10f32; 256 * 256];
     for z in 0..40 {
         let zeta = 1. - 2. * (z as f32 + 0.5) / 40.;
         let angle = z as f32 * 2.4;
@@ -570,7 +583,7 @@ fn fit(
         let dir = Vec3::new(angle.sin() * lat, angle.cos() * lat, zeta);
         let u = dir.cross(Vec3::Z).normalize();
         let w = dir.cross(u);
-        let mut depth = vec![-10f32; 256 * 256];
+        depth.fill(-10.);
         let pixel =
             |p: Vec3| (128. + p.dot(u) * 36.) as usize + (128. + p.dot(w) * 36.) as usize * 256;
         for &Vertex(p, _) in source {
@@ -584,6 +597,7 @@ fn fit(
             }
         }
     }
+    drop(depth);
     for (&q, l) in source.iter().zip(load) {
         let [x, y] = cell(q.1);
         if bins[y * WIDTH + x].len() > 32 {
@@ -592,19 +606,8 @@ fn fit(
         bins[y * WIDTH + x].push((q, (l + 1.) / 30.))
     }
 
-    let mut edge = std::collections::HashSet::new();
-    for &[a, b, c] in f.iter() {
-        for (a, b) in [(a, b), (b, c), (c, a)] {
-            if !edge.remove(&(b, a)) {
-                edge.insert((a, b));
-            }
-        }
-    }
     let mut lock = vec![false; v.len()];
-    for (a, b) in edge {
-        lock[a] = true;
-        lock[b] = true
-    }
+    lock_boundary(f, &mut lock);
     let mut sys = vec![System::default(); v.len()];
     let mut next = v.to_vec();
     for k in 0..64 {
@@ -618,13 +621,14 @@ fn fit(
         let mut maxerr = 0f32;
         for &keys in f.iter() {
             footprint(v, keys, bins, |e, w, jx, jy| {
-                maxerr = maxerr.max(e.length());
+                let length = e.length();
+                maxerr = maxerr.max(length);
+                let r = if k > 15 {
+                    (0.002 / (0.0001 + length)).sqrt()
+                } else {
+                    1.
+                };
                 for i in 0..3 {
-                    let r = if k > 15 {
-                        (0.002 / (0.0001 + e.length())).sqrt()
-                    } else {
-                        1.
-                    };
                     sys[keys[i]].add(r * w[i], e * r, jx, jy)
                 }
             })?;
@@ -636,8 +640,8 @@ fn fit(
         }
         for _ in 0..6 {
             for &keys in f.iter() {
-                let ratio = area(&next, keys) / area(v, keys);
-                if ratio < 0.75 || area(&next, keys).abs() < 2e-6 {
+                let next_area = area(&next, keys);
+                if next_area / area(v, keys) < 0.75 || next_area.abs() < 2e-6 {
                     for j in keys {
                         next[j].0 = next[j].0.lerp(v[j].0, 0.5);
                         next[j].1 = next[j].1.lerp(v[j].1, 0.5)
@@ -668,6 +672,9 @@ fn distribute(
             rings[face[k]].push((i, face[(k + 1) % 3], face[(k + 2) % 3]));
         }
     }
+    let extent = |i: usize, j: usize| {
+        (v[i].1.max(v[j].1) * scale - (v[i].1.min(v[j].1) * scale).floor()).max_element()
+    };
     let mut targets = vec![];
     let mut cuts = vec![];
     for (i, ring) in rings.iter().enumerate() {
@@ -704,11 +711,12 @@ fn distribute(
                     continue;
                 }
                 let pos = pos + (weighted / (total + 1e-6)).clamp_length_max(0.02);
-                let extent = (v[i].1.max(v[j].1) * scale - (v[i].1.min(v[j].1) * scale).floor())
-                    .max_element();
-                let gain =
-                    weighted.length_squared() / (total + 1e-6) + (extent - 2.24).max(0.) * 0.02;
-                let gain = if pack { (extent - 2.16).max(0.) } else { gain };
+                let span = extent(i, j);
+                let gain = if pack {
+                    (span - 2.16).max(0.)
+                } else {
+                    weighted.length_squared() / (total + 1e-6) + (span - 2.24).max(0.) * 0.02
+                };
                 if gain > 0. {
                     targets.push((gain, i, j, q, c, r, d, Vertex(pos, uv)))
                 }
@@ -723,11 +731,10 @@ fn distribute(
                     continue;
                 }
                 let face = [j, b, a];
-                if [a, b].iter().any(|&u| {
-                    (v[u].1.max(v[j].1) * scale - (v[u].1.min(v[j].1) * scale).floor())
-                        .max_element()
-                        > if pack { 2.16 } else { 2.2 }
-                }) {
+                if [a, b]
+                    .iter()
+                    .any(|&u| extent(u, j) > if pack { 2.16 } else { 2.2 })
+                {
                     ok = false;
                     break;
                 }
@@ -807,16 +814,15 @@ fn single_sheet(vertices: &[Vertex], indices: &[u32]) -> bool {
             return false;
         }
     }
-    if indices.len() > vertices.len() * 6 || !indices.len().is_multiple_of(3) {
+    debug_assert!(indices.len().is_multiple_of(3));
+    if indices.len() > vertices.len() * 6 {
         return false;
     }
     let mut edges = HashSet::new();
     let mut sign = 0.;
     for face in indices.chunks_exact(3) {
         let [a, b, c] = [face[0], face[1], face[2]].map(|x| x as usize);
-        if a.max(b).max(c) >= vertices.len() {
-            return false;
-        }
+        debug_assert!(a.max(b).max(c) < vertices.len());
         let det = area(vertices, [a, b, c]);
         if det.abs() < 1e-10 || det * sign < 0. {
             return false;
@@ -877,7 +883,8 @@ mod tests {
 
     #[test]
     fn periodic_repaint_keeps_volume_and_specular_response() {
-        let m = super::super::optics_tests::material(json!({
+        let mut m = super::super::optics_tests::material(json!({
+            "emissiveTexture":{"index":0},
             "pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0.5,
                 "baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"scale":[8,8]}}}},
             "extensions":{
@@ -886,8 +893,16 @@ mod tests {
                 "KHR_materials_volume":{"thicknessFactor":1,"attenuationDistance":1,"attenuationColor":[0.5,1,1]}
             }
         })).unwrap();
+        m.min = Vec2::ZERO;
+        m.max = Vec2::ONE;
+        // An unscaled emission map matters only if it can contribute.
+        m.emission = Vec3::ONE;
+        assert!(Plan::periodic_scale(&m).is_none());
+        m.emission = Vec3::ZERO;
+        let scale = Plan::periodic_scale(&m).unwrap();
+        assert_eq!(scale, Vec2::splat(8.));
         let plan = Plan {
-            scale: Vec2::splat(8.),
+            scale,
             samples: Arc::from([]),
             materials: Arc::from([m]),
             images: Arc::from([Some(Pixels {
@@ -982,6 +997,9 @@ mod tests {
         assert!(single_sheet(&p, &indices));
         assert!(single_sheet(&p, &[0, 2, 1, 0, 3, 2]));
         assert!(!single_sheet(&p, &[0, 1, 2, 0, 3, 2]));
+        let mut folded = p;
+        folded[3].1 = Vec2::new(0.6, 0.3);
+        assert!(!single_sheet(&folded, &indices));
         let mut overlap = p;
         overlap[3].1 = overlap[1].1;
         assert!(!single_sheet(&overlap, &indices));
@@ -989,7 +1007,7 @@ mod tests {
         seams[2].0 = seams[1].0;
         assert!(!single_sheet(&seams, &indices));
         let mut both = p.to_vec();
-        both.extend(p.map(|Vertex(p, q)| Vertex(p + Vec3::Z, q)));
+        both.extend(p.map(|Vertex(p, q)| Vertex(p + Vec3::Z, q + Vec2::splat(0.1))));
         assert!(!single_sheet(&both, &[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]));
     }
 }

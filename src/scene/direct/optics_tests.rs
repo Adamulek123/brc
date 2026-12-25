@@ -1,13 +1,7 @@
 use super::*;
 
 pub(super) fn material(data: Value) -> Result<Material> {
-    let doc = gltf::Document::from_json(serde_json::from_value(json!({
-        "asset":{"version":"2.0"},
-        "images":[{"uri":"test.png"},{"uri":"roughness.png"}],
-        "textures":[{"source":0},{"source":1}],
-        "materials":[data]
-    }))?)?;
-    Material::new(doc.materials().next().unwrap(), &doc, glam::Vec4::ONE)
+    super::tinted_material(data, glam::Vec4::ONE)
 }
 
 #[test]
@@ -26,12 +20,15 @@ fn repeated_normal_sampling_is_independent_of_translation() {
 
 #[test]
 fn shelf_filter_respects_shared_data_channels_and_nearest_minification() {
-    let mut m = material(
-        json!({"alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}),
-    )
-    .unwrap();
-    m.min = Vec2::ZERO;
-    m.max = Vec2::ONE;
+    let pane = |mut data: Value| {
+        data["alphaMode"] = json!("MASK");
+        data["pbrMetallicRoughness"] = json!({"baseColorTexture":{"index":0}});
+        let mut m = material(data).unwrap();
+        m.min = Vec2::ZERO;
+        m.max = Vec2::ONE;
+        m
+    };
+    let mut m = pane(json!({}));
     let images = [Some(Pixels {
         width: 2,
         height: 1,
@@ -41,9 +38,16 @@ fn shelf_filter_respects_shared_data_channels_and_nearest_minification() {
     let mut panel = super::super::panels::Plan::test_shelves();
     panel.layout(124, 76);
     assert!(m.panel_images(&panel, &images, 124, 76).is_some());
-    m.normal = m.color;
-    assert!(m.panel_images(&panel, &images, 124, 76).is_none());
-    m.normal = None;
+    for shared in [
+        json!({"normalTexture":{"index":0}}),
+        json!({"emissiveTexture":{"index":0}}),
+    ] {
+        assert!(
+            pane(shared)
+                .panel_images(&panel, &images, 124, 76)
+                .is_none()
+        );
+    }
     m.color.as_mut().unwrap().point_minification = true;
     assert!(m.panel_images(&panel, &images, 124, 76).is_none());
 }
@@ -121,6 +125,16 @@ fn mapped_volume_requires_both_color_and_roughness_variation() {
     assert!(!m.textured_volume(&constant));
     assert!(!m.textured_volume(&pixels(vec![255, 255, 255, 50, 255, 255])));
     assert!(m.textured_volume(&pixels(vec![255, 255, 255, 255, 50, 255])));
+    let separate = material(json!({
+        "pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":1}},
+        "extensions":{
+            "KHR_materials_transmission":{"transmissionFactor":1},
+            "KHR_materials_volume":{"thicknessFactor":0.5}
+        }
+    })).unwrap();
+    let [base] = pixels(vec![255; 6]);
+    let [roughness] = pixels(vec![255, 255, 255, 255, 50, 255]);
+    assert!(!separate.textured_volume(&[base, roughness]));
     let plain = material(json!({
         "pbrMetallicRoughness":{"metallicFactor":0},
         "extensions":{
@@ -158,7 +172,7 @@ fn clear_sheet_conserves_reflected_energy() {
     }))
     .unwrap();
     let pixel = pane.paint(&[], [16, 16], &[], ADAPTIVE, true, (None, None))[0];
-    // IOR 1.5 gives a slab reflectance of 1/13. Split it across 31/255 coverage.
+    // IOR 1.5 gives 1/13 slab reflectance. The correction takes alpha from 31 to 25.
     assert_eq!(pixel[..4], [231, 231, 231, 25]);
     let linear = ((f32::from(pixel[0]) / 255. + 0.055) / 1.055).powf(2.4);
     let response = linear * f32::from(pixel[3]) / 255.;
@@ -226,7 +240,7 @@ fn adaptive_glass_preserves_alpha_and_reduces_the_diffuse_share() {
         },
         255,
     );
-    assert_eq!(expected[7], 64);
+    assert_eq!((expected[3], expected[7]), (87, 64));
     assert_eq!(
         paint(
             PaintOptions {
@@ -249,7 +263,8 @@ fn adaptive_glass_preserves_alpha_and_reduces_the_diffuse_share() {
     );
     expected[7] = 207; // round(255 * (0.25 + 0.75 * 0.75))
     assert_eq!(paint(ADAPTIVE, 255), expected);
-    assert_eq!(paint(ADAPTIVE, 0)[7], 64);
+    let opaque = paint(ADAPTIVE, 0);
+    assert_eq!((opaque[3], opaque[7]), (255, 64));
     assert_eq!(paint(ADAPTIVE, 128)[7], 136);
     for mode in ["BLEND", "MASK"] {
         let pane = material(json!({
@@ -293,8 +308,7 @@ fn coated_panel_keeps_the_opaque_tint_and_respects_coat_coverage() {
     assert_eq!((dark[7], dark[8], dark[9]), (0, 204, 0));
     let full = paint(opts, 255);
     assert_eq!(full[3], 245);
-    assert_eq!(full[0], full[1]);
-    assert_eq!(full[1], full[2]);
+    assert_eq!(full[..3], [246; 3]);
     assert_eq!(full[7], 71);
     assert!(full[8] < dark[8]);
     assert_eq!(full[9], 104);
@@ -326,6 +340,25 @@ fn solid_ior_changes_only_adaptive_transmission() {
     }}))
     .unwrap();
     assert_eq!(alpha(varying, true), 31);
+    let absorbing = material(json!({"extensions":{
+        "KHR_materials_volume":{"thicknessFactor":1,"thicknessTexture":{"index":0},
+            "attenuationDistance":1,"attenuationColor":[0.5,1,1]},
+        "KHR_materials_transmission":{"transmissionFactor":1}
+    }}))
+    .unwrap();
+    for (green, expected) in [(0, 31), (255, 143)] {
+        let images = [Some(Pixels {
+            width: 1,
+            height: 1,
+            data: vec![120, green, 80],
+            alpha: vec![],
+        })];
+        let image = |map: Option<Map>| map.map(|m| Sample::new(m, &images, &[]));
+        let (alpha, _) = absorbing
+            .layers
+            .optics(None, Vec2::ZERO, None, &image, true, Vec3::ONE);
+        assert_eq!(alpha, expected);
+    }
 }
 
 #[test]

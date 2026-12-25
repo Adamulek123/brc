@@ -161,14 +161,7 @@ pub(super) fn apply(
         let verts = &samples[obj.samples[0][0]];
         let center = Vec3::from_array(stage.center);
         let packed = BASE64_STANDARD.decode(&part.poses[0])?;
-        let unpack = |i: usize| {
-            let v =
-                |k: usize| i16::from_le_bytes([packed[i * 12 + k], packed[i * 12 + k + 1]]) as f32;
-            [
-                Vec3::new(v(0), v(2), v(4)) / 16383.,
-                Vec3::new(v(6), v(8), v(10)) / 32767.,
-            ]
-        };
+        let unpack = |i: usize| super::raster::decode_vertex(&packed[i * 12..]);
         let mut count = 0;
         for (index, (&s, &d)) in orig.iter().zip(&dest).enumerate() {
             if s >= OVERLAP || d >= OVERLAP {
@@ -182,18 +175,19 @@ pub(super) fn apply(
             }
             let p = Vec2::new((col as f32 + 0.5) / w as f32, (row as f32 + 0.5) / h as f32);
             let a = weights(high.tex(s), p);
-            let b = weights(low.tex(d), p);
+            let tex = low.tex(d);
+            let b = weights(tex, p);
             let source = high.face(s).map(|i| verts[i]);
             let target = low.face(d).map(unpack);
-            let positions = target.map(|v| v[0]);
+            let positions = target.map(|v| v.0);
             let src = (interpolate(source.map(|v| Vec3::from_slice(&v)), a) - center) * stage.scale;
             // Collapsed UV seams can connect distant pieces of an assembly.
             if src.distance_squared(interpolate(positions, b)) > 0.025f32.powi(2) {
                 continue;
             }
             let source_n = interpolate(source.map(|v| Vec3::from_slice(&v[3..])), a);
-            let dest_n = interpolate(target.map(|v| v[1]), b);
-            if let Some(rgb) = transfer(dest_n, source_n, positions, low.tex(d), &pixel[4..7])
+            let dest_n = interpolate(target.map(|v| v.1), b);
+            if let Some(rgb) = transfer(dest_n, source_n, positions, tex, &pixel[4..7])
                 && pixel[4..7] != rgb
             {
                 pixel[4..7].copy_from_slice(&rgb);
@@ -292,7 +286,12 @@ mod tests {
         assert_eq!(src, dest);
         assert!(apply(&mut stage, &[low], &samples, &mut dest).unwrap());
         assert!(dest[(30 * 64 + 36) * 10 + 4] > 180);
-        assert_eq!(src[hole + 4], dest[hole + 4]);
+        // The fan also has an overlapping diagonal absent from the reduced mesh.
+        let shared_edge = (30 * 64 + 30) * 10;
+        let source_edge = (30 * 64 + 33) * 10;
+        for i in [hole, shared_edge, source_edge] {
+            assert_eq!(src[i + 4..i + 7], dest[i + 4..i + 7]);
+        }
         for (i, (a, b)) in src.iter().zip(dest).enumerate() {
             if !(4..=6).contains(&(i % 10)) {
                 assert_eq!(*a, b)

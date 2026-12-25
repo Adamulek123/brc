@@ -4,14 +4,7 @@ use glam::Vec3;
 use meshopt::SimplifyVertex;
 use std::collections::HashMap;
 
-fn root(parents: &mut [usize], mut i: usize) -> usize {
-    while i != parents[i] {
-        parents[i] = parents[parents[i]];
-        i = parents[i];
-    }
-    i
-}
-
+use super::root;
 pub(super) fn islands(source: &[u32], pos: &[[f32; 3]]) -> (Vec<Vec<usize>>, Vec<usize>) {
     // Match positions, not vertex IDs. Normals and UVs are routinely split at
     // seams. Exact comparison keeps nearby spokes and overlapping plates apart.
@@ -20,7 +13,7 @@ pub(super) fn islands(source: &[u32], pos: &[[f32; 3]]) -> (Vec<Vec<usize>>, Vec
     let mut unique = Vec::new();
     for &v in source {
         let i = v as usize;
-        let key = pos[i].map(|x| if x == 0. { 0 } else { x.to_bits() });
+        let key = super::position_key(pos[i]);
         parents[i] = *weld.entry(key).or_insert_with(|| {
             unique.push(i);
             i
@@ -119,7 +112,7 @@ fn supports(group: &[usize], pos: &[[f32; 3]], out: &mut Vec<usize>) {
 // every angular bin. Unwrap the angle along welded edges and require two
 // paths to the same point whose winding numbers differ.
 fn winds(triangles: &[[usize; 3]], group: &[usize], pos: &[[f32; 3]], turns: &[f32]) -> bool {
-    let key = |i: usize| pos[i].map(|x| if x == 0. { 0 } else { x.to_bits() });
+    let key = |i: usize| super::position_key(pos[i]);
     let ids: HashMap<_, _> = group
         .iter()
         .enumerate()
@@ -150,9 +143,23 @@ fn winds(triangles: &[[usize; 3]], group: &[usize], pos: &[[f32; 3]], turns: &[f
     false
 }
 
-// A narrow circular rail can disappear almost completely in a mesh that
-// also contains small rivets. Its bounding box alone misses entire arcs.
-// Recognize closed thin annuli by sampling cross-sections around their axis.
+// Both searches start with the longest displacement, then project
+// perpendicular to it. Keep the lengths for the shape-specific tests.
+fn centered_extents(group: &[usize], pos: &[[f32; 3]]) -> (Vec3, impl Fn(Vec3) -> Vec3) {
+    let point = move |&i: &usize| Vec3::from_array(pos[i]);
+    let center = group.iter().map(point).sum::<Vec3>() / group.len() as f32;
+    let farthest = move |axis: Vec3| {
+        group
+            .iter()
+            .map(point)
+            .map(|p| p - center)
+            .map(|d| d - axis * d.dot(axis))
+            .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+            .unwrap()
+    };
+    (center, farthest)
+}
+
 // A chain of small fittings can have dozens of disconnected shells. A
 // whole-object bound still passes when every other link disappears.
 // Keep the ends and the sides of each repeated shell in its own frame.
@@ -178,14 +185,7 @@ fn link_anchors(
     let mut flags = vec![SimplifyVertex::None; pos.len()];
     let mut slender = 0;
     for g in groups {
-        let c = g.iter().map(|&i| p(i)).sum::<Vec3>() / g.len() as f32;
-        let farthest = |a: Vec3| {
-            g.iter()
-                .map(|&i| p(i) - c)
-                .map(|d| d - a * d.dot(a))
-                .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
-                .unwrap()
-        };
+        let (_, farthest) = centered_extents(g, pos);
         let long = farthest(Vec3::ZERO);
         let x = long.try_normalize()?;
         let transverse = farthest(x);
@@ -208,6 +208,9 @@ fn link_anchors(
     (slender * 2 >= groups.len()).then_some(flags)
 }
 
+// A narrow circular rail can disappear almost completely in a mesh that
+// also contains small rivets. Its bounding box alone misses entire arcs.
+// Recognize closed thin annuli by sampling cross-sections around their axis.
 pub(super) fn rails(
     source: &[u32],
     pos: &[[f32; 3]],
@@ -224,15 +227,7 @@ pub(super) fn rails(
         if !(144..=4096).contains(&group.len()) {
             continue;
         }
-        let c = group.iter().map(|&i| p(i)).sum::<Vec3>() / group.len() as f32;
-        let axis = |v: Vec3| {
-            group
-                .iter()
-                .map(|&i| p(i) - c)
-                .map(|d| d - d.dot(v) * v)
-                .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
-                .unwrap()
-        };
+        let (c, axis) = centered_extents(&group, pos);
         let x = axis(Vec3::ZERO);
         let radius = x.length();
         if radius < 0.25 {
@@ -265,9 +260,7 @@ pub(super) fn rails(
             turns.push(turn);
             sections[((turn * n as f32).round() as i32).rem_euclid(n as i32) as usize].push(i);
         }
-        if sections.iter().any(|s| s.len() < 3)
-            || sections.iter().map(Vec::len).sum::<usize>() != group.len()
-        {
+        if sections.iter().any(|s| s.len() < 3) || turns.len() != group.len() {
             continue;
         }
         if locks.len() + 3 * n > budget / 4 {
@@ -438,7 +431,6 @@ fn contract(faces: &[u32], pos: &[[f32; 3]], uv: &[[f32; 2]]) -> Option<Vec<u32>
     for a in 0..keys.len() {
         'pair: for b in 0..keys.len() {
             if links[a] & (1 << b) == 0
-                || rim[a] & (1 << b) != 0
                 || rim[a] != 0 && rim[b] != 0
                 || ((links[a] | rim[a]) & (links[b] | rim[b])).count_ones() != 2
             {
@@ -498,7 +490,8 @@ fn contract(faces: &[u32], pos: &[[f32; 3]], uv: &[[f32; 2]]) -> Option<Vec<u32>
                 let k = out.len() - 3 + i;
                 out[k] = next;
             }
-            if out.len() + 6 == faces.len() && loss < cost {
+            debug_assert_eq!(out.len() + 6, faces.len());
+            if loss < cost {
                 cost = loss;
                 best = Some(out)
             }
@@ -578,9 +571,14 @@ fn balance(
     }
     // Keep ridged panels intact. Lock the actual source vertices so the
     // high-frequency pattern does not slide when a curved edge is reduced.
-    if let Some(locked) = strips
-        && locked.iter().any(|&v| v)
-    {
+    let locked = strips.unwrap_or_default();
+    let mut affected = std::collections::BTreeMap::<usize, Vec<u32>>::new();
+    for (i, &v) in locked.iter().enumerate() {
+        if v {
+            affected.entry(component[i]).or_default();
+        }
+    }
+    if !affected.is_empty() {
         let flags: Vec<_> = locked
             .iter()
             .map(|&v| {
@@ -591,20 +589,13 @@ fn balance(
                 }
             })
             .collect();
-        let mut affected = std::collections::BTreeMap::<usize, Vec<u32>>::new();
-        for (i, &v) in locked.iter().enumerate() {
-            if v && component[i] < sizes.len() {
-                affected.entry(component[i]).or_default();
-            }
-        }
         for t in source.chunks_exact(3) {
             if let Some(f) = affected.get_mut(&component[t[0] as usize]) {
                 f.extend_from_slice(t);
             }
         }
         for (c, f) in affected {
-            if f.len() > 3072 || changes.contains_key(&c) || sizes[c] <= 16 || counts[c] >= sizes[c]
-            {
+            if f.len() > 3072 || sizes[c] <= 16 || counts[c] >= sizes[c] {
                 continue;
             }
             let target = (counts[c] + (2 * donors.len() - need).min(256)).min(sizes[c]);
@@ -669,11 +660,10 @@ pub(super) fn refine(
     let pos: Vec<_> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
     let (groups, component) = islands(source, &pos);
     if redistribute && let Some(flags) = link_anchors(&groups, &pos, count) {
-        let attr: Vec<f32> = uv.iter().flatten().copied().collect();
         let indices = meshopt::simplify_with_attributes_and_locks_decoder(
             source,
             &pos,
-            &attr,
+            uv.as_flattened(),
             &[0.01, 0.01],
             8,
             &flags,
@@ -741,11 +731,7 @@ pub(super) fn refine(
     for &i in &anchors {
         flags[i] = SimplifyVertex::Lock
     }
-    let attr: Vec<f32> = verts
-        .iter()
-        .zip(uv)
-        .flat_map(|(v, t)| [v[3], v[4], v[5], t[0], t[1]])
-        .collect();
+    let attr = super::attributes(verts, uv);
     let mut candidate = meshopt::simplify_with_attributes_and_locks_decoder(
         source,
         &pos,
@@ -761,38 +747,23 @@ pub(super) fn refine(
 
     if candidate.len() > baseline.len() {
         // Match the existing fit policy. Relax seams only in redistribution mode.
-        let (weights, tolerance, options) = if redistribute {
-            for flag in &mut flags {
-                if *flag == SimplifyVertex::Protect {
-                    *flag = SimplifyVertex::Priority
-                }
-            }
-            (
-                [0.015, 0.015, 0.015, 0.15, 0.15],
-                0.075,
-                meshopt::SimplifyOptions::Permissive
-                    | meshopt::SimplifyOptions::ErrorClamped
-                    | meshopt::SimplifyOptions::PreserveFolds,
-            )
+        candidate = if redistribute {
+            super::relax_seams(&mut flags);
+            super::reduce_preserving_folds(source, &pos, &attr, &flags, baseline.len())
         } else {
-            (
-                [0.02, 0.02, 0.02, 0.15, 0.15],
+            meshopt::simplify_with_attributes_and_locks_decoder(
+                source,
+                &pos,
+                &attr,
+                &[0.02, 0.02, 0.02, 0.15, 0.15],
+                20,
+                &flags,
+                baseline.len(),
                 0.06,
                 meshopt::SimplifyOptions::Permissive | meshopt::SimplifyOptions::RegularizeLight,
+                None,
             )
         };
-        candidate = meshopt::simplify_with_attributes_and_locks_decoder(
-            source,
-            &pos,
-            &attr,
-            &weights,
-            20,
-            &flags,
-            baseline.len(),
-            tolerance,
-            options,
-            None,
-        );
     }
     if candidate.len() > baseline.len() || candidate.is_empty() {
         return None;
@@ -985,6 +956,13 @@ mod tests {
         for i in 0..4 {
             assert!(anchors.contains(&i))
         }
+        let mut dense = plate.to_vec();
+        dense.extend((1..10).map(|i| [i as f32 / 10., 0.5, 0.]));
+        anchors.clear();
+        supports(&(0..dense.len()).collect::<Vec<_>>(), &dense, &mut anchors);
+        assert!(anchors.len() <= 8);
+        assert!((0..4).all(|i| anchors.contains(&i)));
+
         for p in &mut plate {
             *p = p.map(|x| x * 0.01)
         }
@@ -1025,12 +1003,22 @@ mod balance_tests {
         for t in next.chunks_exact(3) {
             for i in 0..3 {
                 let edge = (t[i], t[(i + 1) % 3]);
-                if !edges.remove(&(edge.1, edge.0)) {
-                    assert!(edges.insert(edge))
-                }
+                assert!(edges.insert(edge));
             }
         }
-        assert_eq!(edges.len(), 4);
+        let mut rim: Vec<_> = edges
+            .iter()
+            .copied()
+            .filter(|&(a, b)| !edges.contains(&(b, a)))
+            .collect();
+        assert_eq!(rim.len(), 4);
+        let start = rim[0].0;
+        let mut at = start;
+        while !rim.is_empty() {
+            let next = rim.iter().position(|&(a, _)| a == at).unwrap();
+            at = rim.swap_remove(next).1;
+            assert_eq!(at == start, rim.is_empty());
+        }
     }
 
     #[test]
@@ -1054,6 +1042,43 @@ mod balance_tests {
             counts[(t[0] / 8) as usize] += 1;
         }
         assert_eq!(counts, [8; 64]);
+
+        // A separate heavily reduced sheet brings the assembly past
+        // refine's 2:1 gate. Its two remaining faces cannot fund repairs.
+        let start = p.len() as u32;
+        for y in 0..=16 {
+            for x in 0..=16 {
+                let t = [x as f32 / 16., y as f32 / 16.];
+                p.push([t[0], t[1], 1.]);
+                u.push(t);
+                if x < 16 && y < 16 {
+                    let i = start + y * 17 + x;
+                    source.extend([i, i + 1, i + 17, i + 17, i + 1, i + 18]);
+                }
+            }
+        }
+        let sheet = [0, 16, 272, 272, 16, 288].map(|i| start + i);
+        reduced.extend(sheet);
+        let verts: Vec<_> = p.iter().map(|&[x, y, z]| [x, y, z, 0., 0., 1.]).collect();
+        let result = refine(
+            &source,
+            &verts,
+            &u,
+            &reduced,
+            reduced.len() / 3,
+            false,
+            None,
+        )
+        .unwrap();
+        let mut expected = fixed;
+        expected.extend(sheet);
+        let sorted = |indices: &[u32]| {
+            let mut faces = indices.as_chunks::<3>().0.to_vec();
+            faces.sort_unstable();
+            faces
+        };
+        assert_eq!(result.len(), reduced.len());
+        assert_eq!(sorted(&result), sorted(&expected));
     }
 }
 

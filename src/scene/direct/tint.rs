@@ -56,7 +56,7 @@ impl Budget {
                 varying |= base != rgb;
             }
         }
-        ensure!(values.len() == count && count > 0, "COLOR_0 count mismatch");
+        ensure!(values.len() == count, "COLOR_0 count mismatch");
         let (base, alpha) = first.context("no referenced COLOR_0 vertices")?;
         if !varying {
             Ok((base.extend(alpha), vec![]))
@@ -246,7 +246,7 @@ fn bake(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::direct::read_scene;
+    use crate::scene::{direct::read_scene, test_glb};
     use serde_json::json;
     use std::path::Path;
 
@@ -292,20 +292,6 @@ mod tests {
                 .remove("TEXCOORD_0");
         }
         test_glb(&raw, &bytes)
-    }
-
-    fn test_glb(raw: &serde_json::Value, bytes: &[u8]) -> Vec<u8> {
-        let mut doc = serde_json::to_vec(raw).unwrap();
-        doc.resize(doc.len().next_multiple_of(4), b' ');
-        let mut out = b"glTF\x02\0\0\0".to_vec();
-        out.extend(((28 + bytes.len() + doc.len()) as u32).to_le_bytes());
-        out.extend((doc.len() as u32).to_le_bytes());
-        out.extend(b"JSON");
-        out.extend(doc);
-        out.extend((bytes.len() as u32).to_le_bytes());
-        out.extend(b"BIN\0");
-        out.extend(bytes);
-        out
     }
 
     #[test]
@@ -354,7 +340,10 @@ mod tests {
         );
         let scene = read_scene(Path::new("."), &bytes, 16).unwrap().0;
         let (a, b) = (&scene.objects[1], &scene.objects[3]);
+        assert_eq!(a.uv, [[0.2, 0.2], [0.8, 0.2], [0.2, 0.8]]);
         assert_eq!(a.uv, b.uv);
+        assert_eq!(scene.samples[1].len(), 3);
+        assert_eq!(scene.samples[3].len(), 3);
         assert_eq!(a.groups[0].material, b.groups[0].material);
         assert!(
             a.groups[0]
@@ -377,8 +366,10 @@ mod tests {
             read_scene(Path::new("."), &triangle(true, colors), 16)
                 .unwrap()
                 .0
+                .paint_with_layout(16, false, None, false, false)
+                .unwrap()
         };
-        let painted = load(rgb).paint(16, false, None, false).unwrap();
+        let painted = load(rgb);
         let sample = |i: usize| &painted.atlas[i * 10..i * 10 + 4];
         assert_eq!(sample(2 * 16 + 2), [255; 4]);
         // The first texel center is one eighth of each unit UV axis.
@@ -392,12 +383,10 @@ mod tests {
                 .unwrap()
                 .contains(&"baked_vertex_colors".to_owned())
         );
-        let uniform = load([[128, 255, 0, 128]; 3])
-            .paint(16, false, None, false)
-            .unwrap();
+        let uniform = load([[128, 255, 0, 128]; 3]);
         assert_eq!(&uniform.atlas[100..104], [188, 255, 0, 128]);
         assert!(uniform.stage.tiles[1].constant);
-        let white = load([[255; 4]; 3]).paint(16, false, None, false).unwrap();
+        let white = load([[255; 4]; 3]);
         assert_eq!(white.stage.tiles.len(), 1);
         assert!(read_scene(Path::new("."), &triangle(false, rgb), 16).is_err());
         let mut mixed = rgb;
@@ -447,15 +436,21 @@ mod tests {
 
     #[test]
     fn generated_unwrap_preserves_corner_colors() {
-        let mut pos = vec![[0.; 6]; 4];
-        let mut colors = vec![Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE];
+        let source = [[0.; 6], [1.; 6], [2.; 6], [3.; 6]];
+        let rgb = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE];
+        let mut pos = source.to_vec();
+        let mut colors = rgb.to_vec();
         let mut uv = vec![];
-        let mut idx = [0, 1, 2, 1, 2, 3];
+        let order = [0usize, 1, 2, 1, 2, 3];
+        let mut idx = order.map(|i| i as u32);
         unwrap(&mut pos, &mut uv, &mut colors, &mut idx).unwrap();
         assert_eq!(idx, [0, 1, 2, 3, 4, 5]);
-        assert_eq!(colors[3], colors[1]);
-        assert_eq!(colors[4], colors[2]);
+        assert_eq!(pos, order.map(|i| source[i]));
+        assert_eq!(colors, order.map(|i| rgb[i]));
         assert_ne!(uv[3], uv[1]);
-        assert!(bake(&colors, &uv, &idx, 32, 32, true, &mut 5000).is_ok());
+        let tile = bake(&colors, &uv, &idx, 24, 24, true, &mut 5000).unwrap();
+        // Both samples lie one quarter along each leg of the triangle.
+        assert!(tile[5 * 24 + 5].abs_diff_eq(Vec3::new(0.5, 0.25, 0.25), 1e-6));
+        assert!(tile[5 * 24 + 15].abs_diff_eq(Vec3::new(0.25, 0.75, 0.5), 1e-6));
     }
 }

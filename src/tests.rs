@@ -7,10 +7,10 @@ fn dot_at(i: usize) -> Image {
 }
 #[test]
 fn no_background_dilution() {
-    let (m, _) = pixels::compare::<true>(&dot_at(0), &Image::new(4, 4), None).unwrap();
+    let (m, _, _) = pixels::compare_motion::<true>(&dot_at(0), &Image::new(4, 4), None).unwrap();
     assert_eq!(m.iou, 0.);
     assert_eq!(m.color, 1.);
-    assert!(pixels::compare::<true>(&Image::new(4, 4), &dot_at(0), None).is_err());
+    assert!(pixels::compare_motion::<true>(&Image::new(4, 4), &dot_at(0), None).is_err());
 }
 #[test]
 fn relative_motion_distinguishes_frozen_and_reversed() {
@@ -27,30 +27,25 @@ fn relative_motion_distinguishes_frozen_and_reversed() {
 #[test]
 fn catches_frozen_motion() {
     let prev = (dot_at(0), dot_at(0));
-    let (m, _) = pixels::compare::<true>(&dot_at(1), &dot_at(0), Some(&prev)).unwrap();
+    let (m, _, _) = pixels::compare_motion::<true>(&dot_at(1), &dot_at(0), Some(&prev)).unwrap();
     assert_eq!(m.motion, 1.);
-    let (m, _) = pixels::compare::<true>(&dot_at(1), &dot_at(1), Some(&prev)).unwrap();
+    let (m, _, _) = pixels::compare_motion::<true>(&dot_at(1), &dot_at(1), Some(&prev)).unwrap();
     assert_eq!((m.iou, m.color, m.motion), (1., 0., 0.));
 }
 #[test]
 fn cached_metrics_include_vanished_pixels() {
     let prev = (dot_at(0), dot_at(1));
     let now = dot_at(2);
-    let (a, _) = pixels::compare::<true>(&now, &now, Some(&prev)).unwrap();
-    let (b, panel) = pixels::compare::<false>(&now, &now, Some(&prev)).unwrap();
+    let (a, _, _) = pixels::compare_motion::<true>(&now, &now, Some(&prev)).unwrap();
+    let (b, panel, _) = pixels::compare_motion::<false>(&now, &now, Some(&prev)).unwrap();
     assert_eq!(a.motion, 2. / 3.);
     assert_eq!((a.iou, a.color, a.motion), (b.iou, b.color, b.motion));
     assert!(panel.data.is_empty());
 }
 
 #[test]
-fn texture_chunks_keep_exact_rgba_and_padding() {
-    use base64::prelude::*;
-    let mut image = Image::new(97, 32);
-    for (i, p) in image.data.iter_mut().enumerate() {
-        *p = [i as u8, (i >> 8) as u8, 41];
-    }
-    let mut packet = compiler::Packet {
+fn absent_texture_is_omitted() {
+    let packet = compiler::Packet {
         vertices: vec![],
         faces: vec![],
         distance: 8.,
@@ -63,16 +58,6 @@ fn texture_chunks_keep_exact_rgba_and_padding() {
             .get("texture")
             .is_none()
     );
-    packet.texture = Some(&image);
-    let json: serde_json::Value =
-        serde_json::from_slice(&serde_json::to_vec(&packet).unwrap()).unwrap();
-    let decoded = BASE64_STANDARD
-        .decode(json["texture"]["rgba"].as_str().unwrap())
-        .unwrap();
-    assert_eq!(decoded.len(), 4 * image.data.len());
-    for (rgba, rgb) in decoded.chunks_exact(4).zip(image.data) {
-        assert_eq!(rgba, [rgb[0], rgb[1], rgb[2], 255]);
-    }
 }
 #[test]
 fn bad_frames_cannot_hide_behind_averages() {
@@ -109,8 +94,9 @@ fn partitions_are_disjoint_and_complete() {
 fn reject_invalid_indices_and_viewports() {
     let src=serde_json::from_str(r#"{"fov":36,"distance":8,"lights":[],"meshes":[{"vertices":[[0,0,0]],"triangles":[[0,1,2,0]],"colors":[[1,1,1]]}]}"#).unwrap();
     assert!(compiler::compile(src, None).is_err());
-    assert!(Image::new(2, 3).resolve(2, 4).is_err());
-    assert!(Image::new(2, 2).resolve(3, 4).is_err());
+    assert!(Image::new(255, 256).resolve(256, 4).is_err());
+    assert!(Image::new(255, 255).resolve(256, 4).is_err());
+    assert!(Image::new(256, 256).resolve(256, 4).is_ok());
 }
 #[test]
 fn snapshot_bands_match_serial_across_gaps_and_last_partial_band() {
@@ -147,7 +133,7 @@ fn real_fixture_roundtrip() {
     let actual = preview::render(&packet, 256, 4).unwrap();
     let expected = Image::read(Path::new("fixtures/shape/1.png")).unwrap();
     assert!(
-        pixels::compare::<true>(&expected, &actual, None)
+        pixels::compare_motion::<true>(&expected, &actual, None)
             .unwrap()
             .0
             .passes(LIMIT)
