@@ -127,6 +127,10 @@ jobs:
             blender="$PWD/${ARCHIVE%.tar.xz}/blender"
           fi
           echo "BLENDER=$blender" >> "$GITHUB_ENV"
+      - name: Check production silhouette parity against the mobile reference
+        if: env.FULL == 'true'
+        shell: bash
+        run: '"$BLENDER" --background --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_production_views.py'
       - name: Check installed bridge and native import against Blender
         if: env.FULL == 'true'
         run: python scripts/test_blend.py ${{ matrix.exe }} --stress
