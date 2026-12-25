@@ -120,6 +120,13 @@ class QualitySearch(unittest.TestCase):
             )
             self.assertEqual(bpy.ops.render.render.call_count, 18)
             self.assertEqual(measure.call_count, 18)
+            shared.clear()
+            measure.side_effect = ValueError("invalid render")
+            with self.assertRaisesRegex(ValueError, "invalid render"):
+                trial("invalid", b"one")
+            self.assertEqual(shared, {})
+            measure.side_effect = None
+            self.assertEqual(trial("retry", b"one"), {})
             job = {"source": self.src, "source_sha256": fit.sha(self.src)}
             self.src.write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "source changed"):
@@ -137,7 +144,7 @@ class QualitySearch(unittest.TestCase):
             self.assertIsNone(result["selected"])
         return result
 
-    def trial(self, code, scores, mutate=False):
+    def trial(self, code, scores, mutate=False, bad_reuse=False):
         def compile_fit(exe, model, folder, key, limits, row):
             folder.mkdir()
             self.assertEqual(limits["triangles"], 3000)
@@ -149,7 +156,12 @@ class QualitySearch(unittest.TestCase):
                 module_sha256=fit.sha(path),
                 packet_sha256="b" * 64,
             )
-            return {"id": key, "module": str(path), "module_sha256": fit.sha(path)}
+            return {
+                "id": key,
+                "module": str(path),
+                "source_sha256": model["sha256"],
+                "module_sha256": fit.sha(path),
+            }
 
         def views(blender, workspace, jobs, rows, colors):
             self.assertTrue(colors)
@@ -161,8 +173,13 @@ class QualitySearch(unittest.TestCase):
             self.assertIn("--straight-alpha", args)
             self.assertIn("--share-quality-renders", args)
             for key, score in scores.items():
+                light = lighting(score)
+                if key != "standard":
+                    light["renders_from"] = {"source": "standard"}
+                    if bad_reuse:
+                        light["renders_from"]["module"] = "standard"
                 (self.work / key / "lighting.json").write_text(
-                    json.dumps(lighting(score)), encoding="utf-8"
+                    json.dumps(light), encoding="utf-8"
                 )
             if mutate:
                 (self.work / "standard" / "candidate.rbxmx").write_bytes(b"edited")
@@ -210,6 +227,10 @@ class QualitySearch(unittest.TestCase):
 
     def test_changed_module_invalidates_search(self):
         self.trial(2, {"standard": 0.01, "adaptive": 0.02}, mutate=True)
+
+    def test_reuse_of_distinct_module_invalidates_search(self):
+        result = self.trial(2, {"standard": 0.04, "adaptive": 0.01}, bad_reuse=True)
+        self.assertIn("render provenance", result["error"])
 
     def test_invalid_source_and_limits(self):
         self.invoke(2, "--sha256", "0" * 64)

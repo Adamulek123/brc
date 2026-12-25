@@ -92,6 +92,7 @@ def compare(
     if source_repeat_seed is not None:
         shared = None  # Noise checks always need fresh renders.
     reused = {}
+    pending = {}
     for label in ("source", "module"):
         if shared is not None:
             # Only the standalone quality search opts in. Bind each image set
@@ -141,7 +142,7 @@ def compare(
                 if shared is not None:
                     images[path.name] = path.read_bytes()
         if shared is not None:
-            shared[key] = job["id"], images
+            pending[key] = job["id"], images
 
     rows = []
     for angle, (pitch, yaw) in enumerate(ANGLES):
@@ -160,6 +161,9 @@ def compare(
                     "passed": iou >= 0.95 and mae <= 0.06,
                 }
             )
+    # Only publish new images after all six pairs decoded and scored.
+    if shared is not None:
+        shared.update(pending)
     return {
         "scope": (
             "source_repeat"

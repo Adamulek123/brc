@@ -236,13 +236,24 @@ def search(exe, model, work, blender, report):
                 check=True,
                 timeout=2400,
             )
+        origins = {}
         for job in jobs:
             key = job["id"]
             require(
                 sha(Path(job["module"])) == job["module_sha256"],
                 "module changed during checks",
             )
-            score(rows[key], json.loads((work / key / "lighting.json").read_bytes()))
+            light = json.loads((work / key / "lighting.json").read_bytes())
+            expected = {}
+            for label in ("source", "module"):
+                origin = origins.setdefault((label, job[label + "_sha256"]), key)
+                if origin != key:
+                    expected[label] = origin
+            require(
+                light.get("renders_from", {}) == expected,
+                f"{key} lighting render provenance mismatch",
+            )
+            score(rows[key], light)
     require(
         sha(Path(model["path"])) == model["sha256"]
         and sha(exe) == report["binary_sha256"],
