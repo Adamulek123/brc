@@ -69,6 +69,9 @@ local function display(model, piece, far)
 end
 
 local function update(state, position)
+    if position == state.lastPosition then return end
+    -- A failed swap can leave only some pieces updated. Retry even at the old position.
+    state.lastPosition = nil
     local distant = 0
     for _, piece in state.switches do
         -- Retain the current detail across a ten percent hysteresis band.
@@ -78,6 +81,7 @@ local function update(state, position)
         if far then distant += 1 end
     end
     state.stats.farParts = distant
+    state.lastPosition = position
 end
 
 local function build(state, options)
