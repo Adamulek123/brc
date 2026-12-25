@@ -4,8 +4,10 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -14,7 +16,12 @@ import tempfile
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def image_hashes(folder):
+    return {f"{i}.png": digest(folder / f"{i}.png") for i in range(1, 6)}
 
 
 def measure(work):
@@ -29,14 +36,38 @@ def measure(work):
     geo = geometry.compare(job)
     geometry.references.cache_clear()
     rgb = color.compare(job, work / "images")
+    report = dict(blender=bpy.app.version_string, geometry=geo, base_color=rgb,
+                  images=image_hashes(work / "images"),
+                  gate_passed=geo["passed"] and rgb["passed"], release_verified=False)
+    (work / "result.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
+
+
+def validate(report, job):
+    """Check the Blender handoff against the same gates as the checkout verifier."""
+    geo, rgb = report["geometry"], report["base_color"]
+    for key in ("source_sha256", "module_sha256"):
+        if not geo[key] == rgb[key] == job[key]:
+            raise ValueError(f"{key} mismatch")
     for key in ("source_triangles", "module_triangles", "packet_sha256", "directions"):
         if geo[key] != rgb[key]:
             raise ValueError(f"inconsistent views: {key}")
-    if not len(geo["ious"]) == len(rgb["ious"]) == len(rgb["colors"]) == 5:
-        raise ValueError("incomplete view set")
-    report = dict(blender=bpy.app.version_string, geometry=geo, base_color=rgb,
-                  gate_passed=geo["passed"] and rgb["passed"], release_verified=False)
-    (work / "result.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
+    if any(type(geo[key]) is not int or geo[key] <= 0 for key in ("source_triangles", "module_triangles")):
+        raise ValueError("invalid triangle count")
+    if not re.fullmatch("[0-9a-f]{64}", geo["packet_sha256"]):
+        raise ValueError("invalid packet digest")
+    directions = geo["directions"]
+    if (len(directions) != 5 or len({tuple(d) for d in directions}) != 5
+            or any(len(d) != 3 or not any(d) or not all(map(math.isfinite, d)) for d in directions)):
+        raise ValueError("expected five different views")
+    for values in (geo["ious"], rgb["ious"], rgb["colors"]):
+        if len(values) != 5 or not all(type(v) in (float, int) and 0 <= v <= 1 for v in values):
+            raise ValueError("invalid five-view metrics")
+    geometry_ok = min(geo["ious"]) >= 0.95
+    color_ok = min(rgb["ious"]) >= 0.95 and max(rgb["colors"]) <= 0.06
+    if (rgb["scope"] != "opaque_base_color" or geo["passed"] is not geometry_ok
+            or rgb["passed"] is not color_ok or report["gate_passed"] is not (geometry_ok and color_ok)
+            or report["release_verified"] is not False):
+        raise ValueError("inconsistent review verdict")
 
 
 @contextmanager
@@ -74,10 +105,12 @@ def compare(source, module, output, blender):
         subprocess.run(command, cwd=work, check=True, stdout=sys.stderr, timeout=1200,
                        env={**os.environ, "TEMP": str(work), "TMP": str(work), "TMPDIR": str(work)})
         report = json.loads((work / "result.json").read_bytes())
+        validate(report, job)
         if digest(source) != job["source_sha256"] or digest(module) != job["module_sha256"]:
             raise ValueError("inputs changed during review")
         images = work / "images"
-        report["images"] = {f"{i}.png": digest(images / f"{i}.png") for i in range(1, 6)}
+        if report["images"] != image_hashes(images):
+            raise ValueError("images changed during review")
         reply = {"exit": 0 if report["gate_passed"] else 1, "result": report}
         output.mkdir()
         for name in report["images"]:
@@ -87,15 +120,20 @@ def compare(source, module, output, blender):
         return reply
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("source", type=Path)
     parser.add_argument("module", type=Path)
     parser.add_argument("output", type=Path, help="new directory under an existing parent")
     parser.add_argument("--blender", default=os.environ.get("BLENDER") or "blender")
     try:
         reply = compare(**vars(parser.parse_args()))
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, subprocess.SubprocessError) as error:
         reply = {"exit": 2, "error": str(error)}
     print(json.dumps(reply, allow_nan=False))
     return reply["exit"]

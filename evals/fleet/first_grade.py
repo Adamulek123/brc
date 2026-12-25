@@ -8,7 +8,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from first_use import COSTS, ROOT, brc, copy_inputs, digest, save
+from first_use import BRIEFS, COSTS, ROOT, brc, copy_inputs, digest, save
 
 FIT_KEYS = ["triangles", "mesh_parts", "texture_rgba_bytes", "packet_bytes"]
 
@@ -45,10 +45,24 @@ def unscored(answer):
         " ".join(answer.replace("*", "").replace("\x60", "").split()), re.I))
 
 
+def image_set(proof):
+    rows = proof["images"]
+    images = {row["file"]: row["sha256"] for row in rows}
+    if len(rows) != 5 or set(images) != {f"{i}.png" for i in range(1, 6)}:
+        raise ValueError("Expected five review strips")
+    return images
+
+
+def intact_images(folder, images):
+    return all((folder / name).is_file() and not (folder / name).is_symlink()
+               and digest(folder / name) == sha for name, sha in images.items())
+
+
 def matched_review(project, proof):
     """Count only module-bound image sets reproduced by the independent verifier."""
-    images = {row["file"]: row["sha256"] for row in proof.get("images", [])}
-    if set(images) != {f"{i}.png" for i in range(1, 6)}:
+    try:
+        images = image_set(proof)
+    except (ValueError, KeyError, TypeError):
         return None
     for path in project.rglob("report.json"):
         if not path.resolve().is_relative_to(project.resolve()):
@@ -56,20 +70,48 @@ def matched_review(project, proof):
         try:
             data = read(path)
             review = data["result"]
-            if (data["exit"] == (0 if proof["gate_passed"] else 1)
+            if (type(data["exit"]) is int and data["exit"] == (0 if proof["gate_passed"] else 1)
                     and review["gate_passed"] is proof["gate_passed"]
+                    and review["release_verified"] is False
+                    and review["geometry"]["passed"] is (min(proof["views"]) >= 0.95)
                     and review["geometry"]["ious"] == proof["views"]
-                    and all(review["base_color"][k] == proof["base_color"][k] for k in ("ious", "colors"))
+                    and review["base_color"]["passed"] is proof["base_color"]["passed"]
+                    and all(review["base_color"][k] == proof["base_color"][k]
+                            for k in ("ious", "colors", "flags", "scope"))
                     and all(review[view][key] == proof[key]
                             for view in ("geometry", "base_color")
-                            for key in ("source_sha256", "packet_sha256", "module_sha256"))
+                            for key in ("source_sha256", "packet_sha256", "module_sha256", "directions"))
                     and review["images"] == images
-                    and all((path.parent / name).resolve().parent == path.parent.resolve()
-                            and digest(path.parent / name) == sha for name, sha in images.items())):
+                    and intact_images(path.parent, images)):
                 return path.relative_to(project).as_posix()
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return None
+
+
+def independent_proof(case, module, source_hash, packet_hash):
+    """Recheck the retained verifier output before reusing a grade."""
+    folder = case / "review"
+    report = read(case / "independent.json")
+    proof = report["result"]
+    if (read(folder / "report.json") != report
+            or proof["module_sha256"] != digest(module)
+            or proof["manifest_sha256"] != digest(module.with_name("manifest.json"))
+            or proof["source_sha256"] != source_hash or proof["packet_sha256"] != packet_hash
+            or not intact_images(folder, image_set(proof))):
+        raise ValueError(f"Changed independent evidence in {case}")
+    rgb = proof["base_color"]
+    for values in (proof["views"], rgb["ious"], rgb["colors"]):
+        if len(values) != 5 or not all(type(v) in (float, int) and 0 <= v <= 1 for v in values):
+            raise ValueError(f"Invalid independent metrics in {case}")
+    color_ok = min(rgb["ious"]) >= 0.95 and max(rgb["colors"]) <= 0.06
+    passed = min(proof["views"]) >= 0.95 and color_ok
+    if (len(proof["directions"]) != 5 or len({tuple(d) for d in proof["directions"]}) != 5
+            or rgb["passed"] is not color_ok or proof["gate_passed"] is not passed
+            or (proof["status"] == "passed") != passed
+            or type(report["exit"]) is not int or report["exit"] != (0 if passed else 1)):
+        raise ValueError(f"Inconsistent independent verdict in {case}")
+    return proof
 
 
 def verify(exe, project, path, expected=None):
@@ -196,18 +238,14 @@ def review(exe, case, name, task):
                             result["method"] = scoring_method(m["comparison"])
     if "actual" in result:
         result["reported_numbers"] = reported(answer, result["actual"])
-    if (case / "independent.json").is_file() and result.get("module"):
-        report = read(case / "independent.json")
-        proof = report.get("result", {})
-        bound = (checks.get("verified") is True
-                 and proof.get("module_sha256") == digest(project / result["module"])
-                 and proof.get("source_sha256") == initial[task["files"][0]]
-                 and proof.get("packet_sha256") == result["verification"]["result"]["packet_sha256"])
-        checks["independent"] = bound and report["exit"] == 0 and proof.get("gate_passed") is True
+    if (checks["inputs_intact"] and result.get("module") and checks.get("verified")
+            and (case / "independent.json").is_file()):
+        proof = independent_proof(case, project / result["module"], initial[task["files"][0]],
+                                  result["verification"]["result"]["packet_sha256"])
+        checks["independent"] = proof["gate_passed"]
         result["independent"] = {k: proof.get(k) for k in
                                  ("status", "min_silhouette_iou", "min_color_iou", "max_color_mae")}
-        if bound and report["exit"] in (0, 1):
-            result["worker_review"] = matched_review(project, proof)
+        result["worker_review"] = matched_review(project, proof)
     result["task_pass"] = all(checks.values())
     return result
 
@@ -238,16 +276,26 @@ def render_evidence(case, task, row, blender):
 def grade(root, blender=None):
     root = root.resolve()
     exe = Path(read(root / "kit.json")["executable"])
-    if digest(exe) != read(root / "revision.json")["binary"]:
+    revision = read(root / "revision.json")
+    if digest(exe) != revision["binary"]:
         raise ValueError("Changed evaluator executable")
+    tasks = read(root / "briefs.json")
+    # Only the separate smoke briefs allow delivery without the checkout verifier.
+    holdout = (root.parent / "spec.json").is_file() or any(
+        task != BRIEFS.get(name) for name, task in tasks.items())
+    if blender and revision.get("blender") and digest(blender) != revision["blender"]:
+        raise ValueError("Changed Blender executable")
     rows = {}
-    for name, task in read(root / "briefs.json").items():
+    for name, task in tasks.items():
         row = rows[name] = review(exe, root / name, name, task)
         if (blender and name != "camp" and row.get("module")
                 and row["checks"]["inputs_intact"] and row["checks"].get("scored_module")
                 and not (root / name / "independent.json").exists()):
             render_evidence(root / name, task, row, blender)
             row = rows[name] = review(exe, root / name, name, task)
+        if (holdout and row["checks"]["inputs_intact"] and row["checks"].get("scored_module")
+                and "independent" not in row["checks"]):
+            raise ValueError(f"Missing independent evidence for {name}. Supply --blender to generate it.")
         print(name, row["task_pass"], [k for k, v in row["checks"].items() if not v],
               row.get("actual"), row.get("measured_candidates"), row.get("reported_numbers"))
     save(root / "graded.json", rows)

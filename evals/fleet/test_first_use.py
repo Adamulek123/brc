@@ -3,10 +3,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from compare_first import compare, paired
-from first_grade import costs, matched_review, placement_check, reported, scoring_method, unscored
+from first_grade import costs, grade, matched_review, placement_check, reported, scoring_method, unscored
 from first_use import BOUNDARY, BRIEFS, OUT, digest, save
 
 
@@ -58,8 +59,12 @@ class FirstUseTests(unittest.TestCase):
                 path = project / f"{i}.png"
                 path.write_bytes(bytes([i]))
                 images[path.name] = digest(path)
-            metrics = dict(ious=[1.0] * 5, colors=[0.01] * 5)
-            data = dict(gate_passed=True, geometry=dict(ids, ious=metrics["ious"]),
+            directions = [[1, i, 0] for i in range(5)]
+            ids["directions"] = directions
+            metrics = dict(ious=[1.0] * 5, colors=[0.01] * 5, passed=True,
+                           scope="opaque_base_color", flags=[])
+            data = dict(gate_passed=True, geometry=dict(ids, ious=metrics["ious"], passed=True),
+                        release_verified=False,
                         base_color=dict(ids, **metrics), images=images)
             (project / "report.json").write_text(json.dumps(dict(exit=0, result=data)))
             proof = dict(**ids, gate_passed=True, views=metrics["ious"], base_color=metrics,
@@ -68,12 +73,79 @@ class FirstUseTests(unittest.TestCase):
             self.assertIsNone(matched_review(project, dict(proof, module_sha256="other")))
             self.assertIsNone(matched_review(project, dict(proof, gate_passed=False)))
             self.assertIsNone(matched_review(project, dict(proof, views=[0.5] * 5)))
+            data["geometry"]["passed"] = False
+            save(project / "report.json", dict(exit=0, result=data))
+            self.assertIsNone(matched_review(project, proof))
             data["gate_passed"] = proof["gate_passed"] = False
             data["geometry"]["ious"] = proof["views"] = [0.93] * 5
             (project / "report.json").write_text(json.dumps(dict(exit=1, result=data)))
             self.assertEqual(matched_review(project, proof), "report.json")
             path.write_bytes(b"changed")
             self.assertIsNone(matched_review(project, proof))
+            path.unlink()
+            self.assertIsNone(matched_review(project, proof))
+
+    def test_holdout_regrade_requires_intact_independent_run(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            root = Path(tmp) / "before"
+            case = root / "asset"
+            project = case / "project"
+            fit = project / "runs/fit"
+            fit.mkdir(parents=True)
+            source, module = project / "asset.glb", fit / "Scene.rbxmx"
+            source.write_bytes(b"source")
+            module.write_bytes(b"module")
+            save(root.parent / "spec.json", {})
+            save(root / "kit.json", dict(executable=str(module)))
+            save(root / "revision.json", dict(binary=digest(module), blender="pinned"))
+            save(root / "briefs.json", dict(asset=dict(files=[source.name], limits=[10] * 4)))
+            save(case / "before.json", {source.name: digest(source)})
+            save(case / "session.json", {})
+            (case / "answer.md").write_text("runs/fit/Scene.rbxmx")
+            command = dict(type="command_execution", command="brc.exe verify", id=1,
+                           aggregated_output=digest(module))
+            (case / "events.jsonl").write_text(json.dumps(dict(type="item.completed", item=command)))
+            ids = dict(source_sha256=digest(source), module_sha256=digest(module), packet_sha256="p")
+            limits = dict(triangles=10, mesh_parts=10, texture_rgba_bytes=10, packet_bytes=10)
+            save(fit / "manifest.json", dict(studio_key="model/1-p", gate_passed=True,
+                 source_sha256=digest(source), comparison=dict(metrics={}),
+                 resources=dict(actual=limits, limits=limits)))
+            packet = dict(**ids, packet_valid=True, triangles=[1], mesh_parts_by_lod=[1],
+                          texture_rgba_bytes=1, packet_bytes=1)
+            with patch("first_grade.verify", return_value=dict(exit=0, result=packet)):
+                with self.assertRaises(ValueError):
+                    grade(root)
+                review = case / "review"
+                review.mkdir()
+                images = []
+                for i in range(1, 6):
+                    image = review / f"{i}.png"
+                    image.write_bytes(bytes([i]))
+                    images.append(dict(file=image.name, sha256=digest(image)))
+                proof = dict(**ids, gate_passed=True, status="passed", images=images,
+                             manifest_sha256=digest(fit / "manifest.json"),
+                             views=[1.0] * 5, directions=[[1, i, 0] for i in range(5)],
+                             base_color=dict(ious=[1.0] * 5, colors=[0.01] * 5, passed=True))
+                save(case / "independent.json", dict(exit=0, result=proof))
+                save(review / "report.json", dict(exit=0, result=proof))
+                self.assertEqual(grade(root), 0)
+                for bad in (dict(proof, source_sha256="changed"), dict(proof, views=[0.8] * 5),
+                            dict(proof, images=images[:-1]), dict(proof, manifest_sha256="changed")):
+                    save(case / "independent.json", dict(exit=0, result=bad))
+                    save(review / "report.json", dict(exit=0, result=bad))
+                    with self.assertRaises(ValueError):
+                        grade(root)
+                save(case / "independent.json", dict(exit=0, result=proof))
+                with self.assertRaises(ValueError):
+                    grade(root)
+                save(review / "report.json", dict(exit=0, result=proof))
+                image.write_bytes(b"changed")
+                with self.assertRaises(ValueError):
+                    grade(root)
+                image.unlink()
+                with self.assertRaises(ValueError):
+                    grade(root)
 
     def test_swapped_placements(self):
         OUT.mkdir(exist_ok=True, parents=True)
