@@ -23,6 +23,8 @@ local function load(key)
     return scene
 end
 
+-- Decoded keys are immutable. Reuse successful scans without keeping packets alive.
+local constantKeys=setmetatable({}, {__mode="k"})
 local function needsPlayback(track,samples)
     local source=track.source
     if track.collider or source.skin or source.cloth or source.mesh_collider or #source.poses~=1 then
@@ -31,9 +33,11 @@ local function needsPlayback(track,samples)
     -- Leave malformed keys on the normal seek path so errors still surface.
     local keys=source.keys
     if type(keys)~="table" then return true end
+    if constantKeys[keys]==samples then return false end
     for i=1,samples do
         if keys[i]~=1 then return true end
     end
+    constantKeys[keys]=samples
     return false
 end
 

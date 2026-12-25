@@ -71,7 +71,20 @@ for _,name in {"Contacts","SurfaceContacts","Dynamics","Scene"} do
     table.insert(source,fs.readFile("studio/"..name..".luau"))
 end
 local load = luau.load(table.concat(source,"\n"),{environment=env})
-local h = load()("new",{live=true})
+-- A non-live mount can cache the door's keys. A later live mount of the
+-- same packet must still animate the door without rescanning the post.
+local reads = 0
+scene.parts[1].keys=setmetatable({}, {__index=function()
+    reads+=1
+    return 1
+end})
+local factory = load()
+local owner = factory("new")
+assert(current=="moving,skin,cloth,surface" and reads==#scene.times)
+parts={}
+local h = factory("new",{live=true})
+assert(reads==#scene.times)
+owner("clear")
 assert(current=="moving,door,skin,cloth,surface",current)
 assert(#parts==#scene.parts)
 for i,obj in parts do assert(obj.Name==scene.parts[i].name and obj.Parent==h("model")) end
