@@ -5,6 +5,11 @@ fetchers. Run from the checkout with a new work folder, for example:
 python scripts/showcase_render.py --exe target/release/brc.exe --blender PATH_TO_BLENDER --work .local/showcase-new
 The work folder contains images/ and data.json, plus local-only build evidence.
 Only copy images/ and data.json into docs/showcase after inspecting both sides.
+
+With HIP active, automatic CPU threading is limited to four threads for the
+render, including OpenImageDenoise. This leaves capacity for concurrent work
+but can increase wall time. A fixed Blender thread setting takes precedence.
+CPU-only renders keep Blender's thread settings.
 """
 
 import argparse
@@ -174,6 +179,10 @@ def studio(side, samples):
     scene.cycles.samples = samples
     scene.cycles.seed = 7
     scene.cycles.use_denoising = True
+    # HIP traces the rays, but OpenImageDenoise can still occupy every CPU thread.
+    if scene.cycles.device == "GPU" and scene.render.threads_mode == "AUTO":
+        scene.render.threads = min(4, scene.render.threads)
+        scene.render.threads_mode = "FIXED"
     scene.cycles.max_bounces = 8
     scene.cycles.sample_clamp_indirect = 5
     scene.render.resolution_x = scene.render.resolution_y = side
