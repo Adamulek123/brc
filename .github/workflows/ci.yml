@@ -67,7 +67,14 @@ jobs:
       - name: Install Rust and run offline Python checks in parallel
         shell: bash
         run: |
-          # Overlap toolchain setup without competing with Cargo for CPU.
+          # Only the detail review needs NumPy and Pillow. Allow the other
+          # fixture checks to run while pip and rustup download their inputs.
+          (
+            set -e
+            python -m pip install --disable-pip-version-check --no-compile numpy pillow
+            python scripts/test_detail_review.py
+          ) &
+          details=$!
           (
             set -e
             python scripts/test_mobile_suite.py
@@ -75,14 +82,13 @@ jobs:
             python scripts/test_quality_fit.py
             python scripts/test_edge_client.py
             python scripts/test_phone_probe.py
-            python -m pip install numpy pillow
-            python scripts/test_detail_review.py
             python scripts/showcase_page.py --check
           ) &
           checks=$!
           status=0
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --no-self-update || status=$?
           wait "$checks" || status=$?
+          wait "$details" || status=$?
           exit "$status"
       - run: cargo fmt --check
       # Populate only after a green main smoke run. Keep BRC outputs and kits out.
