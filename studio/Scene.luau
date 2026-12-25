@@ -131,11 +131,22 @@ local function player()
         for name, map in scene.maps do
             local size = Vector2.new(map.size, map.size)
             local image = own(Assets:CreateEditableImage({Size=size}),name)
-            local rgba=decode(map.rgba)
+            local rgba=map.rgba
+            if type(rgba)~="buffer" then rgba=decode(rgba) end
             if scene.lighting and name=="ColorMap" then
                 illuminate(scene.lighting,image,size,rgba)
             else
                 image:WritePixelsBuffer(Vector2.zero,size,rgba)
+                -- After a successful private upload, keep large maps decoded
+                -- in place. Equal strings can share storage, so leave them
+                -- encoded instead of retaining a separate buffer per map.
+                if not scene.rig and map.size>=128 and type(map.rgba)=="string" then
+                    local unique=true
+                    for _,other in scene.maps do
+                        if other~=map and other.rgba==map.rgba then unique=false break end
+                    end
+                    if unique then map.rgba=rgba end
+                end
             end
             -- CreateSurfaceAppearanceAsync requires editable image content.
             maps[name] = Content.fromObject(image)
