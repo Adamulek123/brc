@@ -50,3 +50,31 @@ On the full suite, one case worker cut the peak by 44.6% relative to the origina
 - Use `--jobs 2` or `-Jobs 2` in the wrapper for a lower working set. This limits concurrent case sequences. Lighting uses up to four additional shared threads. Studio scoring and fail-fast use one case at a time.
 - Fresh jobs default to at most nine concurrent cases. The scheduler prioritizes expensive sequences and alternates later work with packets needed by the place writer. The writer streams closed files in deterministic order while other frames render. Each sequence stays ordered so temporal scores include adjacent samples. The rasterizer carries the already rendered overlap into the next band. Runtime AVX2 detection enables eight-wide depth and shadow tests. Other CPUs use scalar code.
 - Regular CLI previews default to at most three concurrent cases and can reuse locally verified packet and PNG artifacts. Executable, source, albedo, reference and sample changes invalidate the affected entries. Scores and Studio captures never come from the preview cache. Use a trusted local cache. See [the agent interface](agents.md) for stateless job examples.
+
+## Concurrent agents on Windows
+
+If several agents are competing for the same machine, use the shared check in
+each checkout. Give each run a fresh name.
+
+```powershell
+pwsh -File scripts/check.ps1 -Shared -All -ScoresOnly -Name shared-01
+```
+
+One cooperating check at a time holds a named mutex across the release build
+and preview in the same login session. Each checkout keeps its own target and
+runs directories. The build uses two Cargo jobs. Preview uses two case workers
+by default, or one for a focused run. An explicit `-Jobs` changes the preview
+limit only. Compiler internals and lighting can still use additional threads.
+Direct Cargo, Blender and BRC commands stay outside the queue.
+
+Use this when peak demand matters more than finishing the batch quickly.
+Three simultaneous warm-build, 166-frame scores-only checks on Windows used
+a median combined peak working set of 414 MiB across the sampled process trees.
+With `-Shared` that fell to 306 MiB. Batch time rose from 3.96 to 8.36 seconds.
+Three trials per mode produced identical scores. These measurements include
+PowerShell startup and exclude a cold compilation.
+
+For an unchanged compiler, run its release binary directly from the asset
+project. Assign disjoint case shards to agents testing the same build. Keep the
+combined pinned regression check for integration. Use `-ScoresOnly` for metric
+checks and omit it when collecting images for visual review.
