@@ -59,6 +59,23 @@ class MobileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate model id"):
             suite.mobile_assets.catalog(manifest)
 
+    def test_filtered_catalog_checks_unselected_kit_metadata(self):
+        manifest = json.loads(suite.MANIFEST.read_bytes())
+        model = manifest["models"][-1]
+        source = manifest["sources"][model["family"]]
+        for row, key, value, error in (
+            (source, "url", "invalid", "Invalid source"),
+            (source, "files", source["files"][1:], "supporting files"),
+            (model, "path", "misplaced.glb", "Unexpected asset path"),
+            (model, "sha256", "incomplete", "Invalid SHA-256"),
+        ):
+            with (
+                self.subTest(key=key),
+                patch.dict(row, {key: value}),
+                self.assertRaisesRegex(ValueError, error),
+            ):
+                suite.mobile_assets.catalog(manifest)
+
     def test_ready_worker_transport(self):
         # A measured refusal has process exit 0 and request exit 1.
         child = """

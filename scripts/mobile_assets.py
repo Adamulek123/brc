@@ -48,24 +48,37 @@ def download(source):
     return zipfile.ZipFile(io.BytesIO(data))
 
 
-def verify_family(family, source, models, fetch):
+def family_files(family, source, models):
+    """Validate kit metadata without touching the asset directory."""
     if source["url"] != f"{SITE}/assets/{family}":
         raise ValueError(f"Invalid source for {family}")
     expected = {"License.txt", source["prefix"] + "Textures/colormap.png"}
     if {row["member"] for row in source["files"]} != expected:
         raise ValueError(f"Missing or unexpected supporting files for {family}")
-    missing = []
+    files = []
     for row in source["files"] + models:
         path = ROOT / row["path"]
         member = row.get("member", source["prefix"] + path.name)
         relative = member.removeprefix(source["prefix"])
         destination = ASSETS / family / relative
-        if path != destination or not path.resolve().is_relative_to(ASSETS.resolve()):
+        if path != destination or not path.is_relative_to(ASSETS) or ".." in path.parts:
+            raise ValueError(f"Unexpected asset path {path}")
+        digest = row["sha256"]
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError(f"Invalid SHA-256 for {path}")
+        files.append((path, member, digest))
+    return files
+
+
+def verify_family(family, source, models, fetch):
+    missing = []
+    for path, member, digest in family_files(family, source, models):
+        if not path.resolve().is_relative_to(ASSETS.resolve()):
             raise ValueError(f"Unexpected asset path {path}")
         if path.exists():
-            check(path.read_bytes(), row["sha256"], path)
+            check(path.read_bytes(), digest, path)
         elif fetch:
-            missing.append((path, member, row["sha256"]))
+            missing.append((path, member, digest))
         else:
             raise FileNotFoundError(f"{path} missing. Run with --fetch.")
 
@@ -88,6 +101,8 @@ def catalog(manifest):
     for key in ("id", "path", "sha256"):
         if len({m[key] for m in models}) != len(models):
             raise ValueError(f"Duplicate model {key}")
+    for family, source in sources.items():
+        family_files(family, source, [m for m in models if m["family"] == family])
     return sources, models
 
 
