@@ -117,16 +117,14 @@ local function boxCorrection(s,p,sweep)
     if depth>0 then return s.frame:VectorToWorldSpace(normal*depth) end
 end
 
-local function collide(sim,shapes,sweep)
-    for _,s in shapes do
-        local correction=s.box and boxCorrection or sphereCorrection
-        for _,p in sim.points do
-            if p.pin==1 then continue end
-            local delta=correction(s,p,sweep)
-            if delta then
-                p.x+=delta
-                sim.contacts+=1
-            end
+local function pointContacts(sim,s,sweep)
+    local correction=s.box and boxCorrection or sphereCorrection
+    for _,p in sim.points do
+        if p.pin==1 then continue end
+        local delta=correction(s,p,sweep)
+        if delta then
+            p.x+=delta
+            sim.contacts+=1
         end
     end
 end
@@ -191,33 +189,129 @@ local function boxPlane(a,b,c,h)
     return normal,extent
 end
 
-local function collideFaces(sim,shapes)
-    for _,s in shapes do
-        local h=s.half+Vector3.one*0.008
-        for _,p in sim.points do p.localX=s.frame:PointToObjectSpace(p.x) end
-        for _,face in sim.faces do
-            local a,b,c=face[1].localX,face[2].localX,face[3].localX
-            local lo,hi=a:Min(b,c),a:Max(b,c)
-            if lo.X>=h.X or lo.Y>=h.Y or lo.Z>=h.Z or hi.X<=-h.X or hi.Y<=-h.Y or hi.Z<=-h.Z then continue end
-            local normal,extent
-            if s.box then
-                normal,extent=boxPlane(a,b,c,h)
-                if not normal then continue end
-            else
-                local d=closest(a,b,c)
-                if d.Magnitude>=h.X or d.Magnitude<1e-8 then continue end
-                normal,extent=d.Unit,h.X
-            end
-            for _,p in face do
-                local gap=extent-p.localX:Dot(normal)
-                if p.pin<1 and gap>0 then
-                    p.localX+=normal*gap
-                    p.x=s.frame:PointToWorldSpace(p.localX)
-                    sim.faceContacts+=1
-                end
+local function faceContacts(sim,s)
+    local h=s.half+Vector3.one*0.008
+    for _,p in sim.points do p.localX=s.frame:PointToObjectSpace(p.x) end
+    for _,face in sim.faces do
+        local a,b,c=face[1].localX,face[2].localX,face[3].localX
+        local lo,hi=a:Min(b,c),a:Max(b,c)
+        if lo.X>=h.X or lo.Y>=h.Y or lo.Z>=h.Z or hi.X<=-h.X or hi.Y<=-h.Y or hi.Z<=-h.Z then continue end
+        local normal,extent
+        if s.box then
+            normal,extent=boxPlane(a,b,c,h)
+            if not normal then continue end
+        else
+            local d=closest(a,b,c)
+            if d.Magnitude>=h.X or d.Magnitude<1e-8 then continue end
+            normal,extent=d.Unit,h.X
+        end
+        for _,p in face do
+            local gap=extent-p.localX:Dot(normal)
+            if p.pin<1 and gap>0 then
+                p.localX+=normal*gap
+                p.x=s.frame:PointToWorldSpace(p.localX)
+                sim.faceContacts+=1
             end
         end
     end
+end
+
+-- A cheap density hint can only turn culling off. Never use these
+-- sampled points or a primitive's world radius to reject a contact.
+local function nearSpan(s,lo,hi)
+    local p=s.frame.Position
+    return (p-p:Max(lo):Min(hi)).Magnitude<=s.half.Magnitude
+end
+
+-- Limit culling to normalized scene coordinates. At this scale the 0.008
+-- slack beyond the larger (0.012) skin covers hundreds of float32 ULPs.
+local boundsLimit=128
+local boundsSkin=0.02
+
+local function clothBounds(sim,sweep)
+    local lo,hi=sim.points[1].x,sim.points[1].x
+    for _,p in sim.points do
+        -- Pinned vertices still contribute to the extent of movable faces.
+        lo,hi=lo:Min(p.x),hi:Max(p.x)
+        if sweep then lo,hi=lo:Min(p.old),hi:Max(p.old) end
+    end
+    local scale=math.max(lo.Magnitude,hi.Magnitude)
+    if not (scale<=boundsLimit) then return end
+    return {lo=lo,hi=hi,scale=scale,corners={
+        lo,hi,Vector3.new(lo.X,lo.Y,hi.Z),Vector3.new(lo.X,hi.Y,lo.Z),
+        Vector3.new(hi.X,lo.Y,lo.Z),Vector3.new(hi.X,hi.Y,lo.Z),
+        Vector3.new(hi.X,lo.Y,hi.Z),Vector3.new(lo.X,hi.Y,hi.Z)}}
+end
+
+-- Use exactly the narrow phase transform at the extrema of each
+-- coordinate. Rotation during sweeps requires both local endpoint boxes.
+local function localBounds(frame,corners)
+    local lo=frame:PointToObjectSpace(corners[1])
+    local hi=lo
+    for i=2,8 do
+        local x=frame:PointToObjectSpace(corners[i])
+        lo,hi=lo:Min(x),hi:Max(x)
+    end
+    return lo,hi
+end
+
+local function separated(s,bounds,sweep,faces)
+    local scale=math.max(bounds.scale,s.frame.Position.Magnitude)
+    if sweep then scale=math.max(scale,s.previous.Position.Magnitude) end
+    if not (scale<=boundsLimit and s.half.Magnitude<=boundsLimit) then return false end
+    local lo,hi,h
+    if s.box or faces then
+        lo,hi=localBounds(s.frame,bounds.corners)
+        if sweep then
+            local oldLo,oldHi=localBounds(s.previous,bounds.corners)
+            lo,hi=lo:Min(oldLo),hi:Max(oldHi)
+            if not (lo.Magnitude<=512 and hi.Magnitude<=512) then return false end
+        end
+        h=s.half+Vector3.one*boundsSkin
+    else
+        local a,b=s.frame.Position,s.frame.Position
+        if sweep then a,b=a:Min(s.previous.Position),b:Max(s.previous.Position) end
+        lo,hi=bounds.lo-b,bounds.hi-a
+        -- Cancellation in the swept sphere discriminant can register a
+        -- hit at a miss distance of order sqrt(float epsilon) times scale.
+        h=Vector3.one*(s.half.X+boundsSkin+(sweep and scale*0.01 or 0))
+    end
+    return lo.X>h.X or lo.Y>h.Y or lo.Z>h.Z or hi.X< -h.X or hi.Y< -h.Y or hi.Z< -h.Z
+end
+
+local function primitives(sim,shapes,sweep,resolve)
+    local points=sim.points
+    local bounds
+    -- Projecting eight corners at each sweep endpoint needs enough points
+    -- and shapes to amortize the work. Sample the list before a full scan.
+    if #shapes>=4 and #points>=16 then
+        local a,b=points[1].x,points[#points].x
+        local lo,hi=a:Min(b),a:Max(b)
+        if not (nearSpan(shapes[1],lo,hi) and nearSpan(shapes[#shapes],lo,hi)
+            and nearSpan(shapes[math.ceil(#shapes/2)],lo,hi)) then
+            bounds=clothBounds(sim,sweep)
+        end
+    end
+    -- Any narrow phase may move the cloth. Rebuild before testing another
+    -- shape, switching to direct traversal after at most three scans.
+    local candidates=0
+    for i,s in shapes do
+        if not bounds then
+            resolve(sim,s,sweep)
+        elseif not separated(s,bounds,sweep,resolve==faceContacts) then
+            resolve(sim,s,sweep)
+            candidates+=1
+            bounds=candidates<=2 and i<#shapes and clothBounds(sim,sweep)
+        end
+    end
+end
+
+local function collide(sim,shapes,sweep)
+    primitives(sim,shapes,sweep,pointContacts)
+end
+
+local function collideFaces(sim,shapes)
+    primitives(sim,shapes,false,faceContacts)
 end
 
 -- Vertex vs nonadjacent triangle. Retain the previous side at a crossing and
