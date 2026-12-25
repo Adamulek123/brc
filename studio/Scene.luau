@@ -23,6 +23,20 @@ local function load(key)
     return scene
 end
 
+local function needsPlayback(track,samples)
+    local source=track.source
+    if track.collider or source.skin or source.cloth or source.mesh_collider or #source.poses~=1 then
+        return true
+    end
+    -- Leave malformed keys on the normal seek path so errors still surface.
+    local keys=source.keys
+    if type(keys)~="table" then return true end
+    for i=1,samples do
+        if keys[i]~=1 then return true end
+    end
+    return false
+end
+
 local function player()
     local active
     local function stop()
@@ -419,6 +433,17 @@ local function player()
             camera.CFrame = CFrame.new(0,0,8)
             camera.Focus = CFrame.identity
         end
+        -- clothState can attach moving rigid colliders to single-pose parts.
+        -- Keep the remaining updates in their original order.
+        local tracks=active.tracks
+        local count=0
+        for i,track in tracks do
+            if needsPlayback(track,#scene.times) then
+                count+=1
+                if count~=i then tracks[count]=track end
+            end
+        end
+        for i=#tracks,count+1,-1 do tracks[i]=nil end
         seek(0)
         return key
     end
