@@ -105,6 +105,8 @@ local other=create("new",{shareStatic=false})
 assert(part(private).content~=part(b).content and image(private)~=image(b))
 assert(part(other).content~=part(b).content and image(other)~=image(b))
 assert(part(other).content~=part(private).content and image(other)~=image(private))
+part(private).content:SetPosition(2,rb.Vector3.zero)
+assert(part(b).content.points[2]==rb.Vector3.xAxis and part(other).content.points[2]==rb.Vector3.xAxis)
 local lod=create("new",{shareStatic=true,level=2})
 assert(part(lod).content~=part(b).content and image(lod)==image(b))
 local frozen=create("new",{shareStatic=true,freezeStatic=true})
@@ -155,6 +157,21 @@ assert(lit("lights").lamp and not unlit("lights").lamp)
 assert(lit("model").children[2].content==part(unlit).content)
 clear(lit,unlit)
 
+-- A preceding animated mesh must stay private when a later part is cached.
+local mixed=player(function(s,p)
+    s.rig={}
+    p.poses[2]=string.rep("\0",36)
+    p.keys[2]=2
+    s.parts[2]=triangle()
+end)
+local left,right=mixed("new"),mixed("new")
+local moving,still=part(left).content,left("model").children[2].content
+assert(moving~=part(right).content and still==right("model").children[2].content)
+left("clear")
+assert(moving.dead and not still.dead)
+right("seek",1)
+clear(right)
+
 -- Resume one constructor after another has published a surface or template.
 for _,method in {"CreateSurfaceAppearanceAsync","CreateMeshPartAsync"} do
     local original=api[method]
@@ -163,6 +180,11 @@ for _,method in {"CreateSurfaceAppearanceAsync","CreateMeshPartAsync"} do
     local ok,state=coroutine.resume(thread)
     assert(ok and state=="paused")
     api[method]=original
+    local transient=create("new",shared)
+    local transientMap=image(transient)
+    transient("clear")
+    -- Only a mount paused at mesh creation already holds a surface reference.
+    assert((transientMap.dead==true)==(method=="CreateSurfaceAppearanceAsync"))
     local winner=create("new",shared)
     local success,late=coroutine.resume(thread)
     assert(success,late)
@@ -199,6 +221,34 @@ local huge=player(function(_,p)
     local indices=p.levels[1]
     for i=4,48003 do indices[i]=(i-1)%3 end
 end)
+
+-- A missing or failed second template must not publish the first chunk or
+-- retain its resources while an unrelated level keeps the pool alive.
+for _,frozenMode in {false,true} do
+    for _,throw in {false,true} do
+        local owner=huge("new",{shareStatic=true,freezeStatic=frozenMode,level=2})
+        local opts={shareStatic=true,freezeStatic=frozenMode}
+        local initial,clone,count=live,api.Clone,0
+        function api:Clone()
+            if self.kind=="part" then
+                count+=1
+                if count==2 then
+                    if throw then error("injected template failure") end
+                    return nil
+                end
+            end
+            return clone(self)
+        end
+        local ok=pcall(huge,"new",opts)
+        api.Clone=clone
+        assert(count==2 and not ok and live==initial)
+        local rebuilt,cached=huge("new",opts),huge("new",opts)
+        assert(#rebuilt("model").children==2 and #cached("model").children==2)
+        assert(image(owner)==image(cached) and not image(owner).dead)
+        clear(owner,rebuilt,cached)
+    end
+end
+
 for _,share in {false,true} do
     meshes,writes=0,0
     local handles={}

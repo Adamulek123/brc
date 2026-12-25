@@ -242,6 +242,7 @@ local function player()
         local bind = skin and decode(skin.bind)
         local bytes = not skin and decode(source.poses[1])
         local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=bytes,last=bytes}
+        local previousResources=#active.resources
         -- Bound EditableMesh allocations even when simplification preserves many seams.
         for start = 1,#indices,48000 do
             local mesh = own(Assets:CreateEditableMesh(),"EditableMesh "..source.name)
@@ -293,16 +294,15 @@ local function player()
             table.insert(track.pieces,{mesh=mesh,vertices=vertices,rig=rig,part=part})
         end
         if cache and not cache[level] then
+            -- Keep this build's meshes and templates private until every clone
+            -- succeeds. On failure clear() releases even a partially built LOD.
             local templates={}
-            for _,piece in track.pieces do
-                local template=piece.part:Clone()
-                table.insert(templates,template)
-                table.insert(active.shared.resources,template)
-                if piece.mesh then
-                    table.insert(active.shared.resources,piece.mesh)
-                    table.remove(active.resources,table.find(active.resources,piece.mesh))
-                end
+            for i,piece in track.pieces do
+                templates[i]=own(piece.part:Clone(),"Static mesh template")
                 piece.vertices=nil
+            end
+            while #active.resources>previousResources do
+                table.insert(active.shared.resources,table.remove(active.resources))
             end
             cache[level]=templates
         end
