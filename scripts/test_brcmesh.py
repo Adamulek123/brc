@@ -95,6 +95,8 @@ def run(exe, temp):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for brcmesh checks")
     import bpy
     import numpy as np
 

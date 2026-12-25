@@ -52,7 +52,9 @@ def verify_family(family, source, models, fetch):
     if source["url"] != f"{SITE}/assets/{family}":
         raise ValueError(f"Invalid source for {family}")
     expected = {"License.txt", source["prefix"] + "Textures/colormap.png"}
-    if {row["member"] for row in source["files"]} != expected:
+    if len(source["files"]) != len(expected) or {
+        row["member"] for row in source["files"]
+    } != expected:
         raise ValueError(f"Missing or unexpected supporting files for {family}")
     missing = []
     for row in source["files"] + models:

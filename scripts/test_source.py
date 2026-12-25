@@ -171,7 +171,8 @@ def exercise(root, ask):
         ask(dict(base, name=name), 2)
         assert not (root / "runs" / name / "manifest.json").exists(), name
     path.write_bytes(valid)
-    assert convert("recovered")["source_sha256"] == plain["source_sha256"]
+    recovered = convert("recovered")
+    assert recovered["source_sha256"] == plain["source_sha256"]
 
 
 def cli(exe, root):

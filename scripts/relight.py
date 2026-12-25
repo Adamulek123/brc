@@ -1,7 +1,6 @@
 """Fresh native PBR relighting of a single mounted scene in Studio."""
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -9,8 +8,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-from angles import image
-from PIL import Image
+from angles import capture, check_sources, reference_image
 from runtime_probe import assemble_modules, run
 from test_scene import verify
 from test_worker import ask
@@ -75,7 +73,7 @@ def build(name, models, direct=False, direct_blend=False):
     src = run(name + "-source")
     if out.exists() or len(set(models)) != len(models):
         raise ValueError("use a fresh name and distinct assets")
-    src.mkdir()
+    src.mkdir(parents=True)
     with (src / "cycles.log").open("wb") as log:
         subprocess.run(
             [
@@ -99,7 +97,8 @@ def build(name, models, direct=False, direct_blend=False):
     pins = json.loads(Path("assets/surfaces.json").read_bytes())["models"]
     for model in models:
         path = Path(".local/surfaces") / (model + ".glb")
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == pins[model]
+        if hashlib.sha256(path.read_bytes()).hexdigest() != pins[model]:
+            raise ValueError(f"Changed input {model}")
         sources.append(path)
     modules = []
     jobs = []
@@ -181,6 +180,8 @@ def build(name, models, direct=False, direct_blend=False):
                     )
         finally:
             w.stdin.close()
+    if w.returncode:
+        raise RuntimeError(f"worker exited with {w.returncode}")
     assemble_modules(modules[0][0], out, modules)
     place = out / "Benchmark.rbxlx"
     place.write_bytes(
@@ -216,6 +217,7 @@ def score(name):
     jobs = plan["jobs"]
     if plan["sun"] != SUN or not jobs or len(jobs) % 2:
         raise ValueError("incomplete plan")
+    check_sources(folder, (job["module"] for job in jobs))
     report = {
         "backend": "Studio Edit",
         "limits": {"min_iou": 0.95, "max_mae": 0.06},
@@ -271,13 +273,7 @@ def score(name):
         shots = {}
         for step in steps:
             path = folder / f"{label}-{step}.jpg"
-            raw = base64.b64decode(
-                path.with_suffix(".b64").read_bytes().strip(), validate=True
-            )
-            if path.exists() and path.read_bytes() != raw:
-                raise ValueError(f"changed evidence {path}")
-            path.write_bytes(raw)
-            shots[step], size = image(path)
+            shots[step], size = capture(path, extract=True)
             viewport = viewport or size
             if size != viewport:
                 raise ValueError("mixed viewports")
@@ -291,7 +287,7 @@ def score(name):
                 if rig
                 else folder / (job["model"] + "-" + step + ".png")
             )
-            ref = np.asarray(Image.open(reference).convert("RGBA"), float) / 255
+            ref = reference_image(reference)
             if rig and step not in ("oblique", "cross"):
                 if front_alpha is None:
                     front_alpha = ref[:, :, 3]
@@ -374,6 +370,8 @@ def score(name):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run without -O to enable verification assertions")
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["build", "score"])
     p.add_argument("name")

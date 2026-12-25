@@ -1,25 +1,46 @@
 # No Studio launches. Exercise the runtime against a private registry with synthetic processes.
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot "../.local/test-$([guid]::NewGuid().ToString('N'))"
-$placePattern = 'Benchmark-{0}.rbxlx'
+$placeKind = 'Benchmark'
 $runtime = Join-Path $PSScriptRoot 'studio-runtime.ps1'
 function Get-CimInstance { return $synthetic }
-function New-TestRun($expiry) {
+function New-TestRun($expiry, $source='Benchmark.rbxlx') {
     $id = [guid]::NewGuid().ToString('N')
     $dir = Join-Path $root $id
     [void][IO.Directory]::CreateDirectory($dir)
-    $run = @{ Id=$id; WindowsSession=(Get-Process -Id $PID).SessionId; Observed=@(); LeaseMinutes=45 }
+    $run = @{ Id=$id; WindowsSession=(Get-Process -Id $PID).SessionId; Observed=@(); LeaseMinutes=45; Source=$source }
     if ($expiry) { $run.ExpiresUtc = $expiry }
     $run | ConvertTo-Json | Set-Content "$dir/run.json"
     return $id
 }
 function Invoke-TestRun($Action, $RunId) { . $runtime }
-$legacy = New-TestRun $null
-$fresh = New-TestRun ([datetime]::UtcNow.AddMinutes(2).Ticks)
-$expired = New-TestRun 1
+$client = New-TestRun 1 'ClientProbe.rbxlx'
+$clientRecord = "$root/$client/run.json"
+$original = Get-Content -Raw $clientRecord
 try { Invoke-TestRun Start; throw 'expected occupied slot' } catch {
     if ($_ -notmatch 'slot occupied') { throw }
 }
+foreach ($action in 'Status','Renew','Stop','Watch','Reap') {
+    try { Invoke-TestRun $action $client; throw "accepted client for $action" } catch {
+        if ($_ -notmatch 'Wrong Studio place kind') { throw }
+    }
+}
+if (Invoke-TestRun Status) { throw 'client listed as benchmark' }
+Invoke-TestRun Reap | Out-Null
+if ((Get-Content -Raw $clientRecord) -cne $original) { throw 'client registration changed' }
+$placeKind = 'ClientProbe'
+$Owner = 'compiler-client'
+try { Invoke-TestRun Stop $client; throw 'accepted unowned client' } catch {
+    if ($_ -notmatch 'Wrong owner') { throw }
+}
+$run = $original | ConvertFrom-Json -AsHashtable
+$run.Owner = $Owner
+$run | ConvertTo-Json | Set-Content $clientRecord
+Invoke-TestRun Stop $client | Out-Null
+$placeKind = 'Benchmark'
+$legacy = New-TestRun $null
+$fresh = New-TestRun ([datetime]::UtcNow.AddMinutes(2).Ticks)
+$expired = New-TestRun 1
 Invoke-TestRun Renew $fresh
 Invoke-TestRun Reap | Out-Null
 if (Test-Path "$root/$expired") { throw 'expired record survived' }
@@ -46,6 +67,12 @@ $start = Invoke-TestRun Start
 if (!$start.RunId -or $start.Place -notlike 'Benchmark-*.rbxlx') { throw 'missing run identity' }
 $record = Join-Path $root "$($start.RunId)/run.json"
 $info = Get-Content -Raw $record | ConvertFrom-Json
+if ($info.Kind -ne 'Benchmark') { throw 'missing registration kind' }
+$placeKind = 'ClientProbe'
+try { Invoke-TestRun Stop $start.RunId; throw 'accepted benchmark as client' } catch {
+    if ($_ -notmatch 'Wrong Studio place kind') { throw }
+}
+$placeKind = 'Benchmark'
 $synthetic = [pscustomobject]@{
     ProcessId = $info.LaunchPid
     CreationDate = [datetime]::new($info.LaunchTicks, 'Utc')

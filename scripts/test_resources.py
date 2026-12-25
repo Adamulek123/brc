@@ -62,7 +62,8 @@ def verify(row, job, baseline, *violations):
 
 
 def exercise(ask, repo, agent):
-    assert ask({"capabilities": True})["resource_limits"] is True
+    caps = ask({"capabilities": True})
+    assert caps["resource_limits"] is True
     surfaces = repo / ".local/surfaces"
     first = dict(name="metal", input=str(surfaces / "CompareMetallic.glb"),
                  direct_glb=True, module_only=True, atlas_size=128, lods=3, budget=2000)
@@ -244,4 +245,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     main()

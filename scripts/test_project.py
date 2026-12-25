@@ -18,7 +18,8 @@ def check_mobile_target(exe, work):
     spec = {"op": "optimize", "input": "prop.glb", "target": mobile, "plan": True}
     config = work / "brc.json"
     caps = run("--capabilities")["optimize"]["targets"][mobile]
-    assert run("--capabilities")["optimize"]["fast"]["visual"] == "disabled"
+    fast_caps = run("--capabilities")
+    assert fast_caps["optimize"]["fast"]["visual"] == "disabled"
     assert caps["profile"] == "standard"
     run("optimize", "prop.glb", expected=2)
     run(*args, "--profile", "standard", expected=2)
@@ -48,7 +49,8 @@ def check_mobile_target(exe, work):
         "texture_rgba_bytes": 1310720,
         "packet_bytes": 3200000,
     }
-    assert run("-", wire=json.dumps(spec))["policy"] == plan["policy"]
+    request_plan = run("-", wire=json.dumps(spec))
+    assert request_plan["policy"] == plan["policy"]
     assert not config.exists() and not (work / "runs").exists()
     draft_plan = run(*args, "--fast", "--plan")
     assert draft_plan["limits"] == plan["limits"]
@@ -106,7 +108,8 @@ def check_mobile_target(exe, work):
 
     policy = run("init")["policy"]
     assert caps["fallback"] == policy["profiles"]["standard"]
-    assert run("optimize", "prop.glb", "--plan")["limits"] == plan["limits"]
+    default = run("optimize", "prop.glb", "--plan")
+    assert default["limits"] == plan["limits"]
     policy["profiles"]["standard"]["texture_bytes"] = 0
     data = json.dumps(policy).encode()
     config.write_bytes(data)
@@ -127,7 +130,8 @@ def check_mobile_target(exe, work):
     assert rejected["policy"] == dict(
         plan["policy"], source="brc.json", sha256=hashlib.sha256(data).hexdigest()
     )
-    assert run("-", wire=json.dumps(spec))["limits"] == rejected["limits"]
+    request_plan = run("-", wire=json.dumps(spec))
+    assert request_plan["limits"] == rejected["limits"]
     assert config.read_bytes() == data
     del policy["profiles"]["standard"]
     for bad in [json.dumps(policy), "not json"]:
@@ -196,7 +200,8 @@ def check(exe, work):
     config.write_text(json.dumps(policy))
     denied = run("-", wire=json.dumps(dict(spec, op="optimize")), expected=1)
     assert denied["selected"] is None and not denied["resource_passed"]
-    assert run("clean")["count"] == 0
+    clean = run("clean")
+    assert clean["count"] == 0
 
     def plan(*args, expected=0):
         return run("clean", "--days", "0", *args, expected=expected)
@@ -208,8 +213,10 @@ def check(exe, work):
     plan("--apply", before["digest"], expected=2)
     after = plan()
     assert after["count"] == before["count"] - 1
-    assert plan("--apply", after["digest"])["applied"]
-    assert plan()["directories"] == []
+    applied = plan("--apply", after["digest"])
+    assert applied["applied"]
+    remaining = plan()
+    assert remaining["directories"] == []
     assert (keep / "manifest.json").is_file() and (
         keep / "user-file"
     ).read_bytes() == b"keep"
@@ -217,6 +224,8 @@ def check(exe, work):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     for test in (check, check_mobile_target):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))

@@ -53,7 +53,7 @@ def check(w):
     orm = Path("orm.png")
     glow = Path("glow.png")
     # The strength map uses alpha only. RGB tint is sRGB, factors are linear.
-    def spec(name, values, metallic=0, code=0, **extra):
+    def spec(name, values, expected=None, metallic=0, code=0, **extra):
         write_scene(path, {
             "pbrMetallicRoughness": {"metallicFactor": metallic, "roughnessFactor": 0.5},
             "extensions": {"KHR_materials_specular": values},
@@ -61,18 +61,19 @@ def check(w):
         row = ask(w, dict(req, name=name, **extra), code)
         if code == 0:
             assert any(i.get("channel") == "Specular" for i in row["issues"])
-            return pixel(verify(row)[1], "RoughnessMap")[0]
+            _, packet = verify(row)
+            assert pixel(packet, "RoughnessMap")[0] == expected
 
     Image.new("RGBA", (2, 2), (0, 0, 0, 255)).save(orm)
     strength = {"specularTexture": {"index": 0}}
-    assert spec("spec-white", strength) == 128
+    spec("spec-white", strength, expected=128)
     Image.new("RGBA", (2, 2), (255, 255, 255, 0)).save(orm)
-    assert spec("spec-zero", strength) == 255
-    assert spec("spec-metal", strength, metallic=1) == 128
-    assert spec("spec-quarter", {"specularFactor": 0.25}) == 180
-    assert spec("spec-tint", {"specularColorFactor": [0.25]*3}) == 180
+    spec("spec-zero", strength, expected=255)
+    spec("spec-metal", strength, metallic=1, expected=128)
+    spec("spec-quarter", {"specularFactor": 0.25}, expected=180)
+    spec("spec-tint", {"specularColorFactor": [0.25]*3}, expected=180)
     Image.new("RGB", (2, 2), (128, 128, 128)).save(orm)
-    assert spec("spec-color", {"specularColorTexture": {"index": 0}}) == 187
+    spec("spec-color", {"specularColorTexture": {"index": 0}}, expected=187)
     spec("spec-bad", {"specularFactor": 2}, code=2)
     spec("spec-invalid", {"specularTexture": {"index": 9}}, code=2)
     spec("spec-strict", strength, native_materials_only=True, code=2)
@@ -101,7 +102,8 @@ def check(w):
     ask(w, dict(req, name="strict", native_materials_only=True), 2)
     replay = {"input": str(root / "stage" / "scene.brcstage"), "relightable": True}
     ask(w, dict(replay, name="strict-replay", native_materials_only=True), 2)
-    assert ask(w, dict(replay, name="replay"))["studio_key"] == row["studio_key"]
+    replayed = ask(w, dict(replay, name="replay"))
+    assert replayed["studio_key"] == row["studio_key"]
     jobs = [dict(req, name="pair-" + x, module_only=True) for x in ("a", "b")]
     jobs[1]["resource_limits"] = {"texture_rgba_bytes": 19}
     batch = ask(w, {"batch": {"direct_glbs": jobs}, "brief": True}, 1)
@@ -123,7 +125,8 @@ def check(w):
     assert bridge["blender_atlas"] and "blender_atlas" not in original
     assert bridge["conservative_lods"] and "conservative_lods" not in original
     assert "ignored_occlusion" in {i["code"] for i in bridge["issues"]}
-    assert pixel(verify(bridge)[1], "ColorMap") == (255, 188, 188, 255)
+    _, bridge_packet = verify(bridge)
+    assert pixel(bridge_packet, "ColorMap") == (255, 188, 188, 255)
     ask(w, dict(req, blender_atlas=True, native_materials_only=True, name="strict-atlas"), 2)
     ask(w, dict(req, direct_glb=False, blender_atlas=True, check=True), 2)
     unused = [dict(job, name="unused-" + str(i)) for i, job in enumerate(jobs)]
@@ -309,7 +312,8 @@ def check(w):
         name = "thin-" + channel.replace("_", "-")
         row = ask(w, dict(req, name=name))
         assert "ignored_occlusion" in {i["code"] for i in row["issues"]}
-        assert pixel(verify(row)[1], "ColorMap")[:3] == (255, 255, 255)
+        _, packet = verify(row)
+        assert pixel(packet, "ColorMap")[:3] == (255, 255, 255)
         ask(w, dict(req, name=name + "-strict", native_materials_only=True), 2)
     Image.new("RGBA", (1, 1), (255, 64, 0, 128)).save(glow)
     packet = extension("volume", {
@@ -405,6 +409,8 @@ def public_models(exe, repo):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for glb materials checks")
     exe = Path(sys.argv[1]).resolve()
     cwd = Path.cwd()
     with tempfile.TemporaryDirectory(dir=cwd) as work:

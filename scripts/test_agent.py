@@ -97,8 +97,10 @@ def sequence_checks(ask, fixtures, first, second):
     Path("sequence.json").write_text(json.dumps(batch(prefix="partial", frames=[1])))
     retry = ask({"batch": "sequence.json", "recover": True})["jobs"][0]
     assert retry["studio_key"] == built["jobs"][1]["studio_key"]
-    assert ask({"batch": jobs[:1], "recover": True}, 2)["progress"]["next"] is None
-    assert "progress" not in ask({"batch": jobs[:1]}, 2)
+    conflict = ask({"batch": jobs[:1], "recover": True}, 2)
+    assert conflict["progress"]["next"] is None
+    conflict = ask({"batch": jobs[:1]}, 2)
+    assert "progress" not in conflict
 
 
 def binary_checks(ask):
@@ -189,7 +191,8 @@ def preview_checks(ask, first, second):
     assert good["gate_passed"] and good["scored"]
     assert good["comparison"]["metrics"] == {"iou": 1.0, "color": 0.0}
     assert "gate_passed" not in unscored and unscored["scored"] is False
-    assert ask(dict(batch, batch=[dict(cloth, name="quick-pass")]))["gate_passed"]
+    reply = ask(dict(batch, batch=[dict(cloth, name="quick-pass")]))
+    assert reply["gate_passed"]
     bad = dict(cloth, name="quick-bad", reference="runs/shoe/model/1.png")
     miss = ask(dict(batch, batch=[bad, dict(shoe, name="quick-again")], brief=True), 1)["result"]
     assert miss["gate_passed"] is False and not miss["jobs"][0]["comparison"]["passed"]
@@ -218,7 +221,8 @@ def preview_checks(ask, first, second):
     assert actual == Path("runs/particles-full/model/1.png").read_bytes()
     keyed = dict(input="shape.glb", direct_glb=True, name="keyed-scene", reference="keyed.png")
     for check in (True, False):
-        assert "transparency key" in ask(dict(keyed, check=check), 2)["error"]
+        reply = ask(dict(keyed, check=check), 2)
+        assert "transparency key" in reply["error"]
     sequence = {"sequence": {"directory": "poses", "format": "brcmesh",
                              "frames": [0, 9999], "prefix": "quick-binary"}}
     reply = ask(dict(batch, batch=sequence, recover=True), 2)
@@ -266,8 +270,10 @@ def verdict_checks(ask, cloth, bad, shoe, good, miss):
     assert progress["completed"] == early["jobs"]
     assert progress["failed"]["index"] == 2 and progress["next"] is None
     tail = dict(invalid, input="absent.json")
-    assert ask(dict(request, batch=[bad, tail], fail_fast=True), 1)["result"]["completed"] == 1
-    assert ask(dict(request, batch=[bad, cloth]), 1)["result"]["completed"] == 2
+    failed = ask(dict(request, batch=[bad, tail], fail_fast=True), 1)
+    assert failed["result"]["completed"] == 1
+    failed = ask(dict(request, batch=[bad, cloth]), 1)
+    assert failed["result"]["completed"] == 2
     Path("poses/0.png").write_bytes(Path("runs/typed-0/model/1.png").read_bytes())
     sequence = dict(directory="poses", frames=[0], prefix="rank", references="poses", format="brcmesh")
     reply = ask(dict(verdict_only=True, batch={"sequence": sequence}))
@@ -276,7 +282,8 @@ def verdict_checks(ask, cloth, bad, shoe, good, miss):
     assert reply["jobs"][0]["rgb_sha256"] == ordinary["rgb_sha256"]
     assert reply["jobs"][0]["name"] == "rank-0"
     Path("plain").write_bytes(Path(cloth["input"]).read_bytes())
-    assert ask(dict(cloth, input="plain", snapshot_samples=32, verdict_only=True))["rgb_sha256"] == digest
+    reply = ask(dict(cloth, input="plain", snapshot_samples=32, verdict_only=True))
+    assert reply["rgb_sha256"] == digest
     assert before == {p: p.stat().st_mtime_ns for p in Path("runs").rglob("*")}
 
 
@@ -289,7 +296,8 @@ def snapshots(ask):
     batch = [first, second, third]
     before = set(Path("runs").iterdir())
     large = [dict(first, name=f"pose{i}") for i in range(64)]
-    assert len(ask({"batch": large, "check": True})["jobs"]) == 64
+    limit = ask({"batch": large, "check": True})
+    assert len(limit["jobs"]) == 64
     for invalid in [
         {"batch": batch, "keep_blender": True},
         {"batch": [first, dict(second, atlas_size=64)]},
@@ -368,7 +376,8 @@ def exercise(request, embedded):
     assert caps["fit"]["keep_blender_jsonl"] != embedded
     triangle(Path("shape.glb"))
     fit = dict(input="shape.glb", triangles=3000, texture_bytes=524288, packet_bytes=1600000)
-    assert ask({"fit": fit, "check": True})["plan"]["control"]
+    reply = ask({"fit": fit, "check": True})
+    assert reply["plan"]["control"]
     for bad in ([fit, dict(fit, parts=None)], [fit, dict(fit, extra=True)], [fit] * 65):
         ask(bad, 2)
     if embedded:
@@ -397,11 +406,13 @@ def exercise(request, embedded):
     error = json.loads(request(duplicate))
     assert error["exit"] == 2 and "duplicate field" in error["error"]
     for batch in ([{}] * 65, {"direct_glbs": [{}] * 65}):
-        assert "1..64" in ask({"batch": batch}, 2)["error"]
+        reply = ask({"batch": batch}, 2)
+        assert "1..64" in reply["error"]
     with Path("large.blend").open("wb") as file:
         file.truncate(64 * 1024 * 1024 + 1)
     large = dict(input="large.blend", direct_blend=True, check=True)
-    assert "64 MiB" in ask(large, 2)["error"]
+    reply = ask(large, 2)
+    assert "64 MiB" in reply["error"]
     batch = {"direct_glbs": [a, b]}
     plan = ask({"batch": batch, "check": True})
     assert [row["route"] for row in plan["jobs"]] == ["direct_glb"] * 2
@@ -434,9 +445,11 @@ def exercise(request, embedded):
     src = Path(fit["input"])
     data = src.read_bytes()
     src.write_bytes(b"broken")
-    assert ask([fit], 2)["result"]["fits"][0]["exit"] == 2
+    reply = ask([fit], 2)
+    assert reply["result"]["fits"][0]["exit"] == 2
     src.write_bytes(data)
-    assert ask([fit])["fits"][0]["exit"] == 0
+    reply = ask([fit])
+    assert reply["fits"][0]["exit"] == 0
     assert len(full["jobs"]) == 2
     before = set(Path("runs").iterdir())
     ask({"batch": [dict(a, name="unused"), b], "check": True}, 2)
@@ -456,7 +469,8 @@ def exercise(request, embedded):
             assert Path(row["game_module"]).read_bytes() == Path(original["game_module"]).read_bytes()
     reference = Path(__file__).resolve().parents[1] / "fixtures/dropped/1.png"
     scored = dict(a, name="mismatch", reference=str(reference))
-    assert ask(dict(scored, check=True))["jobs"][0]["reference"]
+    reply = ask(dict(scored, check=True))
+    assert reply["jobs"][0]["reference"]
     failed = ask(dict(scored, brief=True), 1)["result"]
     assert failed["gate_passed"] is False
     actual = json.loads((Path(failed["evidence"]) / "manifest.json").read_bytes())
@@ -467,7 +481,8 @@ def exercise(request, embedded):
     assert caps["brcmesh"] == {"version": 1, "max_bytes": 64 * 1024 * 1024}
     binary_checks(ask)
     snapshots(ask)
-    assert ask({"capabilities": True}) == caps
+    reply = ask({"capabilities": True})
+    assert reply == caps
 
 
 def main():
@@ -542,4 +557,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for agent checks")
     main()

@@ -269,7 +269,8 @@ def check(w, path):
     triangle(shape)
     control = ask(w, dict(req, name="triangle"))
     triangle(shape, extra=True)
-    assert ask(w, dict(req, name="unused"))["studio_key"] == control["studio_key"]
+    reply = ask(w, dict(req, name="unused"))
+    assert reply["studio_key"] == control["studio_key"]
     pins = json.loads(Path("assets/surfaces.json").read_bytes())["models"]
     batch = jobs("full")
     for job in batch:
@@ -324,10 +325,13 @@ def check(w, path):
         ]
     ):
         ask(w, dict(dict(batch[2], name=f"bad-{i}"), **bad), 2)
-    assert ask(w, dict(batch[0], name="recovered"))["direct_glb"]
+    reply = ask(w, dict(batch[0], name="recovered"))
+    assert reply["direct_glb"]
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for direct checks")
     with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
         root = Path(temp)
         # Keep the release binary in the repo and redirect only generated output.

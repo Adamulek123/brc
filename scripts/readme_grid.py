@@ -21,7 +21,10 @@ VIEWS = [
 def build(suite, folder, blender):
     manifests, models = load(SOURCES)
     report = json.loads((suite / "report.json").read_bytes())
-    require("--target" in report["options"], "expected automatic optimization")
+    require(
+        report["options"] == ["--target", "roblox-mobile", "--brief", "--json"],
+        "expected automatic optimization",
+    )
     require(
         all(report["manifests"][k] == v for k, v in manifests.items()),
         "changed sources",

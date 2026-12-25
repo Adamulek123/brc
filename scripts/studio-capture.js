@@ -14,7 +14,7 @@
         if (hits.includes(key)) continue
         if (renew && count%10===0) await renew()
         const tag = key+"-"+record.packet
-        if (!/^[a-z0-9_-]+\/[0-9]+-[a-f0-9]{64}$/.test(tag)) throw Error("invalid frame key")
+        if (!/^[a-zA-Z0-9_-]+\/[0-9]+-[a-f0-9]{64}$/.test(tag)) throw Error("invalid frame key")
         const result = await tools.mcp__Roblox_Studio__execute_luau({studio_id,datamodel_type:"Edit",
             code:'return require(game.ReplicatedStorage.Benchmark)("'+tag+'")'})
         if (result.isError || result.content[0].text!==tag) throw Error(key+" "+result.content[0].text)

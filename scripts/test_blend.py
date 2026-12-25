@@ -106,8 +106,11 @@ def check_profile_images():
         expected = Source()
         for side in reversed(profiles.widths):
             tiles = TileImages(side, profiles)
-            assert tiles[image] is tiles[image]
-            assert tiles[image].tobytes() == pixels(expected, side).tobytes()
+            tile = tiles[image]
+            cached = tiles[image]
+            control = pixels(expected, side)
+            assert tile is cached
+            assert tile.tobytes() == control.tobytes()
         assert image.reads == 1
         assert not profiles.pending and profiles.remaining == 8 * 1024 * 1024
 
@@ -320,11 +323,14 @@ def test(binary, rig, stress_seed):
                 )
 
             original = fit("flat", False)
-            assert fit("flat") == original
+            kept = fit("flat")
+            assert kept == original
             broken = dict(policy, input=job("broken")["input"])
             ask(w, {"fit": broken, "keep_blender": True}, 2)
-            assert fit("flat") == original
-            assert fit("flat", False) == original
+            kept = fit("flat")
+            assert kept == original
+            fresh = fit("flat", False)
+            assert fresh == original
 
             for name, reason in [
                 ("broken", "truncated"),
@@ -350,7 +356,7 @@ def test(binary, rig, stress_seed):
                 inputs.extend(job(f"stress{i}", "1:9:8") for i in range(STRESS_CASES))
             for req in inputs:
                 digest = hashlib.sha256(Path(req["input"]).read_bytes()).hexdigest()
-                stress = Path(req["input"]).stem.startswith("stress")
+                stress = req["name"].startswith(f"{tag}-stress")
                 pair = [
                     dict(req, mobile=m, name=req["name"] + str(int(m)))
                     for m in (False, True)
@@ -443,6 +449,8 @@ def test(binary, rig, stress_seed):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for blend checks")
     if "--" in sys.argv and "bpy" in sys.modules:
         root, *seed = sys.argv[sys.argv.index("--") + 1 :]
         check_profile_images()

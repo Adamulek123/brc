@@ -59,13 +59,15 @@ def geometry(scene, job, original, *, transparency=False):
     return [(obj, normalize @ m) for obj, m in world]
 
 
-def read_png(path):
+def read_png(path, side=256):
     img = bpy.data.images.load(str(path), check_existing=False)
     try:
+        if tuple(img.size) != (side, side):
+            raise ValueError(f"unexpected render dimensions for {path}")
         # Read stored AgX code values without a second color transform.
         img.colorspace_settings.name = "Non-Color"
         img.alpha_mode = "CHANNEL_PACKED"
-        pixels = np.empty((256, 256, 4), dtype=np.float32)
+        pixels = np.empty((side, side, 4), dtype=np.float32)
         img.pixels.foreach_get(pixels.ravel())
         if not np.isfinite(pixels).all():
             raise ValueError("invalid render")

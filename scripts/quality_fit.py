@@ -92,7 +92,8 @@ def compile_fit(exe, model, folder, key, limits, row):
         "fit policy mismatch",
     )
     path = folder / "candidate.rbxmx"
-    row.update(verify_fit(model, "standard", folder, path, code, result))
+    require(sha(Path(model["path"])) == model["sha256"], "source changed during fit")
+    row.update(verify_fit(model, "standard", folder, path, code, result, limits=limits))
     row["source_sha256"] = model["sha256"]
     if code:
         refusal(row, result)

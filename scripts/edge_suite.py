@@ -27,6 +27,21 @@ OPTIONS = [
 ]
 
 
+def check_strategy(result, automatic, adaptive=False, bake_normals=False):
+    require(
+        result["visual"] == "coverage_control"
+        and result.get("adaptive", False) is (adaptive or automatic)
+        and result.get("bake_normals", False) is (bake_normals or automatic),
+        "fit strategy mismatch",
+    )
+    if automatic:
+        require(
+            result["policy"]
+            == {"source": "builtin", "target": "roblox-mobile", "profile": "standard"},
+            "wrong optimization policy",
+        )
+
+
 def run(
     exe,
     work,
@@ -58,6 +73,7 @@ def run(
     require(len(models) == (30 if production else 9), "incomplete collection")
     rows = {}
     jobs = []
+    binary = sha(exe)
     work.mkdir(parents=True)
     for model in models:
         key = model["id"]
@@ -75,12 +91,8 @@ def run(
         reply = json.loads(proc.stdout)
         require(proc.returncode == reply["exit"], "inconsistent exit")
         require(proc.returncode in (0, 1), reply.get("error", "invalid fit"))
-        require(
-            reply["result"].get("adaptive", False) is (adaptive or automatic)
-            and reply["result"].get("bake_normals", False)
-            is (bake_normals or automatic),
-            "fit strategy mismatch",
-        )
+        check_strategy(reply["result"], automatic, adaptive, bake_normals)
+        require(sha(src) == model["sha256"], "source changed during fit")
         path = folder / "selected.rbxmx"
         row = verify_fit(
             model, "standard", folder, path, proc.returncode, reply["result"]
@@ -89,7 +101,7 @@ def run(
         if automatic and not proc.returncode:
             row["decisions"] = reply["result"]["selected"]["decisions"]
         print(key, row["status"], flush=True)
-        row["source_sha256"] = sha(src)
+        row["source_sha256"] = model["sha256"]
         if proc.returncode:
             continue
         subprocess.run(
@@ -131,8 +143,9 @@ def run(
                 retry.append({**job, "id": key})
         if retry:
             compare_models(blender, fallback, retry, fallback_rows)
+    require(sha(exe) == binary, "compiler changed during edge suite")
     report = {
-        "binary_sha256": sha(exe),
+        "binary_sha256": binary,
         "options": options,
         "manifests": {k: sha(ROOT / p) for k, p in sources.items()},
         "rows": rows,

@@ -161,7 +161,8 @@ def exercise(request, jobs, bad, lit, legacy, models):
     plans = ask(dict(batch, check=True))["jobs"]
     for plan, job in zip(plans, jobs, strict=True):
         assert plan["scene_views"] == job["scene_views"] and "evidence" not in plan
-    assert "null" in ask(dict(metal, scene_views=None), 2)["error"]
+    null_views = ask(dict(metal, scene_views=None), 2)
+    assert "null" in null_views["error"]
     for payload in [
         metal, dict(single, module_only=True), dict(single, reference=ref),
         dict(single, preview_only=True), dict(single, fail_fast=True),
@@ -224,8 +225,10 @@ def exercise(request, jobs, bad, lit, legacy, models):
     assert interrupted["completed"] == early["jobs"]
     assert interrupted["total"] == 4 and interrupted["next"] == 3
     assert interrupted["failed"] == dict(index=2, input=invalid["input"], name="broken")
-    assert "progress" not in ask(dict(recover, recover=False), 2)
-    assert ask(dict(recover, batch=[invalid]), 2)["progress"]["next"] is None
+    no_recovery = ask(dict(recover, recover=False), 2)
+    assert "progress" not in no_recovery
+    last = ask(dict(recover, batch=[invalid]), 2)
+    assert last["progress"]["next"] is None
     retry = [lit, metal, moving]
     result = ask(dict(recover, batch=retry), 1)
     check_batch(result, retry, models)

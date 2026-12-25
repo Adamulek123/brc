@@ -1,6 +1,7 @@
 """Rebuild verified mobile winners for a disposable, unpublished Studio client."""
 
 import argparse
+import hashlib
 import json
 import shutil
 import tempfile
@@ -65,7 +66,9 @@ def require_lighting(data, diagnostic, names, tier):
 def prepare(exe, report, dest, names, tier, lighting_report=None):
     require(not dest.exists(), "choose a fresh run")
     manifests, models = load(SOURCES)
-    data = json.loads(report.read_bytes())
+    raw = report.read_bytes()
+    report_digest = hashlib.sha256(raw).hexdigest()
+    data = json.loads(raw)
     method = data.get("control_method", "compiler_control")
     require(method in ("compiler_control", "coverage_control"), "unknown control")
     coverage = method == "coverage_control"
@@ -85,9 +88,9 @@ def prepare(exe, report, dest, names, tier, lighting_report=None):
     )
     sources = {}
     if lighting_report is not None:
-        lighting_digest = sha(lighting_report)
-        require_lighting(data, json.loads(lighting_report.read_bytes()), names, tier)
-        require(sha(lighting_report) == lighting_digest, "lighting report changed")
+        raw = lighting_report.read_bytes()
+        lighting_digest = hashlib.sha256(raw).hexdigest()
+        require_lighting(data, json.loads(raw), names, tier)
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         folder = Path(tmp)
         modules = []
@@ -143,10 +146,13 @@ def prepare(exe, report, dest, names, tier, lighting_report=None):
             sources[name] = {
                 k: result[k] for k in ("actual", "module_sha256", "packet_sha256")
             }
+        require(sha(report) == report_digest, "production report changed")
+        if lighting_report is not None:
+            require(sha(lighting_report) == lighting_digest, "lighting report changed")
         build(dest, modules, relight=True)
     identity = {
         "tier": tier,
-        "report_sha256": sha(report),
+        "report_sha256": report_digest,
         "place_sha256": sha(dest / "ClientProbe.rbxlx"),
         "sources": sources,
     }

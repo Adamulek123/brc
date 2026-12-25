@@ -1,6 +1,7 @@
 """Legacy four-profile helper. New agents should use brc fit with default visual scoring."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,8 +12,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     root = Path(__file__).resolve().parents[1]
-    bundled = root / "brc.exe"
-    parser.add_argument("--brc", type=Path, default=bundled if bundled.is_file() else root / "target/release/brc.exe")
+    binary = "brc.exe" if os.name == "nt" else "brc"
+    bundled = root / binary
+    target = Path(os.environ.get("CARGO_TARGET_DIR", root / "target"))
+    parser.add_argument("--brc", type=Path, default=bundled if bundled.is_file() else target / "release" / binary)
     parser.add_argument("--triangles", type=int, required=True)
     parser.add_argument("--texture-bytes", type=int, required=True)
     parser.add_argument("--packet-bytes", type=int, required=True)

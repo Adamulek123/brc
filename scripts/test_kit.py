@@ -102,10 +102,13 @@ def check(exe, work):
     assert caps["fit"]["array"]["max_jobs"] == 64
     assert caps["fit"]["keep_blender_jsonl"]
     assert caps["fit"]["schema"]["properties"]["bake_normals"]["default"] is False
-    assert run("-", request={"capabilities": True}) == caps
-    assert run("--list")["cases"]
-    assert "error" in run("fit", code=2)
-    assert "error" in run(*opts, "--unknown", code=2)
+    worker_caps = run("-", request={"capabilities": True})
+    assert worker_caps == caps
+    listing = run("--list")
+    assert listing["cases"]
+    for args in [("fit",), (*opts, "--unknown")]:
+        failure = run(*args, code=2)
+        assert "error" in failure
     for invalid in [
         {"fit": None},
         {"fit": []},
@@ -127,12 +130,14 @@ def check(exe, work):
         [spec, dict(spec, input="bad.blend")],
         {"fit": dict(spec, input="bad.blend"), "keep_blender": True},
     ]:
-        assert "error" in run("-", request=invalid, code=2)
+        failure = run("-", request=invalid, code=2)
+        assert "error" in failure
     plan = run(*opts, "--plan")
-    assert run(*opts, "--adaptive", "--bake-normals", "--plan")["bake_normals"]
-    assert run(
+    cli_plan = run(*opts, "--adaptive", "--bake-normals", "--plan")
+    json_plan = run(
         "-", request={"fit": dict(spec, adaptive=True, bake_normals=True, plan=True)}
-    )["bake_normals"]
+    )
+    assert cli_plan["bake_normals"] and json_plan["bake_normals"]
     assert plan["plan"]["control"] and plan["gate_passed"] is None
     jobs = plan["plan"]["jobs"]
     assert len(jobs) == 13
@@ -196,10 +201,12 @@ def check(exe, work):
         "independent",
     )
     assert (work / independent["game_module"]).read_bytes() == module
-    assert run(
+    reference = run(
         "-", request={"fit": dict(spec, reference=full["control"]["reference"])}
-    )["gate_passed"]
-    assert run(*opts, "--budget-only")["gate_passed"] is None
+    )
+    assert reference["gate_passed"]
+    budget = run(*opts, "--budget-only")
+    assert budget["gate_passed"] is None
     import zlib
 
     def chunk(tag, payload):
@@ -275,75 +282,68 @@ def check(exe, work):
                 assert reply["id"] == 7, reply
                 return reply
 
-        assert "error" in rpc("tools/list")
+        premature = rpc("tools/list")
+        assert "error" in premature
         version = "2025-11-25"
-        assert (
-            rpc(
-                "initialize",
-                {
-                    "protocolVersion": version,
-                    "capabilities": {},
-                    "clientInfo": {"name": "test", "version": "1"},
-                },
-            )["result"]["protocolVersion"]
-            == version
+        initialized = rpc(
+            "initialize",
+            {
+                "protocolVersion": version,
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
         )
+        assert initialized["result"]["protocolVersion"] == version
         rpc("notifications/initialized", notify=True)
         tools = rpc("tools/list")["result"]["tools"]
         assert tools[0]["name"] == "brc_fit" and "brc_optimize" in {
             t["name"] for t in tools
         }
 
-        def optimize(**args):
-            return rpc("tools/call", {"name": "brc_optimize", "arguments": args})[
-                "result"
-            ]
+        def call(name, **args):
+            return rpc("tools/call", {"name": name, "arguments": args})["result"]
 
-        assert optimize(input="../asset.glb")["isError"]
-        assert optimize(input=spec["input"], adaptive=True)["isError"]
-        assert optimize(input=spec["input"], fast=True, reference="missing.png")["isError"]
-        draft = optimize(input=spec["input"], fast=True)["structuredContent"]["result"]
+        for args in [
+            {"input": "../asset.glb"},
+            {"input": spec["input"], "adaptive": True},
+            {"input": spec["input"], "fast": True, "reference": "missing.png"},
+        ]:
+            failure = call("brc_optimize", **args)
+            assert failure["isError"]
+        draft = call("brc_optimize", input=spec["input"], fast=True)["structuredContent"]["result"]
         assert draft["resource_passed"] and draft["gate_passed"] is None
         assert draft["selected"]["visual_passed"] is None
-        auto = optimize(input=spec["input"])["structuredContent"]["result"]
+        auto = call("brc_optimize", input=spec["input"])["structuredContent"]["result"]
         assert auto["selected"]["decisions"]["normal_transfer"] is False
         assert auto["visual"] == "coverage_control"
-        assert not rpc("tools/call", {"name": "brc_doctor"})["result"]["isError"]
+        doctor = rpc("tools/call", {"name": "brc_doctor"})["result"]
+        assert not doctor["isError"]
         for ref in ["../other.png", str(white)]:
-            assert rpc(
-                "tools/call",
-                {
-                    "name": "brc_fit_batch",
-                    "arguments": {"jobs": [spec, dict(spec, reference=ref)]},
-                },
-            )["result"]["isError"]
-        assert rpc("tools/call", {"name": "brc_fit_blend", "arguments": spec})[
-            "result"
-        ]["isError"]
+            failure = call("brc_fit_batch", jobs=[spec, dict(spec, reference=ref)])
+            assert failure["isError"]
+        failure = call("brc_fit_blend", **spec)
+        assert failure["isError"]
         for text, code in [("{", -32700), ("a" * 66000, -32600)]:
             print(text, file=server.stdin, flush=True)
-            assert json.loads(server.stdout.readline())["error"]["code"] == code
+            reply = json.loads(server.stdout.readline())
+            assert reply["error"]["code"] == code
         before = set((work / "runs").iterdir())
         for data in [
             dict(spec, input="../a.glb"),
             dict(spec, input=str(work / spec["input"])),
             dict(spec, input="x.blend"),
         ]:
-            assert rpc("tools/call", {"name": "brc_fit", "arguments": data})["result"][
-                "isError"
-            ]
-        assert not rpc(
-            "tools/call", {"name": "brc_fit", "arguments": dict(spec, plan=True)}
-        )["result"]["isError"]
+            failure = call("brc_fit", **data)
+            assert failure["isError"]
+        planned = call("brc_fit", **spec, plan=True)
+        assert not planned["isError"]
         assert set((work / "runs").iterdir()) == before
-        batch = rpc(
-            "tools/call", {"name": "brc_fit_batch", "arguments": {"jobs": [spec, spec]}}
-        )["result"]
+        batch = call("brc_fit_batch", jobs=[spec, spec])
         assert (
             not batch["isError"]
             and len(batch["structuredContent"]["result"]["fits"]) == 2
         )
-        result = rpc("tools/call", {"name": "brc_fit", "arguments": spec})["result"]
+        result = call("brc_fit", **spec)
         assert (
             not result["isError"]
             and json.loads(result["content"][0]["text"]) == result["structuredContent"]
@@ -356,6 +356,8 @@ def check(exe, work):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for kit checks")
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         check(Path(sys.argv[1]).resolve(strict=True), Path(temp))
     print("Agent kit, standalone parity, rejection, JSON Lines and MCP passed")

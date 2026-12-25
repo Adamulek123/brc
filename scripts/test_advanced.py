@@ -11,6 +11,8 @@ from test_worker import ask
 
 
 def build(name, base):
+    output = run(name)
+    run(base)
     folder = (Path(".local") / "contacts" / name).resolve()
     folder.mkdir(parents=True)
     subprocess.run(
@@ -80,9 +82,11 @@ def build(name, base):
                     assert result["studio_key"] == digest
         finally:
             w.stdin.close()
+    if w.returncode:
+        raise subprocess.CalledProcessError(w.returncode, w.args)
     assemble(
         *(run(base + "-" + s) for s in ["fold_contact", "lift_sphere", "turn_box"]),
-        run(name),
+        output,
         contacts=True,
         extras=extras,
     )
@@ -90,6 +94,8 @@ def build(name, base):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for advanced checks")
     p = argparse.ArgumentParser()
     p.add_argument("--name", required=True)
     p.add_argument("--base", required=True)

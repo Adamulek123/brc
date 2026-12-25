@@ -1,5 +1,5 @@
 """Measure a Windows release executable, including process startup and all evidence writes."""
-from ctypes import Structure, POINTER, byref, c_size_t, sizeof, windll
+from ctypes import Structure, POINTER, WinError, byref, c_size_t, sizeof, windll
 from ctypes.wintypes import BOOL, DWORD, HANDLE
 from pathlib import Path
 import argparse
@@ -21,6 +21,19 @@ stats.argtypes = [HANDLE, POINTER(Memory), DWORD]
 stats.restype = BOOL
 
 
+def process_memory(proc):
+    mem = Memory(size=sizeof(Memory))
+    if not stats(int(proc._handle), byref(mem), mem.size):
+        raise WinError()
+    return mem
+
+
+def control_flags(exe):
+    # The original cfbd5cd CLI predates caching and rejects --no-cache.
+    help_text = subprocess.check_output([exe, '--help'])
+    return ['--no-cache'] if b'--no-cache' in help_text.split() else []
+
+
 def measure(exe, name, extra):
     cmd = [exe, '--all', '--against', 'baselines/preview.json', '--name', name, *extra]
     start = time.perf_counter()
@@ -29,9 +42,7 @@ def measure(exe, name, extra):
         elapsed = (time.perf_counter() - start) * 1000
         if child.returncode:
             raise RuntimeError(log)
-        mem = Memory(size=sizeof(Memory))
-        if not stats(int(child._handle), byref(mem), mem.size):
-            raise OSError("GetProcessMemoryInfo failed")
+        mem = process_memory(child)
     root = Path('runs') / name
     report = json.loads((root / 'report.json').read_bytes())
     if not report['gate_passed'] or report['completed'] != report['selected']:
@@ -67,8 +78,13 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.repeat < 1 or (args.both and (args.cold or len(args.executables) != 2)):
         parser.error('use positive repeats and exactly two executables with --both (without --cold)')
-    modes = [(exe, ['--no-cache'] if (j or len(args.executables) == 1) and (args.cold or args.both) else [])
-             for j, exe in enumerate(args.executables)]
+    modes = []
+    for j, exe in enumerate(args.executables):
+        if j == 0 and len(args.executables) > 1:
+            flags = control_flags(exe)
+        else:
+            flags = ['--no-cache'] if args.cold or args.both else []
+        modes.append((exe, flags))
     if args.both:
         modes.append((args.executables[1], []))
         measure(args.executables[1], f'{args.label}-prime', [])
@@ -77,7 +93,9 @@ if __name__ == '__main__':
         for j in (range(len(times)) if i % 2 == 0 else reversed(range(len(times)))):
             exe, extra = modes[j]
             result = measure(exe, f'{args.label}-{j}-{i}', extra)
-            if args.both and result['reused'] != (result['frames'] if j == 2 else 0):
+            warmed = args.both and j == 2
+            uncached = '--no-cache' in extra or (j == 0 and len(modes) > 1)
+            if (warmed or uncached) and result['reused'] != (result['frames'] if warmed else 0):
                 raise RuntimeError(f"Unexpected reuse in {result['name']}")
             times[j].append(result)
     for (exe, extra), results in zip(modes, times):

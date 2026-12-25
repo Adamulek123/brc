@@ -52,11 +52,35 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def valid_fraction(value):
+    return type(value) in (float, int) and 0 <= value <= 1
+
+
+def check_coverage(candidate):
+    coverage = candidate.get("coverage")
+    require(
+        coverage is not None
+        and all(
+            valid_fraction(coverage[k]) and candidate["metrics"][k] == coverage[k]
+            for k in ("iou", "color")
+        ),
+        "coverage metrics mismatch",
+    )
+
+
 def packet_cost(module):
     xml = ET.parse(module)
-    raw = "".join(
-        v.text for v in xml.iter("string") if v.get("name") == "Value"
-    ).encode()
+    (script,) = xml.findall("./Item[@class='ModuleScript']")
+    (first,) = script.findall("./Item[@class='StringValue']")
+    name = "Properties/string[@name='Name']"
+    value = "Properties/string[@name='Value']"
+    rest = first.findall("Item[@class='StringValue']")
+    chunks = {chunk.findtext(name): chunk.findtext(value) for chunk in rest}
+    numbers = [str(i) for i in range(1, len(rest) + 1)]
+    require(chunks.keys() == set(numbers), "missing or duplicate packet chunk")
+    raw = (first.findtext(value) + "".join(chunks[i] for i in numbers)).encode()
+    key = hashlib.sha256(raw).hexdigest()
+    require(first.findtext(name) == "model/1-" + key, "packet digest mismatch")
     packet = json.loads(raw)
     require(packet["parts"] and packet["maps"], "empty module")
     triangles = parts = maps = 0
@@ -67,7 +91,7 @@ def packet_cost(module):
         parts += (len(indices) + 47999) // 48000
     for item in packet["maps"].values():
         size = item["size"]
-        require(0 < size <= 256, "bad map dimensions")
+        require(type(size) is int and 0 < size <= 256, "bad map dimensions")
         payload = base64.b64decode(item["rgba"], validate=True)
         require(len(payload) == size * size * 4, "bad map size")
         maps += len(payload)
@@ -76,7 +100,7 @@ def packet_cost(module):
         "mesh_parts": parts,
         "packet_bytes": len(raw),
         "texture_rgba_bytes": maps,
-    }, hashlib.sha256(raw).hexdigest()
+    }, key
 
 
 def trial(exe, model, tier, work, module, measure=invoke, automatic=False):
@@ -97,16 +121,31 @@ def trial(exe, model, tier, work, module, measure=invoke, automatic=False):
     if automatic:
         require(
             result["policy"]["profile"] == tier
+            and "target" not in result["policy"]
+            and result["policy"]["sha256"] == sha(work / "brc.json")
             and result["visual"] == "coverage_control",
             "wrong optimization profile",
         )
+    else:
+        require(result["visual"] == "compiler_control", "wrong visual strategy")
     row = verify_fit(model, tier, work, module, code, result)
     require(len(list(work.rglob("Scene.rbxmx"))) == int(code == 0), "extra module")
     return row, sample
 
 
-def verify_fit(model, tier, work, module, code, result):
-    policy = POLICIES[tier]
+def verify_fit(model, tier, work, module, code, result, *, limits=None):
+    policy = POLICIES[tier] if limits is None else limits
+    expected = {
+        "triangles": policy["triangles"],
+        "mesh_parts": policy["parts"],
+        "texture_rgba_bytes": policy["texture_bytes"],
+        "packet_bytes": policy["packet_bytes"],
+    }
+    require(
+        result["limits"] == expected
+        and all(type(n) is int for n in result["limits"].values()),
+        "fit limits mismatch",
+    )
     selected = result["selected"]
     require(code in (0, 1) and (code == 0) == (selected is not None), "bad selection")
     require(result["input"] == str(ROOT / model["path"]), "incorrect source")
@@ -122,6 +161,10 @@ def verify_fit(model, tier, work, module, code, result):
             result["gate_passed"] is False or result["resource_passed"] is False,
             "missing refusal",
         )
+        if result["visual"] == "coverage_control":
+            for candidate in result["candidates"]:
+                if candidate.get("metrics") is not None:
+                    check_coverage(candidate)
         row.update(
             status="refused",
             misses=[
@@ -145,7 +188,7 @@ def verify_fit(model, tier, work, module, code, result):
     manifest = json.loads(src.with_name("manifest.json").read_bytes())
     actual, key = packet_cost(src)
     require(
-        key == manifest["studio_key"].removeprefix("model/1-")
+        manifest["studio_key"] == "model/1-" + key
         and manifest["source_sha256"] == model["sha256"],
         "source or packet hash mismatch",
     )
@@ -153,12 +196,8 @@ def verify_fit(model, tier, work, module, code, result):
         actual == manifest["resources"]["actual"] == selected["actual"],
         "resource accounting mismatch",
     )
-    for field, limit in zip(
-        ("triangles", "mesh_parts", "texture_rgba_bytes", "packet_bytes"),
-        ("triangles", "parts", "texture_bytes", "packet_bytes"),
-        strict=True,
-    ):
-        require(0 < actual[field] <= policy[limit], f"over {field}")
+    for field, limit in expected.items():
+        require(0 < actual[field] <= limit, f"over {field}")
     score = selected["metrics"]
     coverage = selected.get("coverage")
     require(
@@ -166,13 +205,20 @@ def verify_fit(model, tier, work, module, code, result):
         and (
             coverage is None
             or (
-                0 <= coverage["iou"] <= 1
-                and 0 <= coverage["color"] <= 1
+                valid_fraction(coverage["iou"])
+                and valid_fraction(coverage["color"])
+                and type(coverage["union_samples"]) is int
                 and 0 < coverage["union_samples"] <= 4 * 256**2
             )
         ),
         "invalid sample coverage",
     )
+    if result["visual"] == "coverage_control":
+        require(
+            manifest["comparison"].get("method") == "coverage_control",
+            "wrong coverage method",
+        )
+        check_coverage(selected)
     require(
         manifest["gate_passed"]
         and result["gate_passed"]
@@ -183,8 +229,10 @@ def verify_fit(model, tier, work, module, code, result):
     )
     require(
         score == manifest["comparison"]["metrics"]
-        and 0.95 <= score["iou"] <= 1
-        and 0 <= score["color"] <= 0.06,
+        and valid_fraction(score["iou"])
+        and score["iou"] >= 0.95
+        and valid_fraction(score["color"])
+        and score["color"] <= 0.06,
         "bad metrics",
     )
     row.update(
@@ -232,22 +280,46 @@ def verify_views(blender, workspace, jobs, *, script="mobile_views.py"):
     return scores
 
 
+# Independently check the ordered slots and edge-on substitutions in mobile-views.md.
+VIEW_SLOTS = (
+    ((1, 0, 0), (1, -2, 3)),
+    ((0, 1, 0), (3, 1, -2)),
+    ((0, 0, 1), (-2, 3, 1)),
+    ((1, 1, 1), (2, 1, 3)),
+    ((-2, 1, 1), (1, 3, 2)),
+)
+
+
+def silhouette_passed(score):
+    if "error" in score:
+        require(score["passed"] is False, "silhouette gate mismatch")
+        return False
+    values = score["ious"]
+    directions = score["directions"]
+    require(
+        len(values) == len(directions) == len(VIEW_SLOTS)
+        and all(map(valid_fraction, values))
+        and all(
+            all(type(x) is int for x in direction) and tuple(direction) in slot
+            for direction, slot in zip(directions, VIEW_SLOTS, strict=True)
+        ),
+        "invalid silhouette data",
+    )
+    passed = min(values) >= 0.95
+    require(passed is score["passed"], "silhouette gate mismatch")
+    return passed
+
+
 def apply_views(rows, scores):
     for score in scores:
         row = rows[score["id"]]
-        values = score["ious"]
+        passed = silhouette_passed(score)
         if "error" in score:
             row.update(status="invalid", error=score["error"])
             continue
-        require(
-            len(values) == 5 and all(0 <= x <= 1 for x in values),
-            "invalid silhouette data",
-        )
-        passed = min(values) >= 0.95
-        require(passed == score["passed"], "silhouette gate mismatch")
         row.update(
             status="passed" if passed else "silhouette",
-            views=values,
+            views=score["ious"],
             directions=score["directions"],
         )
 
@@ -274,6 +346,7 @@ def run_packs(args, tasks, workspace):
                 ):
                     module = workspace / f"{start + i}.rbxmx"
                     fit = reply["result"]
+                    require(fit["visual"] == "compiler_control", "wrong visual strategy")
                     row = verify_fit(model, tier, work, module, reply["exit"], fit)
                     require(not n or rows[key] == row, "unstable packed fit")
                     rows[key] = row
@@ -420,8 +493,11 @@ def main():
         parser.error("set BLENDER or --blender")
     if not args.compile_only:
         args.blender = str(Path(shutil.which(args.blender)).resolve())
+    catalog = MANIFEST.read_bytes()
+    manifest_digest = hashlib.sha256(catalog).hexdigest()
     subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)
-    models = json.loads(MANIFEST.read_bytes())["models"]
+    require(sha(MANIFEST) == manifest_digest, "mobile manifest changed")
+    models = json.loads(catalog)["models"]
     if args.split != "all":
         models = [
             m
@@ -435,6 +511,9 @@ def main():
     require(models, "no inputs")
     SCRATCH.mkdir(parents=True, exist_ok=True)
     exe_digest = sha(args.exe)
+    blender_digest = None if args.compile_only else sha(Path(args.blender))
+    views = ROOT / "scripts/mobile_views.py"
+    views_digest = sha(views)
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         rows = run(args, models, Path(tmp))
     require(
@@ -442,17 +521,23 @@ def main():
         "incomplete or changed run",
     )
     subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)
+    require(sha(MANIFEST) == manifest_digest, "mobile manifest changed")
+    if not args.compile_only:
+        require(
+            sha(Path(args.blender)) == blender_digest and sha(views) == views_digest,
+            "Blender or view script changed",
+        )
     summary = summarize(rows)
     report = {
         "system": platform.platform(),
         "transport": "ready-worker" if args.ready_worker else "fresh-process",
         "binary_sha256": exe_digest,
-        "blender_sha256": None if args.compile_only else sha(Path(args.blender)),
+        "blender_sha256": blender_digest,
         "coverage": "compiler-only"
         if args.compile_only
         else "compiler-and-blender-geometry",
-        "manifest_sha256": sha(MANIFEST),
-        "views_sha256": sha(ROOT / "scripts/mobile_views.py"),
+        "manifest_sha256": manifest_digest,
+        "views_sha256": views_digest,
         "split": args.split,
         "models": len(models),
         "trials": args.trials,

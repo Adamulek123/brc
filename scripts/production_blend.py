@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -25,11 +26,13 @@ def save():
         raise ValueError("Blender save failed")
 
 
-def measure(exe, work, request):
+def measure(exe, work, request, *, timeout=1800):
     # Poll the actual descendants, never unrelated sessions. Wait for exit
     # before reading the reply, as for the native cold endpoint.
     import psutil
 
+    configured = os.environ.get("BLENDER") or "blender"
+    blender = Path(shutil.which(configured) or configured).resolve(strict=True)
     peak = 0
     saw_blender = False
     with (
@@ -37,6 +40,7 @@ def measure(exe, work, request):
         tempfile.TemporaryFile(dir=work) as out,
     ):
         start = time.perf_counter_ns()
+        deadline = start + timeout * 1_000_000_000
         inp.write(json.dumps(request).encode())
         inp.seek(0)
         with psutil.Popen(
@@ -46,12 +50,26 @@ def measure(exe, work, request):
                 try:
                     children = proc.children(recursive=True)
                     current = proc.memory_info().rss
-                    for child in children:
-                        current += child.memory_info().rss
-                        saw_blender = True
-                    peak = max(peak, current)
                 except psutil.NoSuchProcess:
-                    pass
+                    proc.wait()
+                    break
+                if time.perf_counter_ns() >= deadline:
+                    for process in [proc, *children]:
+                        try:
+                            process.kill()
+                        except psutil.NoSuchProcess:
+                            pass
+                    proc.wait()
+                    psutil.wait_procs(children, timeout=5)
+                    raise subprocess.TimeoutExpired(str(exe), timeout)
+                for child in children:
+                    try:
+                        current += child.memory_info().rss
+                        if not saw_blender and Path(child.exe()).resolve() == blender:
+                            saw_blender = True
+                    except psutil.NoSuchProcess:
+                        continue
+                peak = max(peak, current)
                 try:
                     proc.wait(timeout=0.01)
                 except psutil.TimeoutExpired:
@@ -129,7 +147,7 @@ def saved(args, model, dest, verify_pack):
     for _ in range(args.trials):
         with tempfile.TemporaryDirectory(dir=dest) as tmp:
             work = Path(tmp)
-            reply, sample = measure(args.exe, work, spec)
+            reply, sample = measure(args.exe, work, spec, timeout=args.saved_timeout)
             if reply["result"]["control"]["source_triangles"] != model["triangles"]:
                 original["triangles"] = distinct_faces(ROOT / model["path"])
             observed = verify_pack(

@@ -18,8 +18,10 @@ from production_suite import (
     ROOT,
     SCRATCH,
     SOURCES,
+    check_miss,
     load,
     require,
+    resource_limits,
     sha,
     verify_geometry,
 )
@@ -70,12 +72,7 @@ def failures(report):
 def inspect(exe, blender, work, lit=False):
     pins, models = load(SOURCES)
     policy = POLICIES["standard"]
-    limits = {
-        "triangles": policy["triangles"],
-        "mesh_parts": policy["parts"],
-        "packet_bytes": policy["packet_bytes"],
-        "texture_rgba_bytes": policy["texture_bytes"],
-    }
+    limits = resource_limits(policy)
     digest = sha(exe)
     rows, jobs = {}, []
     for model in models:
@@ -92,17 +89,22 @@ def inspect(exe, blender, work, lit=False):
         require(
             code == item["exit"]
             and code in (0, 1)
-            and (code == 0) == bool(selected)
+            and (code == 0) == (selected is not None)
             and result["input"] == str(source),
             "invalid diagnostic response",
         )
         row = rows[name] = {"source_triangles": model["triangles"]}
-        if not selected:
+        if selected is None:
             require(
                 result["resource_passed"] is False
+                and result["limits"] == limits
+                and result["candidates"]
                 and not list(folder.rglob("Scene.rbxmx")),
                 "unexpected refusal",
             )
+            for attempt in result["candidates"]:
+                check_miss(attempt, limits)
+                require(attempt["violations"], "missing budget violation")
             row.update(
                 status="budget",
                 violations=[c["violations"] for c in result["candidates"]],
@@ -139,7 +141,12 @@ def inspect(exe, blender, work, lit=False):
                 "packet_sha256": packet,
             }
         )
-    if lit:
+    blender_digest = None
+    if jobs:
+        require(blender, "need Blender for independent views")
+        blender = Path(shutil.which(blender) or blender).absolute()
+        blender_digest = sha(blender)
+    if lit and jobs:
         (work / "lights.json").write_text(json.dumps(jobs), encoding="utf-8")
         subprocess.run(
             [
@@ -168,6 +175,8 @@ def inspect(exe, blender, work, lit=False):
                 (work / name / "lighting.json").read_bytes()
             )
     verify_geometry(blender, work, jobs, rows, colors=True)
+    if jobs:
+        require(sha(blender) == blender_digest, "Blender changed during run")
     require(sha(exe) == digest, "executable changed")
     for row in rows.values():
         status = row.pop("status")
@@ -182,11 +191,7 @@ def inspect(exe, blender, work, lit=False):
         "limits": limits,
         "lit_gate_evaluated": False,
         "diagnostic_only": True,
-        **(
-            {"cycles_blender_sha256": sha(Path(shutil.which(blender) or blender))}
-            if lit
-            else {}
-        ),
+        **({"cycles_blender_sha256": blender_digest} if lit else {}),
         "rows": rows,
     }
 
@@ -207,9 +212,7 @@ if __name__ == "__main__":
         "--blender", default=os.getenv("BLENDER") or shutil.which("blender")
     )
     args = parser.parse_args()
-    require(
-        args.blender and not args.output.exists(), "need Blender and a fresh output"
-    )
+    require(not args.output.exists(), "need a fresh output")
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         report = inspect(
             args.exe.resolve(strict=True), args.blender, Path(tmp).resolve(), args.lit

@@ -116,6 +116,17 @@ def detail_image(path):
         bpy.data.images.remove(img)
 
 
+def detail_box(rect):
+    left, top, width, height = rect
+    if not (
+        all(type(v) is int for v in rect)
+        and 0 <= left < left + width <= 768
+        and 0 <= top < top + height <= 768
+    ):
+        raise ValueError(f"invalid detail region {rect}")
+    return slice(top, top + height), slice(left, left + width)
+
+
 def closeups(job, work, policy):
     """Measure layer loss separately from mesh reduction on the pinned detail camera."""
     from showcase_render import framing, studio
@@ -123,6 +134,7 @@ def closeups(job, work, policy):
     view = policy["view"]
     if job["source_sha256"] != view["source_sha256"]:
         raise ValueError("region source changed")
+    boxes = {k: detail_box(spec["xywh"]) for k, spec in policy["regions"].items()}
     orient = (
         Matrix.Rotation(radians(view["pitch"]), 4, "X")
         @ Matrix.Rotation(radians(view["yaw"]), 4, "Z")
@@ -152,9 +164,7 @@ def closeups(job, work, policy):
             reference = image
             continue
         regions = {}
-        for name, spec in policy["regions"].items():
-            left, top, width, height = spec["xywh"]
-            box = (slice(top, top + height), slice(left, left + width))
+        for name, box in boxes.items():
             iou, color = lighting.measure(reference[box], image[box])
             regions[name] = {"iou": iou, "color": color}
         results[label] = {"seed": scene.cycles.seed, "regions": regions}

@@ -1,0 +1,165 @@
+"""Offline regression controls for the benchmark harnesses."""
+
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import chdir, redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import bench_agent as agent
+import bench_mobile as mobile
+import bench_visual_pair as pair
+import holdout
+import score_holdout as scorer
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows preview harness")
+class PreviewTests(unittest.TestCase):
+    def test_shared_windows_counters(self):
+        import bench
+
+        with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
+            child.wait()
+            sample = mobile._sample(child, None, b"", 0)
+            self.assertEqual(sample["peak_bytes"], bench.process_memory(child).peak_ws)
+            self.assertGreater(sample["peak_bytes"], 0)
+
+    def test_control_and_bad_arguments(self):
+        import bench
+        import bench_fresh
+
+        with patch("subprocess.check_output", side_effect=[b"--all", b"--all\n  --no-cache\n"]):
+            self.assertEqual(bench.control_flags("legacy"), [])
+            self.assertEqual(bench.control_flags("modern"), ["--no-cache"])
+        for flag, value in [("--jobs", "0"), ("--jobs", "13"), ("--repeat", "0")]:
+            argv = ["bench", "original", "candidate", "--label", "test", flag, value]
+            with patch.object(sys, "argv", argv), redirect_stderr(io.StringIO()):
+                with patch("subprocess.Popen") as launch, self.assertRaises(SystemExit):
+                    bench_fresh.main()
+                launch.assert_not_called()
+
+
+class HarnessTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+
+    def test_timeout_covers_pipes_and_exit(self):
+        launch = subprocess.Popen
+        close_after_reply = """
+import os
+input()
+print('{"exit":0}', flush=True)
+input()
+print('{"exit":0,"result":{}}', flush=True)
+os.close(1)
+"""
+        for fn, body in [(mobile.invoke, ""), (mobile.invoke_ready, ""),
+                         (mobile.invoke_ready, close_after_reply), (pair.convert, "")]:
+            def hang(cmd, **kwargs):
+                nonlocal child
+                child = launch([sys.executable, "-c", body + "\nimport time; time.sleep(10)"], **kwargs)
+                return child
+
+            child = None
+            with self.subTest(fn=fn, closed=bool(body)), patch("subprocess.Popen", hang):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    if fn is pair.convert:
+                        fn("brc", {"source": "a.glb"}, self.work, timeout=0.5)
+                    else:
+                        fn("brc", self.work, {}, timeout=0.5)
+                self.assertIsNotNone(child.returncode)
+
+    def test_binary_swap(self):
+        exe = self.work / "brc"
+        exe.write_bytes(b"old")
+
+        def replace(*args):
+            exe.write_bytes(b"new")
+            return {}, {}
+
+        with patch.object(sys, "argv", ["bench", str(exe), "--trials", "1"]), \
+             patch.object(mobile, "source", return_value=self.work / "a.glb"), \
+             patch.object(mobile, "trial", replace), self.assertRaisesRegex(ValueError, "compiler changed"):
+            mobile.main()
+
+    def test_optimized_entrypoint(self):
+        result = subprocess.run([sys.executable, "-B", "-O", mobile.__file__, "--help"],
+                                capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"without -O", result.stderr)
+
+    def test_stray_verdict_output(self):
+        before = agent.inventory(self.work)
+        (self.work / "stray").touch()
+        with self.assertRaisesRegex(RuntimeError, "worker directory"):
+            agent.check_file_free(self.work, before)
+
+    def test_accepted_packet(self):
+        root = self.work / "runs/sample"
+        root.mkdir(parents=True)
+        (root / "Scene.rbxmx").write_text('<string name="Value">abc</string>')
+        gate = {"actual": {"packet_bytes": 4}, "passed": True}
+        key = "model/1-" + hashlib.sha256(b"abc").hexdigest()
+        row = dict(evidence="runs/sample", gate_passed=None, studio_key=key,
+                   triangles=1, resources=gate)
+
+        def check(expected):
+            record = dict(row, packet_bytes=3, source_sha256="source")
+            (root / "manifest.json").write_text(json.dumps(record))
+            agent.check_resources(self.work, [({"name": "sample"}, row)], "accepted",
+                                  {"resource_passed": True}, ordinary_keys={"sample": expected})
+
+        with self.assertRaisesRegex(RuntimeError, "packet size"):
+            check(key)
+        gate["actual"]["packet_bytes"] = 3
+        with self.assertRaisesRegex(RuntimeError, "drift"):
+            check("another packet")
+        check(key)
+
+    def test_damaged_split(self):
+        key = self.work / "split.key"
+        key.write_bytes(b"short")
+        with patch.object(holdout, "ROOT", self.work), self.assertRaisesRegex(ValueError, "split key"):
+            holdout.prepare()
+        self.assertEqual(key.read_bytes(), b"short")
+
+    def test_hybrid_preflight_and_private_diagnostic(self):
+        root = self.work / "set"
+        case = root / "0"
+        case.mkdir(parents=True)
+        (root / "sources.json").write_text('["source"]')
+        files = {}
+        for name in ("reference.png", "scene.brcstage"):
+            (case / name).touch()
+            files[name] = hashlib.sha256(b"").hexdigest()
+            (case / "integrity.json").write_text(json.dumps(dict(source="source", files=files)))
+            self.assertEqual(scorer.verify(case, "source"), len(files) == 2)
+
+        with chdir(self.work), patch.object(scorer, "directory", return_value=self.work), \
+             patch.object(scorer, "prepare", return_value={"private": ["source"]}), \
+             patch("subprocess.Popen") as launch, redirect_stdout(io.StringIO()):
+            worker = launch.return_value.__enter__.return_value
+            worker.stdin = io.StringIO()
+            worker.stdout = io.StringIO('{"exit":2,"error":"diagnostic"}\n'
+                                        '{"exit":0,"result":{"comparison":{"metrics":{"iou":1,"color":0}}}}\n')
+            worker.wait.return_value = 0
+            self.assertEqual(scorer.score("private", "set", "ok", "brc", hybrid=True), 0)
+            self.assertNotIn("diagnostic", Path("runs/ok/summary.json").read_text())
+            self.assertEqual(json.loads((root / "native-errors.jsonl").read_text())["reply"]["error"],
+                             "diagnostic")
+            for path in ("bad-0", "retry-0-blender"):
+                Path("runs", path).mkdir()
+                with self.assertRaises(FileExistsError):
+                    scorer.score("private", "set", path.split("-")[0], "brc", hybrid=True)
+            launch.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

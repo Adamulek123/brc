@@ -18,7 +18,8 @@ class MobileTests(unittest.TestCase):
         # A measured refusal has process exit 0 and request exit 1.
         child = """
 import json
-assert json.loads(input()) == {"capabilities": True}
+if json.loads(input()) != {"capabilities": True}:
+    raise SystemExit("Expected capabilities request")
 print('{"exit":0}', flush=True)
 request = json.loads(input())
 print(json.dumps({"exit": 1, "result": request}), flush=True)
@@ -56,15 +57,18 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                 },
             }
 
-            def write():
+            def write(number="1", digest=None):
                 raw = json.dumps(packet)
-                chunks = [raw[:918], raw[918:]]
+                key = digest or hashlib.sha256(raw.encode()).hexdigest()
                 module.write_text(
-                    "<root>"
-                    + "".join(
-                        f'<string name="Value">{chunk}</string>' for chunk in chunks
-                    )
-                    + "</root>",
+                    '<roblox version="4"><Item class="ModuleScript">'
+                    '<Item class="StringValue"><Properties>'
+                    f'<string name="Name">model/1-{key}</string>'
+                    f'<string name="Value">{raw[:918]}</string></Properties>'
+                    '<Item class="StringValue"><Properties>'
+                    f'<string name="Name">{number}</string>'
+                    f'<string name="Value">{raw[918:]}</string></Properties>'
+                    '</Item></Item></Item></roblox>',
                     encoding="utf-8",
                 )
                 return raw.encode()
@@ -81,6 +85,12 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                 },
             )
             self.assertEqual(key, hashlib.sha256(raw).hexdigest())
+            write(number="2")
+            with self.assertRaisesRegex(ValueError, "missing or duplicate packet chunk"):
+                suite.packet_cost(module)
+            write(digest="0" * 64)
+            with self.assertRaisesRegex(ValueError, "packet digest mismatch"):
+                suite.packet_cost(module)
             packet["maps"]["ColorMap"]["size"] = 2
             write()
             with self.assertRaisesRegex(ValueError, "bad map size"):
@@ -91,12 +101,14 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         score = {
             "id": "sample",
             "ious": [1] * 4,
-            "directions": [[1, 0, 0]] * 5,
+            "directions": [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-2, 1, 1]],
             "passed": True,
         }
         with self.assertRaisesRegex(ValueError, "invalid silhouette"):
             suite.apply_views(rows, [score])
         score["ious"].append(0.94999)
+        with self.assertRaisesRegex(ValueError, "invalid silhouette"):
+            suite.apply_views(rows, [dict(score, directions=[[1, 0, 0]] * 5)])
         with self.assertRaisesRegex(ValueError, "gate mismatch"):
             suite.apply_views(rows, [score])
         score["passed"] = False

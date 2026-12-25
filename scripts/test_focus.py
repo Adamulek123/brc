@@ -181,6 +181,8 @@ def main(exe, root):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for focus checks")
     Path(".local").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
         main(Path(sys.argv[1]).resolve(), Path(temp))

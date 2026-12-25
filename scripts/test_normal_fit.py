@@ -122,7 +122,8 @@ def check(exe, root):
     assert data(a) == data(c) != data(b)
     assert b["actual"]["texture_rgba_bytes"] > a["actual"]["texture_rgba_bytes"]
     assert b["actual"]["triangles"] == a["actual"]["triangles"] <= 64
-    assert data(invoke({"fit": baked}, 0)["selected"]) == data(b)
+    standalone = invoke({"fit": baked}, 0)["selected"]
+    assert data(standalone) == data(b)
     limited = invoke({"fit": {**baked, "texture_bytes": 16}}, 1)
     assert limited["selected"] is None
 
@@ -154,5 +155,7 @@ def check(exe, root):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for normal fit checks")
     with tempfile.TemporaryDirectory(dir=".") as scratch:
         check(Path(sys.argv[1]).resolve(), Path(scratch).resolve())

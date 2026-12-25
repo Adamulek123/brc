@@ -46,6 +46,7 @@ section i{font-style:normal;color:#ff794b;font-weight:400}
 .swipe .pair{height:min(64cqw,65vh);cursor:ew-resize}
 .swipe .pair:before{display:none}
 .swipe .pair div{position:absolute;inset:0;width:100%}
+.swipe .pair div:first-child{clip-path:inset(0 calc(100% - var(--pos)) 0 0)}
 .swipe .pair div+div{clip-path:inset(0 0 0 var(--pos))}
 .swipe input{display:block;position:absolute;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
 .swipe #divider{display:grid;place-items:center;position:absolute;inset:0 auto 0 var(--pos);width:2px;background:var(--accent);pointer-events:none}
@@ -109,7 +110,7 @@ section div+div{padding-left:2cqw}
 <article>
 <div aria-live="polite"><h1 id="title"></h1><p id="note"></p></div>
 <div><p id="verdict"></p><dl>
-<dt>Lowest silhouette overlap</dt><dd id="iou"></dd>
+<dt>Lowest geometry-view overlap</dt><dd id="iou"></dd>
 <dt>Worst base color error</dt><dd id="color"></dd>
 <dt>Worst relit color error</dt><dd id="lit"></dd>
 </dl></div></article>
@@ -119,7 +120,7 @@ section div+div{padding-left:2cqw}
 <p>Both images are Blender Cycles renders with matching cameras and lights. The right side reconstructs the compiled module using the color texture’s alpha for opacity. Glass in the source can also refract light. Roblox Studio and real devices can look different.</p>
 <p>The five geometry and base color views and six relighting views are scored separately from the images above. Each must reach 0.95 overlap and at most 0.06 color error. The automatic coverage check in the command uses one internal view.</p>
 <p>Texture cost counts all unique embedded GLB images, including variants, and every module map at four bytes per pixel. It excludes mipmaps and runtime overhead. Build time is the median of three new Windows processes including I/O and selection. Blender rendering and verification are separate.</p>
-<p>Run the command from a prepared source checkout. See the <a href="README.md">rebuild guide</a>, <a href="data.json">raw data</a> and <a href="../measurements/edge-windows.json">independent results</a>.</p>
+<p>Run the command from a prepared source checkout. See the <a href="README.md">rebuild guide</a>, <a href="data.json">raw data</a> and <a id="report" href="../measurements/edge-windows.json">independent results</a>.</p>
 </details>
 <footer><span id="credit"></span><span>Compiled geometry simplified and retextured.</span></footer>
 </main>

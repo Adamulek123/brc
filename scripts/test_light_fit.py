@@ -19,7 +19,8 @@ def check(worker, folder):
     for view in views:
         model = view["name"].rsplit("-", 1)[0]
         assert view["lighting"] == "neutral"
-        assert keys.setdefault(model, view["key"]) == view["key"]
+        key = keys.setdefault(model, view["key"])
+        assert key == view["key"]
     assert keys and len(views) == 3 * len(keys)
     for model, key in keys.items():
         root = run(folder.name + "-" + model)
@@ -55,6 +56,8 @@ def check(worker, folder):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for light fit checks")
     parser = argparse.ArgumentParser()
     parser.add_argument("name")
     args = parser.parse_args()

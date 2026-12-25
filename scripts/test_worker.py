@@ -58,7 +58,8 @@ def check_scores(worker, root, case):
         ask(worker, dict(opts, all=False, only="sneaker"), 2)
     assert not (runs / "light").exists()
     catalog.write_text(json.dumps(cases))
-    assert ask(worker, dict(opts, jobs=2)) == verify("light")
+    light = ask(worker, dict(opts, jobs=2))
+    assert light == verify("light")
     assert full["frames"] == len(scores["frames"])
     subprocess.run([Path(sys.argv[1]).resolve(), "--all", "--scores-only", "--name", "cli",
                     "--jobs", "1", "--against", str(baseline)], cwd=root, check=True)
@@ -82,7 +83,8 @@ def check_scores(worker, root, case):
     miss = ask(worker, dict(only="sneaker", scores_only=True, brief=True, name="miss"), 1)
     assert miss["cases"][0]["first_failure"] == 1 and not miss["baseline_gate"]
     shutil.copyfile("fixtures/sneaker/1.png", root / "fixtures/sneaker/1.png")
-    assert ask(worker, {"list": True})["cases"]
+    listing = ask(worker, {"list": True})
+    assert listing["cases"]
     catalog.write_text(json.dumps([case]))
 
 
@@ -102,7 +104,8 @@ def check(worker, root):
     case["frames"] = [1]
     (root / "cases.json").write_text(json.dumps([case]))
     shutil.copytree(frame.parent, root / "fixtures/sneaker")
-    assert ask(worker, {"list": True})["cases"][0]["id"] == "sneaker"
+    listing = ask(worker, {"list": True})
+    assert listing["cases"][0]["id"] == "sneaker"
     for name in ("first", "second"):
         report = ask(worker, {"all": True, "name": name, "against": str(Path("baselines/preview.json").resolve()),
                               "only": "sneaker"})
@@ -125,10 +128,13 @@ def check(worker, root):
     (root / "cases.json").write_text(json.dumps([case]))
     (root / "fixtures/sneaker/1.png").unlink()
     ask(worker, {"all": True, "name": "broken"}, 2)
-    assert ask(worker, {"list": True})["cases"]
+    listing = ask(worker, {"list": True})
+    assert listing["cases"]
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     Path(".local").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
         with subprocess.Popen([Path(sys.argv[1]).resolve(), "--worker"], cwd=temp, text=True,

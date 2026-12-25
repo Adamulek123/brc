@@ -3,16 +3,74 @@
 import argparse
 import hashlib
 import json
+import math
 import re
-from pathlib import Path
+import statistics
 
-ROOT = Path(__file__).resolve().parents[1]
+from showcase_render import CASES, EDGE, ROOT
+
 FOLDER = ROOT / "docs/showcase"
+
+
+def validate(data, rows, showcase):
+    if data["reports"] != [EDGE] or data["render"] != showcase["render"]:
+        raise ValueError("Unexpected showcase report or render settings")
+    if sorted(c["id"] for c in data["cases"]) != sorted(CASES):
+        raise ValueError("Expected one of each showcase model")
+    for case in data["cases"]:
+        key = case["id"]
+        model_id = CASES[key][0]
+        evidence = rows[model_id]
+        detail = showcase["cases"][key]
+        if case["model_id"] != model_id or any(
+            case[k] != detail[k] for k in ("pitch", "yaw")
+        ):
+            raise ValueError(f"Wrong model or view for {key}")
+        trials = case["trials_ms"]
+        if (
+            not isinstance(trials, list)
+            or len(trials) != 3
+            or not all(
+                type(t) in (int, float) and math.isfinite(t) and t > 0 for t in trials
+            )
+            or type(case["median_ms"]) not in (int, float)
+            or case["median_ms"] != statistics.median(trials)
+        ):
+            raise ValueError(f"Invalid build times for {key}")
+        for k in ("source", "module"):
+            path = FOLDER / case[k]["image"]
+            if (
+                path != FOLDER / "images" / f"{case['id']}-{k}.png"
+                or not path.is_file()
+                or detail[k + "_sha256"] != case[k]["sha256"]
+            ):
+                raise ValueError(f"Missing local render {path}")
+        module = case["module"]
+        if (
+            module["sha256"] != evidence["module_sha256"]
+            or module["packet_sha256"] != evidence["packet_sha256"]
+            or any(module[k] != v for k, v in evidence["actual"].items())
+            or case["source"]["triangles"] != evidence["source_triangles"]
+            or case["source"]["sha256"] != evidence["source_sha256"]
+        ):
+            raise ValueError(f"Evidence mismatch for {key}")
+        review = case["review"]
+        cycles = evidence["cycles"]
+        fields = ("cycles", "base_color", "views", "directions", "issues")
+        if (
+            evidence["independent_only"] != "passed"
+            or review["status"] != ("passed" if cycles["passed"] else "lighting_failed")
+            or any(review[k] != evidence[k] for k in fields)
+            or review["min_iou"] != min(evidence["views"])
+            or review["max_color_mae"] != max(evidence["base_color"]["colors"])
+            or review["max_lit_mae"] != max(v["color"] for v in cycles["views"])
+        ):
+            raise ValueError(f"Review mismatch for {key}")
 
 
 def generate(check=False):
     data = json.loads((FOLDER / "data.json").read_bytes())
-    rows = json.loads((ROOT / data["reports"][0]).read_bytes())["rows"]
+    rows = json.loads((ROOT / EDGE).read_bytes())["rows"]
     details = json.loads((ROOT / "docs/measurements/edge-detail.json").read_bytes())
     for group, folder in (
         ("front", ROOT / "docs/edge"),
@@ -30,43 +88,18 @@ def generate(check=False):
                 rows[key][k] != row[k] for k in ("source_sha256", "module_sha256")
             ):
                 raise ValueError(f"Stale stress case {key}")
+    validate(data, rows, details["showcase"])
     models = sorted(
         data["cases"], key=lambda c: ["helmet", "drill", "lamp"].index(c["id"])
     )
-    for case in models:
-        evidence = rows[case["model_id"]]
-        detail = details["showcase"]["cases"][case["id"]]
-        for k in ("source", "module"):
-            path = FOLDER / case[k]["image"]
-            if (
-                path != FOLDER / "images" / f"{case['id']}-{k}.png"
-                or not path.is_file()
-                or detail[k + "_sha256"] != case[k]["sha256"]
-            ):
-                raise ValueError(f"Missing local render {path}")
-        if (
-            case["module"]["sha256"] != evidence["module_sha256"]
-            or case["module"]["packet_sha256"] != evidence["packet_sha256"]
-            or case["module"]["triangles"] != evidence["actual"]["triangles"]
-            or case["module"]["texture_rgba_bytes"]
-            != evidence["actual"]["texture_rgba_bytes"]
-            or case["source"]["triangles"] != evidence["source_triangles"]
-            or case["review"]["cycles"] != evidence["cycles"]
-            or case["review"]["base_color"] != evidence["base_color"]
-            or case["review"]["views"] != evidence["views"]
-            or case["source"]["sha256"] != evidence["source_sha256"]
-            or (case["review"]["status"] == "passed")
-            != (
-                evidence["independent_only"] == "passed"
-                and evidence["cycles"]["passed"]
-            )
-        ):
-            raise ValueError(f"Evidence mismatch for {case['id']}")
     payload = json.dumps(models, ensure_ascii=False, separators=(",", ":")).replace(
         "<", r"\u003c"
     )
     page = FOLDER / "index.html"
     raw = page.read_text(encoding="utf-8")
+    report = (ROOT / EDGE).relative_to(FOLDER.parent).as_posix()
+    if f'<a id="report" href="../{report}">' not in raw:
+        raise ValueError("Wrong independent results link")
     text, count = re.subn(
         '(<script id="data" type="application/json">).*?</script>',
         lambda match: match[1] + payload + "</script>",
@@ -90,7 +123,9 @@ def export(page, channel):
         )
         tab.goto(page.as_uri())
         tab.wait_for_function(
-            "Array.from(document.images).every(img=>img.complete && img.naturalWidth===1024)"
+            """() => document.images.length === 4 && Array.from(document.images).every(
+                img => img.complete && img.naturalWidth === 1024 && img.naturalHeight === 1024
+            )"""
         )
         tab.locator("#comparison").screenshot(path=FOLDER / "comparison.png")
         browser.close()

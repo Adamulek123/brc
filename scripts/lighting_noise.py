@@ -86,6 +86,7 @@ def diagnose_misses(directory, dest, device_override=None):
     summary = {"diagnostic": True, "binary_sha256": data["binary_sha256"], "rows": {}}
     if device_override:
         summary["cycles_device_override"] = device_override
+    measured = []
     for key, row in data["rows"].items():
         if row["status"] == "passed":
             continue
@@ -94,9 +95,16 @@ def diagnose_misses(directory, dest, device_override=None):
         # Budget refusals have no module for the lighting diagnostic.
         item = {"screen": row["status"]}
         summary["rows"][key] = item
-        if "cycles" not in row:
+        if row["status"] == "refused":
+            if not row.get("misses") or any(
+                field in row for field in ("cycles", "module_sha256", "packet_sha256")
+            ):
+                raise ValueError(f"inconsistent refusal for {key}")
             continue
+        if not row.get("cycles", {}).get("views"):
+            raise ValueError(f"missing Cycles evidence for {key}")
         report = main(directory, key, dest / key, row)
+        measured.append(report["same_seed_exact"])
         item.update(
             same_seed_exact=report["same_seed_exact"],
             source_16_vs_256=report["source_16_vs_256"],
@@ -113,10 +121,12 @@ def diagnose_misses(directory, dest, device_override=None):
                 for label, render in report["results"].items()
             },
         )
+    summary["measured"] = len(measured)
+    summary["same_seed_exact"] = all(measured) if measured else None
     (dest / "summary.json").write_text(
         json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
-    return all(r.get("same_seed_exact", True) for r in summary["rows"].values())
+    return summary["same_seed_exact"]
 
 
 if __name__ == "__main__":
@@ -133,5 +143,5 @@ if __name__ == "__main__":
         exact = main(Path(directory).resolve(), key, Path(dest).resolve())[
             "same_seed_exact"
         ]
-    if not exact:
+    if exact is False:
         raise ValueError("Identical seed was not reproducible. See diagnostic results.")

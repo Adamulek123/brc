@@ -20,7 +20,8 @@ def main(exe):
         model = root / ".local/library/glb/WaterBottle.glb"
         plan = fit("--plan")
         assert [j["decode_job"] for j in plan["plan"]["jobs"]] == [0] * 4
-        assert "error" in fit("--reference", "missing.png", expected=2)
+        missing = fit("--reference", "missing.png", expected=2)
+        assert "error" in missing
         assert not (Path(work) / "runs").exists()
         rejected = fit("--packet-bytes", "1", expected=1)
         assert rejected["selected"] is None
@@ -45,4 +46,6 @@ def main(exe):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for fit_glb checks")
     main(Path(sys.argv[1]).resolve(strict=True))

@@ -59,7 +59,7 @@ def main(args):
     for key, record in scores["frames"].items():
         if args.only and not key.startswith(args.only + "/"):
             continue
-        if not re.fullmatch(r"[a-z0-9_-]+/\d+", key):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+/[0-9]+", key):
             raise ValueError(key)
         packet = digest(root / (key + ".json"))
         if record["packet"] != packet:
@@ -81,13 +81,14 @@ def main(args):
                 target.parent.mkdir(exist_ok=True)
                 shutil.copyfile(original, target)
         else:
-            raw = base64.b64decode(target.read_bytes().strip(), validate=True)
+            encoded = target.read_bytes()
+            raw = base64.b64decode(encoded.strip(), validate=True)
             with Image.open(io.BytesIO(raw)) as image:
                 if image.format not in ("JPEG", "PNG") or not 256 <= image.height <= image.width <= 4096:
                     raise ValueError("invalid viewport")
                 image.load()
                 sizes.add(image.size)
-            identity["bytes"] = digest(target)
+            identity["bytes"] = hashlib.sha256(encoded).hexdigest()
             if "from" in identity and identity["bytes"] != previous["bytes"]:
                 raise ValueError("changed cached image")
     if not frames or len(sizes) > 1:

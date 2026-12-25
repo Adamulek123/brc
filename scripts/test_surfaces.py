@@ -79,6 +79,8 @@ def check(args):
                 )
         finally:
             w.stdin.close()
+    if w.returncode:
+        raise RuntimeError(f"worker exited with {w.returncode}")
     if args.views:
         with (out / "views.log").open("wb") as stream:
             subprocess.run(
@@ -120,6 +122,8 @@ def check(args):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default="target/release/brc.exe")
     parser.add_argument("--views", action="store_true")

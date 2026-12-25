@@ -29,7 +29,7 @@ def check_result(folder, job, row):
     return stable, files
 
 
-def check_resources(folder, pairs, mode, result):
+def check_resources(folder, pairs, mode, result, *, ordinary_keys=None):
     """Keep package decoding outside the timed request."""
     import xml.etree.ElementTree as ET
 
@@ -45,8 +45,11 @@ def check_resources(folder, pairs, mode, result):
         module = root / "Scene.rbxmx"
         if accepted:
             data = "".join(el.text for el in ET.parse(module).iter("string") if el.get("name") == "Value").encode()
-            if len(data) != record["packet_bytes"] or row["studio_key"] != "model/1-" + hashlib.sha256(data).hexdigest():
+            digest = hashlib.sha256(data).hexdigest()
+            if len(data) != record["packet_bytes"] or row["studio_key"] != "model/1-" + digest:
                 raise RuntimeError("invalid module packet")
+            if ordinary_keys is not None and row["studio_key"] != ordinary_keys[job["name"]]:
+                raise RuntimeError("resource packet drift")
         elif module.exists() or "game_module" in row or "game_module" in record:
             raise RuntimeError("oversized module published")
         if mode == "ordinary":
@@ -56,6 +59,8 @@ def check_resources(folder, pairs, mode, result):
             if gate != record["resources"] or gate["passed"] is not accepted:
                 raise RuntimeError("incorrect module decision")
             size = gate["actual"]["packet_bytes"]
+            if accepted and size != len(data):
+                raise RuntimeError("incorrect packet size in resource gate")
         checks.append((row["evidence"], record["source_sha256"], row["triangles"], size))
     return checks
 
@@ -94,6 +99,11 @@ def snapshots(scored=False):
 def inventory(work):
     """Include the worker's entire temporary tree, including frozen references."""
     return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in Path(work).rglob("*")}
+
+
+def check_file_free(work, before):
+    if Path(work, "runs").exists() or inventory(work) != before:
+        raise RuntimeError("verdict changed the worker directory")
 
 
 def main():
@@ -137,6 +147,7 @@ def main():
         batch.extend(dict(j, name=j["name"] + "-again") for j in batch[:2])
     samples = {mode: [] for mode in modes}
     oracle = None
+    resource_keys = None
     verdict_digests = None
     with tempfile.TemporaryDirectory(dir=Path.cwd().resolve()) as temp, subprocess.Popen(
         [binary, "--worker"], cwd=temp, stdin=subprocess.PIPE, stdout=subprocess.PIPE
@@ -173,7 +184,8 @@ def main():
                     with tempfile.TemporaryDirectory(dir=temp) as trial:
                         folder = Path(trial)
                         root = Path(temp, "runs")
-                        if args.scene_views and mode != "export":
+                        file_free = mode in ("views", "views-brief", "verdict", "verdict-brief")
+                        if file_free:
                             before = inventory(temp)
                         start = time.perf_counter_ns()
                         req = {"batch": batch}
@@ -207,13 +219,15 @@ def main():
                         wall = (time.perf_counter_ns() - start) / 1e6
                         if root.resolve() != root or folder.resolve().parent != Path(temp):
                             raise RuntimeError("unexpected scratch path")
+                        if file_free:
+                            check_file_free(temp, before)
                         pairs = list(zip(batch, rows, strict=True))
                         if args.scene_views:
                             checks = []
                             if mode == "export":
                                 root.rename(folder / "runs")
-                            elif root.exists() or inventory(temp) != before or result["gate_passed"] is not True:
-                                raise RuntimeError("unexpected scene files or batch gate")
+                            elif result["gate_passed"] is not True:
+                                raise RuntimeError("unexpected scene batch gate")
                             for job, row in pairs:
                                 name = job["name"]
                                 if mode == "export":
@@ -233,7 +247,9 @@ def main():
                                 checks.append((name, view["metrics"], digest))
                         elif args.resources:
                             root.rename(folder / "runs")
-                            checks = check_resources(folder, pairs, mode, result)
+                            checks = check_resources(folder, pairs, mode, result, ordinary_keys=resource_keys)
+                            if resource_keys is None:
+                                resource_keys = {j["name"]: r["studio_key"] for j, r in pairs}
                         elif not args.verdicts:
                             root.rename(folder / "runs")
                             checks = [check_result(folder, job, row) for job, row in pairs]
@@ -250,8 +266,8 @@ def main():
                                 with Image.open(path / "model/1.png") as image:
                                     digests.append(hashlib.sha256(image.convert("RGB").tobytes()).hexdigest())
                         else:
-                            if root.exists() or any(j["name"] != r["name"] for j, r in pairs):
-                                raise RuntimeError("verdict wrote files or changed job order")
+                            if any(j["name"] != r["name"] for j, r in pairs):
+                                raise RuntimeError("verdict changed job order")
                             digests = [row["rgb_sha256"] for row in rows]
                             checks = []
                         if args.verdicts:

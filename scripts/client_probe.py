@@ -23,10 +23,14 @@ def build(dest, modules, relight=False, freeze_static=False, *, phone=None):
     )
     for i, src in enumerate(modules):
         module = ET.parse(src / "Scene.rbxmx").find("Item")
-        assert module.get("class") == "ModuleScript"
-        assert module.find("./Properties/ProtectedString").text.startswith(
-            "local runtimeOnly=true"
-        )
+        if (
+            module is None
+            or module.get("class") != "ModuleScript"
+            or not module.findtext("./Properties/ProtectedString", "").startswith(
+                "local runtimeOnly=true"
+            )
+        ):
+            raise ValueError(f"Expected a runtime-only ModuleScript in {src}")
         for j, item in enumerate(module.iter("Item")):
             item.set("referent", f"S{i}_{j}")
         module.find("./Properties/string[@name='Name']").text = src.name

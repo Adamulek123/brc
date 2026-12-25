@@ -10,8 +10,49 @@ const tools = {exec_command: async ({cmd})=>{
     return {exit_code:0,output}
 }}
 const managed = eval(fs.readFileSync(__dirname+"/managed-capture.js","utf8"))
+function adapter(name, tools) {
+    const setTimeout = callback => callback()
+    return eval(fs.readFileSync(__dirname+"/"+name+".js","utf8"))
+}
+async function testAdapters(args) {
+    const digest = "a".repeat(64)
+    let packet = digest
+    let saved
+    const mock = {
+        mcp__Roblox_Studio__list_roblox_studios: async () => ({content:[{text:JSON.stringify({studios:[
+            {id:1,mode:"Edit",file:"Benchmark-"+args.session+".rbxlx",persistedToCloud:false},
+            {id:2,mode:playing?"Play":"Edit",file:"ClientProbe-"+args.session+".rbxlx",persistedToCloud:false}
+        ]})}]}),
+        exec_command:async ()=>({output:JSON.stringify({backend:"preview",frames:{"Foo/1":{packet}}})}),
+        mcp__Roblox_Studio__execute_luau:async ()=>({content:[{text:"Foo/1-"+digest}]}),
+        mcp__Roblox_Studio__screen_capture:async ()=>({content:[{type:"image",mimeType:"image/png",data:"image"}]}),
+        apply_patch:async patch=>{saved=patch}
+    }
+    let playing = false
+    const capture = adapter("studio-capture",mock)
+    const options = {...args,root:"",studio_id:1}
+    assert.equal(await capture(options),1)
+    assert.ok(saved.includes("captures/Foo/1-"+digest+".b64"))
+    packet = digest.toUpperCase()
+    await assert.rejects(capture(options),/invalid frame key/)
+
+    const profile = adapter("relight_client",mock)
+    const trials = [{ok:false,scene:"demo",result:"load failed"}]
+    mock.mcp__Roblox_Studio__start_stop_play = async ({is_start})=>{playing=is_start; return {}}
+    for (const [hash,phone] of [[digest,false],["",false],["",true]]) {
+        const data = phone ? {trials,device:"test"} : trials
+        mock.exec_command = async ()=>({exit_code:0,output:hash+"\n"})
+        mock.mcp__Roblox_Studio__execute_luau = async ()=>({content:[{text:playing?JSON.stringify(data):"default"}]})
+        const result = await profile({...args,studio_id:2,presets:["default"],phone})
+        assert.deepEqual(result.default,trials)
+        const json = saved.split("\n").slice(2,-1).map(line=>line.slice(1)).join("\n")
+        assert.deepEqual(JSON.parse(json),hash ? {preset:"default",place_sha256:digest,trials} : data)
+        assert.equal(playing,false)
+    }
+}
 async function test(){
     const args = {run:"next",profile:"high",session:"a".repeat(32)}
+    await testAdapters(args)
     const result = await managed({...args,capture:async ({hits})=>{
         assert.deepEqual(hits,["case/1"])
         return 2

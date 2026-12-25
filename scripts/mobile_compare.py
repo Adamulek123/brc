@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import statistics
 import struct
 import subprocess
@@ -18,15 +19,24 @@ from pathlib import Path
 
 from bench import Memory, stats
 from bench_mobile import ROOT, source
-from mobile_suite import verify_views
+from mobile_suite import silhouette_passed, verify_views
 
 OUT = ROOT / ".local/mobile/compare"
 BRC = ROOT / "target/release/brc.exe"
-BLENDER = Path(
-    os.environ.get("BLENDER")
-    or Path(os.environ["LOCALAPPDATA"])
-    / "Programs/Blender Foundation/blender-4.5.17-windows-x64/blender.exe"
-).resolve()
+
+
+def resolve_blender():
+    override = os.getenv("BLENDER")
+    found = shutil.which(override or "blender")
+    if found or override:
+        return Path(found or override).resolve()
+    return (
+        Path(os.environ["LOCALAPPDATA"])
+        / "Programs/Blender Foundation/blender-4.5.17-windows-x64/blender.exe"
+    ).resolve()
+
+
+BLENDER = resolve_blender()
 PACK = OUT / "gltfpack.exe"
 URL = (
     "https://github.com/zeux/meshoptimizer/releases/download/v1.3/gltfpack-windows.zip"
@@ -34,6 +44,7 @@ URL = (
 SHA = "f6e9c09d66af23da3da71b86f0652d2413e81c734e0aecd1cd3d0e6e6e8645c0"
 TARGET = 3000
 METHODS = ["brc", "blender", "gltfpack"]
+ORIGINALS = {"WaterBottle", "BoomBox", "Lantern", "BarramundiFish"}
 
 
 def digest(path):
@@ -225,19 +236,26 @@ def main():
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("--trials must be positive")
+    lock = json.loads((ROOT / "assets/library/sources.json").read_bytes())
+    names = [row["name"] for row in lock["models"].values()]
+    if len(names) != len(ORIGINALS) or set(names) != ORIGINALS:
+        raise ValueError("Expected the four distinct mobile comparison originals")
     OUT.mkdir(parents=True, exist_ok=True)
     install_pack(args.fetch)
-    lock = json.loads((ROOT / "assets/library/sources.json").read_bytes())
     inputs = [
         source(row, lock["revision"], args.fetch) for row in lock["models"].values()
     ]
-    binaries = {p.stem: digest(p) for p in (BRC, BLENDER, PACK)}
+    binaries = tool_hashes()
     if args.keep:
         return compare(
             Path(tempfile.mkdtemp(dir=OUT, prefix="run-")), args, lock, inputs, binaries
         )
     with tempfile.TemporaryDirectory(dir=OUT, prefix="run-") as tmp:
         return compare(Path(tmp), args, lock, inputs, binaries)
+
+
+def tool_hashes():
+    return {"brc": digest(BRC), "blender": digest(BLENDER), "gltfpack": digest(PACK)}
 
 
 def compare(run, args, lock, inputs, binaries):
@@ -297,8 +315,6 @@ def compare(run, args, lock, inputs, binaries):
                     evidence.get("module_triangles"),
                     flush=True,
                 )
-    if binaries != {p.stem: digest(p) for p in (BRC, BLENDER, PACK)}:
-        raise RuntimeError("Tool changed during comparison")
     for spec in lock["models"].values():
         source(spec, lock["revision"], False)
     for name, row in rows.items():
@@ -312,17 +328,19 @@ def compare(run, args, lock, inputs, binaries):
                 "max_peak_bytes": max(s["peak_bytes"] for s in measurements),
             }
     scores = verify_views(BLENDER, run, list(views.values())) if views else []
+    if binaries != tool_hashes() or summary["views_sha256"] != digest(
+        ROOT / "scripts/mobile_views.py"
+    ):
+        raise RuntimeError("Tool or view script changed during comparison")
     for score in scores:
         row = rows[score["id"]]
         row["silhouettes"] = score
         evidence = row["evidence"]
         row["geometry_passed"] = (
-            not evidence["over_target"]
+            silhouette_passed(score)
+            and not evidence["over_target"]
             and not evidence.get("glb_over_target")
             and evidence.get("residual_delta", 0) == 0
-            and len(score["ious"]) == 5
-            and min(score["ious"]) >= 0.95
-            and score["passed"]
         )
     for filename, data in [
         *([("views.json", list(views.values()))] if args.keep else []),

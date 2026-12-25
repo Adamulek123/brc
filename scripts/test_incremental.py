@@ -48,6 +48,8 @@ def check(exe, work):
 
 
 if __name__ == '__main__':
+    if not __debug__:
+        raise RuntimeError("Enable assertions for incremental checks")
     Path('.local').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path('.local').resolve()) as temp:
         check(Path(sys.argv[1]).resolve(), Path(temp))

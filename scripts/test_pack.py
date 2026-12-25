@@ -283,12 +283,12 @@ def check_mcp(exe, root, spec, expected):
                 t for t in rpc("tools/list")["tools"] if t["name"] == "brc_pack"
             )["inputSchema"]
             assert schema["properties"]["assets"]["maxItems"] == 64
-            assert (
-                call(assets=[{"input": str(root / "A/tile.glb")}], plan=True)["exit"]
-                == 2
-            )
-            assert call(assets=[{"input": "../escape.glb"}], plan=True)["exit"] == 2
-            assert call(plan=True, name="mcp")["result"]["placements"] == 4
+            absolute = call(assets=[{"input": str(root / "A/tile.glb")}], plan=True)
+            assert absolute["exit"] == 2
+            traversal = call(assets=[{"input": "../escape.glb"}], plan=True)
+            assert traversal["exit"] == 2
+            planned = call(plan=True, name="mcp")
+            assert planned["result"]["placements"] == 4
             assert not (root / "runs" / "mcp").exists()
             rejected = call(parts=7, name="mcp-miss")
             assert rejected["exit"] == 1 and rejected["result"]["selected"] is None

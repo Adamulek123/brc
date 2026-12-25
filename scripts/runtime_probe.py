@@ -29,14 +29,19 @@ def assemble_modules(preview, dest, sources):
     # Preserve the compiler's CDATA bytes for managed renderer verification.
     place = (preview / "Benchmark.rbxlx").read_bytes()
     suffix = b"</Item></roblox>"
-    assert place.endswith(suffix)
+    if not place.endswith(suffix):
+        raise ValueError("Invalid benchmark place suffix")
     modules = []
     for source, label in sources:
         package = ET.parse(source / "Scene.rbxmx").find("./Item")
-        assert package.get("class") == "ModuleScript"
-        assert package.find("./Properties/ProtectedString").text.startswith(
-            "local runtimeOnly=true"
-        )
+        if (
+            package is None
+            or package.get("class") != "ModuleScript"
+            or not package.findtext("./Properties/ProtectedString", "").startswith(
+                "local runtimeOnly=true"
+            )
+        ):
+            raise ValueError(f"Expected a runtime-only ModuleScript in {source}")
         package.find("./Properties/string[@name='Name']").text = label
         for index, item in enumerate(package.iter("Item")):
             item.set("referent", label + str(index))
@@ -49,7 +54,8 @@ def assemble_modules(preview, dest, sources):
         shutil.copyfile(preview / filename, dest / filename)
     report = json.loads((dest / "manifest.json").read_text())
     report["game_module"] = str(preview / "Scene.rbxmx")
-    assert report["studio_key"].startswith("model/1-")
+    if not report["studio_key"].startswith("model/1-"):
+        raise ValueError("Unexpected Studio key")
     report.update(
         evidence=str(dest),
         runtime_sources=list(

@@ -25,7 +25,8 @@ class Play(unittest.TestCase):
 
     def result(self):
         for preset, rows in self.run_data["trials"].items():
-            (self.dest / (preset + ".json")).write_text(json.dumps(rows))
+            capture = dict(preset=preset, place_sha256=self.run_data["probe"]["place_sha256"], trials=rows)
+            (self.dest / (preset + ".json")).write_text(json.dumps(capture))
         return score(self.dest, self.dest)
 
     def test_separate_visual_and_runtime_results(self):
@@ -39,7 +40,7 @@ class Play(unittest.TestCase):
     def test_budget_and_evidence_checks(self):
         rows = self.run_data["trials"]["samsung_galaxy_a06"]
         metric = rows[0]["result"]
-        metric["frameMs"]["p95"] = 40
+        metric["frameMs"].update(p95=40, max=40)
         with self.assertRaises(ValueError):
             self.result()
         metric["frameBudget30"] = False
@@ -47,6 +48,28 @@ class Play(unittest.TestCase):
         rows[-1] = rows[0]
         with self.assertRaises(ValueError):
             self.result()
+
+    def test_capture_identity(self):
+        self.result()
+        path = self.dest / "iphone_17_pro.json"
+        capture = json.loads(path.read_bytes())
+        for change in (dict(preset="samsung_galaxy_a06"), dict(place_sha256="0" * 64)):
+            path.write_text(json.dumps({**capture, **change}))
+            with self.assertRaisesRegex(ValueError, "wrong preset or probe"):
+                score(self.dest, self.dest)
+
+    def test_invalid_measurements(self):
+        metric = self.run_data["trials"]["iphone_17_pro"][0]["result"]
+        metric["viewport"][0] = 0
+        with self.assertRaisesRegex(ValueError, "viewport"):
+            self.result()
+        metric["viewport"][0] = 400
+        for key in ("frameMs", "stepMs"):
+            original = metric[key]
+            metric[key] = dict(p50=1, p95=3, max=2)
+            with self.assertRaisesRegex(ValueError, "timing distribution"):
+                self.result()
+            metric[key] = original
 
     def test_changed_place(self):
         (self.dest / "ClientProbe.rbxlx").write_bytes(b"changed")

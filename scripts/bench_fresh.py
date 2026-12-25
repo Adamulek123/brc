@@ -6,7 +6,7 @@ import statistics
 import subprocess
 import time
 
-from bench import measure, outputs, Memory, stats, byref, sizeof
+from bench import control_flags, measure, outputs, process_memory
 
 
 def request(worker, name, jobs):
@@ -22,9 +22,7 @@ def request(worker, name, jobs):
     report = response['result']
     if report['reused'] or report['completed'] != report['selected'] or not report['gate_passed']:
         raise RuntimeError('Expected full, successful uncached generation')
-    mem = Memory(size=sizeof(Memory))
-    if not stats(int(worker._handle), byref(mem), mem.size):
-        raise OSError('GetProcessMemoryInfo failed')
+    mem = process_memory(worker)
     result = dict(name=name, wall_ms=round(wall, 2), engine_ms=report['ms'], frames=report['frames'],
                   reused=0, peak_ws=mem.peak_ws, peak_commit=mem.peak_commit)
     print(result, flush=True)
@@ -38,8 +36,11 @@ def main():
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--label', required=True)
     parser.add_argument('--repeat', type=int, default=5)
-    parser.add_argument('--jobs', type=int)
+    parser.add_argument('--jobs', type=int, choices=range(1, 13))
     args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error('--repeat must be positive')
+    original_flags = control_flags(args.original)
     modes = ['original', 'cli', 'worker']
     times = {key: [] for key in modes}
     extra = ['--no-cache']
@@ -59,7 +60,7 @@ def main():
                     if key == 'worker':
                         result = request(worker, name, args.jobs)
                     elif key == 'original':
-                        result = measure(args.original, name, [])
+                        result = measure(args.original, name, original_flags)
                     else:
                         result = measure(args.candidate, name, extra)
                     if result['reused']:

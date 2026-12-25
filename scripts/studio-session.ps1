@@ -14,7 +14,7 @@ $repo = Split-Path $PSScriptRoot
 $gitDir = git -C $repo rev-parse --path-format=absolute --git-common-dir
 if (!$gitDir) { throw 'Cannot locate shared run directory.' }
 $root = Join-Path (Split-Path $gitDir) '.local/StudioRuns'
-$placePattern = 'Benchmark-{0}.rbxlx'
+$placeKind = 'Benchmark'
 $Visual = $true
 $prepare = {
     if (!$Run) { throw 'Start requires -Run <preview name>' }

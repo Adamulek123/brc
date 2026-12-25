@@ -137,9 +137,7 @@ def measure(a, b, regions=None, *, edges=False):
                 failures.append("color")
             if "min_edge_f1" in spec and values["edge_f1"] < spec["min_edge_f1"]:
                 failures.append("edge_f1")
-            if "edge_f1" in values:
-                values["failed_checks"] = failures
-            scores[name] = dict(**spec, **values, passed=not failures)
+            scores[name] = dict(**spec, **values, failed_checks=failures, passed=not failures)
         result.update(
             regions=scores, regions_passed=all(s["passed"] for s in scores.values())
         )
@@ -170,16 +168,17 @@ def review(work, policy=None, reference_dir=None, *, edges=False):
         def load(label, case=case, name=key):
             row = case[label]
             image = work / row["image"]
+            raw = image.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            if "png_sha256" in row and row["png_sha256"] != digest:
+                raise ValueError(f"Stale {label} PNG for {name}")
             if label == "source" and reference_dir is not None and name in policy:
                 # PNG metadata contains render time. Compare against the actual
                 # pinned pixels when a fresh render cannot match the file hash.
                 if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
                     raise ValueError("Invalid reference name")
-                image = reference_dir / f"{name}-source.png"
-            raw = image.read_bytes()
-            digest = hashlib.sha256(raw).hexdigest()
-            if "png_sha256" in row and row["png_sha256"] != digest:
-                raise ValueError(f"Stale {label} PNG for {name}")
+                raw = (reference_dir / f"{name}-source.png").read_bytes()
+                digest = hashlib.sha256(raw).hexdigest()
             try:
                 return read(io.BytesIO(raw)), digest
             except (OSError, ValueError, Image.DecompressionBombError) as exc:

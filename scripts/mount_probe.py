@@ -158,5 +158,5 @@ if __name__ == "__main__":
                 else prepare(args.work, args.dest, args.first, args.settle or 0)
             )
         )
-    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError, OverflowError) as exc:
         parser.error(str(exc))

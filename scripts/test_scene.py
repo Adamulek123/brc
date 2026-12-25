@@ -143,7 +143,7 @@ def check(worker, dest):
             _, data = verify(record)
             verify_skin(data)
     lighting(worker, dest, prefix)
-    print("Scene tests passed in", root)
+    return root
 
 
 def verify_skin(bundle):
@@ -223,6 +223,8 @@ def lighting(worker, dest, prefix):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     Path(".local").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
         subprocess.run(
@@ -248,6 +250,9 @@ if __name__ == "__main__":
             stdout=subprocess.PIPE,
         ) as worker:
             try:
-                check(worker, Path(temp))
+                root = check(worker, Path(temp))
             finally:
                 worker.stdin.close()
+        if worker.returncode:
+            raise RuntimeError(f"worker exited with {worker.returncode}")
+        print("Scene tests passed in", root)

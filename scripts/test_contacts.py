@@ -77,11 +77,15 @@ def build(name, binary):
                 ask(w, {"input": str(invalid), "name": job["name"] + "-invalid"}, 2)
         finally:
             w.stdin.close()
+    if w.returncode:
+        raise subprocess.CalledProcessError(w.returncode, w.args)
     assemble(*cases, output, contacts=True)
     print("Validated stages and built", output / "Benchmark.rbxlx")
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for contacts checks")
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default="target/release/brc.exe")
     parser.add_argument("--name", required=True)

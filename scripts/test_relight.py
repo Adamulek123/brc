@@ -214,7 +214,8 @@ def check(worker, name, check_batch=False):
     assert rig["AREA"][0]["size"][0] > rig["AREA"][0]["size"][1]
     assert abs(rig["SPOT"][0]["angle"] - 65) < 1e-4
     plain = ask(worker, {"input": str(stage), "name": tag + "-plain"})
-    assert "rig" not in verify(plain)[1]
+    _, plain_packet = verify(plain)
+    assert "rig" not in plain_packet
     assert any(i["code"] == "ignored_lights" for i in plain["issues"])
     if check_batch:
         jobs = [
@@ -266,12 +267,11 @@ def check(worker, name, check_batch=False):
                 Path(actual["game_module"]).read_bytes()
                 == Path(pair["jobs"][i]["game_module"]).read_bytes()
             )
-    print(
-        "Light tracks, rejected inputs, native profile isolation and mobile replay passed"
-    )
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     p = argparse.ArgumentParser()
     p.add_argument("name")
     p.add_argument("--check-batch", action="store_true")
@@ -288,3 +288,6 @@ if __name__ == "__main__":
         finally:
             w.stdin.close()
     assert w.returncode == 0
+    print("Light tracks, rejected inputs and mobile replay passed")
+    if options.check_batch:
+        print("Native profile isolation passed")

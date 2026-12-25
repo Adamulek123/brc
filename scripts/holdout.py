@@ -42,6 +42,8 @@ def prepare(fresh=False):
         with seed.open("xb") as f:
             f.write(secrets.token_bytes(32))
     key = seed.read_bytes()
+    if len(key) != 32:
+        raise ValueError(f"Damaged split key at {seed}, expected 32 bytes")
     digests = set()
     seen = set()
     for pack, expected in (FRESH if fresh else PACKS).items():
