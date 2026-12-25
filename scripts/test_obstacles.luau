@@ -28,6 +28,12 @@ local function reset(sim)
 end
 
 local function compare(sim,run,minContacts)
+    -- Keep the small adversarial cases eligible for the broad phase.
+    -- Add pins at the last vertex without changing any face.
+    local last=sim.points[#sim.points]
+    while #sim.points<16 do
+        table.insert(sim.points,{rest=last.rest,old=last.old or last.rest,pin=1})
+    end
     reset(sim)
     run(reference,referenceFaces)
     local a,b=sim.contacts,sim.faceContacts
@@ -53,7 +59,16 @@ crossing(V.zero,V.zero,{frame=C.new(10,0,0),radius=0.1},{frame=C.new(-10,0,0),ra
 crossing(V.zero,V.zero,{frame=C.new(5,0,0),size=V.one},
     {frame=C.new(5,0,0)*C.Angles(0,math.pi,0),size=V.one})
 -- Cancellation in the swept sphere discriminant can register a grazing contact.
+local tiny={frame=C.new(),radius=0.0001}
+crossing(V.new(-120,0.021,0),V.new(120,0.021,0),tiny,tiny)
 crossing(V.new(-10000,1,0),V.new(10000,1,0),sphere,sphere)
+-- Extreme translations and shape extents should take the direct path.
+local center=V.new(2^20,0,0)
+local translated={frame=C.new(center),size=V.one}
+crossing(center-V.xAxis*8,center+V.xAxis*8,translated,translated)
+crossing(V.zero,V.zero,{frame=C.new(10000,0,0),radius=0.5},{frame=C.new(-10000,0,0),radius=0.5})
+local thin={frame=C.new(0,0.011,0),size=V.new(2000,1e-6,1)}
+crossing(V.zero,V.zero,thin,thin)
 
 -- Only the first sphere overlaps initially. For faces only the pinned end
 -- reaches its center, but the free edge moves into the second sphere.
@@ -61,9 +76,19 @@ local chain={points={{rest=V.new(0,0.1,0),pin=0}},extra={}}
 setObstacles(chain,C.new(),{{frame=C.new(),radius=0.5},far,{frame=C.new(0,0.6,0),radius=0.2},far})
 compare(chain,function(fn) fn(chain,chain.extra,false) end,2)
 chain.points={{rest=V.new(0,0.1,0),pin=1},{rest=V.new(2,0.1,-1),pin=0},{rest=V.new(2,0.1,1),pin=0}}
-chain.faces={chain.points}
+chain.faces={table.clone(chain.points)}
 setObstacles(chain,C.new(),{{frame=C.new(0.25,0,0),radius=0.5},far,{frame=C.new(1.9,0.6,0),radius=0.2},far})
 compare(chain,function(_,fn) fn(chain,chain.extra) end,3)
+
+-- A sphere pushes right into a box, which pushes left into another sphere.
+-- The third candidate switches the rest of the list to direct traversal.
+local x=V.new(0.1,0,0)
+local mixed={points={{rest=x,old=x,pin=0}},extra={}}
+setObstacles(mixed,C.new(),{far,{frame=C.new(),radius=0.5},
+    {frame=C.new(0.6,0,0),size=V.one*0.4},far,{frame=C.new(0.31,0,0),radius=0.09},
+    {frame=C.new(0.4,0,0),size=V.one*0.2},far})
+compare(mixed,function(fn) fn(mixed,mixed.extra,false) end,4)
+compare(mixed,function(fn) fn(mixed,mixed.extra,true) end,3)
 
 local function grid(active)
     local sim={points={},faces={},extra={}}
@@ -92,7 +117,7 @@ local function grid(active)
     end
     return sim
 end
-for _,active in {0,1,32} do
+for _,active in {0,1,2,32} do
     local sim=grid(active)
     local function run(fn,faceFn)
         local t=os.clock()
