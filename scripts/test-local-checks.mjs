@@ -1,0 +1,69 @@
+import assert from "node:assert/strict"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import test from "node:test"
+import { fileURLToPath, pathToFileURL } from "node:url"
+
+// Use Node as both tools in a disposable checkout. Each subcommand names a
+// script, so the tests exercise real process and file handling without Cargo.
+function fixture(t) {
+    const runs = fileURLToPath(new URL("../runs/", import.meta.url))
+    mkdirSync(runs, { recursive: true })
+    const root = mkdtempSync(join(runs, "check test "))
+    t.after(() => rmSync(root, { recursive: true }))
+    mkdirSync(join(root, "scripts"))
+    const module = join(root, "scripts", "local-checks.mjs")
+    copyFileSync(new URL("./local-checks.mjs", import.meta.url), module)
+    for (const file of ["fmt", "clippy", "test", "build", "run",
+                        "scripts/test_mobile_suite.py", "scripts/test_production.py"]) {
+        writeFileSync(join(root, file), 'console.log(JSON.stringify(process.argv.slice(2)))')
+    }
+    return { root, module: pathToFileURL(module) }
+}
+
+const commands = { cargo: process.execPath, python: process.execPath }
+const read = path => JSON.parse(readFileSync(path, "utf8"))
+
+test("reports live progress and preserves both preview gates", async t => {
+    const { module } = fixture(t)
+    const { startChecks } = await import(module)
+    const job = startChecks(commands)
+    assert.equal(job.status().status, "running")
+    const result = await job.done
+    assert.equal(result.status, "passed")
+    assert.equal(result.code, 0)
+    assert.deepEqual(read(join(job.directory, "result.json")), result)
+    assert.deepEqual(job.status(), result)
+    for (const step of ["focus", "full"]) {
+        const flags = read(join(job.directory, step + ".log"))
+        assert.ok(flags.includes(step === "focus" ? "burst/6" : "--all"))
+        assert.ok(flags.includes("--release"))
+        assert.equal(flags[flags.indexOf("--against") + 1], "baselines/preview.json")
+    }
+})
+
+test("stops at a failed check and retains stderr and exit code", async t => {
+    const { root, module } = fixture(t)
+    writeFileSync(join(root, "clippy"), 'console.error("lint failed"); process.exitCode = 7')
+    const { startChecks } = await import(module)
+    const job = startChecks(commands)
+    const result = await job.done
+    assert.equal(result.status, "failed")
+    assert.equal(result.step, "clippy")
+    assert.equal(result.code, 7)
+    assert.match(readFileSync(result.log, "utf8"), /lint failed/)
+    assert.equal(existsSync(join(job.directory, "tests.log")), false)
+})
+
+test("missing commands produce distinct failed runs", async t => {
+    const { root, module } = fixture(t)
+    const { startChecks } = await import(module)
+    const missing = { cargo: join(root, "missing") }
+    const a = startChecks(missing)
+    const b = startChecks(missing)
+    assert.notEqual(a.directory, b.directory)
+    for (const result of await Promise.all([a.done, b.done])) {
+        assert.equal(result.status, "failed")
+        assert.match(result.error, /ENOENT/)
+    }
+})

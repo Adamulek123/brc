@@ -9,6 +9,21 @@ Start with the same local main commit for each worker. The coordinator records t
 3. Run the family, then smoke, then the full pinned regression check. The default tests are intentionally small. Assign `--all --shard 1/3`, `2/3` and `3/3` for larger corpora. Selection partitions whole cases by manifest index, never individual frames. Keep the same manifest revision and filters for all shards. The coordinator reruns the complete combined branch.
 4. Only promising changes enter the Studio queue. Test changed cases first. Validate on a second distinct case and all cases before advancing the shared baseline. Use the same backend for both sides. Retain the previous baseline in Git history. Promote scores separately from compiler changes, with a reason and before/after evidence.
 
+## Run checks while reviewing the diff
+
+In a persistent Node REPL (Node 20+), start the [contributor checks](../CONTRIBUTING.md#local-checks) from the checkout root. Use a trusted checkout, keep it unchanged during validation and coordinate with anyone sharing the build directory.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { startChecks } = await import(pathToFileURL("scripts/local-checks.mjs").href)
+const checks = startChecks()
+console.log(checks.directory)
+```
+
+Cargo and Python must be on the REPL's PATH, or pass their absolute executable paths as `startChecks({ cargo, python })`. Each check runs in sequence. Review the diff or do other independent work in the meantime. To see the current step and its log without waiting for more output, evaluate `checks.status()`. When ready, use `await checks.done` in the same session and inspect the returned status.
+
+Only `status: "passed"` means all checks passed. The first failure stops the sequence and reports its step, log and exit code, signal or startup error. Each run keeps its logs and final `result.json` in a fresh directory under `runs/`. Keep the REPL alive. If it resets, a child command may still be running. A missing or unreadable result is inconclusive. Confirm the old command has exited before retrying.
+
 ## Read source ranges during an investigation
 
 On Windows, starting PowerShell for each small read can take longer than reading the file. If your agent provides a persistent Node REPL, run this once from the checkout root. The line numbers are one-based and inclusive.
