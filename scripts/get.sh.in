@@ -34,11 +34,12 @@ install_brc() (
     (cd "$tmp" && printf '%s  %s\n' "$key" "$name" | sha256sum -c -) || fail "BRC archive SHA-256 mismatch."
     mkdir "$tmp/kit"
     tar -xzf "$archive" -C "$tmp/kit"
-    hash=$(sha256sum "$tmp/kit/brc")
+    hash=$(sha256sum < "$tmp/kit/brc")
     printf '%s' "${hash%% *}" > "$tmp/kit/.binary-sha256"
     version=$("$tmp/kit/brc" --version)
     [ "$version" = 'brc @VERSION@' ] || fail "BRC version check failed."
     if [ -e "$dest" ]; then
+        [ -x "$dest/brc" ] || fail "Installed brc is not executable at $dest"
         diff -qr -- "$tmp/kit" "$dest" || fail "Installed kit changed at $dest"
     else
         mv -T -- "$tmp/kit" "$dest"
