@@ -48,10 +48,10 @@ fn luminous_glass_separates_emission_from_specular_return() {
 }
 
 pub(super) fn undersampled(map: Option<Map>, span: Vec2, size: [usize; 2]) -> bool {
-    let Some(transform) = map.and_then(|m| m.transform) else {
+    let Some(map) = map else {
         return false;
     };
-    let m = transform.matrix2;
+    let m = map.transform.unwrap_or(glam::Affine2::IDENTITY).matrix2;
     (m.x_axis.length() * span.x * 2. > (size[0] - 4) as f32)
         || (m.y_axis.length() * span.y * 2. > (size[1] - 4) as f32)
 }

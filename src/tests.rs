@@ -214,3 +214,24 @@ fn corpus_covers_each_pinned_frame_and_all_library_clips() {
         }
     }
 }
+
+#[test]
+fn fixture_identity_includes_sampling_and_texture_shape() {
+    let image = Image::new(4, 4);
+    let id = fixture_id("same", 4, Some(&image));
+    assert_ne!(id, fixture_id("same", 32, Some(&image)));
+    assert_ne!(id, fixture_id("same", 4, Some(&Image::new(2, 8))));
+}
+
+#[test]
+fn generated_runs_retry_collisions() -> Result<()> {
+    let dir = output_dir(None)?;
+    let first = reserve_run(&dir, 1)?;
+    let second = reserve_run(&dir, 1)?;
+    assert_ne!(first, second);
+    assert!(first.is_dir() && second.is_dir());
+    fs::remove_dir(first)?;
+    fs::remove_dir(second)?;
+    fs::remove_dir(dir)?;
+    Ok(())
+}

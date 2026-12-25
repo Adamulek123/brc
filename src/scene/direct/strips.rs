@@ -84,6 +84,7 @@ impl Plan {
                 || map.nearest
                 || m.occlusion_strength > 0.
                 || m.layers.composite()
+                || m.layers.transmissive_solid()
                 || m.emission != super::Vec3::ZERO
                 || m.layers.sheen != super::Vec3::ZERO
                 || m.min.min_element() < 0.
@@ -310,6 +311,42 @@ fn islands(indices: &[u32], len: usize) -> impl Iterator<Item = Vec<usize>> {
         }
     }
     groups.into_values()
+}
+
+#[test]
+fn grooves_cannot_bypass_solid_tint() {
+    use serde_json::json;
+    let object: Object = serde_json::from_value(json!({
+        "name":"groove","groups":[{"material":0,"indices":[0,1,2,2,3,4,4,5,6,6,7,0]}],
+        "uv":[[0,0.25],[0.5,0.25],[0,0.3125],[0.5,0.3125],
+              [0,0.375],[0.5,0.375],[0,0.4375],[0.5,0.4375]],
+        "samples":[[0,0]]
+    }))
+    .unwrap();
+    let images = [Some(Pixels {
+        width: 32,
+        height: 512,
+        alpha: vec![],
+        data: (0..512)
+            .flat_map(|y| [255, if y % 2 == 0 { 255 } else { 0 }, 0].repeat(32))
+            .collect(),
+    })];
+    let width = |thickness| {
+        let m = super::tinted_material(
+            json!({
+                "pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":{"index":0}},
+                "extensions":{
+                    "KHR_materials_transmission":{"transmissionFactor":1},
+                    "KHR_materials_volume":{"thicknessFactor":thickness}
+                }
+            }),
+            glam::Vec4::ONE,
+        )
+        .unwrap();
+        Plan::detect(std::slice::from_ref(&object), &[m], &images).width()
+    };
+    assert_eq!(width(0), WIDTH);
+    assert_eq!(width(1), 0);
 }
 
 #[test]

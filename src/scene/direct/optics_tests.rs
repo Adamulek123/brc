@@ -1,13 +1,27 @@
 use super::*;
 
-fn material(data: Value) -> Result<Material> {
+pub(super) fn material(data: Value) -> Result<Material> {
     let doc = gltf::Document::from_json(serde_json::from_value(json!({
         "asset":{"version":"2.0"},
-        "images":[{"uri":"test.png"}],
-        "textures":[{"source":0}],
+        "images":[{"uri":"test.png"},{"uri":"roughness.png"}],
+        "textures":[{"source":0},{"source":1}],
         "materials":[data]
     }))?)?;
     Material::new(doc.materials().next().unwrap(), &doc, glam::Vec4::ONE)
+}
+
+#[test]
+fn repeated_normal_sampling_is_independent_of_translation() {
+    let mut normal = material(json!({"normalTexture":{"index":0}}))
+        .unwrap()
+        .normal
+        .unwrap();
+    let span = Vec2::new(20., 1.);
+    assert!(!coat::undersampled(None, span, [32, 32]));
+    assert!(coat::undersampled(Some(normal), span, [32, 32]));
+    assert!(!coat::undersampled(Some(normal), span, [44, 32]));
+    normal.transform([1., 0.], 0., [1.; 2]).unwrap();
+    assert!(coat::undersampled(Some(normal), span, [32, 32]));
 }
 
 #[test]

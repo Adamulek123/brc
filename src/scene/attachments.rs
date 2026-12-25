@@ -814,8 +814,24 @@ pub(super) fn refine(
     if score(&candidate) <= before || super::loses_extent(&pos, baseline, &candidate) {
         return None;
     }
-    // Favor the anchor proposal only when it does not increase the total
-    // loss of projected area along the three local axes.
+    if !backing_found && !preserves_area(&pos, source, baseline, &candidate, strips) {
+        return None;
+    }
+    Some(meshopt::optimize_vertex_cache(&candidate, verts.len()))
+}
+
+// A raised label has dedicated occlusion constraints. A shared strip plan
+// may also cover unrelated objects, which must still pass the area check.
+fn preserves_area(
+    pos: &[[f32; 3]],
+    source: &[u32],
+    baseline: &[u32],
+    candidate: &[u32],
+    strips: Option<&[bool]>,
+) -> bool {
+    if strips.is_some_and(|mask| mask.contains(&true)) {
+        return true;
+    }
     let projected = |indices: &[u32]| {
         indices.chunks_exact(3).fold(Vec3::ZERO, |sum, t| {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from_array(pos[i as usize]));
@@ -824,17 +840,22 @@ pub(super) fn refine(
     };
     let full = projected(source);
     let loss = |indices: &[u32]| (full - projected(indices)).abs().element_sum();
-    // The projected area of a raised label says nothing about whether
-    // the casing occludes it. Keep the dedicated attachment constraints.
-    if !backing_found && strips.is_none() && loss(&candidate) > loss(baseline) {
-        return None;
-    }
-    Some(meshopt::optimize_vertex_cache(&candidate, verts.len()))
+    loss(candidate) <= loss(baseline)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrelated_strip_plan_does_not_excuse_lost_projected_area() {
+        let p = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]];
+        let faces = [0, 1, 2, 0, 2, 3];
+        let accepts = |mask| preserves_area(&p, &faces, &faces, &faces[..3], mask);
+        assert!(!accepts(None));
+        assert!(!accepts(Some(&[false; 4])));
+        assert!(accepts(Some(&[true, false, false, false])));
+    }
 
     #[test]
     fn exact_seams_connect_but_close_plates_remain_separate() {

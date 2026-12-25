@@ -3,17 +3,43 @@
 use super::*;
 use base64::prelude::*;
 
+// Serde structs also accept positional arrays. The player reads named fields.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Named<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Named<T> {
+            type Value = Object<T>;
+            fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+                out.write_str("a scene object")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> Result<Self::Value, M::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(Named(std::marker::PhantomData))
+    }
+}
+
 #[derive(Deserialize)]
 struct Packet<'a> {
     version: u32,
     times: Vec<i32>,
     #[serde(borrow)]
-    parts: Vec<Part<'a>>,
+    parts: Vec<Object<Part<'a>>>,
     #[serde(borrow)]
-    maps: BTreeMap<&'a str, Map<'a>>,
+    maps: BTreeMap<&'a str, Object<Map<'a>>>,
 }
 #[derive(Deserialize)]
 struct Part<'a> {
+    #[serde(rename = "name", borrow)]
+    _name: std::borrow::Cow<'a, str>,
+    #[serde(rename = "double_sided")]
+    _double_sided: bool,
     uv: Vec<[f32; 2]>,
     #[serde(borrow)]
     poses: Vec<&'a str>,
@@ -113,7 +139,7 @@ pub(super) fn check(p: &Path, expected: Option<String>) -> Result<Value> {
 }
 
 fn scene_packet(data: &str) -> Result<Value> {
-    let packet: Packet = serde_json::from_str(data)?;
+    let Object(packet): Object<Packet> = serde_json::from_str(data)?;
     ensure!(
         packet.version == 1
             && !packet.parts.is_empty()
@@ -121,11 +147,11 @@ fn scene_packet(data: &str) -> Result<Value> {
             && packet.times.windows(2).all(|t| t[1] > t[0]),
         "invalid scene packet"
     );
-    let lods = packet.parts[0].levels.len();
+    let lods = packet.parts[0].0.levels.len();
     ensure!((1..=5).contains(&lods), "invalid LOD count");
     let mut triangles = vec![0usize; lods];
     let mut pieces = vec![0usize; lods];
-    for part in &packet.parts {
+    for Object(part) in &packet.parts {
         let n = part.uv.len();
         ensure!(
             n > 0 && part.uv.iter().flatten().all(|x| x.is_finite()) && part.levels.len() == lods,
@@ -157,7 +183,7 @@ fn scene_packet(data: &str) -> Result<Value> {
     for name in ["ColorMap", "NormalMap", "MetalnessMap", "RoughnessMap"] {
         ensure!(packet.maps.contains_key(name), "missing {name}");
     }
-    for (name, map) in &packet.maps {
+    for (name, Object(map)) in &packet.maps {
         let size = map.size;
         ensure!(
             matches!(
@@ -173,4 +199,37 @@ fn scene_packet(data: &str) -> Result<Value> {
         json!({"kind":"scene","texture_rgba_bytes":rgba,"triangles":triangles,
         "mesh_parts_by_lod":pieces,"frames":packet.times.len()}),
     )
+}
+
+#[test]
+fn scene_requires_named_records_and_typed_part_fields() {
+    let map = json!({"size":1,"rgba":"AAAAAA=="});
+    let part = json!({"name":"A\"B","double_sided":false,"uv":[[0,0],[1,0],[0,1]],
+        "poses":[BASE64_STANDARD.encode([0; 36])],"keys":[1],"levels":[[0,1,2]]});
+    let scene = json!({"version":1,"times":[0],"parts":[part],"fps":24,
+        "maps":{"ColorMap":map,"MetalnessMap":map,"RoughnessMap":map,"NormalMap":map}});
+    scene_packet(&scene.to_string()).unwrap();
+
+    let positional = json!([1, [0], [part], scene["maps"]]);
+    assert!(scene_packet(&positional.to_string()).is_err());
+    let mut invalid = scene.clone();
+    invalid["maps"]["ColorMap"] = json!([1, "AAAAAA=="]);
+    assert!(scene_packet(&invalid.to_string()).is_err());
+    let mut invalid = scene;
+    invalid["parts"][0] = json!([
+        part["name"],
+        false,
+        part["uv"],
+        part["poses"],
+        part["keys"],
+        part["levels"]
+    ]);
+    assert!(scene_packet(&invalid.to_string()).is_err());
+    for (field, wrong) in [("name", json!(1)), ("double_sided", json!("false"))] {
+        invalid["parts"][0] = part.clone();
+        invalid["parts"][0].as_object_mut().unwrap().remove(field);
+        assert!(scene_packet(&invalid.to_string()).is_err());
+        invalid["parts"][0][field] = wrong;
+        assert!(scene_packet(&invalid.to_string()).is_err());
+    }
 }

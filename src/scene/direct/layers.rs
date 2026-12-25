@@ -5,7 +5,7 @@ use glam::Affine2;
 use gltf::material::AlphaMode;
 use serde::Deserialize;
 
-type Bridge = Option<(Option<usize>, Option<usize>, usize)>;
+pub(super) type Bridge = Option<(Option<usize>, Option<usize>, usize)>;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Map {
@@ -260,9 +260,6 @@ impl Layers {
         ensure!(ior == 0. || ior >= 1., "invalid refractive index");
         let cutoff = m.alpha_cutoff().unwrap_or(0.5);
         let emits = m.emissive_factor().iter().any(|&v| v > 0.);
-        let [red, green, blue, _] = m.pbr_metallic_roughness().base_color_factor();
-        let volume_tint = Vec3::new(red, green, blue);
-        ensure!(volume_tint.is_finite(), "invalid base color");
         ensure!(
             cutoff >= 0. && (0.0..=1.0).contains(&opacity),
             "invalid alpha"
@@ -336,6 +333,9 @@ impl Layers {
     }
     pub fn simple(&self) -> bool {
         self.mode == AlphaMode::Opaque && self.textures().next().is_none()
+    }
+    pub(super) fn transmissive_solid(&self) -> bool {
+        self.transmission > 0. && self.thickness > 0.
     }
     pub fn composite(&self) -> bool {
         self.sheen_map.is_some() || self.diffuse > 0. || self.distance.is_finite()

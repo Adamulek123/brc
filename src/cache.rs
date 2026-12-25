@@ -1,12 +1,13 @@
 //! One replaceable entry per frame. Never persist scores or Studio captures.
 //! A changed binary, fixture, camera profile or damaged entry forces regeneration.
 use crate::{hash, pixels::Image};
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 #[derive(Clone)]
@@ -53,6 +54,24 @@ impl Cache {
         }
     }
 }
+// Publish only complete, verified files. Closing the writer before rename or
+// removal also allows cleanup on Windows. Never remove another writer's file.
+fn replace<T>(path: &Path, write: impl FnOnce(fs::File) -> Result<T>) -> Result<T> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_extension(format!("tmp-{}-{id}", std::process::id()));
+    let file = fs::File::create_new(&temp)?;
+    let result = write(file).and_then(|value| {
+        fs::rename(&temp, path)?;
+        Ok(value)
+    });
+    if let Err(error) = &result {
+        fs::remove_file(&temp)
+            .with_context(|| format!("{error}. Failed to remove {}", temp.display()))?;
+    }
+    result
+}
+
 impl Entry {
     pub fn load(&self, stem: &Path) -> Option<Hit> {
         let mut file = fs::File::open(&self.path).ok()?;
@@ -71,40 +90,37 @@ impl Entry {
         if image_len >= tail || len > 32 * 1024 * 1024 {
             return None;
         }
-        let mut packet_hash = Sha256::new();
-        let mut dest = fs::File::create(stem.with_extension("json")).ok()?;
-        let mut scratch = vec![0u8; remaining.min(128 * 1024)];
-        while remaining > 0 {
-            let count = remaining.min(scratch.len());
-            let block = &mut scratch[..count];
-            file.read_exact(block).ok()?;
-            packet_hash.update(&*block);
-            dest.write_all(block).ok()?;
-            remaining -= count;
-        }
-        let digest = crate::hex(&packet_hash.finalize());
-        let mut data = vec![0; tail];
-        file.read_exact(&mut data).ok()?;
-        let mut h = Sha256::new();
-        h.update(self.key.as_bytes());
-        h.update(&header[96..]);
-        h.update(digest.as_bytes());
-        h.update(&data);
-        if h.finalize()[..] != header[64..96] {
-            return None;
-        }
-        Some(Hit {
-            digest,
-            data,
-            image_len,
+        replace(&stem.with_extension("json"), |mut dest| {
+            let mut packet_hash = Sha256::new();
+            let mut scratch = vec![0u8; remaining.min(128 * 1024)];
+            while remaining > 0 {
+                let count = remaining.min(scratch.len());
+                let block = &mut scratch[..count];
+                file.read_exact(block)?;
+                packet_hash.update(&*block);
+                dest.write_all(block)?;
+                remaining -= count;
+            }
+            let digest = crate::hex(&packet_hash.finalize());
+            let mut data = vec![0; tail];
+            file.read_exact(&mut data)?;
+            let mut h = Sha256::new();
+            h.update(self.key.as_bytes());
+            h.update(&header[96..]);
+            h.update(digest.as_bytes());
+            h.update(&data);
+            ensure!(h.finalize()[..] == header[64..96], "invalid cache checksum");
+            Ok(Hit {
+                digest,
+                data,
+                image_len,
+            })
         })
+        .ok()
     }
     pub fn store(&self, path: &Path, digest: &str, image: &[u8], panel: &[u8]) -> Result<()> {
         let mut packet = fs::File::open(path)?;
         fs::create_dir_all(self.path.parent().unwrap())?;
-        let temp = self
-            .path
-            .with_extension(format!("tmp-{}", std::process::id()));
         let mut h = Sha256::new();
         h.update(self.key.as_bytes());
         let lengths = [
@@ -115,17 +131,17 @@ impl Entry {
         h.update(digest.as_bytes());
         h.update(image);
         h.update(panel);
-        let mut file = BufWriter::new(fs::File::create(&temp)?);
-        file.write_all(self.key.as_bytes())?;
-        file.write_all(&h.finalize())?;
-        file.write_all(lengths.as_flattened())?;
-        std::io::copy(&mut packet, &mut file)?;
-        file.write_all(image)?;
-        file.write_all(panel)?;
-        file.flush()?;
-        drop(file);
-        fs::rename(&temp, &self.path)?;
-        Ok(())
+        replace(&self.path, |file| {
+            let mut file = BufWriter::new(file);
+            file.write_all(self.key.as_bytes())?;
+            file.write_all(&h.finalize())?;
+            file.write_all(lengths.as_flattened())?;
+            std::io::copy(&mut packet, &mut file)?;
+            file.write_all(image)?;
+            file.write_all(panel)?;
+            file.flush()?;
+            Ok(())
+        })
     }
 }
 impl Hit {
@@ -186,16 +202,30 @@ fn verify_all_inputs_and_cached_parts_before_reuse() -> Result<()> {
             .is_none()
     );
     let clean = fs::read(&entry.path)?;
+    let failed = replace(&entry.path, |mut file| -> Result<()> {
+        file.write_all(b"partial")?;
+        anyhow::bail!("interrupted write")
+    });
+    assert!(failed.is_err());
+    assert_eq!(fs::read(&entry.path)?, clean);
+    fs::write(stem.with_extension("json"), b"previous")?;
+    let outputs = fs::read_dir(&root)?.count();
     for offset in [0, 64, 96, 104, 104 + packet.len(), clean.len() - 1] {
         let mut bytes = clean.clone();
         bytes[offset] ^= 1;
         fs::write(&entry.path, bytes)?;
         assert!(entry.load(&stem).is_none());
+        assert_eq!(fs::read(stem.with_extension("json"))?, b"previous");
     }
     fs::write(&entry.path, &clean[..40])?;
     assert!(entry.load(&stem).is_none());
+    assert_eq!(fs::read_dir(&root)?.count(), outputs);
     entry.store(&source, &digest, &image, &image)?;
     assert!(entry.load(&stem).is_some());
+    let blocked = cache.slot("case/2", "fixture", 4, None);
+    fs::create_dir(&blocked.path)?;
+    assert!(blocked.store(&source, &digest, &image, &image).is_err());
+    assert_eq!(fs::read_dir(root.join("case"))?.count(), 2);
     fs::remove_dir_all(root)?;
     Ok(())
 }

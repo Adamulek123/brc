@@ -153,11 +153,12 @@ impl Mesh {
             }
         }
         ensure!(used.into_iter().all(|v| v), "unused static vertex");
-        for indices in std::iter::once(&self.indices).chain(self.far.iter()) {
+        ensure!(self.indices.len().is_multiple_of(3), "invalid face list");
+        if let Some(indices) = &self.far {
             ensure!(
                 !indices.is_empty()
                     && indices.len().is_multiple_of(3)
-                    && indices.len() <= self.indices.len()
+                    && indices.len() < self.indices.len()
                     && indices.iter().all(|&i| (i as usize) < vertices.len()),
                 "invalid face list"
             );
@@ -165,6 +166,22 @@ impl Mesh {
         Ok((vertices, bounds))
     }
 }
+
+#[test]
+fn explicit_far_mesh_must_reduce_triangle_count() {
+    let mut mesh = Mesh {
+        pose: BASE64_STANDARD.encode([0; 48]),
+        uv: vec![[0.; 2]; 4],
+        indices: vec![0, 1, 2, 1, 2, 3],
+        far: None,
+    };
+    mesh.unpack().unwrap();
+    mesh.far = Some(mesh.indices.clone());
+    assert!(mesh.unpack().is_err());
+    mesh.far = Some(vec![0, 1, 2]);
+    mesh.unpack().unwrap();
+}
+
 fn extend(boxes: &mut Bounds, b: Bounds) {
     for k in 0..3 {
         boxes[0][k] = boxes[0][k].min(b[0][k]);

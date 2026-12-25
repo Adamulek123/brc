@@ -1,6 +1,6 @@
 //! Transfer high-poly shading onto a simplified surface through a shared UV
 //! chart. Uncovered and multiply-covered texels keep the original map.
-use super::{Part, Stage};
+use super::{Part, Stage, raster::TangentFrame};
 use anyhow::Result;
 use base64::prelude::*;
 use glam::{Quat, Vec2, Vec3};
@@ -92,12 +92,7 @@ fn transfer(
     if !(0.5..0.99999).contains(&n.dot(high)) {
         return None;
     }
-    let [a, b, c] = positions;
-    let [u, v, w] = tex;
-    let sign = (v - u).perp_dot(w - u).signum();
-    let t = ((b - a) * (w - u).y - (c - a) * (v - u).y) * sign;
-    let t = (t - n * t.dot(n)).try_normalize()?;
-    let b = -sign * n.cross(t);
+    let (t, b) = TangentFrame::new(positions, tex).axes(n)?;
     let bump = Vec3::new(pixel[0] as f32, pixel[1] as f32, pixel[2] as f32) / 127.5 - Vec3::ONE;
     let local = Vec3::new(t.dot(high), b.dot(high), n.dot(high));
     let rotated = Quat::from_rotation_arc(Vec3::Z, local) * bump;
@@ -232,6 +227,19 @@ mod tests {
         assert!(transfer(Vec3::Z, detail, pos, uv, &[170, 128, 249]).unwrap()[0] > a[0]);
         for n in [Vec3::Z, Vec3::ZERO, Vec3::NEG_Z, Vec3::X] {
             assert!(transfer(Vec3::Z, n, pos, uv, &flat).is_none());
+        }
+    }
+
+    #[test]
+    fn baked_detail_round_trips_through_the_shader() {
+        let pos = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let n = Vec3::new(0.2, 0., 1.).normalize();
+        let detail = Vec3::new(0.3, 0.6, 1.).normalize();
+        for u in [Vec2::X, Vec2::NEG_X] {
+            let uv = [Vec2::ZERO, u, Vec2::new(0.5, 1.)];
+            let rgb = transfer(n, detail, pos, uv, &[128, 128, 255]).unwrap();
+            let reconstructed = TangentFrame::new(pos, uv).mapped_normal(n, &rgb);
+            assert!(reconstructed.distance(detail) < 0.015);
         }
     }
 

@@ -5,10 +5,12 @@ type Rect = (usize, usize, usize, usize);
 
 fn contrast(pixels: &[[u8; 10]], side: usize) -> f32 {
     let mut sum = 0u64;
-    for y in 2..side - 3 {
-        for x in 2..side - 3 {
-            let i = y * side + x;
-            for j in [i + 1, i + side] {
+    let interior = side - 4;
+    for (dx, dy) in [(1, 0), (0, 1)] {
+        for y in 2..side - 2 - dy {
+            for x in 2..side - 2 - dx {
+                let i = y * side + x;
+                let j = i + dx + dy * side;
                 for (c, (&a, &b)) in pixels[i].iter().zip(&pixels[j]).enumerate() {
                     let weight = if c < 4 || c == 9 { 3 } else { 1 };
                     sum += weight * u64::from(a.abs_diff(b));
@@ -16,7 +18,16 @@ fn contrast(pixels: &[[u8; 10]], side: usize) -> f32 {
             }
         }
     }
-    sum as f32 / ((side - 5).pow(2) * 2 * 20) as f32
+    sum as f32 / (interior * (interior - 1) * 2 * 20) as f32
+}
+
+#[test]
+fn probe_contrast_counts_both_neighbors_at_every_corner() {
+    for (x, y) in [(2, 2), (2, 29), (29, 2), (29, 29)] {
+        let mut pixels = vec![[0; 10]; 32 * 32];
+        pixels[y * 32 + x] = [255; 10];
+        assert_eq!(contrast(&pixels, 32), 255. / (28. * 27.));
+    }
 }
 
 // Split the longer axis, retaining enough space for every leaf's gutter.

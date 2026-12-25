@@ -10,6 +10,12 @@ The source checkout carries reference frames and inputs. The small kit includes 
 ./target/release/brc --all --scores-only --against baselines/preview.json --brief --json
 ```
 
+Fixture hashes include the sample count and decoded albedo dimensions. The two
+original pinned score files and byte-identical copies remain valid with the
+original catalog. Regenerate other older runs before using them with `--against`
+because they did not record those inputs. Keep the original evidence.
+
+
 The optional PowerShell helper `pwsh -File scripts/check.ps1 -All` handles local development on Windows.
 
 The first build downloads locked crates. Subsequent runs need no Blender, network, Python or Studio. To bypass Cargo startup, run `target/release/brc --help`. The binary checks absolute quality by default. The wrapper checks regressions by default. Use `-FailFast` to stop after the first failed case in the selected gate. Each case finishes its sequence so motion errors remain visible.

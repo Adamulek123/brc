@@ -2,17 +2,31 @@
 //! Decode and reduce one image at a time when the full stack would exceed
 //! the normal allowance. External images still use the ordinary read limit.
 use super::{Context, Pixels, Result, ensure};
-pub(super) fn divisor(
-    images: &[gltf::Image],
-    used: &[bool],
-    alpha: &[bool],
-    bin: &[u8],
-) -> Result<usize> {
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Usage {
+    pub color: bool,
+    pub data: bool,
+    pub alpha: bool,
+}
+
+impl Usage {
+    pub fn used(self) -> bool {
+        self.color || self.data
+    }
+
+    pub fn mixed(self) -> bool {
+        self.color && self.data
+    }
+}
+
+pub(super) fn divisor(images: &[gltf::Image], usage: &[Usage], bin: &[u8]) -> Result<usize> {
     const MIB: usize = 1024 * 1024;
     let mut sizes = Vec::new();
     let mut total = 0usize;
-    for (i, image) in images.iter().enumerate() {
-        if !used[i] {
+    let mut fixed = 0;
+    for (image, planes) in images.iter().zip(usage) {
+        if !planes.used() {
             continue;
         }
         let gltf::image::Source::View { view, mime_type } = image.source() else {
@@ -39,19 +53,24 @@ pub(super) fn divisor(
             (1..=4096).contains(&w) && (1..=4096).contains(&h),
             "invalid texture size"
         );
-        let channels = 3 + usize::from(alpha[i]);
+        let channels = 3 + usize::from(planes.alpha);
         total += w * h * channels;
         ensure!(total <= 512 * MIB, "texture decode work limit exceeded");
-        sizes.push((w, h, channels));
+        if planes.mixed() {
+            fixed += w * h * channels;
+        } else {
+            sizes.push((w, h, channels));
+        }
     }
     let mut div = 1;
     while total > 96 * MIB {
         ensure!(div < 4096, "texture budget exceeded");
         div *= 2;
-        total = sizes
-            .iter()
-            .map(|&(w, h, c)| w.div_ceil(div) * h.div_ceil(div) * c)
-            .sum();
+        total = fixed
+            + sizes
+                .iter()
+                .map(|&(w, h, c)| w.div_ceil(div) * h.div_ceil(div) * c)
+                .sum::<usize>();
     }
     Ok(div)
 }
@@ -168,7 +187,7 @@ impl Pixels {
 pub(super) fn filtered(
     material: &super::Material,
     images: &[Option<Pixels>],
-    width: usize,
+    [width, height]: [usize; 2],
 ) -> Vec<(super::Map, Pixels)> {
     use super::Vec2;
     let span = if material.min.min_element() < -0.0001 || material.max.max_element() > 1.0001 {
@@ -189,9 +208,9 @@ pub(super) fn filtered(
         let image = images[map.index].as_ref().expect("referenced image");
         let size = Vec2::new(image.width as f32, image.height as f32);
         let matrix = map.transform.unwrap_or_default().matrix2;
-        let minification = ((size * matrix.x_axis).length() * span.x)
-            .min((size * matrix.y_axis).length() * span.y)
-            / (width - 4) as f32;
+        let dx = (size * matrix.x_axis).length() * span.x / (width - 4) as f32;
+        let dy = (size * matrix.y_axis).length() * span.y / (height - 4) as f32;
+        let minification = dx.min(dy);
         if minification < 4. {
             continue;
         }
@@ -208,6 +227,58 @@ pub(super) fn filtered(
         }
     }
     filtered
+}
+
+#[test]
+fn shared_color_and_data_planes_are_charged_at_full_size() {
+    use serde_json::json;
+    // The sizing pass needs only the image dimensions.
+    let mut header = [0; 24];
+    header[16..].copy_from_slice(&4096u32.to_be_bytes().repeat(2));
+    let doc = gltf::Document::from_json(
+        serde_json::from_value(json!({
+            "asset":{"version":"2.0"},
+            "buffers":[{"byteLength":24}],
+            "bufferViews":[{"buffer":0, "byteLength":24}],
+            "images": vec![json!({"bufferView":0,"mimeType":"image/png"}); 6]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let images: Vec<_> = doc.images().collect();
+    let mut usage = [Usage {
+        color: true,
+        ..Usage::default()
+    }; 6];
+    assert_eq!(divisor(&images, &usage, &header).unwrap(), 2);
+    usage[0].data = true;
+    assert_eq!(divisor(&images, &usage, &header).unwrap(), 4);
+    usage[1].data = true;
+    assert!(divisor(&images, &usage, &header).is_err());
+}
+
+#[test]
+fn filter_uses_each_interior_axis() {
+    let mut m = super::tinted_material(
+        serde_json::json!({"normalTexture":{"index":0}}),
+        glam::Vec4::ONE,
+    )
+    .unwrap();
+    let images = [Some(Pixels {
+        width: 256,
+        height: 512,
+        data: vec![0; 256 * 512 * 3],
+        alpha: vec![],
+    })];
+    let level = filtered(&m, &images, [64, 128]);
+    assert_eq!((level[0].1.width, level[0].1.height), (64, 128));
+    assert!(filtered(&m, &images, [128, 64]).is_empty());
+    m.normal
+        .as_mut()
+        .unwrap()
+        .transform([0.; 2], std::f32::consts::FRAC_PI_2, [1.; 2])
+        .unwrap();
+    assert_eq!(filtered(&m, &images, [128, 64]).len(), 1);
 }
 
 #[test]

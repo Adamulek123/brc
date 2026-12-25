@@ -27,13 +27,39 @@ struct Grid {
     area: f32,
 }
 
+// A corner count alone cannot distinguish a complete cell from a
+// duplicated triangle and a hole. Each pair must omit opposite corners.
+fn covered(faces: &[&[u32; 3]], slots: &[[u8; 2]], w: usize, h: usize) -> bool {
+    let mut missing = vec![0u8; (w - 1) * (h - 1)];
+    for tri in faces {
+        let coords = tri.map(|id| slots[id as usize]);
+        let x = coords.iter().map(|p| p[0]).min().unwrap();
+        let y = coords.iter().map(|p| p[1]).min().unwrap();
+        let mut mask = 0b1111u8;
+        for [u, v] in coords {
+            if u - x > 1 || v - y > 1 {
+                return false;
+            }
+            mask &= !(1 << ((u - x) + 2 * (v - y)));
+        }
+        if mask.count_ones() != 1 {
+            return false;
+        }
+        missing[y as usize * (w - 1) + x as usize] |= mask;
+    }
+    missing.iter().all(|&m| matches!(m, 0b1001 | 0b0110))
+}
+
 fn grids(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Option<(Vec<Grid>, Vec<usize>)> {
     let mut links = vec![vec![]; verts.len()];
     let mut owners = vec![usize::MAX; verts.len()];
-    for tri in idx.chunks_exact(3) {
-        for i in 0..3 {
-            links[tri[i] as usize].push(tri[(i + 1) % 3]);
-        }
+    let mut slots = vec![[0u8; 2]; verts.len()];
+    let (triangles, tail) = idx.as_chunks::<3>();
+    if !tail.is_empty() {
+        return None;
+    }
+    for (corner, &id) in idx.iter().enumerate() {
+        links[id as usize].push(corner as u32);
     }
     let point = |i: u32| Vec3::from_slice(&verts[i as usize]);
     let tex = |i: u32| Vec2::from_array(uv[i as usize]);
@@ -46,7 +72,7 @@ fn grids(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Option<(Vec<Grid>,
         let mut ids = Vec::new();
         let mut lo = Vec2::ONE;
         let mut hi = Vec2::ZERO;
-        let mut corners = 0;
+        let mut faces = Vec::new();
         while let Some(i) = stack.pop() {
             let neighbors = std::mem::take(&mut links[i as usize]);
             if !neighbors.is_empty() {
@@ -54,8 +80,14 @@ fn grids(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Option<(Vec<Grid>,
                 owners[i as usize] = root;
                 lo = lo.min(tex(i));
                 hi = hi.max(tex(i));
-                corners += neighbors.len();
-                stack.extend(neighbors);
+                for corner in neighbors {
+                    let corner = corner as usize;
+                    let tri = &triangles[corner / 3];
+                    if corner.is_multiple_of(3) {
+                        faces.push(tri);
+                    }
+                    stack.push(tri[(corner + 1) % 3]);
+                }
             }
         }
         let span = hi - lo;
@@ -71,22 +103,27 @@ fn grids(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Option<(Vec<Grid>,
             coords.dedup_by(|a, b| (*a - *b).abs() < EPS);
         }
         let [w, h] = axes.each_ref().map(Vec::len);
-        if w * h != ids.len()
-            || corners != 6 * (w - 1) * (h - 1)
-            || w.min(h) < 2
+        if w.min(h) < 2
             || w.max(h) > 128
+            || w * h != ids.len()
+            || faces.len() != 2 * (w - 1) * (h - 1)
             || grids.len() >= 64
         {
             return None;
         }
         let mut rows = vec![vec![u32::MAX; w]; h];
         for i in ids {
-            let [x, y] = std::array::from_fn(|k| axes[k].partition_point(|&c| c < tex(i)[k] - EPS));
+            let [x, y] =
+                std::array::from_fn(|k| axes[k].partition_point(|&c| tex(i)[k] - c >= EPS));
             let slot = rows.get_mut(y)?.get_mut(x)?;
             if *slot != u32::MAX {
                 return None;
             }
             *slot = i;
+            slots[i as usize] = [x as u8, y as u8];
+        }
+        if !covered(&faces, &slots, w, h) {
+            return None;
         }
         let area = rows
             .windows(2)
@@ -130,7 +167,10 @@ fn opposite(a: &Grid, b: &Grid, verts: &[[f32; 6]], flip: usize) -> bool {
     true
 }
 
-fn same_paint(a: &Grid, b: &Grid, uv: &[[f32; 2]], sample: &impl Fn([f32; 2]) -> [u8; 4]) -> bool {
+// Base color and optical alpha, then effective linear emission.
+type Paint = ([u8; 4], [u8; 3]);
+
+fn same_paint(a: &Grid, b: &Grid, uv: &[[f32; 2]], sample: &impl Fn([f32; 2]) -> Paint) -> bool {
     // Sample corresponding points on the surfaces. An inner shell may
     // have a slightly different unwrap because its arc lengths differ.
     let remap = |axis: usize, t: f32| {
@@ -153,6 +193,7 @@ fn same_paint(a: &Grid, b: &Grid, uv: &[[f32; 2]], sample: &impl Fn([f32; 2]) ->
     };
     const SIDE: usize = 32;
     let mut rgb = 0;
+    let mut glow = 0;
     let mut alpha = 0;
     let mut bias = 0i32;
     for y in 0..SIDE {
@@ -160,16 +201,18 @@ fn same_paint(a: &Grid, b: &Grid, uv: &[[f32; 2]], sample: &impl Fn([f32; 2]) ->
             let t = a
                 .rect
                 .at((Vec2::new(x as f32, y as f32) + 0.5) / SIDE as f32);
-            let front = sample(t.to_array());
-            let back = sample([remap(0, t.x), remap(1, t.y)]);
+            let (front, front_glow) = sample(t.to_array());
+            let (back, back_glow) = sample([remap(0, t.x), remap(1, t.y)]);
             for k in 0..3 {
                 rgb += usize::from(front[k].abs_diff(back[k]));
+                glow += usize::from(front_glow[k].abs_diff(back_glow[k]));
             }
             alpha += usize::from(front[3].abs_diff(back[3]));
             bias += i32::from(front[3]) - i32::from(back[3]);
         }
     }
     rgb <= SIDE * SIDE * 3 * 6
+        && glow <= SIDE * SIDE * 3 * 6
         && alpha <= SIDE * SIDE * 6
         && bias.unsigned_abs() as usize <= SIDE * SIDE * 2
 }
@@ -220,7 +263,7 @@ impl Plan {
         idx: &[u32],
         verts: &[[f32; 6]],
         uv: &[[f32; 2]],
-        sample: impl Fn([f32; 2]) -> [u8; 4],
+        sample: impl Fn([f32; 2]) -> Paint,
     ) -> Option<Self> {
         if idx.len() > 3 * 32768 || verts.len() > 65536 || verts.len() != uv.len() {
             return None;
@@ -511,6 +554,19 @@ mod tests {
     }
 
     #[test]
+    fn grid_requires_complementary_halves_and_keeps_exact_eps_spacing() {
+        let uv = [[0., 0.], [EPS, 0.], [1., 0.], [0., 1.], [EPS, 1.], [1., 1.]];
+        let vertices = uv.map(|[x, y]| [x, y, 0., 0., 0., 1.]);
+        let mut faces = [0, 1, 3, 3, 1, 4, 1, 2, 5, 1, 5, 4];
+        let (charts, _) = grids(&faces, &vertices, &uv).unwrap();
+        assert_eq!(charts[0].rows[0], [0, 1, 2]);
+        for bad in [[0, 1, 3], [0, 1, 4], [0, 2, 4], [1, 1, 4]] {
+            faces[3..6].copy_from_slice(&bad);
+            assert!(grids(&faces, &vertices, &uv).is_none());
+        }
+    }
+
+    #[test]
     fn validates_both_sides_before_sharing_a_chart() {
         let mut vertices = Vec::new();
         let mut uv = Vec::new();
@@ -531,7 +587,7 @@ mod tests {
                 indices.extend(cell);
             }
         }
-        let plain = |_| [127, 164, 255, 255];
+        let plain = |_| ([127, 164, 255, 255], [0; 3]);
         let plan = Plan::new(&indices, &vertices, &uv, plain).unwrap();
         // These planar sheets have equal area. The stable area sort takes
         // the last chart as the representative, with its original winding.
@@ -548,7 +604,7 @@ mod tests {
         assert!(plan.reduce(1).is_none());
         assert!(
             Plan::new(&indices, &vertices, &uv, |p| if p[0] > 0.5 {
-                [127, 164, 255, 0]
+                ([127, 164, 255, 0], [0; 3])
             } else {
                 plain(p)
             })
@@ -556,9 +612,15 @@ mod tests {
         );
         assert!(
             Plan::new(&indices, &vertices, &uv, |p| if p[0] > 0.5 {
-                [0, 0, 0, 255]
+                ([0, 0, 0, 255], [0; 3])
             } else {
                 plain(p)
+            })
+            .is_none()
+        );
+        assert!(
+            Plan::new(&indices, &vertices, &uv, |p| {
+                (plain(p).0, if p[0] > 0.5 { [255, 0, 0] } else { [0; 3] })
             })
             .is_none()
         );

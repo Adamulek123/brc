@@ -21,10 +21,42 @@ fn decode(data: &str) -> Result<Vec<(Vec3, Vec3)>> {
         .collect())
 }
 
-fn color(tex: &[u8], n: Vec3, t: Vec3, b: Vec3) -> (Vec3, Vec3, f32) {
+// The atlas points down in V, while the normal map points up in green.
+// Bake and shade in the same orthonormal frame, including on mirrored UVs.
+pub(super) struct TangentFrame {
+    tangent: Vec3,
+    orientation: Vec3,
+}
+
+impl TangentFrame {
+    pub(super) fn new([a, b, c]: [Vec3; 3], [u, v, w]: [Vec2; 3]) -> Self {
+        let sign = (v - u).perp_dot(w - u).signum();
+        Self {
+            tangent: ((b - a) * (w - u).y - (c - a) * (v - u).y) * sign,
+            orientation: (b - a).cross(c - a) * sign,
+        }
+    }
+
+    pub(super) fn axes(&self, n: Vec3) -> Option<(Vec3, Vec3)> {
+        let t = (self.tangent - n * self.tangent.dot(n)).try_normalize()?;
+        let b = if self.orientation.dot(n) < 0. {
+            n.cross(t)
+        } else {
+            -n.cross(t)
+        };
+        Some((t, b))
+    }
+
+    pub(super) fn mapped_normal(&self, n: Vec3, rgb: &[u8]) -> Vec3 {
+        let bump = Vec3::new(rgb[0] as f32, rgb[1] as f32, rgb[2] as f32) / 127.5 - Vec3::ONE;
+        let (t, b) = self.axes(n).unwrap_or_default();
+        (t * bump.x + b * bump.y + n * bump.z).normalize_or_zero()
+    }
+}
+
+fn color(tex: &[u8], n: Vec3, frame: &TangentFrame) -> (Vec3, Vec3, f32) {
     let c = Vec3::new(tex[0] as f32, tex[1] as f32, tex[2] as f32);
-    let bump = Vec3::new(tex[4] as f32, tex[5] as f32, tex[6] as f32) / 127.5 - Vec3::ONE;
-    let n = (t * bump.x + b * bump.y + n * bump.z).normalize_or_zero();
+    let n = frame.mapped_normal(n, &tex[4..7]);
     let metal = tex[7] as f32 / 255.;
     let rough = tex[8] as f32 / 255.;
     let l = Vec3::new(-0.4, 0.65, 0.65).normalize();
@@ -38,6 +70,7 @@ fn color(tex: &[u8], n: Vec3, t: Vec3, b: Vec3) -> (Vec3, Vec3, f32) {
 
 const W: usize = 256;
 const S: usize = W * 2;
+const FILTER_HALO: f32 = 4.;
 // The same independently calibrated Cycles screen-space camera as the original suite.
 // Each 2x2 block holds four actual sample locations, including the filter halo.
 fn location(x: usize, y: usize) -> Vec2 {
@@ -227,11 +260,7 @@ fn render(
                     let [i, j, k] = [tri[0], tri[1], tri[2]].map(|x| x as usize);
                     let [(a, na), (b, nb), (c, nc)] = [i, j, k].map(|i| verts[i]);
                     let [u, v, w] = [i, j, k].map(|i| Vec2::from_array(part.uv[i]));
-                    let det = (v - u).perp_dot(w - u).signum();
-                    let tangent =
-                        (((b - a) * (w - u).y - (c - a) * (v - u).y) * det).normalize_or_zero();
-                    let bitangent =
-                        (((c - a) * (v - u).x - (b - a) * (w - u).x) * det).normalize_or_zero();
+                    let frame = TangentFrame::new([a, b, c], [u, v, w]);
                     let [pa, pb, pc] = [a, b, c].map(project);
                     let e = (pb - pa).truncate();
                     let f = (pc - pa).truncate();
@@ -239,8 +268,8 @@ fn render(
                     if area.abs() < 1e-7 || (!part.double_sided && area > 0.) {
                         continue;
                     }
-                    let lo = pa.min(pb).min(pc) - Vec3::splat(4.);
-                    let hi = pa.max(pb).max(pc) + Vec3::splat(4.);
+                    let lo = pa.min(pb).min(pc) - Vec3::splat(FILTER_HALO);
+                    let hi = pa.max(pb).max(pc) + Vec3::splat(FILTER_HALO);
                     let rows = (lo.y as usize).max(first)..(hi.y.ceil() as usize).min(last);
                     let left = lo.x as usize;
                     let right = (hi.x.ceil() as usize).min(S);
@@ -284,8 +313,7 @@ fn render(
                                     * 10;
                                 let normal = (na * weights.x + nb * weights.y + nc * weights.z)
                                     .normalize_or_zero();
-                                let (base, lit, alpha) =
-                                    color(&atlas[p..p + 10], normal, tangent, bitangent);
+                                let (base, lit, alpha) = color(&atlas[p..p + 10], normal, &frame);
                                 if alpha == 0. {
                                     continue;
                                 }
@@ -399,12 +427,11 @@ fn render(
     for (_, x, y, z, r) in &stage.particles[frame] {
         let p = project(Vec3::new(*x, *y, *z));
         let radius = r * p.z * W as f32 / 18f32.to_radians().tan();
-        for y in (p.y - radius) as usize..((p.y + radius).ceil() as usize).min(S) {
-            for x in (p.x - radius) as usize..((p.x + radius).ceil() as usize).min(S) {
+        let extent = radius + FILTER_HALO;
+        for y in (p.y - extent) as usize..((p.y + extent).ceil() as usize).min(S) {
+            for x in (p.x - extent) as usize..((p.x + extent).ceil() as usize).min(S) {
                 let j = y * S + x;
-                if p.z > out.z[j]
-                    && (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - p.truncate()).length_squared()
-                        < radius * radius
+                if p.z > out.z[j] && location(x, y).distance_squared(p.truncate()) < radius * radius
                 {
                     out.lit[j] = Vec3::splat(255.);
                     if let Some(base) = out.base.get_mut(j) {
@@ -689,6 +716,27 @@ fn camera_vectors_preserve_all_calibrated_samples() {
                 assert_eq!(Vec2::new(sx[lane], sy[lane]), location(x + lane, y));
             }
         }
+    }
+}
+
+#[test]
+fn particles_cover_calibrated_samples_including_the_filter_halo() {
+    let mut stage: Stage = serde_json::from_value(json!({
+        "size":1,"tiles":[],"objects":[],"issues":[],
+        "center":[0.,0.,0.],"scale":1.,"times":[1],
+        "fps":24.,"bones":{},"particles":[[]],"clips":[]
+    }))
+    .unwrap();
+    // Center a tiny disk on a sample outside its nominal grid cell.
+    let center = location(255, 253);
+    let scale = 8. * 18f32.to_radians().tan() / W as f32;
+    let offset = (center - Vec2::splat(W as f32)) * scale;
+    stage.particles[0].push(("dot".into(), offset.x, -offset.y, 0., 0.1 * scale));
+    let buf = render(&stage, &[], &[], &[], 0, 0, Score).unwrap();
+    assert_eq!(buf.owner[253 * S + 255], (u32::MAX, 1));
+    for (i, &depth) in buf.z.iter().enumerate() {
+        let inside = location(i % S, i / S).distance(center) < 0.1;
+        assert_eq!(depth > 0., inside, "sample {i}");
     }
 }
 

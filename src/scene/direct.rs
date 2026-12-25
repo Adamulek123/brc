@@ -257,6 +257,19 @@ impl Pixels {
     }
 }
 
+fn linear(x: f32) -> f32 {
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn decode_table() -> &'static [f32; 256] {
+    static TABLE: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| std::array::from_fn(|i| linear(i as f32 / 255.)))
+}
+
 // The target shares a color between reflection and emission. Preserve the
 // brighter component per channel, then solve min ||mask * color - glow||².
 fn emissive_tint(surface: Vec3, glow: Vec3) -> (Vec3, f32) {
@@ -300,6 +313,27 @@ struct Material {
 }
 
 impl Material {
+    fn glow(
+        &self,
+        emissive: Option<Sample<'_>>,
+        uv: Vec2,
+        bridge: layers::Bridge,
+        decode: &[f32; 256],
+    ) -> Vec3 {
+        let glow = self.emission
+            * emissive.map_or(Vec3::ONE, |i| i.rgb(uv, Some(decode), bridge))
+            * self.layers.emissive_strength;
+        glow / glow.max_element().max(1.)
+    }
+
+    // The bridge leaves AO disconnected. On backlit assemblies baking
+    // indirect shadows into the directly lit tint darkens illuminated trim.
+    fn active_ao(&self, options: PaintOptions) -> Option<f32> {
+        self.ao
+            .filter(|_| !self.ignored_ao && !options.blender_atlas && !options.backlit_atlas)
+            .map(|_| self.occlusion_strength)
+    }
+
     fn textured_volume(&self, images: &[Option<Pixels>]) -> bool {
         // Adding a constant white texture to either binding must not
         // activate the response for a uniform material. Only roughness
@@ -347,6 +381,14 @@ impl Material {
     fn new(m: gltf::Material<'_>, file: &gltf::Document, factor: glam::Vec4) -> Result<Self> {
         let p = m.pbr_metallic_roughness();
         let base = p.base_color_factor();
+        let metal = p.metallic_factor();
+        let rough = p.roughness_factor();
+        ensure!(
+            base.iter().all(|c| (0.0..=1.0).contains(c)),
+            "invalid base color"
+        );
+        ensure!((0.0..=1.0).contains(&metal), "invalid metallic factor");
+        ensure!((0.0..=1.0).contains(&rough), "invalid roughness factor");
         let layers = Layers::new(&m, file, base[3] * factor.w)?;
         let alpha = layers.opacity(1.);
         let emission = Vec3::from_array(m.emissive_factor());
@@ -400,8 +442,8 @@ impl Material {
                     )
                 })
                 .transpose()?,
-            metal: p.metallic_factor(),
-            rough: p.roughness_factor(),
+            metal,
+            rough,
             layers,
             min: Vec2::splat(f32::INFINITY),
             max: Vec2::splat(f32::NEG_INFINITY),
@@ -536,32 +578,18 @@ impl Material {
         let mips = if let Some(maps) = sheets {
             maps
         } else if filter && !blender_atlas && panel.is_none() && relief.is_none() {
-            mip::filtered(self, images, height)
+            mip::filtered(self, images, [width, height])
         } else {
             Vec::new()
         };
         let image = |id: Option<Map>| id.map(|m| Sample::new(m, images, &mips));
         let (color, mr, normal) = (image(self.color), image(self.mr), image(self.normal));
         let (ao, emissive) = (image(self.ao), image(self.emissive));
-        // The bridge samples image pixels at point centers and leaves glTF
-        // occlusion disconnected. For a backlit assembly, painting indirect
-        // shadows into the directly lit tint darkens its illuminated trim.
-        let strength = if blender_atlas || backlit_atlas {
-            0.
-        } else {
-            self.occlusion_strength
-        };
+        let strength = self.active_ao(options).unwrap_or_default();
         let composite = !colors.is_empty()
             || strength > 0.
             || self.emission != Vec3::ZERO
             || self.layers.composite();
-        let linear = |x: f32| {
-            if x <= 0.04045 {
-                x / 12.92
-            } else {
-                ((x + 0.055) / 1.055).powf(2.4)
-            }
-        };
         let srgb = |x: f32| {
             if x <= 0.0031308 {
                 x * 12.92
@@ -572,7 +600,7 @@ impl Material {
         let byte = |x: f32| (x * 255. + 0.5) as u8;
         let sheen = self.layers.sheen;
         let tint = sheen.max_element();
-        let decode: [f32; 256] = std::array::from_fn(|i| linear(i as f32 / 255.));
+        let decode = decode_table();
         let transfer: [[u8; 256]; 3] = if composite {
             [[0; 256]; 3]
         } else {
@@ -595,7 +623,7 @@ impl Material {
             // of AO and emission. Apply the composite in linear light.
             let c = color.map_or(Vec3::ONE, |i| i.rgb(uv, None, bridge));
             let indices = c.to_array().map(|x| byte(x) as usize);
-            let sheen = self.layers.sheen_color(uv, bridge, &decode, &image);
+            let sheen = self.layers.sheen_color(uv, bridge, decode, &image);
             let (rgb, mut mask) = if composite {
                 let base = self.base * Vec3::from_array(indices.map(|i| decode[i])) * tint;
                 let occlusion = if strength == 0. {
@@ -607,13 +635,10 @@ impl Material {
                 };
                 let visibility = 1. + strength * (occlusion - 1.);
                 let shaded =
-                    self.layers.shade(base, sheen, uv, bridge, &decode, &image) * visibility;
-                let glow = self.emission
-                    * emissive.map_or(Vec3::ONE, |i| i.rgb(uv, Some(&decode), bridge));
+                    self.layers.shade(base, sheen, uv, bridge, decode, &image) * visibility;
                 // As in the Blender bridge the runtime has one shared tint
                 // and a scalar mask. Occlusion never attenuates emission.
-                let glow = glow * self.layers.emissive_strength;
-                let glow = glow / glow.max_element().max(1.);
+                let glow = self.glow(emissive, uv, bridge, decode);
                 let backlit = panel.is_some()
                     || (adaptive
                         && self.layers.backlit_coating
@@ -714,7 +739,7 @@ impl Material {
             };
             let rough = self
                 .layers
-                .specular_width(rough, metal, uv, bridge, &image, &decode);
+                .specular_width(rough, metal, uv, bridge, &image, decode);
             let (mut width, coat, outer) =
                 self.layers.roughness(rough, f0, sheen, uv, bridge, &image);
             let n = if painted_metal && coat > 0. && metal > 0. {
@@ -795,6 +820,9 @@ impl Material {
             && mr.is_none()
             && normal.is_none()
             && self.layers.simple()
+            // Pigment can alter slab coverage and the coated metal lobe.
+            && !(adaptive && self.layers.transmissive_solid())
+            && !((filter || painted_metal) && self.layers.coat > 0. && self.metal > 0.)
             && let Some(Sample { img, nearest, map }) = color
             && map.transform.is_none()
         {
@@ -926,12 +954,17 @@ pub(super) fn decode(input: &Path, smallest: usize) -> Result<Source> {
     })
 }
 
-fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<Value>)> {
-    // Gltf::from_slice would copy the entire BIN. Borrow it through image decode.
-    let glb = gltf::binary::Glb::from_slice(bytes)?;
-    let file = gltf::Document::from_json(gltf::json::deserialize::from_slice(&glb.json)?)?;
-    let bin = glb.bin.as_deref().context("missing GLB binary chunk")?;
-    ensure!(file.buffers().len()==1 && file.buffers().all(|b|matches!(b.source(),gltf::buffer::Source::Bin) && b.length()<=bin.len()),"expected one embedded GLB buffer");
+fn embedded_buffer<'a>(file: &gltf::Document, bin: &'a [u8]) -> Result<&'a [u8]> {
+    let mut buffers = file.buffers();
+    let buffer = buffers.next().context("expected one embedded GLB buffer")?;
+    ensure!(
+        buffers.next().is_none()
+            && matches!(buffer.source(), gltf::buffer::Source::Bin)
+            && buffer.length() <= bin.len(),
+        "expected one embedded GLB buffer"
+    );
+    // The BIN chunk may contain alignment padding beyond the buffer.
+    let bin = &bin[..buffer.length()];
     for view in file.views() {
         ensure!(
             view.offset()
@@ -940,6 +973,17 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
             "invalid GLB view"
         );
     }
+    Ok(bin)
+}
+
+fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<Value>)> {
+    // Gltf::from_slice would copy the entire BIN. Borrow it through image decode.
+    let glb = gltf::binary::Glb::from_slice(bytes)?;
+    let file = gltf::Document::from_json(gltf::json::deserialize::from_slice(&glb.json)?)?;
+    let bin = embedded_buffer(
+        &file,
+        glb.bin.as_deref().context("missing GLB binary chunk")?,
+    )?;
     for a in file.accessors() {
         let v = a.view().context("missing accessor view")?;
         let stride = v.stride().unwrap_or(a.size());
@@ -1060,8 +1104,20 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                 v.iter().flatten().all(|x| x.is_finite()),
                 "invalid position or normal"
             );
+            let mut idx: Vec<_> = match reader.read_indices() {
+                Some(i) => i.into_u32().collect(),
+                None => (0..v.len() as u32).collect(),
+            };
+            ensure!(
+                idx.len().is_multiple_of(3) && idx.iter().all(|i| (*i as usize) < v.len()),
+                "bad indices"
+            );
+            let mut compact = vec![u32::MAX; v.len()];
+            for &corner in &idx {
+                compact[corner as usize] = 0;
+            }
             let mat = p.material();
-            let (factor, mut colors) = tint_budget.read(&p, bin, v.len())?;
+            let (factor, mut colors) = tint_budget.read(&p, bin, &compact)?;
             // A tint belongs to a primitive, even if several share one material.
             let distinct = (!colors.is_empty() || factor != glam::Vec4::ONE)
                 .then_some((mesh.index(), p.index()));
@@ -1085,14 +1141,6 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                 }
             };
             let m = &mut materials[id];
-            let mut idx: Vec<_> = match reader.read_indices() {
-                Some(i) => i.into_u32().collect(),
-                None => (0..v.len() as u32).collect(),
-            };
-            ensure!(
-                idx.len().is_multiple_of(3) && idx.iter().all(|i| (*i as usize) < v.len()),
-                "bad indices"
-            );
             let mut primary = [m.color, m.mr, m.normal, m.emissive]
                 .into_iter()
                 .flatten()
@@ -1135,10 +1183,6 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
             };
             ensure!(uv.len() == v.len(), "UV count");
             ensure!(uv.iter().flatten().all(|x| x.is_finite()), "non-finite UV");
-            let mut compact = vec![u32::MAX; v.len()];
-            for &corner in &idx {
-                compact[corner as usize] = 0;
-            }
             let mut kept = 0;
             for (i, key) in compact.iter_mut().enumerate() {
                 if *key == u32::MAX {
@@ -1165,13 +1209,15 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
             }
             if !colors.is_empty() {
                 colors.truncate(kept);
-                if p.get(&gltf::Semantic::TexCoords(set)).is_none() {
+                let generated = p.get(&gltf::Semantic::TexCoords(set)).is_none();
+                if generated {
                     tint::unwrap(&mut v, &mut uv, &mut colors, &mut idx)?;
                 }
                 if m.tint.is_none() {
                     m.tint = Some(tint::Field {
                         object: objects.len(),
                         colors,
+                        generated,
                     });
                 }
             }
@@ -1222,18 +1268,14 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
             *uv = v.clamp(Vec2::ZERO, Vec2::ONE).to_array()
         }
     }
-    let mut used = vec![false; file.images().len()];
-    let mut alpha = vec![false; used.len()];
-    let mut color = vec![false; used.len()];
-    let mut data = vec![false; used.len()];
+    let mut usage = vec![mip::Usage::default(); file.images().len()];
     for m in &materials {
         for map in m.layers.alpha_maps(m.color) {
-            alpha[map.index] = true;
+            usage[map.index].alpha = true;
         }
         for id in m.textures() {
-            used[id.index] = true;
-            color[id.index] |= id.srgb;
-            data[id.index] |= !id.srgb;
+            usage[id.index].color |= id.srgb;
+            usage[id.index].data |= !id.srgb;
         }
     }
     if materials.iter().any(|m| m.ao.is_some()) {
@@ -1248,18 +1290,19 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
     let budget = std::sync::atomic::AtomicUsize::new(0);
     let images: Vec<_> = file.images().collect();
     let mut dependencies = vec![None; images.len()];
-    let div = mip::divisor(&images, &used, &alpha, bin)?;
+    let div = mip::divisor(&images, &usage, bin)?;
     let read = |(i, dependency): (usize, &mut Option<Value>)| {
         // Never discount an external file or force one interpretation on
         // shared RGB channels. Fit can filter each binding independently.
-        let div = if matches!(images[i].source(), gltf::image::Source::View { .. })
-            && !(color[i] && data[i])
-        {
-            div
-        } else {
-            1
-        };
-        used[i]
+        let planes = usage[i];
+        let div =
+            if matches!(images[i].source(), gltf::image::Source::View { .. }) && !planes.mixed() {
+                div
+            } else {
+                1
+            };
+        planes
+            .used()
             .then(|| {
                 Pixels::read(
                     images[i].clone(),
@@ -1267,10 +1310,10 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                     root,
                     &budget,
                     dependency,
-                    alpha[i],
+                    planes.alpha,
                     div,
                 )
-                .map(|p| p.reduced(div, color[i]))
+                .map(|p| p.reduced(div, planes.color))
             })
             .transpose()
     };
@@ -1321,6 +1364,103 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         },
         dependencies.into_iter().flatten().collect(),
     ))
+}
+
+#[test]
+fn views_must_end_before_bin_padding() {
+    let doc = |length| {
+        gltf::Document::from_json(
+            serde_json::from_value(json!({
+                "asset":{"version":"2.0"},
+                "buffers":[{"byteLength":length}],
+                "bufferViews":[{"buffer":0, "byteOffset":72, "byteLength":6}]
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let bin = [0; 80];
+    assert_eq!(embedded_buffer(&doc(78), &bin).unwrap().len(), 78);
+    assert!(embedded_buffer(&doc(77), &bin).is_err());
+    assert!(embedded_buffer(&doc(81), &bin).is_err());
+}
+
+#[cfg(test)]
+fn tinted_material(data: Value, factor: glam::Vec4) -> Result<Material> {
+    let doc = gltf::Document::from_json(serde_json::from_value(json!({
+        "asset":{"version":"2.0"},
+        "images":[{"uri":"test.png"}],
+        "textures":[{"source":0}],
+        "materials":[data]
+    }))?)?;
+    Material::new(doc.materials().next().unwrap(), &doc, factor)
+}
+
+#[test]
+fn validate_unit_factors_before_vertex_tint() {
+    let load = |pbr| {
+        tinted_material(
+            json!({"alphaMode":"BLEND", "pbrMetallicRoughness":pbr}),
+            glam::Vec4::splat(0.25),
+        )
+    };
+    for pbr in [
+        json!({"baseColorFactor":[1,1,1,2]}),
+        json!({"baseColorFactor":[-0.1,1,1,1]}),
+        json!({"metallicFactor":1.1}),
+        json!({"roughnessFactor":-0.1}),
+    ] {
+        assert!(load(pbr).is_err());
+    }
+    let m =
+        load(json!({"baseColorFactor":[1,0,1,1],"metallicFactor":0,"roughnessFactor":1})).unwrap();
+    assert_eq!(m.alpha, 64);
+}
+
+#[test]
+fn square_tiles_preserve_pigment_dependent_optics() {
+    let images = [Some(Pixels {
+        width: 2,
+        height: 1,
+        data: vec![255, 255, 255, 255, 0, 0],
+        alpha: vec![],
+    })];
+    let paint = |metal, extensions| {
+        let mut m = tinted_material(
+            json!({
+                "pbrMetallicRoughness":{"metallicFactor":metal,"baseColorTexture":{"index":0}},
+                "extensions":extensions
+            }),
+            glam::Vec4::ONE,
+        )
+        .unwrap();
+        m.color.as_mut().unwrap().nearest = true;
+        m.paint(&images, [16, 16], &[], ADAPTIVE, true, (None, None))
+    };
+    let glass = paint(
+        0,
+        json!({
+            "KHR_materials_transmission":{"transmissionFactor":1},
+            "KHR_materials_volume":{"thicknessFactor":1}
+        }),
+    );
+    assert_eq!((glass[4][3], glass[11][3]), (20, 255));
+    assert!(glass[11][0] < 255 && glass[11][1] > 0);
+    let coat = paint(1, json!({"KHR_materials_clearcoat":{"clearcoatFactor":1}}));
+    assert_eq!((coat[4][7], coat[11][7]), (255, 130));
+}
+
+#[test]
+fn backlit_trim_has_no_active_occlusion() {
+    let m = tinted_material(json!({"occlusionTexture":{"index":0}}), glam::Vec4::ONE).unwrap();
+    assert_eq!(m.active_ao(ADAPTIVE), Some(1.));
+    assert_eq!(
+        m.active_ao(PaintOptions {
+            backlit_atlas: true,
+            ..ADAPTIVE
+        }),
+        None
+    );
 }
 
 // A partially filled final row used to waste up to half the pixels.
@@ -1488,6 +1628,8 @@ impl Scene {
                     continue;
                 }
                 let color = Sample::new(base, &images, &[]);
+                let emissive = m.emissive.map(|map| Sample::new(map, &images, &[]));
+                let decode = decode_table();
                 let span = (m.max - m.min).max(Vec2::splat(1e-4));
                 let sample = |uv| {
                     let mut p = Vec2::from_array(uv);
@@ -1503,12 +1645,14 @@ impl Scene {
                         adaptive,
                         m.base,
                     );
-                    [
+                    let rgba = [
                         rgb.x.round() as u8,
                         rgb.y.round() as u8,
                         rgb.z.round() as u8,
                         alpha,
-                    ]
+                    ];
+                    let glow = m.glow(emissive, p, None, decode);
+                    (rgba, glow.to_array().map(|c| (c * 255.).round() as u8))
                 };
                 if let Some(plan) = super::panels::Plan::new(
                     &object.groups[0].indices,
@@ -1700,7 +1844,8 @@ impl Scene {
                     }
                 }
             }
-            if (blender_atlas || backlit_atlas || m.ignored_ao) && m.ao.is_some() {
+            let active_ao = m.active_ao(paint_options);
+            if active_ao.is_none() && m.ao.is_some() {
                 issues.push(json!({"code":"ignored_occlusion","material":m.name}));
             }
             if m.glass_reflection(paint_options) {
@@ -1717,10 +1862,7 @@ impl Scene {
                 ("Coat Weight", m.layers.coat > 0.),
                 ("Transmission Weight", m.layers.transmission > 0.),
                 ("Diffuse Transmission", m.layers.diffuse > 0.),
-                (
-                    "Ambient Occlusion",
-                    m.occlusion_strength > 0. && !blender_atlas,
-                ),
+                ("Ambient Occlusion", active_ao.is_some_and(|s| s > 0.)),
                 ("Emission Strength", m.emission != Vec3::ZERO),
             ] {
                 if active {

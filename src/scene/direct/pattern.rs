@@ -121,6 +121,30 @@ impl Plan {
             }
             (uv, positions, new_indices, copies)
         };
+        part.uv = uv
+            .into_iter()
+            .map(|v| {
+                if fit {
+                    v
+                } else {
+                    super::super::atlas_uv(v, tile.rect, size)
+                }
+            })
+            .collect();
+        *indices = new_indices;
+        *pose = BASE64_STANDARD.encode(positions);
+        self.repaint(atlas, size, copies, adjusted, &mut stage.issues);
+        true
+    }
+
+    fn repaint(
+        &self,
+        atlas: &mut [u8],
+        size: usize,
+        copies: Vec2,
+        adjusted: bool,
+        issues: &mut Vec<serde_json::Value>,
+    ) {
         let m = &self.materials[0];
         let image = |id: Option<Map>| id.map(|map| Sample::new(map, &self.images, &[]));
         let color = image(m.color).unwrap();
@@ -129,19 +153,12 @@ impl Plan {
             image(m.ao.filter(|map| map.transform == m.color.unwrap().transform && !m.ignored_ao));
         let normal = image(m.normal);
         let byte = |x: f32| (x * 255. + 0.5) as u8;
-        let decode = std::array::from_fn(|i| {
-            let v = i as f32 / 255.;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        });
+        let decode = super::decode_table();
         for (i, p) in atlas.chunks_exact_mut(10).enumerate() {
             let q = (Vec2::new((i % size) as f32, (i / size) as f32) - 1.5) / (size - 4) as f32
                 * copies
                 / self.scale;
-            let rgb = |at| color.rgb(at, Some(&decode), None);
+            let rgb = |at| color.rgb(at, Some(decode), None);
             let base = m.base
                 * if adjusted {
                     let mut values = [Vec3::ZERO; 29];
@@ -167,12 +184,9 @@ impl Plan {
             let visible = ao.map_or(1., |t| {
                 1. + m.occlusion_strength * (t.rgb(q, None, None).x - 1.)
             });
-            let sheen = m.layers.sheen_color(q, None, &decode, &image);
-            let base = if adjusted {
-                base
-            } else {
-                m.layers.shade(base, sheen, q, None, &decode, &image)
-            };
+            let sheen = m.layers.sheen_color(q, None, decode, &image);
+            let pigment_sheen = if adjusted { Vec3::ZERO } else { sheen };
+            let base = m.layers.shade(base, pigment_sheen, q, None, decode, &image);
             let c = (base * visible).to_array().map(|x| {
                 byte(if x <= 0.0031308 {
                     12.92 * x
@@ -187,9 +201,11 @@ impl Plan {
             });
             let r = mr.map_or(Vec3::ONE, |t| t.rgb(q, None, None));
 
-            let (rough, _, _) = m
+            let metal = m.metal * r.z;
+            let rough = m
                 .layers
-                .roughness(m.rough * r.y, None, sheen, q, None, &image);
+                .specular_width(m.rough * r.y, metal, q, None, &image, decode);
+            let (rough, _, _) = m.layers.roughness(rough, None, sheen, q, None, &image);
             p.copy_from_slice(&[
                 c[0],
                 c[1],
@@ -198,7 +214,7 @@ impl Plan {
                 byte(n.x),
                 byte(n.y),
                 byte(n.z),
-                byte(m.metal * r.z),
+                byte(metal),
                 byte(rough),
                 0,
             ]);
@@ -221,34 +237,15 @@ impl Plan {
                 }
             }
         }
-        part.uv = uv
-            .into_iter()
-            .map(|v| {
-                if fit {
-                    v
-                } else {
-                    super::super::atlas_uv(v, tile.rect, size)
-                }
-            })
-            .collect();
-        *indices = new_indices;
-        *pose = BASE64_STANDARD.encode(positions);
-        stage
-            .issues
-            .push(json!({"code":"periodic_texture","copies":copies.to_array()}));
+        issues.push(json!({"code":"periodic_texture","copies":copies.to_array()}));
         // An independently tiled AO layer cannot be folded into one shared tile.
         // Preserve the woven pigment. Represent the sheen lobe in roughness only.
         if adjusted {
-            stage
-                .issues
-                .push(json!({"code":"sheen_roughness_only","material":m.name}));
+            issues.push(json!({"code":"sheen_roughness_only","material":m.name}));
         }
         if m.ao.is_some() && ao.is_none() && !m.ignored_ao {
-            stage
-                .issues
-                .push(json!({"code":"ignored_occlusion","material":m.name}));
+            issues.push(json!({"code":"ignored_occlusion","material":m.name}));
         }
-        true
     }
 }
 
@@ -468,6 +465,7 @@ impl System {
     }
 }
 const WIDTH: usize = 80;
+const MIN_FOOTPRINT_AREA: f32 = 1e-12;
 fn cell(p: Vec2) -> [usize; 2] {
     p.to_array()
         .map(|x| ((x * WIDTH as f32) as usize).min(WIDTH - 1))
@@ -482,7 +480,7 @@ fn footprint(
     let d = b - a;
     let e = c - a;
     let area = d.perp_dot(e);
-    if area.abs() < 1e-12 {
+    if area.abs() < MIN_FOOTPRINT_AREA {
         return None;
     }
     let jx = ((pb - pa) * e.y - (pc - pa) * d.y) / area;
@@ -516,10 +514,10 @@ fn area(v: &[Vertex], face: Face) -> f32 {
     let [a, b, c] = face.map(|i| v[i].1);
     (b - a).perp_dot(c - a)
 }
-fn cost(v: &[Vertex], face: Face, bins: &[Vec<(Vertex, f32)>]) -> f32 {
+fn cost(v: &[Vertex], face: Face, bins: &[Vec<(Vertex, f32)>]) -> Option<f32> {
     let mut sum = 0.;
-    footprint(v, face, bins, |e, _, _, _| sum += e.length_squared());
-    sum
+    footprint(v, face, bins, |e, _, _, _| sum += e.length_squared())?;
+    Some(sum)
 }
 fn adjust(v: &[Vertex], f: &mut [Face], bins: &[Vec<(Vertex, f32)>]) {
     let mut sedges = std::collections::HashMap::new();
@@ -542,9 +540,12 @@ fn adjust(v: &[Vertex], f: &mut [Face], bins: &[Vec<(Vertex, f32)>]) {
                 if l * old <= 0. || r * old <= 0. || l.abs() < 1e-6 || r.abs() < 1e-6 {
                     continue;
                 }
-                if cost(v, left, bins) + cost(v, right, bins)
-                    < 0.98 * (cost(v, q, bins) + cost(v, check, bins))
-                {
+                let pair = |a, b| Some(cost(v, a, bins)? + cost(v, b, bins)?);
+                let Some(new) = pair(left, right) else {
+                    continue;
+                };
+                let Some(old) = pair(q, check) else { continue };
+                if new < 0.98 * old {
                     f[i] = left;
                     f[j] = right;
                     break;
@@ -673,7 +674,9 @@ fn distribute(
         if ring.is_empty() || ring.len() > 18 {
             continue;
         }
-        let old: f32 = ring.iter().map(|&(q, _, _)| costs[q]).sum();
+        let Some(old) = ring.iter().map(|&(q, _, _)| costs[q]).sum::<Option<f32>>() else {
+            continue;
+        };
         for &(q, j, c) in ring {
             let other = rings[j].iter().find(|p| p.1 == i);
             let (r, _, d) = other.copied().unwrap_or((q, j, c));
@@ -682,12 +685,23 @@ fn distribute(
                 let pos = 0.5 * (v[i].0 + v[j].0);
                 let mut weighted = Vec3::ZERO;
                 let mut total = 0.;
-                for face in [[i, j, c], [j, i, d]] {
+                let valid = [[i, j, c], [j, i, d]].into_iter().try_for_each(|face| {
+                    // The midpoint cannot enlarge the bin box, but it can
+                    // collapse either half of a nearly degenerate triangle.
+                    let [a, b, c] = face.map(|id| v[id].1);
+                    if (uv - a).perp_dot(c - a).abs() < MIN_FOOTPRINT_AREA
+                        || (b - uv).perp_dot(c - uv).abs() < MIN_FOOTPRINT_AREA
+                    {
+                        return None;
+                    }
                     footprint(v, face, bins, |err, w, _, _| {
                         let m = w.x.min(w.y) * 2.;
                         weighted += m * err;
                         total += m * m;
-                    });
+                    })
+                });
+                if valid.is_none() {
+                    continue;
                 }
                 let pos = pos + (weighted / (total + 1e-6)).clamp_length_max(0.02);
                 let extent = (v[i].1.max(v[j].1) * scale - (v[i].1.min(v[j].1) * scale).floor())
@@ -724,7 +738,11 @@ fn distribute(
                     ok = false;
                     break;
                 }
-                new += cost(v, face, bins);
+                let Some(score) = cost(v, face, bins) else {
+                    ok = false;
+                    break;
+                };
+                new += score;
             }
             if ok {
                 cuts.push((new - old, i, j, q, r))
@@ -856,6 +874,65 @@ fn single_sheet(vertices: &[Vertex], indices: &[u32]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn periodic_repaint_keeps_volume_and_specular_response() {
+        let m = super::super::optics_tests::material(json!({
+            "pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0.5,
+                "baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"scale":[8,8]}}}},
+            "extensions":{
+                "KHR_materials_sheen":{"sheenColorFactor":[0,1,0]},
+                "KHR_materials_specular":{"specularFactor":0},
+                "KHR_materials_volume":{"thicknessFactor":1,"attenuationDistance":1,"attenuationColor":[0.5,1,1]}
+            }
+        })).unwrap();
+        let plan = Plan {
+            scale: Vec2::splat(8.),
+            samples: Arc::from([]),
+            materials: Arc::from([m]),
+            images: Arc::from([Some(Pixels {
+                width: 1,
+                height: 1,
+                data: vec![255; 3],
+                alpha: vec![],
+            })]),
+        };
+        for adjusted in [false, true] {
+            let mut atlas = [0; 8 * 8 * 10];
+            plan.repaint(&mut atlas, 8, Vec2::ONE, adjusted, &mut vec![]);
+            let pixel = &atlas[270..280];
+            assert_eq!(pixel[8], 217); // full width, then 15% smooth sheen
+            assert_eq!(
+                pixel[..3],
+                if adjusted {
+                    [188, 255, 255]
+                } else {
+                    [174, 255, 237]
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_flip_does_not_win_with_zero_error() {
+        let vertex = |x, y| Vertex(Vec3::ZERO, (Vec2::new(x, y) + 0.5) / WIDTH as f32);
+        let v = [
+            vertex(40., 36.),
+            vertex(40., 44.),
+            vertex(32., 36.),
+            vertex(48., 44.),
+        ];
+        let mut bins = vec![vec![]; WIDTH * WIDTH];
+        let old = [[0, 1, 2], [1, 0, 3]];
+        assert_eq!(cost(&v, old[0], &bins), Some(0.));
+        bins[36 * WIDTH + 40].push((Vertex(Vec3::Z, v[0].1), 1.));
+        assert_eq!(cost(&v, old[0], &bins), Some(1.));
+        assert_eq!(cost(&v, [3, 1, 2], &bins), None);
+        let mut faces = old;
+        adjust(&v, &mut faces, &bins);
+        assert_eq!(faces, old);
+    }
+
     #[test]
     fn corrected_corners_crossing_a_seam_keep_their_phase() {
         let points = [

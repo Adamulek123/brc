@@ -42,6 +42,24 @@ struct Block<'a> {
     data: &'a [u8],
     count: usize,
 }
+impl Block<'_> {
+    fn validate_count(&self, record: &Record<'_>) -> Result<()> {
+        ensure!(
+            self.ty == 0 || record.size.checked_mul(self.count) == Some(self.data.len()),
+            "invalid {} array",
+            record.ty
+        );
+        // Dna::blocks visits only block starts. Never skip later records
+        // when counting scenes, validating visibility or collecting clips.
+        if matches!(
+            record.ty,
+            "Scene" | "Library" | "Collection" | "LayerCollection" | "bAction"
+        ) {
+            ensure!(self.count == 1, "unsupported {} array", record.ty);
+        }
+        Ok(())
+    }
+}
 struct Field<'a> {
     ty: &'a str,
     offset: usize,
@@ -192,11 +210,7 @@ impl<'a> Dna<'a> {
             end = addr
                 .checked_add(b.data.len() as u64)
                 .context("block address overflow")?;
-            ensure!(
-                b.ty == 0 || r.size.checked_mul(b.count) == Some(b.data.len()),
-                "invalid {} array",
-                r.ty
-            );
+            b.validate_count(r)?;
         }
         Ok(Self {
             blocks,
@@ -336,4 +350,32 @@ impl<'a> Dna<'a> {
         );
         Ok(list)
     }
+}
+
+#[test]
+fn block_start_queries_cannot_skip_later_records() -> Result<()> {
+    let mut block = Block {
+        ty: 1,
+        data: &[0; 8],
+        count: 2,
+    };
+    let mut record = Record {
+        ty: "BezTriple",
+        size: 4,
+        fields: HashMap::new(),
+    };
+    block.validate_count(&record)?;
+    for ty in [
+        "Scene",
+        "Library",
+        "Collection",
+        "LayerCollection",
+        "bAction",
+    ] {
+        record.ty = ty;
+        assert!(block.validate_count(&record).is_err(), "{ty}");
+    }
+    block.count = 1;
+    block.data = &[0; 4];
+    block.validate_count(&record)
 }

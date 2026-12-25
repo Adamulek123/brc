@@ -71,8 +71,7 @@ fn islands(idx: &[u32], verts: &[[f32; 6]]) -> BTreeMap<usize, Vec<usize>> {
 fn folded_bounds(ids: &[usize], idx: &[u32], uv: &[[f32; 2]]) -> Option<(Vec2, Vec2)> {
     let mut lo = Vec2::ONE;
     let mut hi = Vec2::ZERO;
-    let mut periods = HashMap::new();
-    let mut matches = 0;
+    let mut periods = Vec::with_capacity(ids.len() * 3);
     for &i in ids {
         let corners = &idx[3 * i..3 * i + 3];
         let tile = Vec2::from_array(uv[corners[0] as usize]).floor();
@@ -85,10 +84,16 @@ fn folded_bounds(ids: &[usize], idx: &[u32], uv: &[[f32; 2]]) -> Option<(Vec2, V
             lo = lo.min(point);
             hi = hi.max(point);
             let key = (point * 1e5).round().as_ivec2().to_array();
-            if *periods.entry(key).or_insert(tile) != tile {
-                matches += 1;
-            }
+            periods.push((key, tile.as_ivec2().to_array()));
         }
+    }
+    // Measure support outside each point's most frequent period. Using the
+    // first period instead would let a single outlier match an entire chart.
+    periods.sort_unstable();
+    let mut matches = 0;
+    for point in periods.chunk_by(|a, b| a.0 == b.0) {
+        let largest = point.chunk_by(|a, b| a.1 == b.1).map(|p| p.len()).max()?;
+        matches += point.len() - largest;
     }
     let extent = hi - lo;
     if matches * 8 < ids.len() * 3
@@ -354,6 +359,26 @@ mod tests {
             assert!(p.refine(&m.idx, &m.verts, &m.uv, &m.idx, 0).is_none());
             let full = p.refine(&m.idx, &m.verts, &m.uv, &m.idx[3..], 1).unwrap();
             assert_eq!(full.len(), m.idx.len());
+        }
+    }
+
+    #[test]
+    fn repeat_support_is_independent_of_face_order() {
+        for minority in [4, 8] {
+            let mut m = Mesh::repeated(1.);
+            // Split the 64 connected faces and give each the same folded UVs.
+            for (i, id) in m.idx[..64 * 3].iter_mut().enumerate() {
+                let mut uv = [[0.125, 0.25], [0.375, 0.25], [0.125, 0.5]][i % 3];
+                if i >= (64 - minority) * 3 {
+                    uv[0] += 1.;
+                }
+                m.verts.push(m.verts[*id as usize]);
+                *id = m.uv.len() as u32;
+                m.uv.push(uv);
+            }
+            assert_eq!(m.plan().is_some(), minority == 8);
+            m.idx[..64 * 3].rotate_right(minority * 3);
+            assert_eq!(m.plan().is_some(), minority == 8);
         }
     }
 

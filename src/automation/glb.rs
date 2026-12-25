@@ -63,6 +63,24 @@ fn texture_size(data: &[u8]) -> Result<(usize, usize)> {
     }
 }
 
+fn image_path_issue(kind: std::io::ErrorKind) -> &'static str {
+    if kind == std::io::ErrorKind::NotFound {
+        "missing_image"
+    } else {
+        "inaccessible_image"
+    }
+}
+
+#[test]
+fn only_absent_images_are_missing() {
+    use std::io::ErrorKind;
+    assert_eq!(image_path_issue(ErrorKind::NotFound), "missing_image");
+    assert_eq!(
+        image_path_issue(ErrorKind::PermissionDenied),
+        "inaccessible_image"
+    );
+}
+
 fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result<Value> {
     let mut rgba = 0u64;
     let mut pixels = 0;
@@ -88,9 +106,9 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
                 let path = dir.join(uri);
                 let target = match path.canonicalize() {
                     Ok(p) => p,
-                    Err(_) => {
+                    Err(error) => {
                         unreadable += 1;
-                        report.add("missing_image", 1);
+                        report.add(image_path_issue(error.kind()), 1);
                         continue;
                     }
                 };
@@ -165,6 +183,7 @@ impl Report {
                         "Use the evaluated Blender route."
                     }
                     "oversized_texture" => "Downsample maps above 4096 pixels per side.",
+                    "inaccessible_image" => "Check the image path and directory permissions.",
                     "missing_image" | "unsupported_image" => {
                         "Supply a readable local PNG or JPEG under the asset directory."
                     }

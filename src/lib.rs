@@ -233,6 +233,8 @@ struct Record {
 }
 #[derive(Serialize, Deserialize)]
 struct Scores {
+    #[serde(skip)]
+    pinned_legacy: bool,
     backend: String,
     frames: BTreeMap<String, Record>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -362,6 +364,23 @@ struct Evaluation<'a> {
     scores_only: bool,
 }
 
+fn fixture_id(content: &str, samples: u32, texture: Option<&Image>) -> String {
+    let (w, h) = texture.map_or((0, 0), |image| (image.w, image.h));
+    hash(format!("{content}:{samples}:{w}:{h}").as_bytes())
+}
+
+// The original pinned scores predate sample and shape metadata. All their
+// textures were square. Use the shipped profile only for reading those scores.
+fn legacy_profile(case: &Case, texture: Option<&Image>) -> bool {
+    static CATALOG: std::sync::LazyLock<Vec<Case>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../cases.json")).expect("shipped benchmark catalog")
+    });
+    texture.is_none_or(|image| image.w == image.h)
+        && CATALOG
+            .iter()
+            .any(|c| c.id == case.id && c.samples.unwrap_or(4) == case.samples.unwrap_or(4))
+}
+
 fn evaluate(
     case: &Case,
     scores: &mut Scores,
@@ -413,7 +432,7 @@ fn evaluate(
         let key = format!("{}/{frame}", case.id);
         let source = fs::read(src.join(format!("{frame}.json")))?;
         let expected = Image::reference(&src.join(format!("{frame}.png")))?;
-        let fixture = hash(
+        let content = hash(
             format!(
                 "{}:{}:{}",
                 hash(&source),
@@ -422,13 +441,20 @@ fn evaluate(
             )
             .as_bytes(),
         );
+        let fixture = fixture_id(&content, samples, texture.as_ref());
         let prior = base.and_then(|b| b.frames.get(&key));
         if let Some(b) = base {
             let old = prior
                 .map(|r| &r.fixture)
                 .or_else(|| b.context.get(&key).map(|r| &r.fixture))
                 .with_context(|| format!("baseline missing {key}"))?;
-            ensure!(*old == fixture, "fixture changed for {key}");
+            ensure!(
+                *old == fixture
+                    || (b.pinned_legacy
+                        && *old == content
+                        && legacy_profile(case, texture.as_ref())),
+                "fixture changed for {key}"
+            );
         }
         let stem = dst.join(frame.to_string());
         let slot = cache
@@ -479,7 +505,7 @@ fn evaluate(
             drop(packet);
             let actual = if let Some(folder) = captures {
                 let path = folder.join(format!("{key}-{digest}.png"));
-                let img = Image::read(&path)?;
+                let img = Image::capture(&path)?;
                 if emit {
                     fs::copy(path, dst.join(format!("{frame}-raw.png")))?;
                 }
@@ -568,25 +594,34 @@ fn evaluate(
         ms: start.elapsed().as_millis(),
     })
 }
-fn output_dir(name: Option<String>) -> Result<PathBuf> {
-    let name = name.unwrap_or_else(|| {
-        format!(
-            "{}-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_millis(),
-            std::process::id()
-        )
-    });
+fn run_path(name: &str) -> Result<PathBuf> {
     ensure!(
-        safe(&name),
+        safe(name),
         "use letters, digits, hyphens or underscores for run names"
     );
-    let dir = Path::new("runs").join(name);
+    Ok(Path::new("runs").join(name))
+}
+
+fn output_dir(name: Option<String>) -> Result<PathBuf> {
+    let named = name.as_deref().map(run_path).transpose()?;
     fs::create_dir_all("runs")?;
-    fs::create_dir(&dir).context("use a fresh run name")?;
-    Ok(dir)
+    if let Some(dir) = named {
+        fs::create_dir(&dir).context("use a fresh run name")?;
+        return Ok(dir);
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    reserve_run(Path::new("runs"), now)
+}
+
+fn reserve_run(root: &Path, mut stamp: u128) -> Result<PathBuf> {
+    loop {
+        let dir = root.join(format!("{stamp}-{}", std::process::id()));
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => stamp += 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 fn standalone(args: &Args) -> Result<()> {
@@ -1351,6 +1386,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         "jobs must be between 1 and 12"
     );
     let mut scores = Scores {
+        pinned_legacy: false,
         backend: if args.captures.is_some() {
             "studio"
         } else {
@@ -1364,7 +1400,17 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         .against
         .map(|p| -> Result<_> {
             let data = fs::read(&p).with_context(|| p.display().to_string())?;
-            serde_json::from_slice(&data).with_context(|| format!("bad baseline {}", p.display()))
+            let mut scores: Scores = serde_json::from_slice(&data)
+                .with_context(|| format!("bad baseline {}", p.display()))?;
+            // Only these two archived files have a known sampling profile.
+            // Other old runs cannot prove their sample count or texture shape.
+            scores.pinned_legacy = matches!(
+                hash(&data).as_str(),
+                "6b46133c7ee5ed5334e70b4700038d74021f3f0397fe61a6727bafd7f821f6bb"
+                    | "071d64a19b38877834ac7a2cd47a16b0705a24075fb383758291358f662de7b6"
+            ) && hash(include_bytes!("../cases.json"))
+                == "3c7812a12c3d7cdb9b6f95159307577fd13e29bf372d0313a4b04569e82fb76f";
+            Ok(scores)
         })
         .transpose()?;
     if let Some(b) = &base {
@@ -1445,6 +1491,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     let next = std::sync::atomic::AtomicUsize::new(0);
     let process = |ready: Option<&std::sync::mpsc::Sender<(String, String)>>| -> Result<_> {
         let mut local = Scores {
+            pinned_legacy: false,
             backend: scores.backend.clone(),
             frames: BTreeMap::new(),
             context: BTreeMap::new(),
