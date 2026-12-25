@@ -73,15 +73,7 @@ local function player()
         local origin=Vector3.new(table.unpack(fit.origin))
         local x,y=Vector3.new(table.unpack(fit.x)),Vector3.new(table.unpack(fit.y))
         local kernels,lobes=decode(fit.kernels),decode(fit.lobes)
-        local pixels=buffer.create(buffer.len(base))
-        local last
-        local function refresh()
-            local camera=workspace.CurrentCamera
-            if not camera then return end
-            local d=active.pivot:PointToObjectSpace(camera.CFrame.Position)-origin
-            local phase=math.round(math.atan2(d:Dot(y),d:Dot(x))*128/math.pi)%256
-            if phase==last then return end
-            last=phase
+        local function reconstruct(pixels,phase)
             buffer.copy(pixels,0,base)
             for i=0,buffer.len(lobes)-9,9 do
                 local offset=(buffer.readu8(lobes,i+4)-phase)%256
@@ -95,7 +87,29 @@ local function player()
                     end
                 end
             end
-            image:WritePixelsBuffer(Vector2.zero,size,pixels)
+        end
+        local pixels=buffer.create(buffer.len(base))
+        local last,previous,spare
+        local function refresh()
+            local camera=workspace.CurrentCamera
+            if not camera then return end
+            local d=active.pivot:PointToObjectSpace(camera.CFrame.Position)-origin
+            local phase=math.round(math.atan2(d:Dot(y),d:Dot(x))*128/math.pi)%256
+            if phase==last then return end
+
+            -- Only a reversal needs a second atlas. Rebuild on the first
+            -- reversal, then swap buffers without copying the current atlas.
+            local hit=phase==previous and spare~=nil
+            if phase==previous and not spare and buffer.len(lobes)>0 then
+                spare=buffer.create(buffer.len(base))
+            end
+            local old=last
+            last,previous=nil,nil -- A failed reconstruction or write must retry.
+            local target=spare or pixels
+            if not hit then reconstruct(target,phase) end
+            image:WritePixelsBuffer(Vector2.zero,size,target)
+            if spare then pixels,spare=spare,pixels end
+            last,previous=phase,old
         end
         refresh()
         active.lightConnection=Run.Heartbeat:Connect(refresh)
