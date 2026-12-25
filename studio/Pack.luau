@@ -10,9 +10,7 @@ local function packet()
     for i = 1, #root:GetChildren() do
         chunks[i + 1] = root[tostring(i)].Value
     end
-    local source = Http:JSONDecode(table.concat(chunks))
-    assert(source.kind == "pack" and source.version == 1, "Unsupported pack")
-    return source
+    return table.concat(chunks)
 end
 
 local function decode(str)
@@ -84,11 +82,14 @@ local function update(state, position)
     state.lastPosition = position
 end
 
-local function build(state, options)
-    local source = packet()
+local function decodeSource(bytes)
+    local source = Http:JSONDecode(bytes)
+    assert(source.kind == "pack" and source.version == 1, "Unsupported pack")
+    return source
+end
+
+local function prepare(state, source)
     local images, templates, surfaces = {}, {}, {}
-    local count, parts, proxies = 0, 0, 0
-    state.distance = source.lod_distance
     for i, map in source.maps do
         local size = Vector2.new(map.size, map.size)
         local image = own(state, Assets:CreateEditableImage({Size = size}), "EditableImage")
@@ -113,6 +114,53 @@ local function build(state, options)
         end
         templates[i] = pair
     end
+    -- Drop the decoded mesh and image payloads after constructing the templates.
+    return {assets = source.assets, groups = source.groups, distance = source.lod_distance,
+        templates = templates, surfaces = surfaces, meshCount = meshCount, imageCount = #images}
+end
+
+local function dispose(resources)
+    for i = #resources, 1, -1 do resources[i]:Destroy() end
+    table.clear(resources)
+end
+
+-- Exact packet bytes distinguish even same-size edits during an asynchronous mount.
+local active = {}
+
+local function acquire(state, bytes)
+    local entry = active[bytes]
+    if not entry then
+        local prepared = prepare(state, decodeSource(bytes))
+        -- Either async constructor may have yielded to another successful mount.
+        entry = active[bytes]
+        if not entry then return prepared end
+    end
+    entry.refs += 1
+    state.shared = entry
+    dispose(state.resources)
+    return entry
+end
+
+local function release(state)
+    local entry = state.shared
+    if not entry then
+        dispose(state.resources)
+        return
+    end
+    state.shared = nil
+    entry.refs -= 1
+    if entry.refs == 0 then
+        active[entry.bytes] = nil
+        dispose(entry.resources)
+    end
+end
+
+local function build(state, options)
+    local bytes = if options.shareStatic == true then packet() else nil
+    local source = if bytes then acquire(state, bytes) else prepare(state, decodeSource(packet()))
+    local templates, surfaces = source.templates, source.surfaces
+    local count, parts, proxies = 0, 0, 0
+    state.distance = source.distance
     local origin = options.pivot or CFrame.identity
     for _, group in source.groups do
         local asset = source.assets[group.asset]
@@ -144,7 +192,7 @@ local function build(state, options)
         end
     end
     state.stats = {placements = count, meshParts = parts, proxies = proxies,
-        editableMeshes = meshCount, editableImages = #images, farParts = 0}
+        editableMeshes = source.meshCount, editableImages = source.imageCount, farParts = 0}
     if #state.switches > 0 then
         local function refresh()
             local camera = workspace.CurrentCamera
@@ -163,6 +211,14 @@ local function build(state, options)
         end
     end
     state.model.Parent = options.parent or workspace
+    -- Placement and parenting can fail or re-enter this module. Only publish
+    -- a successful, still-live mount. A late duplicate stays privately owned.
+    if bytes and not state.closed and not state.shared and not active[bytes] then
+        source.bytes, source.refs, source.resources = bytes, 1, state.resources
+        state.resources = nil
+        state.shared = source
+        active[bytes] = source
+    end
 end
 
 return function(command, options)
@@ -175,8 +231,7 @@ return function(command, options)
         if state.ticker then state.ticker:Disconnect() end
         state.cleanup:Disconnect()
         if not external then state.model:Destroy() end
-        for i = #state.resources, 1, -1 do state.resources[i]:Destroy() end
-        table.clear(state.resources)
+        release(state)
         table.clear(state.switches)
     end
     state.cleanup = state.model.Destroying:Connect(function() clear(true) end)
