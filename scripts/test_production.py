@@ -4,9 +4,12 @@ import hashlib
 import json
 import math
 import struct
+import tempfile
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
 
+import production_suite as suite
 from bench_mobile import accepted
 from production_blend import distinct_faces
 from production_client import require_lighting
@@ -24,6 +27,47 @@ from production_suite import (
 
 
 class Production(unittest.TestCase):
+    def test_only_checks_selected_files_and_the_whole_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scratch = root / ".local/production"
+            folder = scratch / "sample"
+            folder.mkdir(parents=True)
+            selected = folder / "a.glb"
+            selected.write_bytes(b"abc")
+            entry = {
+                "id": "a",
+                "path": selected.relative_to(root).as_posix(),
+                "sha256": sha(selected),
+                "bytes": 3,
+            }
+            other = dict(
+                entry, id="b", path=".local/production/sample/b.glb", sha256="0" * 64
+            )
+            manifest = root / "assets/production/sample.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"models": [entry, other]}))
+            with (
+                patch.object(suite, "ROOT", root),
+                patch.object(suite, "SCRATCH", scratch),
+            ):
+                names = ["sample"]
+                pins, models = suite.load(names, ["a"])
+                self.assertEqual(pins, {"sample": sha(manifest)})
+                self.assertEqual(models, [entry])
+                with self.assertRaises(FileNotFoundError):
+                    suite.load(names)
+                for ids in (["a", "a"], ["missing"], []):
+                    with self.assertRaisesRegex(ValueError, "unknown or duplicate"):
+                        suite.load(names, ids)
+                selected.write_bytes(b"xyz")
+                with self.assertRaisesRegex(ValueError, "changed source"):
+                    suite.load(names, ["a"])
+                selected.write_bytes(b"abc")
+                manifest.write_text(json.dumps({"models": [entry, other, other]}))
+                with self.assertRaisesRegex(ValueError, "duplicate id"):
+                    suite.load(names, ["a"])
+
     def test_color_gate(self):
         row = {"status": "passed", "directions": [[a, 0, 1] for a in range(5)]}
         proof = {

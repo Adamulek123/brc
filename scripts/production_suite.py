@@ -2,6 +2,7 @@
 
 import argparse
 import collections
+import hashlib
 import json
 import math
 import os
@@ -20,13 +21,19 @@ SOURCES = ("polyhaven", "khronos")
 SCRATCH = ROOT / ".local/production"
 
 
-def load(names):
+def load(names, only=None):
     sources = {}
+    catalog = []
     models = []
+    requested = set(only) if only is not None else None
     for name in names:
         manifest = ROOT / "assets/production" / (name + ".json")
-        sources[name] = sha(manifest)
-        for m in json.loads(manifest.read_bytes())["models"]:
+        data = manifest.read_bytes()
+        sources[name] = hashlib.sha256(data).hexdigest()
+        for m in json.loads(data)["models"]:
+            catalog.append(m)
+            if requested is not None and m["id"] not in requested:
+                continue
             path = ROOT / m["path"]
             require(
                 path.resolve().is_relative_to((SCRATCH / name).resolve())
@@ -38,9 +45,11 @@ def load(names):
             models.append(m)
     for field in ("id", "sha256"):
         require(
-            len(models) == len({m[field] for m in models}) > 0,
+            len(catalog) == len({m[field] for m in catalog}) > 0,
             f"duplicate {field} or empty corpus",
         )
+    if only is not None:
+        require(models and len(models) == len(only), "unknown or duplicate --only id")
     return sources, models
 
 
@@ -345,16 +354,13 @@ def main():
     args.blender = shutil.which(os.environ.get("BLENDER") or "blender")
     require(args.blender, "set BLENDER to your Blender executable")
     names = [args.collection] if args.collection else SOURCES
-    manifests, models = load(names)
-    if args.only:
-        models = [m for m in models if m["id"] in args.only]
-        require(len(models) == len(args.only), "unknown or duplicate --only id")
+    manifests, models = load(names, args.only)
     binary = sha(args.exe)
     blender = sha(Path(args.blender))
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         rows, samples = run(args, models, Path(tmp))
     require(
-        manifests == load(names)[0]
+        manifests == load(names, args.only)[0]
         and binary == sha(args.exe)
         and blender == sha(Path(args.blender)),
         "inputs changed during run",

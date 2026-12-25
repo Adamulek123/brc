@@ -20,7 +20,7 @@ python scripts/production_suite.py target/release/brc .local/production/saved.js
 python scripts/test_production.py
 ```
 
-Omit `--fetch` for offline asset verification. Add `--collection polyhaven` or `--collection khronos` to test one library. Repeat `--only` to select exact IDs. The runner verifies the selected collection's local inputs before and after timing. It removes temporary scenes, modules and diagnostics after verification. The final command audits the two committed reports offline, without downloads.
+Omit `--fetch` for offline asset verification. Add `--collection polyhaven` or `--collection khronos` to test one library. Repeat `--only` to select exact IDs. The runner verifies the collection manifests and every selected GLB before and after timing. With `--only`, unrelated GLBs can be absent. Omit the filter to check every file in the selected collections. It removes temporary scenes, modules and diagnostics after verification. The final command audits the two committed reports offline, without downloads.
 
 **Exit 1 is expected on this revision** and produces a report with all measured misses. Exit 0 requires every requested row to pass. Invalid evidence, unexpected compiler errors, hash changes and crashes stop the benchmark with exit 2. A completed native pack may report a known unsupported material with job exit 2. The benchmark records that job as `unsupported` and never credits it with a pass. Existing mobile tests still reject these errors.
 
