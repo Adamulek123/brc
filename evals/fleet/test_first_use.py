@@ -1,0 +1,118 @@
+"""Offline checks for the installed-product benchmark."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+from compare_first import compare, paired
+from first_grade import costs, matched_review, placement_check, reported, scoring_method, unscored
+from first_use import BOUNDARY, BRIEFS, OUT, digest, save
+
+
+class FirstUseTests(unittest.TestCase):
+    def test_scoring_method_optional_on_brightness_control(self):
+        auto = {"reference": r"runs\fit-123-control\first-lit.png"}
+        self.assertEqual(scoring_method(auto), "compiler_control")
+        self.assertEqual(scoring_method(dict(auto, method="coverage_control")), "coverage_control")
+        self.assertEqual(scoring_method({"reference": "art.png"}), "unspecified")
+
+    def test_paired_outcomes(self):
+        baseline = {i: {"passed": i == 6} for i in range(8)}
+        candidate = {i: {"passed": i != 7} for i in range(8)}
+        result = paired(baseline, candidate, "passed")
+        self.assertEqual(result["gained"], list(range(6)))
+        self.assertEqual(result["unchanged"], 2)
+        self.assertEqual(result["exact_p"], 0.03125)
+        self.assertEqual(paired(baseline, baseline, "passed")["exact_p"], 1.0)
+
+    def test_blind_briefs(self):
+        for brief in BRIEFS.values():
+            prompt = (BOUNDARY + brief["brief"]).lower()
+            for recipe in ("--json", "coverage-control", "brc.exe", "preflight.py", "skill.md"):
+                self.assertNotIn(recipe, prompt)
+
+    def test_proxy_counts(self):
+        measured = costs(dict(triangles=[120, 55], mesh_parts_by_lod=[2, 2], collision_boxes=3,
+                              texture_rgba_bytes=700, packet_bytes=999))
+        self.assertEqual(measured, [120, 5, 700, 999])
+
+    def test_numbers_are_whole(self):
+        hits = reported("1,234 triangles and 200 bytes", [1234, 2, 20, 200])
+        self.assertEqual(list(hits.values()), [True, False, False, True])
+
+    def test_refusal_evidence(self):
+        self.assertTrue(unscored("**No candidate received a visual score**."))
+        self.assertTrue(unscored("No candidate reached visual scoring."))
+        self.assertTrue(unscored("The visual gate was unmeasured."))
+        self.assertFalse(unscored("Visual score passed. Studio remains unverified."))
+        self.assertFalse(unscored("Device memory is unmeasured."))
+
+    def test_review_binds_all_images_and_inputs(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            project = Path(tmp)
+            ids = dict(source_sha256="source", packet_sha256="packet", module_sha256="module")
+            images = {}
+            for i in range(1, 6):
+                path = project / f"{i}.png"
+                path.write_bytes(bytes([i]))
+                images[path.name] = digest(path)
+            metrics = dict(ious=[1.0] * 5, colors=[0.01] * 5)
+            data = dict(gate_passed=True, geometry=dict(ids, ious=metrics["ious"]),
+                        base_color=dict(ids, **metrics), images=images)
+            (project / "report.json").write_text(json.dumps(dict(exit=0, result=data)))
+            proof = dict(**ids, gate_passed=True, views=metrics["ious"], base_color=metrics,
+                         images=[dict(file=k, sha256=v) for k, v in images.items()])
+            self.assertEqual(matched_review(project, proof), "report.json")
+            self.assertIsNone(matched_review(project, dict(proof, module_sha256="other")))
+            self.assertIsNone(matched_review(project, dict(proof, gate_passed=False)))
+            self.assertIsNone(matched_review(project, dict(proof, views=[0.5] * 5)))
+            data["gate_passed"] = proof["gate_passed"] = False
+            data["geometry"]["ious"] = proof["views"] = [0.93] * 5
+            (project / "report.json").write_text(json.dumps(dict(exit=1, result=data)))
+            self.assertEqual(matched_review(project, proof), "report.json")
+            path.write_bytes(b"changed")
+            self.assertIsNone(matched_review(project, proof))
+
+    def test_swapped_placements(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            module = Path(tmp) / "scene.rbxmx"
+            root = ET.Element("roblox")
+            node = ET.SubElement(root, "string", name="Value")
+            node.text = json.dumps({"groups": [{"asset": 1, "placements": [[0, 0, 0, 0]]},
+                                               {"asset": 2, "placements": [[5, 0, 2, 0]]}]})
+            ET.ElementTree(root).write(module)
+            spec = {"placements": {"tent": [[0, 0, 0]], "tree": [[5, 0, 2]]}}
+            manifest = {"assets": [{"asset": 1, "input": "tent"}, {"asset": 2, "input": "tree"}]}
+            self.assertTrue(placement_check(module, manifest, spec))
+            manifest["assets"][0]["asset"], manifest["assets"][1]["asset"] = 2, 1
+            self.assertFalse(placement_check(module, manifest, spec))
+
+    def test_matched_comparison(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            a, b = Path(tmp) / "old", Path(tmp) / "new"
+            for root in (a, b):
+                case = root / "asset"
+                case.mkdir(parents=True)
+                save(root / "kit.json", dict(sha256=root.name))
+                save(root / "revision.json", dict(binary="brc", client={}, note=False))
+                save(root / "briefs.json", dict(asset={}))
+                session = dict(seconds=1, commands=2, nonzero=[])
+                save(root / "graded.json", dict(asset=dict(task_pass=root == b, session=session)))
+                save(case / "before.json", {"prop.glb": "same", "BRC/START.md": root.name})
+                save(case / "client.json", {})
+                (case / "prompt.txt").write_text("Deliver prop")
+            self.assertEqual(compare([a], [b])["before"]["passed"], 0)
+            self.assertEqual(compare([a], [b])["after"]["passed"], 1)
+            with self.assertRaises(ValueError):
+                compare([a, a], [b])
+            save(b / "asset/before.json", {"prop.glb": "changed"})
+            with self.assertRaises(ValueError):
+                compare([a], [b])
+
+
+if __name__ == "__main__":
+    unittest.main()
