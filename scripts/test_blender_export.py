@@ -172,10 +172,16 @@ class ExportTests(unittest.TestCase):
         codes = {issue["code"] for issue in self.export()["issues"]}
         self.assertFalse(codes & {"tiled_uv", "uv_clamped"})
         color = tree.nodes["Principled BSDF"].inputs["Base Color"]
+        color.default_value = (0, 1, 0, 1)
+        image.image = bpy.data.images.new("Red", 2, 2)
+        image.image.generated_color = (1, 0, 0, 1)
         link = tree.links.new(image.outputs["Color"], color)
         self.assertTrue(bridge.uses_image(mat))
         link.is_muted = True
         self.assertFalse(bridge.uses_image(mat))
+        self.export()
+        atlas = np.fromfile(self.out / "atlas.bin", np.uint8).reshape(16, 16, 10)
+        self.assertTrue(np.all(atlas[..., :3] == [0, 255, 0]))
 
 
 class MaterialTests(unittest.TestCase):
@@ -318,6 +324,26 @@ class MaterialTests(unittest.TestCase):
                 self.mat.node_tree.links.remove(self.shader.inputs["Alpha"].links[0])
                 self.evaluate()
                 self.assertTrue(self.images.sampled)
+
+    def test_mapping_budget(self):
+        tex = self.nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.new("Color", 2, 2)
+        self.link(tex.outputs["Color"], self.shader.inputs["Base Color"])
+        chain = [self.nodes.new("ShaderNodeUVMap").outputs[0]]
+        for _ in range(129):
+            mapping = self.nodes.new("ShaderNodeMapping")
+            self.link(chain[-1], mapping.inputs[0])
+            chain.append(mapping.outputs[0])
+        # The image and UV sockets take two of the 128 visits.
+        for count, expected in ((126, 0), (127, 1), (129, 1)):
+            self.link(chain[count], tex.inputs["Vector"])
+            with self.subTest(count=count), patch.object(
+                materials, "bake", return_value=np.ones(4)
+            ) as bake:
+                self.evaluate()
+                self.assertEqual(bake.call_count, expected)
+                if expected:
+                    self.assertEqual(self.issues[-1]["channel"], "Base Color")
 
     def test_shared_graph_budget(self):
         prev = None

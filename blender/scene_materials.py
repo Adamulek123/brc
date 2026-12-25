@@ -6,14 +6,23 @@ import bpy
 import numpy as np
 from cycles_device import configure
 
+MAX_CHANNEL_VISITS = 128
+
+
+def active_link(socket):
+    if socket.is_linked:
+        link = socket.links[0]
+        if not link.is_muted:
+            return link
+    return None
+
 
 def surface(mat):
     if mat and mat.use_nodes:
         for node in mat.node_tree.nodes:
             if node.type == "OUTPUT_MATERIAL" and node.is_active_output:
-                links = node.inputs["Surface"].links
-                if links:
-                    return node, links[0].from_node
+                if link := active_link(node.inputs["Surface"]):
+                    return node, link.from_node
     return None, None
 
 
@@ -23,12 +32,13 @@ def simplify_material(mat, issues):
     if not node or node.type != "MIX_SHADER" or mat.node_tree.animation_data:
         return
     inputs = node.inputs
-    if node.mute or not all(s.is_linked for s in list(inputs)[1:]):
+    branches = [active_link(s) for s in list(inputs)[1:]]
+    if node.mute or not all(branches):
         return
-    a, b = [s.links[0].from_socket for s in list(inputs)[1:]]
+    a, b = [link.from_socket for link in branches]
     if a == b:
         selected, reason = a, "identical_branch"
-    elif inputs[0].is_linked:
+    elif active_link(inputs[0]):
         return
     elif inputs[0].default_value in (0, 1):
         selected, reason = (a, b)[int(inputs[0].default_value)], "endpoint"
@@ -144,12 +154,12 @@ class TileImages(dict):
             if not active or not (active.name == name if name else active.active_render):
                 raise NotImplementedError
 
-    def texture(self, node, filtered=False):
+    def texture(self, node, filtered=False, budget=None):
         image = node.image
         if node.mute or node.projection != "FLAT" or not image:
             raise NotImplementedError
-        vector = node.inputs["Vector"]
-        if self.bounds is None and not filtered and plain_uv(vector, self):
+        vector = active_link(node.inputs["Vector"])
+        if self.bounds is None and not filtered and plain_uv(vector, self, budget):
             return self[image]
         if (
             node.extension != "REPEAT"
@@ -166,21 +176,22 @@ class TileImages(dict):
         # Mapping in scene order (scale, rotate around Z, translate).
         lo, span = self.bounds if self.bounds is not None else ((0, 0), (1, 1))
         tx, ty, angle, sx, sy = 0, 0, 0, 1, 1
-        if vector.is_linked:
-            src = vector.links[0].from_node
+        if vector:
+            src = vector.from_node
             if src.type == "MAPPING":
+                source = active_link(src.inputs[0])
                 if (
                     src.mute
                     or src.vector_type != "POINT"
-                    or any(s.is_linked for s in list(src.inputs)[1:])
-                    or not src.inputs[0].is_linked
+                    or any(active_link(s) for s in list(src.inputs)[1:])
+                    or not source
                     or any(src.inputs[2].default_value[:2])
                 ):
                     raise NotImplementedError
                 tx, ty = src.inputs[1].default_value[:2]
                 angle = src.inputs[2].default_value[2]
                 sx, sy = src.inputs[3].default_value[:2]
-                src = src.inputs[0].links[0].from_node
+                src = source.from_node
             if src.type != "UVMAP" or src.mute or src.from_instancer:
                 raise NotImplementedError
             self.check_uv(src.uv_map)
@@ -273,29 +284,32 @@ def sample_pixels(image, data, w, h, side, mapping):
     return samples
 
 
-def plain_uv(socket, images):
-    if not socket.is_linked:
+def plain_uv(link, images, budget):
+    if not link:
         images.check_uv("", plain=True)
         return True
-    node = socket.links[0].from_node
-    if node.mute:
-        return False
-    if node.type == "UVMAP":
-        images.check_uv(node.uv_map, plain=True)
-        return not node.from_instancer
-    if (
-        node.type != "MAPPING"
-        or node.vector_type != "POINT"
-        or not node.inputs[0].is_linked
-        or any(s.is_linked for s in list(node.inputs)[1:])
-    ):
-        return False
-    return (
-        not any(node.inputs[1].default_value)
-        and not any(node.inputs[2].default_value)
-        and tuple(node.inputs[3].default_value) == (1, 1, 1)
-        and plain_uv(node.inputs[0], images)
-    )
+    if budget is None:
+        budget = range(MAX_CHANNEL_VISITS)
+    for _ in budget:
+        node = link.from_node
+        if node.mute:
+            return False
+        if node.type == "UVMAP":
+            images.check_uv(node.uv_map, plain=True)
+            return not node.from_instancer
+        if (
+            node.type != "MAPPING"
+            or node.vector_type != "POINT"
+            or any(active_link(s) for s in list(node.inputs)[1:])
+            or any(node.inputs[1].default_value)
+            or any(node.inputs[2].default_value)
+            or tuple(node.inputs[3].default_value) != (1, 1, 1)
+        ):
+            return False
+        link = active_link(node.inputs[0])
+        if not link:
+            return False
+    raise NotImplementedError
 
 
 def direct(socket, images, filtered=False):
@@ -303,7 +317,7 @@ def direct(socket, images, filtered=False):
     # Keeping all intermediate float tiles instead can exhaust atlas memory.
     sampled = images.sampled
     try:
-        return _direct(socket, images, filtered, iter(range(128)))
+        return _direct(socket, images, filtered, iter(range(MAX_CHANNEL_VISITS)))
     except NotImplementedError:
         # A partial expression discarded in favor of a bake doesn't count.
         images.sampled = sampled
@@ -313,14 +327,14 @@ def direct(socket, images, filtered=False):
 def _direct(socket, images, filtered, budget):
     if next(budget, None) is None:
         raise NotImplementedError
-    if not socket.is_linked:
+    link = active_link(socket)
+    if not link:
         return np.atleast_1d(np.asarray(socket.default_value, np.float32))
-    link = socket.links[0]
     node = link.from_node
     if socket.type == "VALUE" and link.from_socket.type != "VALUE":
         raise NotImplementedError  # Cycles handles implicit RGB-to-value conversion.
     if node.type == "TEX_IMAGE":
-        tile = images.texture(node, filtered)
+        tile = images.texture(node, filtered, budget)
         return tile[..., 3:] if link.from_socket.name == "Alpha" else tile
     if node.mute:
         raise NotImplementedError
@@ -451,7 +465,7 @@ def tangent_normal(socket, images, layer):
         nm.type != "NORMAL_MAP"
         or nm.mute
         or nm.space != "TANGENT"
-        or nm.inputs["Strength"].is_linked
+        or active_link(nm.inputs["Strength"])
     ):
         raise NotImplementedError
     images.check_uv(nm.uv_map, plain=not layer and not nm.uv_map)
@@ -468,7 +482,7 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
 
     def channel(s, count=1, *, normal=False):
         try:
-            if layer and images.bounds is None and s.is_linked:
+            if layer and images.bounds is None and active_link(s):
                 raise NotImplementedError
             if normal:
                 return tangent_normal(s, images, layer)
@@ -481,7 +495,7 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
     if (
         shader == "MIX_SHADER"
         and depth < 5
-        and all(s.is_linked for s in list(node.inputs)[1:])
+        and all(active_link(s) for s in list(node.inputs)[1:])
     ):
         a, b = [
             evaluate(
@@ -520,7 +534,7 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
         ]:
             s = node.inputs.get(label)
             normal = label == "Normal"
-            if s is None or (normal and not s.is_linked):
+            if s is None or (normal and not active_link(s)):
                 continue
             tile[..., start : start + count] = channel(s, count, normal=normal)
         if shader == "EMISSION":
@@ -539,7 +553,7 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
                 "Emission Strength",
             ):
                 s = node.inputs[key]
-                if s.is_linked or s.default_value:
+                if active_link(s) or s.default_value:
                     weight = channel(s).clip(0, 1)
                     if key == "Transmission Weight":
                         tile[..., 3:4] *= 1 - 0.88 * weight
