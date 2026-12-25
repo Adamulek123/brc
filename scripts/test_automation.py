@@ -280,6 +280,12 @@ def exercise(exe, root):
         module = large["game_module"]
         large_check = ask(op="verify", input=module)
         assert large_check["packet_bytes"] == large["packet_bytes"] > 180_000
+        packet_digest = sha(root / large["evidence"] / "model/1.json")
+        assert large_check["packet_sha256"] == packet_digest
+        wrong_pin = ask(1, op="verify", input=module, sha256=packet_digest)
+        assert wrong_pin == dict(
+            large_check, expected_sha256=packet_digest, gate_passed=False
+        )
         raw = (root / module).read_bytes()
         chunk = b'<string name="Name">1</string>'
         assert chunk in raw
