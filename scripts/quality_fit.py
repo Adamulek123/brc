@@ -228,6 +228,7 @@ def search(exe, model, work, blender, report):
                     "--",
                     work,
                     "--straight-alpha",
+                    "--share-quality-renders",
                 ],
                 cwd=work,
                 stdout=log,

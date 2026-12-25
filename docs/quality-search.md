@@ -34,6 +34,8 @@ Use a fresh output directory and a self-contained GLB with embedded images. Supp
 
 The default search tests standard fitting, adaptive fitting and an adaptive candidate with high-to-low normal transfer. Use `--no-bake-normals` to skip the third trial. All strategies run with the same limits and coverage control. The helper verifies packet integrity, five independent geometry and opaque color views, then six straight-alpha Cycles views at three angles and two lighting levels. Every view needs IoU ≥ 0.95 and color error ≤ 0.06. The winner has the most headroom on its worst independent metric. Ties prefer a smaller packet, then the standard layout.
 
+Within one search, Blender renders each distinct source and module once per Cycles view. Matching SHA-256 digests let trials share those images. Each trial retains its own PNG files and scores all six views. In `report.json`, `cycles.renders_from` identifies the trial that rendered each reused image set. A new search always starts with fresh renders.
+
 Read the final JSON line. Exit 0 selects a module. Exit 1 leaves `selected` null and preserves the misses. Exit 2 indicates invalid input or incomplete evidence. Never take a candidate file from a failed trial as an approved module. See `report.json` for per-view results. These renders reconstruct the module in Blender. Test the actual client separately.
 
 ## Check a critical region

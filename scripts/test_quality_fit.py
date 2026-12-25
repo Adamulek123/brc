@@ -2,13 +2,14 @@
 
 import io
 import json
+import runpy
 import struct
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import check_visual_release as release
 import quality_fit as fit
@@ -58,6 +59,72 @@ class QualitySearch(unittest.TestCase):
             struct.pack("<4sIII4s", b"glTF", 2, 20 + len(raw), len(raw), b"JSON") + raw
         )
 
+    def test_share_only_matching_renders(self):
+        bpy, gallery = MagicMock(), MagicMock()
+        scene = MagicMock()
+
+        def setup():
+            scene.world.color = [1, 1, 1]
+            return scene
+
+        gallery.setup.side_effect = setup
+
+        def render(**kwargs):
+            Path(scene.render.filepath).write_bytes(b"png")
+            return {"FINISHED"}
+
+        bpy.ops.render.render.side_effect = render
+        with (
+            patch.dict(
+                sys.modules,
+                bpy=bpy,
+                gallery_render=gallery,
+                mathutils=MagicMock(),
+                numpy=MagicMock(),
+            ),
+            patch.object(sys, "path", sys.path.copy()),
+        ):
+            compare = runpy.run_path(str(fit.ROOT / "scripts/verify_lighting.py"))[
+                "compare"
+            ]
+        measure = MagicMock(return_value=(0.99, 0.01))
+        shared = {}
+
+        def trial(key, data):
+            work = self.base / key
+            work.mkdir()
+            path = work / "candidate.rbxmx"
+            path.write_bytes(data)
+            job = {
+                "id": key,
+                "source": self.src,
+                "source_sha256": fit.sha(self.src),
+                "module": path,
+                "module_sha256": fit.sha(path),
+            }
+            result = compare(job, work, shared=shared)
+            self.assertEqual(len(list(work.glob("*.png"))), 12)
+            self.assertEqual(len(result["views"]), 6)
+            return result.get("renders_from", {})
+
+        with patch.dict(
+            compare.__globals__,
+            geometry=lambda *a, **k: [],
+            read_png=Path.read_bytes,
+            measure=measure,
+        ):
+            self.assertEqual(trial("standard", b"one"), {})
+            self.assertEqual(trial("adaptive", b"two"), {"source": "standard"})
+            self.assertEqual(
+                trial("baked", b"two"), {"source": "standard", "module": "adaptive"}
+            )
+            self.assertEqual(bpy.ops.render.render.call_count, 18)
+            self.assertEqual(measure.call_count, 18)
+            job = {"source": self.src, "source_sha256": fit.sha(self.src)}
+            self.src.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                compare(job, self.base, shared=shared)
+
     def invoke(self, code, *extra):
         out = io.StringIO()
         with redirect_stdout(out):
@@ -92,6 +159,7 @@ class QualitySearch(unittest.TestCase):
 
         def render(args, **kwargs):
             self.assertIn("--straight-alpha", args)
+            self.assertIn("--share-quality-renders", args)
             for key, score in scores.items():
                 (self.work / key / "lighting.json").write_text(
                     json.dumps(lighting(score)), encoding="utf-8"
