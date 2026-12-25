@@ -3,11 +3,8 @@
 import numpy as np
 
 
-def collider_sample(mesh, transform):
+def collider_sample(v, transform):
     """Fit primitives in object space. A rotated cube also has equidistant corners."""
-    data = np.empty(len(mesh.vertices) * 3, np.float32)
-    mesh.vertices.foreach_get("co", data)
-    v = data.reshape(-1, 3)
     lo, hi = v.min(0), v.max(0)
     local = (hi + lo) / 2
     half = (hi - lo) / 2
@@ -72,8 +69,8 @@ def collider_tracks(samples, center, scale, count, issues, objects):
     return result
 
 
-def matrix(value):
-    return [round(x, 8) for row in list(value)[:3] for x in row]
+def matrix(value, precision=8):
+    return [round(x, precision) for row in list(value)[:3] for x in row]
 
 
 def bone_key(owners, rig, name):
@@ -99,8 +96,7 @@ def skin(obj, transform, selected, loops, basis, issues, owners):
         return fallback("bone_budget")
     names = [bone_key(owners, rig, b.name) for b in rig.data.bones]
     groups = {g.index: rig.data.bones.find(g.name) for g in obj.vertex_groups}
-    rest = transform
-    normals = rest.to_3x3().inverted_safe().transposed()
+    normals = transform.to_3x3().inverted_safe().transposed()
     weights, vertices = [], []
     for vertex, loop in zip(selected, loops):
         v = obj.data.vertices[int(vertex)]
@@ -117,7 +113,7 @@ def skin(obj, transform, selected, loops, basis, issues, owners):
         total = sum(w for _, w in influences)
         weights.append([[idx + 1, w / total] for idx, w in influences])
         norm = normals @ obj.data.corner_normals[int(loop)].vector
-        vertices.append([*(rest @ v.co), *norm.normalized()])
+        vertices.append([*(transform @ v.co), *norm.normalized()])
     return {
         "names": names,
         "weights": weights,

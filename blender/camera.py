@@ -2,12 +2,14 @@
 import bpy, math, sys, numpy as np
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cycles_device import configure
+
 bpy.ops.wm.read_factory_settings(use_empty=True)
 s=bpy.context.scene
 s.render.engine='CYCLES'
-from pathlib import Path as DevicePath
-import runpy
-runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](s)
+configure(s)
 s.cycles.samples=4
 s.cycles.use_sample_subset=True
 s.cycles.sample_subset_length=1

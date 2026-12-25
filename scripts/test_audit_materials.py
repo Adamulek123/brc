@@ -28,7 +28,7 @@ class MaterialTests(unittest.TestCase):
         self.obj.data.materials.append(self.mat)
         self.nodes = self.mat.node_tree.nodes
         self.link = self.mat.node_tree.links.new
-        self.output, self.shader = materials.surface(self.mat)
+        _, self.shader = materials.surface(self.mat)
         self.images = materials.TileImages(2, None, [self.obj])
         self.issues = []
         self.api = SimpleNamespace(
@@ -122,6 +122,16 @@ class MaterialTests(unittest.TestCase):
         self.evaluate()
         self.assertEqual([i["code"] for i in self.issues], ["fallback_surface"])
 
+    def test_profile_diagnostics(self):
+        self.shader.inputs["IOR"].default_value = 1.25
+        blockers = material_audit.source_blockers("test.blend", [self.mat])
+        first = [{"code": "approximate_lobe", "channel": "Coat Weight"}]
+        self.assertEqual(
+            material_audit.audit_issues(blockers, first),
+            sorted([self.mat.name + " IOR", "approximate_lobe Coat Weight"]),
+        )
+        self.assertEqual(material_audit.audit_issues(blockers, []), [self.mat.name + " IOR"])
+
     def test_discarded_sampling(self):
         _, a, b = self.multiply()
         tex = self.nodes.new("ShaderNodeTexImage")
@@ -167,8 +177,13 @@ class MaterialTests(unittest.TestCase):
         self.nodes.remove(self.shader)
         count = len(self.nodes)
         self.api.ops.object.bake.return_value = {"FINISHED"}
-        with patch.object(materials, "bpy", self.api):
-            materials.bake(self.mat, [self.obj], None, 2, False, "", combined=True)
+        with patch.object(materials, "bpy", self.api), tempfile.TemporaryDirectory() as out:
+            tiles = materials.atlas(
+                {self.mat: [self.obj]}, 2, Path(out), [], {self.mat: ""}, combined=True
+            )
+        self.assertEqual(
+            tiles, [{"name": self.mat.name, "rect": [0, 0, 2], "double_sided": True}]
+        )
         self.assertEqual(self.api.ops.object.bake.call_args.kwargs["type"], "COMBINED")
         self.assertEqual(len(self.nodes), count)
 

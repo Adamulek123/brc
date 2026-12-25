@@ -1,6 +1,7 @@
 """Run with headless Blender, factory startup and auto-execution disabled."""
 
 import itertools
+import json
 import sys
 import tempfile
 import unittest
@@ -40,6 +41,23 @@ class ExportTests(unittest.TestCase):
         for folder in (self.out, other):
             self.assertTrue((folder / "atlas-too-small").is_file())
             self.assertFalse((folder / "scene.brcstage").exists())
+
+    def test_profile_audits(self):
+        other = self.out / "small"
+        other.mkdir()
+
+        def atlas(materials, size, directory, issues, *args):
+            issues.append({"code": "approximate_lobe", "channel": str(size)})
+            return []
+
+        with patch.object(bridge, "atlas", atlas), patch.object(
+            bridge, "source_blockers", return_value={"source"}
+        ) as audit:
+            last = self.export(profiles=[(other, 8)])
+        audit.assert_called_once()
+        first = json.loads((self.out / "scene.brcstage").read_bytes())
+        self.assertEqual(first["material_audit"], ["approximate_lobe 16", "source"])
+        self.assertEqual(last["material_audit"], ["approximate_lobe 8", "source"])
 
     def test_polygon_boundaries(self):
         def mesh(length):
@@ -128,9 +146,7 @@ class ExportTests(unittest.TestCase):
 
     def test_collider_corners(self):
         def sample(points):
-            mesh = bpy.data.meshes.new("corners")
-            mesh.from_pydata(points, [], [])
-            return collider_sample(mesh, Matrix.Rotation(0.5, 4, "X"))
+            return collider_sample(np.array(points, np.float32), Matrix.Rotation(0.5, 4, "X"))
 
         corners = list(itertools.product((-1, 1), repeat=3))
         self.assertIsNone(sample(corners[:-1] + corners[:1]))

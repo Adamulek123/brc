@@ -11,10 +11,12 @@ import numpy as np
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
-from material_audit import audit
-from scene_dynamics import bone_key, cloth, collider_sample, collider_tracks, skin, verify_skin
+from material_audit import audit, audit_issues, source_blockers
+from scene_dynamics import (
+    bone_key, cloth, collider_sample, collider_tracks, matrix, skin, verify_skin,
+)
 from scene_lamps import finish_lamps, sample_lamp
-from scene_materials import ProfileImages, atlas, simplify_material, surface
+from scene_materials import ProfileImages, atlas, full_atlas_tiles, simplify_material, surface
 
 BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
     math.radians(-28), 4, "Z"
@@ -206,18 +208,17 @@ def extract(obj, mesh, transform, mat_ids, issues, layer):
             if slot < len(obj.material_slots)
             else None
         )
-        faces = remap.ravel()[tri[slots == slot]]
         if mat not in mat_ids:
             raise ValueError(f"Generated material missing on {obj.name}")
-        if (
-            uses_image(mat)
-            and np.any(
-                (uv[tri[slots == slot]] < -0.0001) | (uv[tri[slots == slot]] > 1.0001)
-            )
-        ):
-            issues.append(
-                {"code": "uv_clamped", "object": obj.name, "material": mat_ids[mat]}
-            )
+        loops = tri[slots == slot]
+        if uses_image(mat):
+            coords = uv[loops]
+            if np.any((coords < -0.0001) | (coords > 1.0001)):
+                issues.append(
+                    {"code": "uv_clamped", "object": obj.name, "material": mat_ids[mat]}
+                )
+            del coords
+        faces = remap.ravel()[loops]
         groups.append({"material": mat_ids[mat], "indices": faces.ravel().tolist()})
     return {
         "name": obj.name,
@@ -381,13 +382,7 @@ def export(
                             "poses": [],
                         },
                     )
-                    record["poses"].append(
-                        [
-                            round(x, 7)
-                            for row in list(transform @ bone.matrix)[:3]
-                            for x in row
-                        ]
-                    )
+                    record["poses"].append(matrix(transform @ bone.matrix, 7))
             for s, system in enumerate(evaluated.particle_systems):
                 if system.settings.type != "EMITTER":
                     if not k:
@@ -441,7 +436,15 @@ def export(
                 if k:
                     topology.split_normals(normals, record, targets)
                 first = topology.first
-                v = array(mesh.vertices, "co", 3)[ids[first]]
+                local = array(mesh.vertices, "co", 3)
+                if any(
+                    m.type == "COLLISION" and m.show_viewport for m in obj.modifiers
+                ):
+                    colliders.setdefault(obj.name, []).append(
+                        collider_sample(local, transform)
+                    )
+                v = local[ids[first]]
+                del local
                 v = v @ np.array(transform.to_3x3(), np.float32).T + np.array(
                     transform.translation, np.float32
                 )
@@ -453,12 +456,6 @@ def export(
                     raise ValueError(f"Nonfinite geometry on {obj.name} at {t}")
                 lo, hi = np.minimum(lo, v.min(0)), np.maximum(hi, v.max(0))
                 sample = np.column_stack((v, n))
-                if any(
-                    m.type == "COLLISION" and m.show_viewport for m in obj.modifiers
-                ):
-                    colliders.setdefault(obj.name, []).append(
-                        collider_sample(mesh, transform)
-                    )
                 # Use source object and sample indices, never names, for local filenames.
                 vertices = sample.astype("<f4", copy=False)
                 for directory, _ in targets:
@@ -492,14 +489,7 @@ def export(
         samples = probes(
             scene, materials, meshes, layer, side, out, basis, center, scale
         )
-        tiles = [
-            {
-                "name": m.name,
-                "rect": [0, 0, side],
-                "double_sided": not m.use_backface_culling,
-            }
-            for m in materials
-        ]
+        tiles = full_atlas_tiles(materials, side)
         issues.append(
             {"code": "studio_light_fit", "probes": len(samples), "opaque": True}
         )
@@ -513,6 +503,7 @@ def export(
         active = bpy.context.view_layer.objects.active
         selected = tuple(bpy.context.selected_objects)
     tiles_by_size = ProfileImages(targets, len(materials)) if fit_search and profiles else None
+    source_issues = None
     result = None
     for index, (directory, size) in enumerate(targets):
         if fit_search and size // math.ceil(math.sqrt(len(materials))) < 8:
@@ -522,10 +513,12 @@ def export(
         if not fit:
             tiles = atlas(materials, size, directory, diagnostics, tiled, combined, tiles_by_size, bounds)
         diagnostics.extend(lamp_issues)
+        if source_issues is None:
+            source_issues = source_blockers(path, materials)
         result = {
             "lamps": light_tracks,
             "probes": samples,
-            "material_audit": audit(path, materials, diagnostics),
+            "material_audit": audit_issues(source_issues, diagnostics),
             "size": size,
             "obstacles": obstacles,
             "colliders": [
@@ -537,8 +530,8 @@ def export(
             "objects": [r for r, _ in tracks.values()],
             "issues": diagnostics,
             "basis": [list(row) for row in basis],
-            "center": ((lo + hi) / 2).tolist(),
-            "scale": 3.65 / max(hi - lo),
+            "center": center.tolist(),
+            "scale": scale,
             "times": times,
             "fps": scene.render.fps / scene.render.fps_base,
             "bones": bones,
