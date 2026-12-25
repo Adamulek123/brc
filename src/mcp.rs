@@ -1,7 +1,8 @@
 //! Local, single-client MCP server. The root is a trusted workspace, not a sandbox.
 use super::*;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::io::{BufRead, Read};
+use std::sync::LazyLock;
 
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const MAX_LINE: u64 = 64 * 1024;
@@ -210,8 +211,20 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
     }
 }
 
-fn error(id: &Value, code: i32, message: &str) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Json(Value),
+    // Keep the same key order as the JSON Value envelope.
+    Catalog {
+        id: Value,
+        jsonrpc: &'static str,
+        result: &'static RawValue,
+    },
+}
+
+fn error(id: &Value, code: i32, message: &str) -> Reply {
+    Reply::Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
 }
 
 #[derive(Default)]
@@ -222,7 +235,7 @@ enum State {
     Ready,
 }
 
-fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Value> {
+fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Reply> {
     let id = &msg["id"];
     if msg["jsonrpc"] != "2.0"
         || !msg["method"].is_string()
@@ -251,7 +264,18 @@ fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Value> {
         _ if !matches!(state, State::Ready) => {
             return Some(error(id, -32002, "Initialize the server first"));
         }
-        "tools/list" => json!({"tools":tools()}),
+        "tools/list" => {
+            // Only the static schemas are shared across requests and protocol versions.
+            static CATALOG: LazyLock<Box<RawValue>> = LazyLock::new(|| {
+                serde_json::value::to_raw_value(&json!({"tools":tools()}))
+                    .expect("tool schemas are JSON values")
+            });
+            return Some(Reply::Catalog {
+                id: id.clone(),
+                jsonrpc: "2.0",
+                result: &CATALOG,
+            });
+        }
         "tools/call" => {
             let Some(op) = params["name"]
                 .as_str()
@@ -275,7 +299,9 @@ fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Value> {
         }
         _ => return Some(error(id, -32601, "Unknown method")),
     };
-    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    Some(Reply::Json(
+        json!({"jsonrpc":"2.0","id":id,"result":result}),
+    ))
 }
 
 pub(super) fn serve(root: &Path) -> Result<()> {
