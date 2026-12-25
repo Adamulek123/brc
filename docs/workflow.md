@@ -9,6 +9,21 @@ Start with the same local main commit for each worker. The coordinator records t
 3. Run the family, then smoke, then the full pinned regression check. The default tests are intentionally small. Assign `--all --shard 1/3`, `2/3` and `3/3` for larger corpora. Selection partitions whole cases by manifest index, never individual frames. Keep the same manifest revision and filters for all shards. The coordinator reruns the complete combined branch.
 4. Only promising changes enter the Studio queue. Test changed cases first. Validate on a second distinct case and all cases before advancing the shared baseline. Use the same backend for both sides. Retain the previous baseline in Git history. Promote scores separately from compiler changes, with a reason and before/after evidence.
 
+## Search a source tree in a persistent Node session
+
+For repeated regex searches from the checkout root, load this helper once in a Node 20+ REPL. Each query lists and reads the current files, so it sees edits without reindexing.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { searchSource } = await import(pathToFileURL("scripts/search-source.mjs").href)
+console.log(await searchSource("src", /fn (verify|validate)_/))
+console.log(await searchSource("scripts", /^def (verify_fit|compile_fit|verify_geometry|packet_cost)\(/))
+```
+
+Results have a path, one-based line number and matching text in path order. Search `src` for Rust, `scripts` or `blender` for Python and `docs` for Markdown. Use a JavaScript regex without `g` or `y`. The search skips dot entries and symlinks but does not apply Git ignore rules. An empty string means no matches.
+
+Use this only for the small trusted source trees. It reads matching file types in parallel, up to 256 files, and rejects output above 32,768 characters. Use `rg` for large files, other extensions or ignore rules.
+
 ## Read source ranges during an investigation
 
 On Windows, starting PowerShell for each small read can take longer than reading the file. If your agent provides a persistent Node REPL, run this once from the checkout root. The line numbers are one-based and inclusive.
