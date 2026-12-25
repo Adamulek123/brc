@@ -39,8 +39,8 @@
             $manifest='runs/${run}/probe.json'
             if (${phone ? "$false" : "$true"} -and (Test-Path -LiteralPath $manifest)) {
                 $probe=Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
-                if ($probe.capture_format -ceq 'edge-v1' -and !$probe.phone -and !$probe.order) {
-                    if ($probe.place_sha256 -ne $s.BuildHash) { throw 'edge probe hash mismatch' }
+                if ($probe.capture_format -cin 'edge-v1','relight-v1' -and !$probe.phone -and !$probe.order) {
+                    if ($probe.place_sha256 -ne $s.BuildHash) { throw 'client probe hash mismatch' }
                     $s.BuildHash.ToLowerInvariant()
                 }
             }`})

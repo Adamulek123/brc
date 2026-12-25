@@ -1,4 +1,7 @@
-"""Measure a Windows release executable, including process startup and all evidence writes."""
+"""Time Windows release binaries including startup and evidence writes.
+
+Comparisons run uncached. A single executable uses its default cache policy.
+"""
 from ctypes import Structure, POINTER, WinError, byref, c_size_t, sizeof, windll
 from ctypes.wintypes import BOOL, DWORD, HANDLE
 from pathlib import Path
@@ -92,25 +95,22 @@ def verify_outputs(groups):
         print('Only one run, no cross-run comparison')
 
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('executables', type=Path, nargs='+')
     parser.add_argument('--repeat', type=int, default=3)
     parser.add_argument('--label', default='perf')
-    parser.add_argument('--cold', action='store_true', help='disable cache for candidate executables')
+    parser.add_argument('--cold', action='store_true', help='also disable cache for a single executable')
     parser.add_argument('--both', action='store_true', help='time both uncached and warmed candidate')
     parser.add_argument('--verify', action='store_true', help='compare all output bytes after timing')
     args = parser.parse_args()
     if args.repeat < 1 or (args.both and (args.cold or len(args.executables) != 2)):
         parser.error('use positive repeats and exactly two executables with --both (without --cold)')
-    modes = []
-    for j, exe in enumerate(args.executables):
-        if j == 0 and len(args.executables) > 1:
-            flags = control_flags(exe)
-        else:
-            flags = ['--no-cache'] if args.cold or args.both else []
-        modes.append((exe, flags))
+    uncached = args.cold or len(args.executables) > 1
+    modes = [(exe, control_flags(exe) if uncached else []) for exe in args.executables]
     if args.both:
+        if not modes[1][1]:
+            parser.error('--both requires a cache-capable candidate')
         modes.append((args.executables[1], []))
         measure(args.executables[1], f'{args.label}-prime', [])
     times = [[] for _ in modes]
@@ -119,11 +119,14 @@ if __name__ == '__main__':
             exe, extra = modes[j]
             result = measure(exe, f'{args.label}-{j}-{i}', extra)
             warmed = args.both and j == 2
-            uncached = '--no-cache' in extra or (j == 0 and len(modes) > 1)
-            if (warmed or uncached) and result['reused'] != (result['frames'] if warmed else 0):
+            if uncached and result['reused'] != (result['frames'] if warmed else 0):
                 raise RuntimeError(f"Unexpected reuse in {result['name']}")
             times[j].append(result)
     for (exe, extra), results in zip(modes, times):
         print(exe, extra, medians(results))
     if args.verify:
         verify_outputs(times)
+
+
+if __name__ == '__main__':
+    main()

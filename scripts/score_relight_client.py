@@ -9,9 +9,9 @@ import xml.etree.ElementTree as ET
 from runtime_probe import run
 
 
-def probe_keys(path):
+def probe_keys(data):
     """The runner records scene names. Bind them to the saved probe's packets."""
-    (storage,) = ET.parse(path).findall("./Item[@class='ReplicatedStorage']")
+    (storage,) = ET.fromstring(data).findall("./Item[@class='ReplicatedStorage']")
     keys = {}
     name = "Properties/string[@name='Name']"
     value = "Properties/string[@name='Value']"
@@ -48,19 +48,30 @@ def score(client, source, presets):
         jobs[scene] = job
     if not jobs:
         raise ValueError("empty relight plan")
-    if probe_keys(folder / "ClientProbe.rbxlx") != {k: v["key"] for k, v in jobs.items()}:
+    place = (folder / "ClientProbe.rbxlx").read_bytes()
+    place_sha256 = hashlib.sha256(place).hexdigest()
+    if probe_keys(place) != {k: v["key"] for k, v in jobs.items()}:
         raise ValueError("client probe does not match relight plan")
     if not presets or len(set(presets)) != len(presets):
         raise ValueError("use distinct presets")
     report = {
         "backend": "Studio Play (desktop hardware)",
+        "place_sha256": place_sha256,
         "presets": {},
         "failures": [],
     }
     for preset in presets:
         if not preset.replace("_", "").isalnum():
             raise ValueError("bad preset")
-        rows = json.loads((folder / (preset + ".json")).read_bytes())
+        capture = json.loads((folder / (preset + ".json")).read_bytes())
+        if not (
+            isinstance(capture, dict)
+            and capture.get("preset") == preset
+            and capture.get("place_sha256") == place_sha256
+            and isinstance(capture.get("trials"), list)
+        ):
+            raise ValueError("wrong preset or probe, rebuild and recapture with the current recorder")
+        rows = capture["trials"]
         if len(rows) != len(jobs) or {row["scene"] for row in rows} != set(jobs):
             raise ValueError("missing or duplicate client records")
         summary = {}

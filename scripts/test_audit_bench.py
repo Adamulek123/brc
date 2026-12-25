@@ -21,6 +21,43 @@ import score_holdout as scorer
 
 @unittest.skipUnless(sys.platform == "win32", "Windows preview harness")
 class PreviewTests(unittest.TestCase):
+    def test_comparison_modes(self):
+        import bench
+
+        def compare(*args, reuse=None):
+            def measure(exe, name, flags):
+                hits = int("--both" in args and name == "perf-2-0") if reuse is None else reuse
+                return dict(name=name, frames=1, reused=hits)
+
+            def help_text(cmd):
+                return b"--all" if cmd[0].name == "legacy" else b"--all --no-cache"
+
+            with (
+                patch.object(sys, "argv", ["bench", *args, "--repeat", "1"]),
+                patch("subprocess.check_output", side_effect=help_text),
+                patch.object(bench, "measure", side_effect=measure) as run,
+                patch.object(bench, "medians"),
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
+            ):
+                bench.main()
+            return [call.args[2] for call in run.call_args_list]
+
+        cold = ["--no-cache"]
+        self.assertEqual(compare("modern", "modern"), [cold, cold])
+        self.assertEqual(compare("legacy", "modern", "legacy"), [[], cold, []])
+        self.assertEqual(compare("modern", reuse=1), [[]])
+        self.assertEqual(compare("modern", "--cold"), [cold])
+        self.assertEqual(compare("legacy", "modern", "--both"), [[], [], cold, []])
+        with self.assertRaises(SystemExit):
+            compare("modern", "legacy", "--both")
+        for args, reuse in [
+            (("modern", "modern"), 1),
+            (("legacy", "modern"), 1),
+            (("modern", "modern", "--both"), 0),
+        ]:
+            with self.assertRaisesRegex(RuntimeError, "Unexpected reuse"):
+                compare(*args, reuse=reuse)
+
     def test_verification_needs_another_run(self):
         import bench
 

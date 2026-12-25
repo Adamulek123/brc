@@ -126,15 +126,22 @@ class Evidence(unittest.TestCase):
 
     def test_client_evidence(self):
         folder = Path("runs/client")
-        folder.mkdir(parents=True)
-        Path("runs/source").mkdir()
+        Path("runs/source").mkdir(parents=True)
+        Path("runs/source-a").mkdir()
+        Path("scripts").mkdir()
+        for script in ("client_runner.luau", "relight_profile.luau"):
+            (Path("scripts") / script).write_bytes((SCRIPTS / script).read_bytes())
         key = "model/1-" + hashlib.sha256(b"packet").hexdigest()
         job = dict(module="a", key=key, rig=False, tier="mobile")
-        (folder / "ClientProbe.rbxlx").write_text(
-            '<roblox><Item class="ReplicatedStorage"><Item class="ModuleScript">'
-            '<Properties><string name="Name">source-a</string></Properties>'
+        Path("runs/source-a/Scene.rbxmx").write_text(
+            '<roblox><Item class="ModuleScript"><Properties><string name="Name">Scene</string>'
+            '<ProtectedString>local runtimeOnly=true</ProtectedString></Properties>'
             f'<Item class="StringValue"><Properties><string name="Name">{key}</string>'
-            '<string name="Value">packet</string></Properties></Item></Item></Item></roblox>'
+            '<string name="Value">packet</string></Properties></Item></Item></roblox>'
+        )
+        subprocess.run(
+            [sys.executable, "-B", SCRIPTS / "client_probe.py", "--relight", "client", "source-a"],
+            check=True,
         )
         result = dict(
             touch=True, running=True, studio=True, samples=120, lamps=0, shadows=0,
@@ -142,15 +149,38 @@ class Evidence(unittest.TestCase):
             frameMs={"p95": 15}, stepMs={"p95": 1}, loadMs=10, repeatLoadMs=2,
         )
 
+        place = folder / "ClientProbe.rbxlx"
+        digest = hashlib.sha256(place.read_bytes()).hexdigest()
+        self.assertEqual(
+            json.loads((folder / "probe.json").read_bytes()),
+            dict(capture_format="relight-v1", place_sha256=digest),
+        )
+        capture = folder / "default.json"
+
         def score(jobs=(job,), ok=True, **changes):
             Path("runs/source/relight.json").write_text(json.dumps({"jobs": jobs}))
             row = dict(scene="source-a", ok=ok, result={**result, **changes} if ok else "error")
-            (folder / "default.json").write_text(json.dumps([row] if jobs else []))
+            capture.write_text(json.dumps(dict(preset="default", place_sha256=digest, trials=[row])))
             return client.score("client", "source", ["default"])
 
+        Path("runs/source/relight.json").write_text(json.dumps({"jobs": [job]}))
+        trials = [dict(scene="source-a", ok=True, result=result)]
+        for stale in (trials, dict(preset="other", place_sha256=digest, trials=trials)):
+            capture.write_text(json.dumps(stale))
+            with self.assertRaisesRegex(ValueError, "wrong preset or probe"):
+                client.score("client", "source", ["default"])
         self.assertTrue(score())
+        original = place.read_bytes()
+        new_key = "model/1-" + hashlib.sha256(b"replacement").hexdigest()
+        place.write_bytes(
+            original.replace(key.encode(), new_key.encode()).replace(b">packet<", b">replacement<")
+        )
+        with self.assertRaisesRegex(ValueError, "wrong preset or probe"):
+            score(jobs=[dict(job, key=new_key)])
+        place.write_bytes(original)
         self.assertTrue(score(freezeStatic=True, opaqueMeshes=1))
         report = json.loads((folder / "client-scores.json").read_bytes())
+        self.assertEqual(report["place_sha256"], digest)
         row = report["presets"]["default"]["a"]
         self.assertEqual([row[k] for k in ("freezeStatic", "meshes", "opaqueMeshes")], [True, 1, 1])
         self.assertFalse(score(ok=False))

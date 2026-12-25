@@ -1,6 +1,7 @@
 """Make a local client-only place from compiled game modules. No benchmark renderer."""
 
 import argparse
+import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -63,3 +64,12 @@ if __name__ == "__main__":
     p.add_argument("--freeze-static", action="store_true")
     args = p.parse_args()
     build(args.dest, args.modules, args.relight, args.freeze_static)
+    if args.relight:
+        # Other callers of build() have their own capture protocols.
+        from mobile_suite import sha
+
+        probe = {
+            "capture_format": "relight-v1",
+            "place_sha256": sha(args.dest / "ClientProbe.rbxlx"),
+        }
+        (args.dest / "probe.json").write_text(json.dumps(probe) + "\n", encoding="utf-8")
