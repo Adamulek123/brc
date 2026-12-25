@@ -112,14 +112,22 @@ cp "$TEST_KIT" "$8"
     run()
     first_conversion(work, launcher, env)
     original = launcher.read_bytes()
-    # Stand in for a different managed version and re-activate via the piped installer.
-    launcher.write_bytes(original.replace(digest.encode(), b"0" * 64))
+    # A previous installation must survive reactivation for pinned native paths.
+    kits = home / "kits"
+    prior = kits / ("0" * 64)
+    prior.mkdir()
+    pinned = prior / ("brc.exe" if win else "brc")
+    old_bytes = b"previous executable"
+    old_hash = hashlib.sha256(old_bytes).hexdigest().encode()
+    pinned.write_bytes(old_bytes)
+    (prior / ".binary-sha256").write_bytes(old_hash)
+    previous = original.replace(digest.encode(), prior.name.encode())
+    launcher.write_bytes(previous)
     if not win:
-        installed = home / "kits" / digest
+        installed = kits / digest
         exe = installed / "brc"
         marker = (installed / ".binary-sha256").read_text("ascii")
         assert marker == hashlib.sha256(exe.read_bytes()).hexdigest()
-        previous = launcher.read_bytes()
         mode = exe.stat().st_mode
         exe.chmod(mode & ~0o111)
         run(error=b"not executable")
@@ -132,13 +140,15 @@ cp "$TEST_KIT" "$8"
     run(error=b"SHA-256 mismatch")
     assert launcher.read_bytes() == original
     shutil.copyfile(dist / name, kit)
-    (home / "kits" / digest / "blender/scene_export.py").write_bytes(b"changed")
+    (kits / digest / "blender/scene_export.py").write_bytes(b"changed")
     run(error=b"Installed kit changed")
     assert launcher.read_bytes() == original
     launcher.write_bytes(b"unmanaged")
     run(error=b"unmanaged launcher")
     assert launcher.read_bytes() == b"unmanaged"
-    assert [p.name for p in (home / "kits").iterdir()] == [digest]
+    assert set(kits.iterdir()) == {prior, kits / digest}
+    assert pinned.read_bytes() == old_bytes
+    assert (prior / ".binary-sha256").read_bytes() == old_hash
 
 
 if __name__ == "__main__":

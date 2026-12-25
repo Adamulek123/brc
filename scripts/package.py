@@ -14,20 +14,24 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-from kit import BRIDGE_FILES
+from kit import BRIDGE_FILES, REPO
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"][
     "version"
 ]
 TAG = f"v{VERSION}-alpha"
-REPO = "Adamulek123/brc"
+
+
+def release_base(repo, tag):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("Expected GitHub owner/repository")
+    return f"https://github.com/{repo}/releases/download/{tag}"
 
 
 def bootstrap(name, digest, repo=REPO):
     """Pin each standalone installer to its exact, platform-specific archive."""
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-        raise ValueError("Expected GitHub owner/repository")
+    base = release_base(repo, TAG)
     if not re.fullmatch(r"\d+\.\d+\.\d+", VERSION) or not re.fullmatch(
         r"[0-9a-f]{64}", digest
     ):
@@ -38,7 +42,7 @@ def bootstrap(name, digest, repo=REPO):
     }[name]
     template = (ROOT / "scripts" / (script + ".in")).read_text("ascii")
     return script, (
-        template.replace("@BASE@", f"https://github.com/{repo}/releases/download/{TAG}")
+        template.replace("@BASE@", base)
         .replace("@ARCHIVE@", name)
         .replace("@SHA256@", digest)
         .replace("@VERSION@", VERSION)
@@ -124,12 +128,9 @@ def contents():
         name = f"docs/{doc}.md"
         files[name] = root / name
     files["START.md"] = root / "docs/quickstart.md"
-    files["docs/measurements/pack-windows.json"] = (
-        root / "docs/measurements/pack-windows.json"
-    )
-    files["docs/measurements/mobile-windows.json"] = (
-        root / "docs/measurements/mobile-windows.json"
-    )
+    for stem in ("pack-windows", "mobile-windows"):
+        name = f"docs/measurements/{stem}.json"
+        files[name] = root / name
     return {name: kit_file(name, path, files) for name, path in files.items()}
 
 

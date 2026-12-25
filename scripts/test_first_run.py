@@ -1,4 +1,4 @@
-"""Install from a checkout, then use only the managed launcher outside it."""
+"""Install from source and run the managed launcher in a separate working directory."""
 
 import json
 import subprocess

@@ -3,11 +3,18 @@
 import argparse
 import hashlib
 import os
-import re
 import zipfile
 from pathlib import Path
 
-from package import REPO, TAG, VERSION, bootstrap, windows_arch, windows_contents
+from package import (
+    REPO,
+    TAG,
+    VERSION,
+    bootstrap,
+    release_base,
+    windows_arch,
+    windows_contents,
+)
 
 ARCHIVE = f"brc-{VERSION}-windows-x86_64.zip"
 
@@ -55,9 +62,7 @@ def verify(tag, directory, executable=None, repo=REPO):
 
 
 def notes(repo, tag, kits):
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-        raise ValueError("Expected GitHub owner/repository")
-    base = f"https://github.com/{repo}/releases/download/{tag}"
+    base = release_base(repo, tag)
     digest = kits[ARCHIVE]
     return f"""**Windows x64 only · unsigned alpha**
 
