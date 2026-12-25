@@ -47,12 +47,35 @@ assert(#defaults.colliders==1 and defaults.wind==Vector3.zero)
 MOUNTS = """
 -- Control the two yielding allocations and let Lune schedule waiting mounts.
 local task=require("@lune/task")
-local images,meshes=0,0
+local images,meshes,models,templates=0,0,0,0
+local cloneFailure
+local pending
+local function pause(phase)
+    assert(not pending,"duplicate allocation")
+    pending={phase=phase,thread=coroutine.running()}
+    assert(coroutine.yield(),phase.." failure")
+end
+local function finish(phase,success)
+    assert(pending and pending.phase==phase,"expected "..phase)
+    local worker=pending.thread
+    pending=nil
+    assert(coroutine.status(worker)=="suspended","allocation worker was cancelled")
+    local ok,err=coroutine.resume(worker,success~=false)
+    assert(ok,err)
+end
 local function resource(release)
     return {Clone=function() return resource() end,Destroy=release or function() end,
         Destroying={Connect=function() return {Disconnect=function() end} end}}
 end
-local Instance={new=function() return resource() end}
+local Instance={}
+local workspace={CurrentCamera={}}
+Enum.CameraType={Scriptable=1}
+Enum.FieldOfViewMode={Vertical=1}
+function Instance.new(kind)
+    assert(kind=="Model")
+    models+=1
+    return resource(function() models-=1 end)
+end
 local Content={fromObject=function(x) return x end}
 local services={}
 local game={GetService=function() return services end}
@@ -73,15 +96,28 @@ function services:CreateEditableMesh()
     return setmetatable(resource(function() meshes-=1 end),{__index=function() return function() return 1 end end})
 end
 function services:CreateSurfaceAppearanceAsync()
-    assert(coroutine.yield("surface"),"surface failure")
+    pause("surface")
     return resource()
 end
 function services:CreateDataModelContentAsync()
+    pause("freeze")
     return Enum.CreateContentResult.Success,"frozen"
 end
 function services:CreateMeshPartAsync()
-    assert(coroutine.yield("mesh"),"mesh failure")
-    return resource()
+    pause("mesh")
+    local piece=resource()
+    function piece:Clone()
+        if cloneFailure then
+            cloneFailure.remaining-=1
+            if cloneFailure.remaining==0 then
+                if cloneFailure.throws then error("template failure") end
+                return nil
+            end
+        end
+        templates+=1
+        return resource(function() templates-=1 end)
+    end
+    return piece
 end
 local create=(function()
 """
@@ -93,23 +129,40 @@ local function mount(level,frozen)
     local thread=coroutine.create(function()
         result.ok,result.handle=pcall(create,"new",{level=level,freezeStatic=frozen})
     end)
-    function result:advance(success)
-        local ok,phase=coroutine.resume(thread,success)
-        assert(ok,phase)
-        return phase
+    function result:cancel()
+        assert(self.ok==nil)
+        task.cancel(thread)
     end
+    local ok,err=coroutine.resume(thread)
+    assert(ok,err)
     return result
 end
+local function released()
+    assert(not pending and images==0 and meshes==0 and models==0 and templates==0)
+    assert(not scene.shared and not scene.frozen)
+end
+
+-- A cancelled inspection can be retried before its old worker finishes.
+local previous=task.spawn(create,"test",1)
+task.cancel(previous)
+local inspected
+task.spawn(function() inspected=create("test",1) end)
+finish("surface")
+task.wait()
+finish("mesh")
+task.wait()
+assert(inspected=="test" and models==1)
+create("clear")
+released()
+
 for _,failure in {"surface","mesh","none"} do
     local first,second=mount(1),mount(1)
-    assert(first:advance()=="surface")
-    assert(second:advance()==nil and images==1)
-    local phase=first:advance(failure~="surface")
+    assert(second.ok==nil and images==1)
+    finish("surface",failure~="surface")
     if failure~="surface" then
-        assert(phase=="mesh")
         task.wait()
         assert(meshes==1 and second.ok==nil)
-        first:advance(failure~="mesh")
+        finish("mesh",failure~="mesh")
     end
     if failure=="none" then
         assert(first.ok,first.handle)
@@ -118,14 +171,16 @@ for _,failure in {"surface","mesh","none"} do
         task.wait()
         assert(second.ok,second.handle)
         local other=mount(2)
-        assert(other:advance()=="mesh" and images==1 and meshes==2)
-        other:advance(true)
+        assert(images==1 and meshes==2)
+        finish("mesh")
         assert(other.ok,other.handle)
         other.handle("clear")
         local frozen=mount(1,true)
-        assert(frozen:advance()=="surface" and images==2)
-        assert(frozen:advance(true)=="mesh" and meshes==2)
-        frozen:advance(true)
+        assert(images==2)
+        finish("surface")
+        finish("freeze")
+        assert(meshes==2)
+        finish("mesh")
         assert(frozen.ok,frozen.handle)
         frozen.handle("clear")
         assert(images==1 and meshes==2)
@@ -136,7 +191,124 @@ for _,failure in {"surface","mesh","none"} do
             assert(m.ok==false and string.find(m.handle,failure.." failure"))
         end
     end
-    assert(images==0 and meshes==0)
+    released()
+end
+
+-- A live first LOD keeps the scene cached during a cancelled second build.
+local keeper=mount(1)
+finish("surface")
+finish("mesh")
+assert(keeper.ok)
+local abandoned=mount(2)
+abandoned:cancel()
+finish("mesh")
+assert(meshes==1 and images==1 and models==1,"abandoned LOD retained")
+local failed,waiting=mount(2),mount(2)
+failed:cancel()
+finish("mesh",false)
+task.wait()
+assert(waiting.ok==false and string.find(waiting.handle,"mesh failure"))
+assert(meshes==1 and images==1 and models==1)
+local owner,joined=mount(2),mount(2)
+owner:cancel()
+finish("mesh")
+task.wait()
+assert(joined.ok,"cancelled builder stranded a waiting LOD 2 mount")
+local retry=mount(2)
+assert(retry.ok and meshes==2,"LOD 2 retry did not reuse the completed build")
+retry.handle("clear")
+joined.handle("clear")
+keeper.handle("clear")
+released()
+
+-- A later source may fail after both callers have used the first template.
+scene.parts[2]=table.clone(part)
+local base=mount(1)
+finish("surface")
+finish("mesh")
+finish("mesh")
+assert(base.ok and meshes==2)
+local partial,peer=mount(2),mount(2)
+finish("mesh")
+task.wait()
+partial:cancel()
+finish("mesh",false)
+task.wait()
+assert(peer.ok==false and string.find(peer.handle,"mesh failure"))
+assert(meshes==2 and images==1 and models==1,"partial LOD retained")
+local rebuilt=mount(2)
+finish("mesh")
+finish("mesh")
+assert(rebuilt.ok and meshes==4)
+rebuilt.handle("clear")
+base.handle("clear")
+released()
+scene.parts[2]=nil
+
+-- Fail the second chunk's Clone while another level holds the cache.
+local small=part.levels[2]
+part.levels[2]=table.create(48003)
+for i=1,48003 do part.levels[2][i]=(i-1)%3 end
+for _,throws in {false,true} do
+    local keep=mount(1)
+    finish("surface")
+    finish("mesh")
+    assert(keep.ok and templates==1)
+    cloneFailure={remaining=2,throws=throws}
+    local a,b=mount(2),mount(2)
+    finish("mesh")
+    finish("mesh")
+    assert(a.ok==false,"incomplete template set accepted")
+    cloneFailure=nil
+    -- Retry before the failure notification reaches the other worker.
+    local again=mount(2)
+    task.wait()
+    assert(b.ok==false and models==2 and templates==1 and meshes==2)
+    finish("mesh")
+    finish("mesh")
+    local warm=mount(2)
+    assert(again.ok and warm.ok and templates==3 and meshes==3)
+    warm.handle("clear")
+    again.handle("clear")
+    keep.handle("clear")
+    released()
+end
+part.levels[2]=small
+
+local frozen=mount(1,true)
+finish("surface")
+frozen:cancel()
+local replacement=mount(1,true)
+finish("freeze")
+finish("mesh")
+task.wait()
+assert(replacement.ok and meshes==0 and images==1 and models==1)
+replacement.handle("clear")
+released()
+
+for _,phase in {"surface","mesh"} do
+    for _,cancel in {"owner","waiter","both","deferred"} do
+        local a,b=mount(1),mount(1)
+        if phase=="mesh" then
+            finish("surface")
+            task.wait()
+        end
+        if cancel=="owner" or cancel=="both" then a:cancel() end
+        if cancel=="waiter" or cancel=="both" then b:cancel() end
+        finish(phase)
+        if cancel=="deferred" then b:cancel() end
+        task.wait()
+        if cancel~="both" then
+            if phase=="surface" then
+                finish("mesh")
+                task.wait()
+            end
+            local survivor=if cancel=="owner" then b else a
+            assert(survivor.ok and images==1 and meshes==1 and models==1)
+            survivor.handle("clear")
+        end
+        released()
+    end
 end
 """
 

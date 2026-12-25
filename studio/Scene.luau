@@ -42,8 +42,16 @@ local function sharedValue(entry,create,...)
     return value
 end
 
+local function destroyAll(resources)
+    for _,resource in resources do resource:Destroy() end
+end
+
 local function player()
-    local active
+    local active,mounting
+    local function abandoned()
+        return mounting and coroutine.status(mounting)=="dead"
+    end
+
     local function stop()
         if active and active.connection then
             active.connection:Disconnect()
@@ -59,13 +67,22 @@ local function player()
             if not external then active.model:Destroy() end
             if active.shared then
                 local shared=active.shared
+                local lod=shared.levels[active.level]
+                lod.count-=1
+                -- A failed or abandoned first mount must not leave a partial
+                -- LOD in the cache just because another level is still live.
+                if lod.count==0 and not lod.ready then
+                    shared.levels[active.level]=nil
+                    destroyAll(lod.resources)
+                end
                 shared.count-=1
                 if shared.count==0 then
                     if active.scene[active.slot]==shared then active.scene[active.slot]=nil end
-                    for _,resource in shared.resources do resource:Destroy() end
+                    for _,level in shared.levels do destroyAll(level.resources) end
+                    destroyAll(shared.resources)
                 end
             end
-            for _, resource in active.resources do resource:Destroy() end
+            destroyAll(active.resources)
             active = nil
         end
     end
@@ -149,10 +166,13 @@ local function player()
         if not scene.rig then return createSurface(scene) end
         -- Reserve before waiting so even an immediate clear by the builder
         -- cannot destroy resources still needed by another mount.
-        local shared=scene[active.slot] or {count=0,resources={},templates={}}
+        local shared=scene[active.slot] or {count=0,resources={},levels={}}
         scene[active.slot]=shared
         active.shared=shared
         shared.count+=1
+        local lod=shared.levels[active.level] or {count=0,resources={},templates={}}
+        shared.levels[active.level]=lod
+        lod.count+=1
         return sharedValue(shared,createSurface,scene)
     end
 
@@ -276,27 +296,25 @@ local function player()
         if not active.shared or not static then return createTrack(source,level,surface,static) end
 
         -- Each static source and LOD owns one set of mesh templates.
-        local cache=active.shared.templates
-        cache[source]=cache[source] or {}
-        local levels=cache[source]
-        levels[level]=levels[level] or {}
+        local lod=active.shared.levels[level]
+        lod.templates[source]=lod.templates[source] or {}
         local track
         local function createTemplates()
+            -- Keep this source's meshes and clones private until every chunk
+            -- succeeds. A retry can start before failed waiters have unwound.
+            local before=#active.resources
             track=createTrack(source,level,surface,static)
             local templates={}
             for _,piece in track.pieces do
-                local template=piece.part:Clone()
-                table.insert(templates,template)
-                table.insert(active.shared.resources,template)
-                if piece.mesh then
-                    table.insert(active.shared.resources,piece.mesh)
-                    table.remove(active.resources,table.find(active.resources,piece.mesh))
-                end
+                table.insert(templates,own(piece.part:Clone(),"Static mesh template"))
                 piece.vertices=nil
+            end
+            while #active.resources>before do
+                table.insert(lod.resources,table.remove(active.resources))
             end
             return templates
         end
-        local templates=sharedValue(levels[level],createTemplates)
+        local templates=sharedValue(lod.templates[source],createTemplates)
         if track then return track end
         local pieces={}
         for _,template in templates do
@@ -361,18 +379,22 @@ local function player()
         return active.pivot*frameOf(scene,poses[active.a]):Lerp(frameOf(scene,poses[active.b]),active.weight)
     end
 
-    local function mount(key,level,options)
+    local function mount(key,level,options,caller)
         local scene = load(key)
         assert(scene.parts[1].levels[level],"Invalid level")
         clear()
         local opts=options or {}
         assert(not opts.wind or (typeof(opts.wind)=="Vector3" and opts.wind.Magnitude<=100),"Invalid wind")
-        active = {scene=scene,resources={},model=Instance.new("Model"),tracks={},pool={},byId={},
+        active = {scene=scene,level=level,resources={},model=Instance.new("Model"),tracks={},pool={},byId={},
             freezeStatic=opts.freezeStatic,slot=opts.freezeStatic and "frozen" or "shared",
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
         local surface = appearance(scene)
+        if coroutine.status(caller)=="dead" then return end
         mountLamps(active,opts)
-        for _, src in scene.parts do table.insert(active.tracks,build(src,level,surface)) end
+        for _,src in scene.parts do
+            table.insert(active.tracks,build(src,level,surface))
+            if coroutine.status(caller)=="dead" then return end
+        end
         if opts.live then
             active.sim=clothState(scene,active.tracks,level,opts)
             assert(#active.sim.points>0,"Live cloth requires 1..4096 vertices")
@@ -409,6 +431,7 @@ local function player()
             camera.Focus = CFrame.identity
         end
         seek(0)
+        if active.shared then active.shared.levels[level].ready=true end
         return key
     end
 
@@ -449,13 +472,29 @@ local function player()
             end)
             return duration
         end
-        local ok,result = pcall(mount,command,arg or 1,options)
-        if not ok then clear() error(result) end
+        -- Only private workers join sharedValue. Cancelling a public caller
+        -- cannot kill the builder or leave a dead thread in its waiter list.
+        local caller=coroutine.running()
+        local ok,result
+        local waiting=false
+        mounting=caller
+        task.spawn(function()
+            ok,result=pcall(mount,command,arg or 1,options,caller)
+            if not ok or coroutine.status(caller)=="dead" then clear() end
+            mounting=nil
+            if waiting and coroutine.status(caller)=="suspended" then task.spawn(caller) end
+        end)
+        -- A warm mount can complete synchronously inside task.spawn.
+        if ok==nil then
+            waiting=true
+            coroutine.yield()
+        end
+        if not ok then error(result) end
         return result
-    end
+    end,abandoned
 end
 
-local inspect=player()
+local inspect,abandoned=player()
 return function(command,arg)
     if command=="new" then
         local handle=player()
@@ -469,5 +508,8 @@ return function(command,arg)
         end
     end
     assert(not runtimeOnly,"Use new to create a scene instance")
+    -- A retry must not overwrite the cancelled inspector's private resources
+    -- while its worker is still completing an allocation for other callers.
+    if abandoned() then inspect,abandoned=player() end
     return inspect(command,arg)
 end
