@@ -129,8 +129,11 @@ def decode_image(image):
     # Byte images in bpy expose encoded texels, starting at the bottom.
     rgba = np.empty(w * h * 4, dtype=np.float32)
     image.pixels.foreach_get(rgba)
-    rgb = rgba.reshape(h, w, 4)[..., :3]
-    return np.rint(rgb * 255).astype(np.uint8)
+    # Reuse the private, contiguous readback buffer. Separate multiply and
+    # round results for a 4096² RGB image would each occupy another 192 MiB.
+    rgba *= 255
+    np.rint(rgba, out=rgba)
+    return rgba.reshape(h, w, 4)[..., :3].astype(np.uint8)
 
 
 def interpolate(image, uv, repeat, nearest):
