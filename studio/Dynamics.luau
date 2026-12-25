@@ -63,10 +63,10 @@ end
 -- Verlet integration with fixed timesteps, distance constraints and sphere contacts.
 -- Points sharing an original vertex stay welded across UV, normal and part splits.
 local function clothState(scene,tracks,level,opts)
-    local sim={points={},faces={},links={},carry=0,steps=0,colliders=collisionShapes(scene),wind=Vector3.zero,
+    local sim={points={},faces={},links={},carry=0,steps=0,wind=opts.wind or Vector3.zero,
+        colliders=opts.collisions==false and {} or collisionShapes(scene),
         edges={},edgeGrid={},buckets={},long={},surfaces={},meshContacts=0,edgeContacts=0,
         grid={},contacts=0,selfContacts=0,faceContacts=0,extra={}}
-    if opts.collisions==false then sim.colliders={} end
     for _,s in sim.colliders do
         if s.rigid and #s.keys>1 then
             for _,track in tracks do

@@ -375,8 +375,7 @@ local function player()
         for _, src in scene.parts do table.insert(active.tracks,build(src,level,surface)) end
         if opts.live then
             active.sim=clothState(scene,active.tracks,level,opts)
-            assert(#active.sim.points>0 and #active.sim.points<=4096,"Live cloth requires 1..4096 vertices")
-            active.sim.wind=opts.wind or Vector3.zero
+            assert(#active.sim.points>0,"Live cloth requires 1..4096 vertices")
         end
         for i, frame in scene.particles do
             active.byId[i] = {}

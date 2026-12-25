@@ -33,14 +33,20 @@ centered(0)
 centered(0.1)
 centered(-0.1)
 centered(0,true)
+
+local wind=Vector3.new(2,0,0)
+local disabled=setmetatable({},{__index=function() error("read disabled obstacles") end})
+local sim=clothState(disabled,{},1,{collisions=false,wind=wind})
+assert(#sim.colliders==0 and sim.wind==wind)
+setObstacles(sim,CFrame.identity,{{frame=CFrame.identity,radius=1}})
+assert(#sim.extra==1)
+local defaults=clothState({colliders={{0,0,0,1}}},{},1,{})
+assert(#defaults.colliders==1 and defaults.wind==Vector3.zero)
 """
 
 MOUNTS = """
--- Control the two yielding allocations and delay wakeups past clear().
-local wake={}
-local task={defer=function(thread,ok,value)
-    table.insert(wake,function() assert(coroutine.resume(thread,ok,value)) end)
-end}
+-- Control the two yielding allocations and let Lune schedule waiting mounts.
+local task=require("@lune/task")
 local images,meshes=0,0
 local function resource(release)
     return {Clone=function() return resource() end,Destroy=release or function() end,
@@ -101,7 +107,7 @@ for _,failure in {"surface","mesh","none"} do
     local phase=first:advance(failure~="surface")
     if failure~="surface" then
         assert(phase=="mesh")
-        table.remove(wake,1)()
+        task.wait()
         assert(meshes==1 and second.ok==nil)
         first:advance(failure~="mesh")
     end
@@ -109,7 +115,7 @@ for _,failure in {"surface","mesh","none"} do
         assert(first.ok,first.handle)
         first.handle("clear")
         assert(images==1 and meshes==1)
-        table.remove(wake,1)()
+        task.wait()
         assert(second.ok,second.handle)
         local other=mount(2)
         assert(other:advance()=="mesh" and images==1 and meshes==2)
@@ -125,12 +131,12 @@ for _,failure in {"surface","mesh","none"} do
         assert(images==1 and meshes==2)
         second.handle("clear")
     else
-        table.remove(wake,1)()
+        task.wait()
         for _,m in {first,second} do
             assert(m.ok==false and string.find(m.handle,failure.." failure"))
         end
     end
-    assert(images==0 and meshes==0 and #wake==0)
+    assert(images==0 and meshes==0)
 end
 """
 
@@ -141,9 +147,9 @@ def source(name):
 
 if __name__ == "__main__":
     lune = sys.argv[1] if len(sys.argv) > 1 else "lune"
-    modules = ("SurfaceContacts", "Contacts", "Dynamics", "Lamps", "Scene")
-    player = "\n".join(map(source, modules))
-    for code in (source("Contacts") + CONTACTS, MOUNTS + player + RACES):
+    physics = "\n".join(map(source, ("SurfaceContacts", "Contacts", "Dynamics")))
+    player = "\n".join((physics, source("Lamps"), source("Scene")))
+    for code in (physics + CONTACTS, MOUNTS + player + RACES):
         subprocess.run(
             [lune, "run", "-"], input=PRELUDE + code, encoding="utf-8", check=True
         )
