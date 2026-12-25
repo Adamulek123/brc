@@ -89,6 +89,7 @@ local function player()
             end
         end
         local pixels=buffer.create(buffer.len(base))
+        local canAllocate=buffer.len(lobes)>0 and buffer.len(base)<=1024*1024
         local last,previous,spare
         local function refresh()
             local camera=workspace.CurrentCamera
@@ -100,8 +101,11 @@ local function player()
             -- Only a reversal needs a second atlas. Rebuild on the first
             -- reversal, then swap buffers without copying the current atlas.
             local hit=phase==previous and spare~=nil
-            if phase==previous and not spare and buffer.len(lobes)>0 then
-                spare=buffer.create(buffer.len(base))
+            if canAllocate and phase==previous then
+                -- Try the optional allocation once, even under memory pressure.
+                canAllocate=false
+                local ok,atlas=pcall(buffer.create,buffer.len(base))
+                if ok then spare=atlas end
             end
             local old=last
             last,previous=nil,nil -- A failed reconstruction or write must retry.

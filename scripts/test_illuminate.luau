@@ -12,34 +12,38 @@ local camera={}
 local world={}
 local active={pivot=r.CFrame.new(12,-5,9)}
 local allocations,copies=0,0
+local failAllocation=false
 local tracked=table.clone(buffer)
 function tracked.create(n)
     allocations+=1
+    if failAllocation then error("out of memory") end
     return buffer.create(n)
 end
 function tracked.copy(...)
     copies+=1
     buffer.copy(...)
 end
-local illuminate=luau.load(body.."return illuminate",{environment={
-    Vector3=r.Vector3,Vector2=r.Vector2,workspace=world,active=active,
-    buffer=if args[1]=="--bench" then buffer else tracked,
-    decode=function(data) return data end,
-    Run={Heartbeat={Connect=function(_,fn) return fn end}},
-}})()
+-- Let the benchmark call native buffer functions without instrumentation.
+local params="local Vector3,Vector2,workspace,active,decode,Run"
+if args[1]~="--bench" then params..=",buffer" end
+local run={Heartbeat={Connect=function(_,fn) return fn end}}
+local illuminate=luau.load(params.."=...\n"..body.."return illuminate")(
+    r.Vector3,r.Vector2,world,active,function(data) return data end,run,tracked)
 local function at(phase)
     local a=phase*math.pi/128
     return active.pivot*r.CFrame.new(math.cos(a),math.sin(a),0)
 end
 
--- One lobe per pixel. The first red channel identifies every phase.
+-- The single-pixel test encodes the phase in red. For timing, spread the
+-- lobe centers around the orbit and limit the kernel to 32 bins.
 local function mount(size,empty)
     local base=buffer.fromstring(string.rep(string.char(0,240,7,128),size*size))
     local kernels=buffer.create(256)
-    for i=0,255 do buffer.writeu8(kernels,i,i) end
+    for i=0,(if size==1 then 255 else 31) do buffer.writeu8(kernels,i,i) end
     local lobes=buffer.create(if empty then 0 else size*size*9)
     for i=0,buffer.len(lobes)-1,9 do
         buffer.writeu32(lobes,i,i/9*4)
+        buffer.writeu8(lobes,i+4,i%256)
         buffer.writeu8(lobes,i+6,255)
         buffer.writeu8(lobes,i+7,255)
     end
@@ -71,7 +75,7 @@ if args[1]=="--bench" then
         print(name,"median ms",(times[n/2]+times[n/2+1])/2,"writes",image.writes-before)
     end
     measure("held",1000,function() return 0 end)
-    measure("orbit",256,function(i) return i end)
+    measure("orbit",32,function(i) return i*8 end)
     measure("edge",32,function(i) return (if i%2==1 then 0.72 else 0.69)*256/360 end)
     return
 end
@@ -131,4 +135,20 @@ for _,phase in {0,1,0,1} do
     assert(buffer.tostring(empty.pixels)==string.char(0,240,7,128))
 end
 assert(allocations==3 and empty.pixels~=image.pixels)
+
+-- A denied spare falls back permanently. Even an oversized input should
+-- still render, without trying to allocate a spare above the 1 MiB cap.
+for _,size in {1,513} do
+    camera.CFrame=at(0)
+    local step,out=mount(size)
+    local before=allocations
+    failAllocation=true
+    for _,phase in {255,0,255,0,255} do
+        camera.CFrame=at(phase)
+        step()
+        assert(buffer.readu8(out.pixels,0)==(-phase)%256)
+    end
+    failAllocation=false
+    assert(out.writes==6 and allocations-before==(if size==1 then 1 else 0))
+end
 print("Fitted lighting checks passed")
