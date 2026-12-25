@@ -13,9 +13,9 @@ console.log(await searchSource("src", /fn (verify|validate)_/))
 console.log(await searchSource("scripts", /^def (verify_fit|compile_fit|verify_geometry|packet_cost)\(/))
 ```
 
-Results have a path, one-based line number and matching text in path order. Search `src` for Rust, `scripts` or `blender` for Python and `docs` for Markdown. Use a JavaScript regex without `g` or `y`. The search skips dot entries and symlinks but does not apply Git ignore rules. An empty string means no matches.
+Results include the path, one-based line number and matching text. Paths sort as JavaScript strings using the platform's path separator. Search `src` for Rust, `scripts` or `blender` for Python and `docs` for Markdown. Use a JavaScript regex without `g` or `y`. The search skips dot entries and symlinks, including a linked source folder, but does not apply Git ignore rules. An empty string means no matches.
 
-Use this only for the small trusted source trees. It reads matching file types in parallel, up to 256 files, and rejects output above 32,768 characters. Use `rg` for large files, other extensions or ignore rules.
+Use this only for the small trusted source trees. It reads matching file types in parallel, up to 256 files, and rejects results whose JavaScript string length exceeds 32,768. Use `rg` for large files, other extensions or ignore rules.
 
 ## Work in increasing cost order
 

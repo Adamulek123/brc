@@ -1,5 +1,5 @@
 /** Search the small, trusted source trees in a BRC checkout. */
-import { readdir, readFile } from "node:fs/promises"
+import { lstat, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 const suffixes = new Map([
@@ -11,6 +11,8 @@ export async function searchSource(folder, pattern, root = ".") {
     if (!suffix || !(pattern instanceof RegExp) || pattern.global || pattern.sticky) {
         throw new TypeError("Expected a source folder and a non-stateful regular expression")
     }
+
+    if ((await lstat(join(root, folder))).isSymbolicLink()) return ""
 
     const files = []
     async function visit(dir) {
@@ -35,7 +37,7 @@ export async function searchSource(folder, pattern, root = ".") {
         for (let i = 0; i < lines.length; i++) {
             if (!pattern.test(lines[i])) continue
             const hit = path + ":" + (i + 1) + ":" + lines[i]
-            characters += hit.length + 1
+            characters += hit.length + (characters === 0 ? 0 : 1)
             if (characters > 32768) throw new RangeError("Narrow the search or use rg")
             hits.push(hit)
         }
