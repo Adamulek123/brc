@@ -302,6 +302,9 @@ local function player()
 
     local function particles(a,b,t)
         local pool,frames = active.pool,active.scene.particles
+        local previous = active.visibleParticles or #pool
+        -- If an update fails midway, the next seek must check the whole pool.
+        active.visibleParticles = nil
         local count = 0
         for _, p in frames[a] do
             count += 1
@@ -322,7 +325,8 @@ local function player()
             part.Position = active.pivot*Vector3.new(p[2],p[3],p[4]):Lerp(Vector3.new(q[2],q[3],q[4]),t)
             part.Transparency = 0
         end
-        for i=count+1,#pool do pool[i].Transparency = 1 end
+        for i=count+1,previous do pool[i].Transparency = 1 end
+        active.visibleParticles = count
     end
 
     local function seek(seconds,teleport)
