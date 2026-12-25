@@ -74,7 +74,9 @@ const reply = await worker.request({ focus: ["burst/6"], scores_only: true,
 console.log(reply.exit, reply.result ?? reply.error)
 ```
 
-Inspect every exit code. Measured misses (1) and request errors (2) are normal replies. An exception while communicating ends the session. Use the CLI for separate commands such as `brc verify`. Run `await worker.close()` at the end of the session and before rebuilding or changing executables. In scripts, close it in a `finally` block.
+Inspect every exit code. Measured misses (1) and request errors (2) are normal replies. A fit array can return exit 2 with per-job results in `result.fits`. Use the CLI for separate commands such as `brc verify`.
+
+Run `await worker.close()` at the end of the session and before rebuilding or changing executables. It waits for a pending request to finish. In scripts, close the worker in a `finally` block. A broken pipe or malformed reply ends the session and makes `close()` reject too. Check for partial output before retrying with a new worker.
 
 ## Fit an asset pack
 

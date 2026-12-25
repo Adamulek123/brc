@@ -1,10 +1,70 @@
 import assert from "node:assert/strict"
+import childProcess from "node:child_process"
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { test } from "node:test"
 import { startWorker } from "./worker.mjs"
 
 const binary = process.env.BRC_BIN ?? "target/release/" + (process.platform === "win32" ? "brc.exe" : "brc")
+
+// Use real pipes, including EOF and process exit, with controlled worker output.
+function brokenWorker(t, output, code = 0) {
+    const { spawn } = childProcess
+    const script = `process.stdin.once("data", () => {
+        process.stdout.write(Buffer.from(${JSON.stringify([...Buffer.from(output)])}))
+        process.stdin.destroy()
+        process.exitCode = ${code}
+    })`
+    const stub = t.mock.method(childProcess, "spawn", (_, __, options) =>
+        spawn(process.execPath, ["-e", script], options))
+    try {
+        return startWorker("stub")
+    } finally {
+        stub.mock.restore()
+    }
+}
+
+for (const [name, output] of [
+    ["missing newline", '{"exit":0,"result":{}}'],
+    ["truncated JSON", '{"exit":0,"result":'],
+    ["missing result", '{"exit":0}\n'],
+    ["error on measured miss", '{"exit":1,"error":"bad"}\n'],
+    ["missing error", '{"exit":2,"result":{}}\n'],
+    ["contradictory batch exit", '{"exit":0,"result":{"fits":[{"exit":2,"error":"bad"}]}}\n'],
+    ["invalid UTF-8", Buffer.concat([Buffer.from('{"exit":2,"error":"'), Buffer.of(255), Buffer.from('"}\n')])],
+]) {
+    test(`broken transport ends the session (${name})`, async t => {
+        const worker = brokenWorker(t, output)
+        await assert.rejects(worker.request({ list: true }), /reply|JSON|encoded data/)
+        await assert.rejects(worker.request({ list: true }))
+        await assert.rejects(worker.close())
+    })
+}
+
+test("extra replies break the session even if split across reads", async t => {
+    const worker = brokenWorker(t, '{"exit":0,"result":{}}\n{"exit":1,"result":{}}\n')
+    // The first reply can complete if the second arrives in a later chunk.
+    const [, shutdown] = await Promise.allSettled([worker.request({ list: true }), worker.close()])
+    assert.equal(shutdown.status, "rejected")
+    assert.match(shutdown.reason.message, /reply/)
+})
+
+test("after termination a fresh worker drains a pending fit batch on close", async t => {
+    const failed = brokenWorker(t, "", 17)
+    await assert.rejects(failed.request({ list: true }), /stopped/)
+    await assert.rejects(failed.close(), /stopped/)
+    await assert.rejects(failed.request({ list: true }))
+
+    const worker = startWorker(resolve(binary))
+    const job = {
+        input: "cases.json/missing.glb", triangles: 3000, texture_bytes: 524288, packet_bytes: 1600000, parts: 12,
+    }
+    const [reply] = await Promise.all([worker.request([job]), worker.close(), worker.close()])
+    assert.equal(reply.exit, 2)
+    assert.equal(reply.result.fits[0].exit, 2)
+    assert.ok(reply.result.fits[0].error)
+    await assert.rejects(worker.request({ list: true }), /closed/)
+})
 
 test("a missing executable rejects the request and shutdown", async () => {
     const worker = startWorker(resolve("runs/no-such-worker/brc"))
