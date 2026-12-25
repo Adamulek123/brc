@@ -1,4 +1,4 @@
-param([switch]$All, [string]$Only, [string]$Shard, [switch]$FailFast, [switch]$Quality, [string]$Name, [switch]$NoCache, [ValidateRange(1,12)][int]$Jobs, [switch]$ScoresOnly, [string[]]$Focus)
+param([switch]$All, [string]$Only, [string]$Shard, [switch]$FailFast, [switch]$Quality, [string]$Name, [switch]$NoCache, [ValidateRange(1,12)][int]$Jobs, [switch]$ScoresOnly, [string[]]$Focus, [switch]$Shared)
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/.."
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
@@ -16,7 +16,34 @@ if ($FailFast) { $flags += '--fail-fast' }
 if ($NoCache) { $flags += '--no-cache' }
 if ($ScoresOnly) { $flags += '--scores-only' }
 if ($PSBoundParameters.ContainsKey('Jobs')) { $flags += @('--jobs', "$Jobs") }
+elseif ($Shared -and !$Focus) { $flags += @('--jobs', '2') }
 if ($Name) { $flags += @('--name',$Name) }
 if (-not $Quality) { $flags += @('--against','baselines/preview.json') }
-cargo run --quiet --locked --release -- @flags
-exit $LASTEXITCODE
+if (!$Shared) {
+    cargo run --quiet --locked --release -- @flags
+    exit $LASTEXITCODE
+}
+
+# One cooperating check per login session, including separate worktrees.
+# Keep the lock through preview generation and release it even on a failed gate.
+$queue = [System.Threading.Mutex]::new($false, 'BRC-shared-release-check')
+$acquired = $false
+try {
+    try {
+        $acquired = $queue.WaitOne(0)
+        if (!$acquired) {
+            [Console]::Error.WriteLine('Waiting for another shared BRC check to finish')
+            # Return to PowerShell regularly so a queued request can be cancelled.
+            while (!$acquired) { $acquired = $queue.WaitOne(500) }
+        }
+    } catch [System.Threading.AbandonedMutexException] {
+        # The previous host exited while holding the mutex. We now own it.
+        $acquired = $true
+    }
+    cargo run --quiet --locked --release --jobs 2 -- @flags
+    $code = $LASTEXITCODE
+} finally {
+    if ($acquired) { $queue.ReleaseMutex() }
+    $queue.Dispose()
+}
+exit $code
