@@ -1,6 +1,6 @@
 /** Run the contributor checks in order from a persistent Node session. */
 import { spawn } from "node:child_process"
-import { closeSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs"
+import { closeSync, mkdirSync, mkdtempSync, openSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -36,10 +36,16 @@ export function startChecks({ cargo = "cargo", python = "python" } = {}) {
     const done = run().catch(error => ({ ...state, status: "failed", error: error.message }))
         .then(result => {
             try {
-                writeFileSync(join(directory, "result.json"), JSON.stringify(result) + "\n", { flag: "wx" })
+                const path = join(directory, "result.json")
+                const pending = path + ".tmp"
+                writeFileSync(pending, JSON.stringify(result) + "\n", { flag: "wx" })
+                // Reserve the name exclusively. Only publish a complete, closed file.
+                closeSync(openSync(path, "wx"))
+                renameSync(pending, path)
                 state = result
             } catch (error) {
-                state = { ...result, status: "failed", error: error.message }
+                const message = [result.error, error.message].filter(Boolean).join("\n")
+                state = { ...result, status: "failed", error: message }
             }
             return { ...state }
         })

@@ -67,3 +67,36 @@ test("missing commands produce distinct failed runs", async t => {
         assert.match(result.error, /ENOENT/)
     }
 })
+
+test("an interrupted child stops the sequence", async t => {
+    const { root, module } = fixture(t)
+    writeFileSync(join(root, "fmt"), 'process.kill(process.pid, "SIGTERM")')
+    const { startChecks } = await import(module)
+    const job = startChecks(commands)
+    const result = await job.done
+    assert.equal(result.status, "failed")
+    assert.equal(result.step, "format")
+    // Windows can report termination as a nonzero exit instead of a signal.
+    if (process.platform === "win32") assert.ok(result.code || result.signal === "SIGTERM")
+    else assert.equal(result.signal, "SIGTERM")
+    assert.equal(existsSync(join(job.directory, "clippy.log")), false)
+    assert.deepEqual(read(join(job.directory, "result.json")), result)
+})
+
+test("result publication failures fail the run and preserve startup errors", async t => {
+    const { root, module } = fixture(t)
+    const { startChecks } = await import(module)
+    const missing = { cargo: join(root, "missing") }
+    for (const [options, step] of [[commands, "full"], [missing, "format"]]) {
+        const job = startChecks(options)
+        const path = join(job.directory, "result.json")
+        writeFileSync(path, "reserved")
+        const result = await job.done
+        assert.equal(result.status, "failed")
+        assert.deepEqual(job.status(), result)
+        assert.equal(readFileSync(path, "utf8"), "reserved")
+        assert.match(result.error, /EEXIST/)
+        assert.equal(result.step, step)
+        if (step === "format") assert.match(result.error, /ENOENT/)
+    }
+})

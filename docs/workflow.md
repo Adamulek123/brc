@@ -22,7 +22,9 @@ console.log(checks.directory)
 
 Cargo and Python must be on the REPL's PATH, or pass their absolute executable paths as `startChecks({ cargo, python })`. Each check runs in sequence. Review the diff or do other independent work in the meantime. To see the current step and its log without waiting for more output, evaluate `checks.status()`. When ready, use `await checks.done` in the same session and inspect the returned status.
 
-Only `status: "passed"` means all checks passed. The first failure stops the sequence and reports its step, log and exit code, signal or startup error. Each run keeps its logs and final `result.json` in a fresh directory under `runs/`. Keep the REPL alive. If it resets, a child command may still be running. A missing or unreadable result is inconclusive. Confirm the old command has exited before retrying.
+Only `status: "passed"` means all checks passed. The first failure stops the sequence and reports its step, log and exit code, signal or startup error. Each run keeps its logs and final `result.json` in a fresh directory under `runs/`. If saving the result fails, `checks.done` reports failure even when the last command exited with code 0. Ignore any leftover `result.json.tmp`.
+
+Keep the REPL alive. If it resets, a child command may still be running. A missing or unreadable result is inconclusive. Confirm the old command has exited before retrying.
 
 ## Read source ranges during an investigation
 
