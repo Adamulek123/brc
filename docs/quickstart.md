@@ -1,10 +1,8 @@
 # Optimize a model for Roblox mobile
 
-Use the extracted brc executable in a writable workspace. Keep its blender folder beside it. There is no setup step for supported static GLBs. For a trusted .blend scene, install Blender 4.5 and set BLENDER to the executable if needed. The saved frame is evaluated with auto-execution disabled.
+[Install the prebuilt kit](distribution.md) or extract the archive and keep the `blender` folder next to the executable. Supported static GLBs need no other software. For a trusted `.blend` scene, install Blender 4.5 and set `BLENDER` to its executable if needed. The saved frame is evaluated with auto-execution disabled.
 
-For side-by-side upgrades, run `python update/kit.py --archive PATH --sha256 DIGEST` from the kit with Python 3.11+ and a trusted digest. Use `--list` and `--use DIGEST` to switch back. Add the reported launcher directory to PATH once. See [installation](distribution.md).
-
-Use `./brc` on Linux or `.\brc.exe` in PowerShell unless already on PATH. Run in the directory containing the asset project's policy, if any.
+Use `~/.brc/bin/brc` on Linux or `& "$HOME\.brc\bin\brc.cmd"` in PowerShell if the launcher is outside PATH. For manual extraction use the executable inside the extracted folder. Run from the asset project so BRC reads its `brc.json`.
 
 ```sh
 brc --capabilities --json

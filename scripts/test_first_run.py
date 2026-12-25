@@ -21,18 +21,23 @@ def check(folder):
     )
     launcher = Path(kit["launcher"])
     assert launcher.is_file() and launcher.parent == home / "bin"
+    first_conversion(folder, launcher)
+    print("Source install, doctor, plan, first mobile module and verification passed")
+
+
+def first_conversion(folder, launcher, env=None):
     folder = folder / "first asset"
     folder.mkdir()
     fixture(folder / "test prop.glb")
 
     def run(*args):
         reply = json.loads(
-            subprocess.check_output([launcher, *args, "--json"], cwd=folder)
+            subprocess.check_output([launcher, *args, "--json"], cwd=folder, env=env)
         )
         assert reply["exit"] == 0
         return reply["result"]
 
-    run("doctor")
+    assert run("doctor")["blender_bridge"]
     args = ("optimize", "test prop.glb", "--target", "roblox-mobile")
     run(*args, "--plan")
     assert not (folder / "runs").exists()
@@ -40,7 +45,6 @@ def check(folder):
     module = Path(selected["module"])
     assert (folder / module).is_file()
     run("verify", module)
-    print("Source install, doctor, plan, first mobile module and verification passed")
 
 
 if __name__ == "__main__":

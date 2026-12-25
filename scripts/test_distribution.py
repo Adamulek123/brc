@@ -11,7 +11,7 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-from package import ROOT, windows_contents
+from package import ROOT, bootstrap, windows_contents
 from release import ARCHIVE, TAG, notes, verify
 
 
@@ -98,6 +98,7 @@ def check_release(directory):
                 archive.writestr(extra, b"private")
         digest = hashlib.sha256(kit.read_bytes()).hexdigest()
         checksum.write_text(f"{digest}  {kit.name}\n", encoding="ascii")
+        (directory / "get.ps1").write_bytes(bootstrap(kit.name, digest)[1])
 
     def rejected(ref=TAG, executable=None):
         try:
@@ -114,6 +115,13 @@ def check_release(directory):
         f"/owner/project/releases/download/{TAG}/{ARCHIVE}' '{kits[ARCHIVE]}'" in body
     )
     assert "unsigned" in body and "install.ps1" in body and "install.sh" not in body
+    assert (
+        f"irm https://github.com/owner/project/releases/download/{TAG}/get.ps1 | iex"
+        in body
+    )
+    (directory / "get.ps1").write_bytes(b"changed")
+    rejected()
+    build()
     rejected(TAG + "-other")
     rejected(executable=checksum)
     extra = directory / "mobile.json"

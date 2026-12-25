@@ -8,13 +8,16 @@
 
 ## Get started
 
-On Windows or Linux x64, run this from the checkout with Python 3.11+, Rust and a C++ compiler. [Installation guide](docs/distribution.md)
+Use the **prebuilt kit**. No Python, Rust or administrator rights required. The alpha is private for now. Save the installer beside its matching archive and run it from that folder.
 
-```sh
-python scripts/kit.py --build
-```
+| Platform | Install |
+| --- | --- |
+| Windows x64 · PowerShell | `.\get.ps1` |
+| Linux x64 · test build | `sh get.sh` |
 
-Add the returned launcher directory to PATH, then run this in your asset project.
+[Download and setup instructions](docs/distribution.md) · [Build from source](docs/distribution.md#install-from-source)
+
+From your asset project, run
 
 ```sh
 brc optimize prop.glb --target roblox-mobile --json

@@ -18,6 +18,30 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"][
     "version"
 ]
+TAG = f"v{VERSION}-alpha"
+REPO = "Adamulek123/brc"
+
+
+def bootstrap(name, digest, repo=REPO):
+    """Pin each standalone installer to its exact, platform-specific archive."""
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("Expected GitHub owner/repository")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", VERSION) or not re.fullmatch(
+        r"[0-9a-f]{64}", digest
+    ):
+        raise ValueError("Expected a release version and SHA-256")
+    script = {
+        f"brc-{VERSION}-windows-x86_64.zip": "get.ps1",
+        f"brc-{VERSION}-linux-x86_64.tar.gz": "get.sh",
+    }[name]
+    template = (ROOT / "scripts" / (script + ".in")).read_text("ascii")
+    return script, (
+        template.replace("@BASE@", f"https://github.com/{repo}/releases/download/{TAG}")
+        .replace("@ARCHIVE@", name)
+        .replace("@SHA256@", digest)
+        .replace("@VERSION@", VERSION)
+        .encode("ascii")
+    )
 
 
 def guide(name, path, files):
@@ -166,7 +190,14 @@ def main():
     Path(str(kit) + ".sha256").write_text(
         f"{sha}  {kit.name}\n", encoding="ascii", newline="\n"
     )
-    print(json.dumps({"archive": str(kit), "sha256": sha, "bytes": kit.stat().st_size}))
+    result = {"archive": str(kit), "sha256": sha, "bytes": kit.stat().st_size}
+    if os_name in ("windows", "linux") and arch == "x86_64":
+        name, script = bootstrap(
+            kit.name, sha, os.environ.get("GITHUB_REPOSITORY", REPO)
+        )
+        (out / name).write_bytes(script)
+        result["installer"] = str(out / name)
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

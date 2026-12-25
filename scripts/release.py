@@ -7,24 +7,28 @@ import re
 import zipfile
 from pathlib import Path
 
-from package import VERSION, windows_arch, windows_contents
+from package import REPO, TAG, VERSION, bootstrap, windows_arch, windows_contents
 
-TAG = f"v{VERSION}-alpha"
 ARCHIVE = f"brc-{VERSION}-windows-x86_64.zip"
 
 
-def verify(tag, directory, executable=None):
+def verify(tag, directory, executable=None, repo=REPO):
     if tag != TAG:
         raise ValueError(f"Expected tag {TAG}, got {tag!r}")
     kit = directory / ARCHIVE
     checksum = directory / (ARCHIVE + ".sha256")
-    if {p.name for p in directory.iterdir()} != {kit.name, checksum.name} or any(
-        p.is_symlink() or not p.is_file() for p in (kit, checksum)
-    ):
-        raise ValueError(f"Expected only {kit.name} and its checksum")
+    installer = directory / "get.ps1"
+    if {p.name for p in directory.iterdir()} != {
+        kit.name,
+        checksum.name,
+        installer.name,
+    } or any(p.is_symlink() or not p.is_file() for p in (kit, checksum, installer)):
+        raise ValueError(f"Expected only {kit.name}, its checksum and get.ps1")
     digest = hashlib.sha256(kit.read_bytes()).hexdigest()
     if checksum.read_text("ascii") != f"{digest}  {kit.name}\n":
         raise ValueError(f"Invalid checksum for {kit}")
+    if installer.read_bytes() != bootstrap(kit.name, digest, repo)[1]:
+        raise ValueError("Installer does not match the reviewed template and ZIP")
     expected = windows_contents()
     with zipfile.ZipFile(kit) as archive:
         if sorted(archive.namelist()) != sorted([*expected, "brc.exe"]):
@@ -59,11 +63,19 @@ def notes(repo, tag, kits):
 
 For trusted static props. Review transparency, fine lettering and engraving in
 [known limitations](https://github.com/{repo}/blob/{tag}/docs/release-readiness.md).
-The stained-glass lamp misses all three bright views and loses fine metalwork.
+The stained-glass lamp still loses fine metalwork.
 Studio simulations do not establish physical phone performance.
 
-Download and review [install.ps1]({base}/install.ps1). For a public release,
-run this from the installer's folder in PowerShell with a fresh destination.
+From PowerShell on Windows x64, run the [installer]({base}/get.ps1)
+if you trust this public release. No Python, Rust or administrator rights required.
+
+```powershell
+irm {base}/get.ps1 | iex
+```
+
+For private or offline use, save get.ps1 alongside the ZIP and run
+`./get.ps1`. For manual verification, download and review
+[install.ps1]({base}/install.ps1) and use a fresh destination.
 
 ```powershell
 ./install.ps1 '{base}/{ARCHIVE}' '{digest}'
@@ -86,4 +98,4 @@ if __name__ == "__main__":
     if not args.repo:
         parser.error("Provide --repo OWNER/REPOSITORY or GITHUB_REPOSITORY")
     exe = args.exe or args.directory.parent / "release" / "brc.exe"
-    print(notes(args.repo, args.tag, verify(args.tag, args.directory, exe)))
+    print(notes(args.repo, args.tag, verify(args.tag, args.directory, exe, args.repo)))
