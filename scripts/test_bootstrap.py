@@ -20,7 +20,8 @@ def check(dist, work):
     repo = os.environ.get("GITHUB_REPOSITORY", REPO)
     installer, expected = bootstrap(name, digest, repo)
     assert (dist / installer).read_bytes() == expected
-    home = work / "test home"
+    # GNU sha256sum escapes filenames containing backslashes on Linux.
+    home = work / ("test home" if win else r"test\home with spaces")
     launcher = home / "bin" / ("brc.cmd" if win else "brc")
     stage = work / "download"
     stage.mkdir()
@@ -113,6 +114,17 @@ cp "$TEST_KIT" "$8"
     original = launcher.read_bytes()
     # Stand in for a different managed version and re-activate via the piped installer.
     launcher.write_bytes(original.replace(digest.encode(), b"0" * 64))
+    if not win:
+        installed = home / "kits" / digest
+        exe = installed / "brc"
+        marker = (installed / ".binary-sha256").read_text("ascii")
+        assert marker == hashlib.sha256(exe.read_bytes()).hexdigest()
+        previous = launcher.read_bytes()
+        mode = exe.stat().st_mode
+        exe.chmod(mode & ~0o111)
+        run(error=b"not executable")
+        assert launcher.read_bytes() == previous
+        exe.chmod(mode)
     run(piped=True)
     assert launcher.read_bytes() == original
     with kit.open("ab") as archive:

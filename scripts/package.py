@@ -14,6 +14,8 @@ import tomllib
 import zipfile
 from pathlib import Path
 
+from kit import BRIDGE_FILES
+
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"][
     "version"
@@ -95,16 +97,7 @@ def contents():
 
     for tool in ("kit.py", "install.ps1", "install.sh"):
         files[f"update/{tool}"] = root / "scripts" / tool
-    for script in (
-        "scene_export",
-        "scene_dynamics",
-        "scene_lamps",
-        "scene_materials",
-        "material_audit",
-        "light_fit",
-        "cycles_device",
-    ):
-        name = f"blender/{script}.py"
+    for name in BRIDGE_FILES:
         files[name] = root / name
     for doc in (
         "README",
@@ -137,12 +130,15 @@ def contents():
     files["docs/measurements/mobile-windows.json"] = (
         root / "docs/measurements/mobile-windows.json"
     )
-    for name, path in files.items():
-        if name == "START.md" or (name.startswith("docs/") and name.endswith(".md")):
-            files[name] = guide(name, path, files)
-        elif not path.is_file() or path.is_symlink() or not path.stat().st_size:
-            raise ValueError(f"Missing or invalid kit file: {path}")
-    return {k: v if isinstance(v, bytes) else v.read_bytes() for k, v in files.items()}
+    return {name: kit_file(name, path, files) for name, path in files.items()}
+
+
+def kit_file(name, path, files):
+    if not path.is_file() or path.is_symlink() or not path.stat().st_size:
+        raise ValueError(f"Missing or invalid kit file: {path}")
+    if name == "START.md" or (name.startswith("docs/") and name.endswith(".md")):
+        return guide(name, path, files)
+    return path.read_bytes()
 
 
 def windows_contents():

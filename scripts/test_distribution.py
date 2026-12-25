@@ -9,10 +9,32 @@ import sys
 import tempfile
 import tomllib
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from package import ROOT, bootstrap, windows_contents
+from audit_snapshot import unexpected_artifact
+from package import ROOT, bootstrap, kit_file, windows_contents
 from release import ARCHIVE, TAG, notes, verify
+
+
+def check_sources(work):
+    assert unexpected_artifact(PurePosixPath("app/.ENV.local"))
+    assert not unexpected_artifact(PurePosixPath("app/.environment.md"))
+    guide = work / "effects.md"
+    guide.touch()
+
+    def rejected():
+        try:
+            kit_file("docs/effects.md", guide, {})
+        except ValueError as error:
+            assert "Missing or invalid kit file" in str(error)
+            return
+        raise AssertionError("Accepted an invalid guide")
+
+    rejected()
+    if os.name != "nt":
+        guide.unlink()
+        guide.symlink_to(ROOT / "docs/effects.md")
+        rejected()
 
 
 def check_kit(kit):
@@ -152,6 +174,7 @@ def check_updates(work, archive, installed):
         assert (proc.returncode == 0) == ok, proc
         if ok:
             return json.loads(proc.stdout)
+        return proc.stderr
 
     run("--archive", archive, "--sha256", "0" * 64, ok=False)
     assert not home.exists()
@@ -165,6 +188,16 @@ def check_updates(work, archive, installed):
         subprocess.check_output([launcher, "--version"], text=True).strip()
         == result["version"]
     )
+    bridge = Path(result["executable"]).parent / "blender/scene_export.py"
+    source = bridge.read_bytes()
+    bridge.unlink()
+    previous = before.replace(key.encode(), b"0" * 64)
+    launcher.write_bytes(previous)
+    for options in [("--use", key), ("--archive", archive, "--sha256", key)]:
+        error = run(*options, ok=False)
+        assert b"missing or invalid Blender bridge file: blender/scene_export.py" in error
+        assert launcher.read_bytes() == previous
+    bridge.write_bytes(source)
     launcher.write_text("custom script")
     run("--use", key, ok=False)
     assert launcher.read_text() == "custom script"
@@ -175,6 +208,7 @@ if __name__ == "__main__":
         raise RuntimeError("Enable assertions for distribution checks")
     check_kit(Path(sys.argv[1]).resolve(strict=True))
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+        check_sources(Path(temp))
         check_installer(Path(temp))
         if len(sys.argv) > 2:
             check_updates(
