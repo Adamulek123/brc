@@ -70,7 +70,7 @@ jobs:
       - run: python scripts/test_edge_client.py
       - run: python scripts/test_phone_probe.py
       - run: python -m pip install numpy pillow
-      - run: python scripts/test_audit_generators.py
+      - run: python scripts/test_generators.py
       - run: python scripts/test_detail_review.py
       - run: python scripts/showcase_page.py --check
       - run: cargo build --release --locked --bin brc
@@ -138,10 +138,7 @@ jobs:
       - name: Check Blender export and material regressions
         if: env.FULL == 'true'
         shell: bash
-        run: |
-          for test in export materials; do
-            "$BLENDER" -b --factory-startup --disable-autoexec --python-exit-code 1 --python "scripts/test_audit_$test.py"
-          done
+        run: '"$BLENDER" -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_blender_export.py'
       - name: Check installed bridge and native import against Blender
         if: env.FULL == 'true'
         run: python scripts/test_blend.py ${{ matrix.exe }} --stress
