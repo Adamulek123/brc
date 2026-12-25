@@ -20,7 +20,10 @@ def collider_sample(mesh, transform):
     center = matrix @ local + np.asarray(transform.translation)
     points = (v - local) * sizes
     extents = half * sizes
-    if len(v) == 8 and np.allclose(abs(points), extents, atol=1e-5):
+    if np.allclose(abs(points), extents, atol=np.minimum(extents * 0.01, 1e-5)):
+        # UV and face splits can duplicate corners, but cannot replace one.
+        if len(np.unique(points > 0, axis=0)) != 8:
+            return None
         shape = "box"
     else:
         radius = np.linalg.norm(points, axis=1)
@@ -73,7 +76,14 @@ def matrix(value):
     return [round(x, 8) for row in list(value)[:3] for x in row]
 
 
-def skin(obj, transform, selected, loops, basis, issues):
+def bone_key(owners, rig, name):
+    key = rig.name + "/" + name
+    if owners.setdefault(key, rig) != rig:
+        raise ValueError(f"Ambiguous bone track {key}")
+    return key
+
+
+def skin(obj, transform, selected, loops, basis, issues, owners):
     modifiers = [m for m in obj.modifiers if m.show_viewport]
     rigs = [m for m in modifiers if m.type == "ARMATURE" and m.object]
     if not rigs:
@@ -87,7 +97,7 @@ def skin(obj, transform, selected, loops, basis, issues):
         return fallback("modifier_stack")
     if not 1 <= len(rig.data.bones) <= 200:
         return fallback("bone_budget")
-    names = [rig.name + "/" + b.name for b in rig.data.bones]
+    names = [bone_key(owners, rig, b.name) for b in rig.data.bones]
     groups = {g.index: rig.data.bones.find(g.name) for g in obj.vertex_groups}
     rest = transform
     normals = rest.to_3x3().inverted_safe().transposed()
@@ -148,11 +158,14 @@ def verify_skin(track, bones, center, scale, out, issues):
     v = np.asarray(skin["vertices"])
     vertex = np.column_stack((v[:, :3], np.ones(len(v))))
     ids = np.zeros((len(v), 4), np.int32)
-    weights = np.zeros_like(ids, dtype=float)
+    weights = np.zeros_like(ids, dtype=np.float32)
     for i, links in enumerate(skin["weights"]):
         for j, (index, w) in enumerate(links):
             ids[i, j] = index - 1
-            weights[i, j] = round(w * 65535)
+            weights[i, j] = w
+    # Rust packs positive f32 weights with ties rounded up, then Luau
+    # renormalizes the packed integers. Add the half in double precision.
+    weights = np.floor((weights * np.float32(65535)).astype(float) + 0.5)
     weights /= weights.sum(axis=1, keepdims=True)
     maximum = 0.0
     for i, (obj, k) in enumerate(track["samples"]):

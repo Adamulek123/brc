@@ -146,16 +146,15 @@ class TileImages(dict):
                 raise NotImplementedError
 
     def texture(self, node, filtered=False):
+        image = node.image
+        if node.mute or node.projection != "FLAT" or not image:
+            raise NotImplementedError
         vector = node.inputs["Vector"]
         if self.bounds is None and not filtered and plain_uv(vector, self):
-            return self[node.image]
-        image = node.image
+            return self[image]
         if (
-            node.mute
-            or node.extension != "REPEAT"
+            node.extension != "REPEAT"
             or node.interpolation not in ("Closest", "Linear")
-            or node.projection != "FLAT"
-            or not image
             or image.source != "FILE"
             or image.is_dirty
             or image.is_float
@@ -301,6 +300,20 @@ def plain_uv(socket, images):
 
 
 def direct(socket, side, images, filtered=False):
+    # Cap work per channel even when shared subgraphs expand exponentially.
+    # Keeping all intermediate float tiles instead can exhaust atlas memory.
+    sampled = images.sampled
+    try:
+        return _direct(socket, images, filtered, iter(range(128)))
+    except NotImplementedError:
+        # A partial expression discarded in favor of a bake doesn't count.
+        images.sampled = sampled
+        raise
+
+
+def _direct(socket, images, filtered, budget):
+    if next(budget, None) is None:
+        raise NotImplementedError
     if not socket.is_linked:
         return np.atleast_1d(np.asarray(socket.default_value, np.float32))
     link = socket.links[0]
@@ -314,15 +327,15 @@ def direct(socket, side, images, filtered=False):
         return tile[..., 3:] if link.from_socket.name == "Alpha" else tile
     if node.type == "SEPARATE_COLOR" and node.mode == "RGB":
         channel = list(node.outputs).index(link.from_socket)
-        value = direct(node.inputs[0], side, images, filtered)
+        value = _direct(node.inputs[0], images, filtered, budget)
         if value.shape[-1] < 3:
             raise NotImplementedError
         return value[..., channel : channel + 1]
     if node.type == "MATH" and node.operation in ("MULTIPLY", "LESS_THAN", "SUBTRACT"):
         # A glTF alpha cutoff compares the filtered alpha channel to a threshold.
         filtered |= node.operation != "MULTIPLY"
-        a = direct(node.inputs[0], side, images, filtered)
-        b = direct(node.inputs[1], side, images, filtered)
+        a = _direct(node.inputs[0], images, filtered, budget)
+        b = _direct(node.inputs[1], images, filtered, budget)
         if a.shape[-1] != 1 or b.shape[-1] != 1:
             raise NotImplementedError
         if node.operation == "MULTIPLY":
@@ -336,13 +349,25 @@ def direct(socket, side, images, filtered=False):
         and node.data_type == "RGBA"
     ):
         a, b = [s for s in node.inputs if s.enabled and s.name in ("A", "B")]
-        t = direct(node.inputs[0], side, images, filtered)
-        return direct(a, side, images, filtered) * (1 - t + t * direct(b, side, images, filtered))
+        t = _direct(node.inputs[0], images, filtered, budget)
+        if node.clamp_factor:
+            t = t.clip(0, 1)
+        left = _direct(a, images, filtered, budget)
+        right = _direct(b, images, filtered, budget)
+        value = left * (1 - t + t * right)
+        return value.clip(0, 1) if node.clamp_result else value
     raise NotImplementedError(node.type)
 
 
 def bake(mat, users, socket, side, normal, layer, combined=False):
     """Use Cycles for arbitrary upstream nodes. Always restore the original graph."""
+    emit = not normal and not combined
+    if emit:
+        output, _ = surface(mat)
+        if not output:
+            raise ValueError(f"Missing surface for emission bake in {mat.name}")
+        links = mat.node_tree.links
+        previous = output.inputs["Surface"].links[0].from_socket
     if not layer:
         # A shader's implicit UV comes from its render layer. The bake must
         # still write into the active layer exported with the mesh.
@@ -362,9 +387,6 @@ def bake(mat, users, socket, side, normal, layer, combined=False):
         scene.cycles.use_denoising = False
     image = bpy.data.images.new("BRC bake", side, side, float_buffer=True)
     image.colorspace_settings.name = "Non-Color"
-    output, _ = surface(mat)
-    links = mat.node_tree.links
-    previous = output.inputs["Surface"].links[0].from_socket
     temporary = []
     sink = None
     try:
@@ -383,7 +405,7 @@ def bake(mat, users, socket, side, normal, layer, combined=False):
             node.image = image if combined or m == mat else sink
             nodes.active = node
             temporary.append((nodes, node, old))
-        if not normal and not combined:
+        if emit:
             nodes = mat.node_tree.nodes
             old = nodes.active
             emission = nodes.new("ShaderNodeEmission")
@@ -416,7 +438,7 @@ def bake(mat, users, socket, side, normal, layer, combined=False):
             raise ValueError("Cycles bake failed")
         return pixels(image, side)
     finally:
-        if not normal and not combined:
+        if emit:
             links.new(previous, output.inputs["Surface"])
         for nodes, node, old in reversed(temporary):
             nodes.remove(node)
@@ -428,6 +450,7 @@ def bake(mat, users, socket, side, normal, layer, combined=False):
 
 def evaluate(mat, node, users, side, issues, layer, images, depth=0):
     name = mat.name if mat else "<default>"
+    shader = node.type if node and not node.mute else None
 
     def channel(s, count=1):
         try:
@@ -440,8 +463,7 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
             return value[..., :count]
 
     if (
-        node
-        and node.type == "MIX_SHADER"
+        shader == "MIX_SHADER"
         and depth < 5
         and all(s.is_linked for s in list(node.inputs)[1:])
     ):
@@ -465,9 +487,9 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
     tile[..., 4:7] = (0.5, 0.5, 1)
     tile[..., 7:9] = (mat.metallic, mat.roughness) if mat else (0, 0.5)
     tile[..., 9] = 0
-    if node and node.type == "BSDF_TRANSPARENT":
+    if shader == "BSDF_TRANSPARENT":
         tile[..., 3] = 0
-    elif node and node.type in (
+    elif shader in (
         "BSDF_PRINCIPLED",
         "BSDF_DIFFUSE",
         "EMISSION",
@@ -496,8 +518,7 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
                         or nm.inputs["Strength"].is_linked
                     ):
                         raise NotImplementedError
-                    if layer or nm.uv_map:
-                        images.check_uv(nm.uv_map)
+                    images.check_uv(nm.uv_map, plain=not layer and not nm.uv_map)
                     value = direct(nm.inputs["Color"], side, images)[..., :3] * 2 - 1
                     value[..., :2] *= nm.inputs["Strength"].default_value
                     value = 0.5 + 0.5 * value / np.maximum(
@@ -553,6 +574,7 @@ def evaluate(mat, node, users, side, issues, layer, images, depth=0):
                 "code": "fallback_surface",
                 "material": name,
                 "shader": node.type if node else None,
+                **({"muted": True} if node and node.mute else {}),
             }
         )
     return tile

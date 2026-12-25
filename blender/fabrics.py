@@ -7,7 +7,6 @@ from random import Random
 
 import bpy
 
-OUT = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 SAMPLES = (1, 8, 16, 24, 32)
 
 
@@ -345,9 +344,16 @@ def read_mesh(obj, deps):
     return m
 
 
-def capture(name):
+def projected_extent(x, y, z):
+    depth = 8 + y
+    if not depth > .01:
+        raise ValueError(f"Vertex crosses camera plane at depth {depth}")
+    return max(abs(x), abs(z)) / (depth * tan(radians(18)))
+
+
+def capture(name, out):
     s = scene()
-    folder = OUT / name
+    folder = out / name
     folder.mkdir(parents=True, exist_ok=True)
     pose = {"plume": plume, "wingbeat": wingbeat}.get(name)
     if pose:
@@ -376,8 +382,7 @@ def capture(name):
         count = sum(map(len, ids))
         data = json.dumps(dict(meshes=meshes, lights=[], fov=36, distance=8),
                           separators=(',', ':'), allow_nan=False)
-        extent = max(max(abs(x), abs(z))/((8+y)*tan(radians(18)))
-                     for m in meshes for x, y, z in m["vertices"])
+        extent = max(projected_extent(*v) for m in meshes for v in m["vertices"])
         print(name, frame, count, len(data), extent, flush=True)
         assert 0 < extent < .95, (name, frame, "clipped or too close to edge", extent)
         assert count < 6500 and len(data) < 1_700_000
@@ -387,5 +392,7 @@ def capture(name):
         bpy.ops.render.render(write_still=True)
 
 
-for case in ("weave", "dropped", "plume", "wingbeat"):
-    capture(case)
+if __name__ == "__main__":
+    out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
+    for case in ("weave", "dropped", "plume", "wingbeat"):
+        capture(case, out)

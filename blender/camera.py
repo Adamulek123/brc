@@ -1,6 +1,7 @@
 """Calibrate camera sampling with an emissive XY plane, without any test assets."""
 import bpy, math, sys, numpy as np
 from pathlib import Path
+from tempfile import TemporaryDirectory
 bpy.ops.wm.read_factory_settings(use_empty=True)
 s=bpy.context.scene
 s.render.engine='CYCLES'
@@ -31,19 +32,19 @@ mat.node_tree.links.new(tex.outputs['Window'],shader.inputs["Color"])
 mat.node_tree.links.new(shader.outputs[0],nodes['Material Output'].inputs[0])
 out=Path(sys.argv[sys.argv.index("--")+1]).resolve()
 out.mkdir(parents=True,exist_ok=True)
-path=out / 'probe.exr'
-s.render.filepath=str(path)
 points=[]
-for i in range(4):
-    s.cycles.sample_offset=i
-    bpy.ops.render.render(write_still=True)
-    img=bpy.data.images.load(str(path),check_existing=False)
-    pixels=np.array(img.pixels[:]).reshape(256,256,4)[::-1,:,:2]
-    bpy.data.images.remove(img)
-    pixels[:,:,1]=1-pixels[:,:,1]
-    xy=pixels*256-np.mgrid[0:256,0:256][::-1].transpose(1,2,0)
-    points.append(xy)
-path.unlink()
+with TemporaryDirectory(dir=out) as scratch:
+    path=Path(scratch) / 'probe.exr'
+    s.render.filepath=str(path)
+    for i in range(4):
+        s.cycles.sample_offset=i
+        bpy.ops.render.render(write_still=True)
+        img=bpy.data.images.load(str(path),check_existing=False)
+        pixels=np.array(img.pixels[:]).reshape(256,256,4)[::-1,:,:2]
+        bpy.data.images.remove(img)
+        pixels[:,:,1]=1-pixels[:,:,1]
+        xy=pixels*256-np.mgrid[0:256,0:256][::-1].transpose(1,2,0)
+        points.append(xy)
 # Four XY pairs per pixel, measured relative to pixel centers. No colors.
 offsets = np.stack(points,axis=2) - 0.5
 assert abs(offsets).max() < 1.51

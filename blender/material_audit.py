@@ -54,7 +54,9 @@ def audit(source, materials, issues):
         if not node:
             blockers.add(m.name + " missing surface")
             continue
-        if node.type != "BSDF_PRINCIPLED":
+        if node.mute:
+            blockers.add(m.name + " muted " + node.type)
+        elif node.type != "BSDF_PRINCIPLED":
             blockers.add(m.name + " " + node.type)
         else:
             for label, default in [
