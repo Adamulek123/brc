@@ -26,7 +26,7 @@ struct Map<'a> {
     rgba: &'a str,
 }
 
-fn packet(xml: &str) -> Result<(String, bool)> {
+fn packet(xml: &str) -> Result<(String, bool, String)> {
     let body=xml.strip_prefix(r#"<roblox version="4"><Item class="ModuleScript" referent="RBX1"><Properties><string name="Name">CompiledScene</string><ProtectedString name="Source"><![CDATA["#).context("expected a BRC game module")?;
     let (tail, pack) = if let Some(tail) = body.strip_prefix(crate::pack::PLAYER) {
         (tail, true)
@@ -85,14 +85,15 @@ fn packet(xml: &str) -> Result<(String, bool)> {
             "short non-final chunk or unexpected module content"
         );
     }
-    ensure!(hash(data.as_bytes()) == expected, "packet SHA-256 mismatch");
-    Ok((data, pack))
+    let digest = hash(data.as_bytes());
+    ensure!(digest == expected, "packet SHA-256 mismatch");
+    Ok((data, pack, digest))
 }
 
 pub(super) fn check(p: &Path, expected: Option<String>) -> Result<Value> {
     let xml = read(p, 128 << 20)?;
     let digest = hash(&xml);
-    let (data, pack) = packet(std::str::from_utf8(&xml)?)?;
+    let (data, pack, packet_digest) = packet(std::str::from_utf8(&xml)?)?;
     let module_size = xml.len();
     drop(xml);
     let mut answer = if pack {
@@ -106,7 +107,7 @@ pub(super) fn check(p: &Path, expected: Option<String>) -> Result<Value> {
     answer["module_sha256"] = json!(digest);
     answer["module_bytes"] = json!(module_size);
     answer["packet_bytes"] = json!(data.len());
-    answer["packet_sha256"] = json!(hash(data.as_bytes()));
+    answer["packet_sha256"] = json!(packet_digest);
     answer["packet_valid"] = json!(true);
     answer["visual_passed"] = Value::Null;
     Ok(answer)
