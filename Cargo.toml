@@ -31,3 +31,14 @@ codegen-units = 1
 [[example]]
 name = "brc_host"
 crate-type = ["cdylib"]
+
+# Local edit/build loops only. Keep the release profile for measured results.
+[profile.iterate]
+inherits = "release"
+lto = "off"
+codegen-units = 64
+incremental = true
+opt-level = 1
+
+[profile.iterate.package."*"]
+opt-level = 3
