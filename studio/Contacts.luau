@@ -117,14 +117,70 @@ local function boxCorrection(s,p,sweep)
     if depth>0 then return s.frame:VectorToWorldSpace(normal*depth) end
 end
 
+-- Amortize one scan across a list of primitives. Include pinned vertices:
+-- a face spanning an obstacle can move even if its nearest vertex is pinned.
+local function clothBounds(sim,shapes,sweep)
+    if #shapes<4 or #sim.points==0 then return end
+    local lo,hi=sim.points[1].x,sim.points[1].x
+    for _,p in sim.points do
+        lo,hi=lo:Min(p.x),hi:Max(p.x)
+        if sweep then lo,hi=lo:Min(p.old),hi:Max(p.old) end
+    end
+    return lo,hi
+end
+
+local function localBounds(frame,center,half)
+    local d=frame:PointToObjectSpace(center)
+    local inv=frame:Inverse()
+    local r=inv.XVector:Abs()*half.X+inv.YVector:Abs()*half.Y+inv.ZVector:Abs()*half.Z
+    return d-r,d+r
+end
+
+local function separated(s,lo,hi,sweep,faces)
+    local scale=math.max(1,lo.Magnitude,hi.Magnitude,s.frame.Position.Magnitude)
+    if sweep then scale=math.max(scale,s.previous.Position.Magnitude) end
+    -- Cover both skins and transform roundoff. In the sphere quadratic,
+    -- cancellation near tangency can lose precision of order sqrt(epsilon).
+    local margin=0.012+scale*(sweep and not s.box and 0.004 or 1e-5)
+    local h
+    if s.box or faces then
+        h=s.half+Vector3.one*margin
+        -- Box sweeps interpolate in local space. A rotating box can hit even
+        -- when both world-space poses are far away from the entire cloth.
+        local center,half=(lo+hi)*0.5,(hi-lo)*0.5
+        lo,hi=localBounds(s.frame,center,half)
+        if sweep then
+            local a,b=localBounds(s.previous,center,half)
+            lo,hi=lo:Min(a),hi:Max(b)
+        end
+    else
+        h=Vector3.one*(s.half.X+margin)
+        local a,b=s.frame.Position,s.frame.Position
+        if sweep then a,b=a:Min(s.previous.Position),b:Max(s.previous.Position) end
+        lo,hi=lo-b,hi-a
+    end
+    return lo.X>h.X or lo.Y>h.Y or lo.Z>h.Z or hi.X< -h.X or hi.Y< -h.Y or hi.Z< -h.Z
+end
+
+-- Two consecutive candidates suggest a dense list. Drop the bounds for
+-- the rest of this pass instead of maintaining them through many contacts.
 local function collide(sim,shapes,sweep)
-    for _,s in shapes do
+    local lo,hi=clothBounds(sim,shapes,sweep)
+    local last=-1
+    for i,s in shapes do
+        if lo then
+            if separated(s,lo,hi,sweep,false) then continue end
+            if last==i-1 then lo=nil end
+            last=i
+        end
         local correction=s.box and boxCorrection or sphereCorrection
         for _,p in sim.points do
             if p.pin==1 then continue end
             local delta=correction(s,p,sweep)
             if delta then
                 p.x+=delta
+                -- Later shapes see the corrected positions in list order.
+                if lo then lo,hi=lo:Min(p.x),hi:Max(p.x) end
                 sim.contacts+=1
             end
         end
@@ -192,7 +248,14 @@ local function boxPlane(a,b,c,h)
 end
 
 local function collideFaces(sim,shapes)
-    for _,s in shapes do
+    local lower,upper=clothBounds(sim,shapes,false)
+    local last=-1
+    for i,s in shapes do
+        if lower then
+            if separated(s,lower,upper,false,true) then continue end
+            if last==i-1 then lower=nil end
+            last=i
+        end
         local h=s.half+Vector3.one*0.008
         for _,p in sim.points do p.localX=s.frame:PointToObjectSpace(p.x) end
         for _,face in sim.faces do
@@ -213,6 +276,7 @@ local function collideFaces(sim,shapes)
                 if p.pin<1 and gap>0 then
                     p.localX+=normal*gap
                     p.x=s.frame:PointToWorldSpace(p.localX)
+                    if lower then lower,upper=lower:Min(p.x),upper:Max(p.x) end
                     sim.faceContacts+=1
                 end
             end
