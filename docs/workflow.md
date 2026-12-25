@@ -49,3 +49,24 @@ Launch agents only when authorized. Keep changes to the shared entry point in `s
 Record base SHA, candidate SHA, family, exact commands, backend, first failing frame, worst score before and after, triangles or packet bytes, elapsed time and comparison path. Report adjacent regressions. Use separate held-out assets for major milestones. New model packs should include source URL, license, author, digest, semantic tags, camera, sample times and known unsupported features. Keep the most informative small examples in smoke and large assets in optional local caches. Do not let the optimizer train on the review set.
 
 The next major benchmark is a constrained motion representation. Keep dense evaluated Blender meshes as the oracle. Give the candidate a fixed bone, keyframe or byte budget, capture intermediate times outside training samples and score screen-space error and temporal changes. Track deformation in object space as a separate metric. This prevents a per-frame mesh dump from passing as compressed cloth animation.
+
+## Read committed files during review
+
+For repeated `git show COMMIT:path` lookups in a persistent Node REPL (Node 20+), open one reader from the checkout root. It keeps a local `git cat-file --batch` process alive. Copy the commit ID from the revision under review. The example uses a published BRC commit.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { revisionReader } = await import(pathToFileURL("scripts/revision-reader.mjs").href)
+const reader = revisionReader()
+const revision = "6d4654da1e37fccb7295dd3b6d458cf631ea00ab"
+console.log(await reader.lines(revision, "scripts/mobile_suite.py", 120, 143))
+```
+
+Reuse the reader for later calls, then close it at the end of the review.
+
+```js
+console.log(await reader.lines(revision, "scripts/production_suite.py", 80, 103))
+reader.close()
+```
+
+Use one request at a time, repository-relative paths with forward slashes and one-based inclusive ranges. Each lookup reads the committed UTF-8 blob, including any lines outside the requested range, up to 2 MiB. A failed Git lookup or decoding error ends the session. Start a new reader to continue. Use a normal file read to inspect working changes.
