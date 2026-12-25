@@ -129,17 +129,6 @@ local function pointContacts(sim,s,sweep)
     end
 end
 
-local function penetration(p,shapes)
-    local maximum=0
-    for _,s in shapes do
-        local depth
-        if s.box then depth=boxDepth(s.frame:PointToObjectSpace(p.x),s.half)
-        else depth=s.half.X-(p.x-s.frame.Position).Magnitude end
-        maximum=math.max(maximum,depth)
-    end
-    return maximum
-end
-
 local function segment(a,b)
     local v=b-a
     return a+v*math.clamp(-a:Dot(v)/math.max(v:Dot(v),1e-15),0,1)
@@ -277,6 +266,27 @@ local function separated(s,bounds,sweep,faces)
         h=Vector3.one*(s.half.X+boundsSkin+(sweep and scale*0.01 or 0))
     end
     return lo.X>h.X or lo.Y>h.Y or lo.Z>h.Z or hi.X< -h.X or hi.Y< -h.Y or hi.Z< -h.Z
+end
+
+-- Stats never move vertices, so both lists can share one current bound.
+local function penetration(points,shapes,bounds)
+    local maximum=0
+    for _,s in shapes do
+        if bounds and separated(s,bounds,false,false) then continue end
+        if s.box then
+            local frame,h=s.frame,s.half
+            for _,p in points do
+                local d=h-frame:PointToObjectSpace(p.x):Abs()
+                maximum=math.max(maximum,math.min(d.X,d.Y,d.Z))
+            end
+        else
+            local center,radius=s.frame.Position,s.half.X
+            for _,p in points do
+                maximum=math.max(maximum,radius-(p.x-center).Magnitude)
+            end
+        end
+    end
+    return maximum
 end
 
 local function primitives(sim,shapes,sweep,resolve)

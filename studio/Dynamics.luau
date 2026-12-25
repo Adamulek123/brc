@@ -209,7 +209,11 @@ local function clothStats(sim)
         if p.pin==1 then drift=math.max(drift,(p.x-p.target).Magnitude) end
         motion=math.max(motion,delta)
         if p.pin<1 then minFree=math.min(minFree,p.x.Y) end
-        depth=math.max(depth,penetration(p,sim.colliders),penetration(p,sim.extra))
+    end
+    local count=#sim.colliders+#sim.extra
+    if count>0 then
+        local bounds=count>=4 and #sim.points>=64 and clothBounds(sim,false)
+        depth=math.max(penetration(sim.points,sim.colliders,bounds),penetration(sim.points,sim.extra,bounds))
     end
     return {steps=sim.steps,points=#sim.points,links=#sim.links,displacement=motion,pinDrift=drift,
         meshContacts=sim.meshContacts,edgeContacts=sim.edgeContacts,
