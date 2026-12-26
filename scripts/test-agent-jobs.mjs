@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { test } from "node:test"
 import { run } from "./agent-jobs.mjs"
 
@@ -42,4 +43,22 @@ test("a failed result write cannot turn into a pass", async t => {
     assert.equal(result.code, 0)
     assert.equal(result.status, "failed")
     assert.ok(result.publicationError)
+})
+
+test("release Cargo jobs discover a sibling launcher and keep literal arguments", async t => {
+    mkdirSync("runs", { recursive: true })
+    const dir = mkdtempSync(resolve("runs", "job fixture-"))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const script = join(dir, "agent-jobs.mjs")
+    copyFileSync(new URL("./agent-jobs.mjs", import.meta.url), script)
+    writeFileSync(join(dir, "agent-cargo.mjs"),
+        "console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 7")
+    const fixture = await import(pathToFileURL(script).href)
+    const args = ["run", "--release", "--", "a & b"]
+    const job = fixture.run("cargo", args)
+    t.after(() => rmSync(job.directory, { recursive: true, force: true }))
+    const result = await job.done
+    assert.equal(result.status, "failed")
+    assert.equal(result.code, 7)
+    assert.deepEqual(JSON.parse(readFileSync(job.log, "utf8")), args)
 })

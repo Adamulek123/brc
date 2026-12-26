@@ -1,13 +1,21 @@
 /** Run one trusted, noninteractive command while the agent does other work. */
 import { spawn } from "node:child_process"
-import { closeSync, mkdirSync, mkdtempSync, openSync, renameSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, renameSync, writeFileSync } from "node:fs"
 import { homedir, platform } from "node:os"
 import { resolve, join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 export function run(file, args = []) {
     if (typeof file !== "string" || !file || !Array.isArray(args) ||
         args.some(arg => typeof arg !== "string")) {
         throw new TypeError("Expected an executable and a string array")
+    }
+    // The launcher reads local Git config and process.env outside the REPL.
+    const launcher = new URL("./agent-cargo.mjs", import.meta.url)
+    if (file === "cargo" && ["run", "build", "test"].includes(args[0]) &&
+        args.includes("--release") && existsSync(launcher)) {
+        file = globalThis.process?.execPath ?? "node"
+        args = [fileURLToPath(launcher), ...args]
     }
     const root = resolve(".")
     const runs = join(root, "runs")
