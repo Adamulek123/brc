@@ -90,6 +90,10 @@ for _,pin in fixed.pins do
     assert(fixed.pieces[1].mesh.positions[pin.offset]==pin.point.target)
 end
 
+-- A zero frame rate can generate NaN pin targets during playback.
+local broken=make({colliders={},fps=0},{fixed},1,{selfCollision=true})
+assert(not pcall(step,broken,1/60,function() fixed.pins[1].point.target=V.one*(0/0) end))
+
 -- A fractional point on another track needs contacts even without active links.
 local loose=track({V.yAxis*0.5},{254/255},{0,0,0})
 loose.source.name="loose"

@@ -163,7 +163,10 @@ local function clothState(scene,tracks,level,opts)
     if count>0 then sim.cell=math.max(0.001,length/count*1.35) end
     sim.linkCount=#sim.links+fixedLinks
     -- Targets animate, but pin weights are fixed for the lifetime of the cloth.
-    sim.iterations=if allPinned and #sim.points>0 then 0 else 5
+    -- Keep the original solver path if a malformed clip can produce invalid targets.
+    local fps=scene.fps
+    local validRate=fps==nil or (type(fps)=="number" and fps>0 and fps<math.huge)
+    sim.iterations=if allPinned and #sim.points>0 and validRate then 0 else 5
     return sim
 end
 
