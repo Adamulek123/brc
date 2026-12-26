@@ -1,13 +1,12 @@
 import assert from "node:assert/strict"
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { pathToFileURL } from "node:url"
+import { scratch } from "./scratch.mjs"
 
 function checkout(t) {
-    mkdirSync("runs", { recursive: true })
-    const dir = mkdtempSync(join("runs", "agent tools-"))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = scratch(t, "agent tools-")
     for (const file of ["agent.mjs", "artifacts.mjs", "report-status.mjs"]) {
         copyFileSync(join("scripts", file), join(dir, file))
     }

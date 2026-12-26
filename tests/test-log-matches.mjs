@@ -1,14 +1,12 @@
 import assert from "node:assert/strict"
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { appendFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { logMatches } from "../scripts/log-matches.mjs"
+import { scratch } from "./scratch.mjs"
 
 function log(t) {
-    mkdirSync("runs", { recursive: true })
-    const dir = mkdtempSync(join("runs", "log-test-"))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    return join(dir, "test.log")
+    return join(scratch(t, "log-test-"), "test.log")
 }
 
 test("counts all matches and keeps context around the most recent ones", async t => {

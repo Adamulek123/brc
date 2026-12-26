@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { join, resolve } from "node:path"
 import { test } from "node:test"
 import { cacheEnvironment } from "../scripts/cargo-cache.mjs"
+import { scratch } from "./scratch.mjs"
 
 const build = ["build", "--release", "--locked"]
 
@@ -41,9 +42,7 @@ function isolatedGit(dir) {
 }
 
 test("check.ps1 still runs Cargo when Git has no cache key and native failures throw", t => {
-    mkdirSync("runs", { recursive: true })
-    const dir = mkdtempSync(resolve("runs", "no cache-"))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = scratch(t, "no cache-")
     const env = isolatedGit(dir)
     if (!env) return t.skip("Git unavailable")
     const result = spawnSync("pwsh", ["-NoProfile", "-Command", `
@@ -57,9 +56,7 @@ test("check.ps1 still runs Cargo when Git has no cache key and native failures t
 })
 
 function installation(t) {
-    mkdirSync("runs", { recursive: true })
-    const dir = mkdtempSync(resolve("runs", "cache test-"))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = scratch(t, "cache test-")
     const executable = join(dir, process.platform === "win32" ? "sccache.exe" : "sccache")
     writeFileSync(executable, "")
     writeFileSync(join(dir, "port"), "48567\n")

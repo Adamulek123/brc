@@ -35,7 +35,7 @@ Explain the measured improvement and remaining failures in the pull request. Lab
 
 ### Tool and runtime tests
 
-From the repository root, run `node --test "tests/*.mjs" tests/test-managed.js` for the Node helpers and capture adapters. On Windows, `pwsh -File tests/test-session.ps1` checks session ownership with simulated processes.
+From the repository root, run `node --test "tests/test-*.mjs" tests/test-managed.js` for the Node helpers and capture adapters. On Windows, `pwsh -File tests/test-session.ps1` checks session ownership with simulated processes.
 
 Run individual Luau tests with Lune 0.10.4, for example `lune run tests/test_pack_lod.luau`. The [contact](docs/contacts.md), [advanced](docs/advanced.md) and [runtime](docs/runtime.md) probes require Studio. Python checks stay alongside the drivers they import in `scripts/`.
 

@@ -1,20 +1,14 @@
 import assert from "node:assert/strict"
 import { Buffer } from "node:buffer"
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { files, fingerprint } from "../scripts/artifacts.mjs"
-
-function scratch(t) {
-    mkdirSync("runs", { recursive: true })
-    const dir = mkdtempSync(join("runs", "artifact-test-"))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    return dir
-}
+import { scratch } from "./scratch.mjs"
 
 test("lists regular files by exact suffix and sees new captures", t => {
-    const dir = scratch(t)
+    const dir = scratch(t, "artifact-test-")
     mkdirSync(join(dir, "folder.png"))
     writeFileSync(join(dir, "report.json"), "{}")
     writeFileSync(join(dir, "2.png"), "second")
@@ -25,7 +19,7 @@ test("lists regular files by exact suffix and sees new captures", t => {
 })
 
 test("hashes empty and multi-chunk files and rereads same-size edits", t => {
-    const file = join(scratch(t), "candidate module.rbxmx")
+    const file = join(scratch(t, "artifact-test-"), "candidate module.rbxmx")
     assert.throws(() => fingerprint(file))
     for (const data of [Buffer.alloc(0), Buffer.alloc(524289, 255), Buffer.alloc(524289, 1)]) {
         writeFileSync(file, data)

@@ -2,12 +2,13 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import childProcess from "node:child_process"
 import { EventEmitter } from "node:events"
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { test } from "node:test"
 import { readRun, run } from "../scripts/agent-jobs.mjs"
+import { scratch } from "./scratch.mjs"
 
 function start(t, ...args) {
     const job = run(...args)
@@ -51,9 +52,7 @@ test("a failed result write cannot turn into a pass", async t => {
 })
 
 async function withLauncher(t) {
-    mkdirSync("runs", { recursive: true })
-    const dir = mkdtempSync(resolve("runs", "job fixture-"))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = scratch(t, "job fixture-")
     copyFileSync(new URL("../scripts/run-state.mjs", import.meta.url), join(dir, "run-state.mjs"))
     const script = join(dir, "agent-jobs.mjs")
     copyFileSync(new URL("../scripts/agent-jobs.mjs", import.meta.url), script)
@@ -127,9 +126,7 @@ test("a lost session leaves a recoverable, non-passing record", async t => {
 })
 
 test("a result published during the owner probe takes precedence", t => {
-    mkdirSync("runs", { recursive: true })
-    const directory = mkdtempSync(resolve("runs", "recovery-"))
-    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    const directory = scratch(t, "recovery-")
     writeFileSync(join(directory, "pending.json"), JSON.stringify({ owner: process.pid }))
     const result = { status: "passed", code: 0, log: join(directory, "output.log") }
     t.mock.method(process, "kill", (pid, signal) => {
