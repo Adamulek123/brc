@@ -1,6 +1,6 @@
 -- From the checkout root with Lune 0.10.4:
 -- lune run scripts/test_pack_lod.luau [path/to/previous/Pack.luau]
--- An optional previous module enables paired timings. No Roblox services are contacted.
+-- Use the module before stationary caching (7441a77^) for paired timings. No Roblox services are contacted.
 local R = require("@lune/roblox")
 local C, V = R.CFrame, R.Vector3
 local far = C.new(0, 0, 500)
@@ -111,11 +111,13 @@ check(baseline, false)
 local dt = V.new(1 / 60, 0, 0).X
 local frames = {}
 for i = 1, 1200 do frames[i] = C.new(0, 0, 25 + math.min(i, 1200 - i) / 60) end
-local function sample(path, count, moving)
+local function sample(path, count, moving, expectedMountSwaps)
     local create, world = fixture(path, count)
     world.CurrentCamera = {CFrame = far}
     local scene = create("new")
-    assert(scene("stats").farParts == count and world.swaps == count)
+    assert(scene("stats").farParts == count)
+    assert(world.swaps == expectedMountSwaps and world.clones == count + expectedMountSwaps,
+        "unexpected swaps or clones during distant mount")
     local tick = world.Heartbeat.fire
     local function batch()
         world.swaps = 0
@@ -137,8 +139,8 @@ end
 
 for _, count in {1, 108, 1024} do
     for _, moving in {false, true} do
-        local before, a = sample(baseline, count, moving)
-        local after, b = sample(candidate, count, moving)
+        local before, a = sample(baseline, count, moving, count)
+        local after, b = sample(candidate, count, moving, 0)
         local old, new, ratios = {}, {}, {}
         for i = 1, 7 do
             local x, y, m, n
