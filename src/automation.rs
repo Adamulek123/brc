@@ -75,19 +75,18 @@ pub(crate) fn schema(op: &str) -> Value {
 // As with the fitter, the MCP root is a trusted directory. Reject symlinks
 // escaping it and keep output paths relative to an existing canonical parent.
 fn path(root: Option<&Path>, p: &Path, ext: &str, write: bool) -> Result<PathBuf> {
-    ensure!(
-        p.extension().is_some_and(|s| s.eq_ignore_ascii_case(ext)),
-        "expected .{ext} path"
-    );
+    let extension_matches = p.extension().is_some_and(|s| s.eq_ignore_ascii_case(ext));
     let file = if let Some(dir) = root {
         ensure!(
-            !p.to_string_lossy().contains(':')
+            extension_matches
+                && !p.to_string_lossy().contains(':')
                 && p.components()
                     .all(|c| matches!(c, Component::Normal(_) | Component::CurDir)),
-            "expected relative path without parent traversal"
+            "expected relative .{ext} path without parent traversal"
         );
         dir.join(p)
     } else {
+        ensure!(extension_matches, "expected .{ext} path");
         std::path::absolute(p)?
     };
     let target = if write {
@@ -96,17 +95,19 @@ fn path(root: Option<&Path>, p: &Path, ext: &str, write: bool) -> Result<PathBuf
             .canonicalize()?
             .join(file.file_name().context("missing output filename")?)
     } else {
-        let target = file
-            .canonicalize()
-            .with_context(|| format!("open {}", p.display()))?;
-        ensure!(target.is_file(), "expected regular input file");
-        target
+        file.canonicalize()
+            .with_context(|| format!("open {}", p.display()))?
     };
     ensure!(
         root.is_none_or(|dir| target.starts_with(dir)),
         "path outside workspace"
     );
+    ensure!(write || target.is_file(), "expected regular input file");
     Ok(target)
+}
+
+pub(crate) fn local(root: &Path, input: &Path, ext: &str) -> Result<()> {
+    path(Some(root), input, ext, false).map(|_| ())
 }
 
 fn read(p: &Path, max: usize) -> Result<Vec<u8>> {
@@ -259,7 +260,6 @@ fn explain(p: &Path) -> Result<Value> {
 }
 
 pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {
-    ensure!(request.is_object(), "expected operation object");
     match serde_json::from_value(request.clone())? {
         Request::Doctor {} => Ok(doctor()),
         Request::Inspect { input } => glb::analyze(&path(root, &input, "glb", false)?, None),
@@ -280,7 +280,7 @@ pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {
         Request::Compare { input, other } => {
             let a = agent::reference(&path(root, &input, "png", false)?)?;
             let b = pixels::Image::reference(&path(root, &other, "png", false)?)?;
-            let (metrics, _) = pixels::compare::<false>(&a, &b, None)?;
+            let (metrics, _, _) = pixels::compare_motion::<false>(&a, &b, None)?;
             Ok(
                 json!({"op":"compare","metrics":metrics,"reference_rgb_sha256":hash(a.data.as_flattened()),
                 "other_rgb_sha256":hash(b.data.as_flattened()),"thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR},

@@ -618,7 +618,7 @@ pub(super) fn score(
             let metrics = if dark {
                 None
             } else {
-                Some(crate::pixels::compare::<false>(original, &image, None)?.0)
+                Some(crate::pixels::compare_motion::<false>(original, &image, None)?.0)
             };
             let mut ok = metrics
                 .as_ref()
@@ -735,7 +735,7 @@ pub(super) fn inspect(
         return Ok(Value::Null);
     };
     let original = Image::reference(path)?;
-    let (metrics, panel) = crate::pixels::compare::<true>(&original, &base, None)?;
+    let (metrics, panel, _) = crate::pixels::compare_motion::<true>(&original, &base, None)?;
     fs::write(dir.join("difference.png"), panel.encode()?)?;
     Ok(
         json!({"metrics":metrics,"passed":metrics.iou>=IOU && metrics.color<=COLOR,

@@ -434,10 +434,10 @@ pub(crate) fn fit_profiles(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn triangle(material: usize, double_sided: bool, tag: u8) -> Part {
+    pub(in crate::scene) fn triangle(material: usize, double_sided: bool, tag: u8) -> Part {
         Part {
             ranges: vec![],
             mesh_collider: false,
