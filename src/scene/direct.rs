@@ -9,6 +9,7 @@ mod optics_tests;
 pub(super) mod pattern;
 mod source_angles;
 pub(super) mod strips;
+pub(super) mod surface;
 mod texture_png;
 mod tint;
 use super::{Group, Object, Stage, Tile};

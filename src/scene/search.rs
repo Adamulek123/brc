@@ -409,7 +409,7 @@ pub(crate) fn fit_profiles(
                 "directional_strips":strips,
                 "review_fine_detail": has("protected_label_tiles") || has("component_proxies")
                     || has("repeat_relief") || has("paired_uv_panels")
-                    || strips || anchors || outlines
+                    || strips || anchors || outlines || has("crossbar_geometry") || has("periodic_sheet")
                     || issues.iter().any(|i| i["channel"] == "Sheen Weight"),
                 "review_other_angles": marginal || report["visual"] == "disabled",
                 "review_transparency": glazing || hollow || has("paired_sheet")
