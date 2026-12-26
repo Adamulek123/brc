@@ -149,4 +149,62 @@ for _,size in {1,513} do
     failAllocation=false
     assert(out.writes==6 and allocations-before==(if size==1 then 1 else 0))
 end
+
+-- Sweep every kernel strength against every red gain. The last two lobes
+-- overlap one pixel and wrap in a different row. Ignore a trailing fragment.
+local base=buffer.fromstring(string.rep(string.char(0,20,7,128),256))
+local kernels=buffer.create(256*256)
+local records=buffer.create(258*9+8)
+local function lobe(i,pixel,center,row,red,green,blue)
+    buffer.writeu32(records,i*9,pixel*4)
+    buffer.writestring(records,i*9+4,string.char(center,row,red,green,blue))
+end
+for i=0,255 do
+    buffer.writeu8(kernels,i,i)
+    buffer.writeu8(kernels,255*256+i,255-i)
+    lobe(i,i,0,0,i,255-i,(i*73)%256)
+end
+lobe(256,123,1,255,0,128,127)
+lobe(257,123,255,255,0,200,254)
+local fit={origin={0,0,0},x={1,0,0},y={0,1,0},kernels=kernels,lobes=records}
+local atlas={writes=0,WritePixelsBuffer=image.WritePixelsBuffer}
+camera.CFrame=at(0)
+illuminate(fit,atlas,r.Vector2.new(16,16),base)
+for phase=0,255 do
+    camera.CFrame=at(phase)
+    active.lightConnection()
+    local expected=buffer.fromstring(buffer.tostring(base))
+    for i=0,257*9,9 do
+        local center,row=buffer.readu8(records,i+4),buffer.readu8(records,i+5)
+        local k=buffer.readu8(kernels,row*256+(center-phase)%256)
+        for channel=0,2 do
+            local index=buffer.readu32(records,i)+channel
+            local gain=buffer.readu8(records,i+6+channel)
+            local v=buffer.readu8(expected,index)+math.round(k*gain/255)
+            buffer.writeu8(expected,index,math.min(255,v))
+        end
+    end
+    assert(atlas.writes==phase+1 and buffer.tostring(atlas.pixels)==buffer.tostring(expected),phase)
+end
+
+-- A zero kernel skips even an invalid offset. On a nonzero kernel, red and
+-- green still write before the out-of-bounds blue read fails. Retry in place.
+world.CurrentCamera=nil
+local retry,bad,data=mount(1)
+buffer.writeu32(data,0,2)
+world.CurrentCamera=camera
+camera.CFrame=at(0)
+retry()
+camera.CFrame=at(255)
+assert(not pcall(retry) and bad.writes==1)
+assert(buffer.tostring(bad.pixels)==string.char(0,240,8,129))
+buffer.writeu32(data,0,0)
+retry()
+assert(bad.writes==2 and buffer.tostring(bad.pixels)==string.char(1,241,7,128))
+buffer.writeu8(data,5,1) -- Missing kernel row must not wrap into row zero.
+camera.CFrame=at(254)
+assert(not pcall(retry) and bad.writes==2)
+buffer.writeu8(data,5,0)
+retry()
+assert(bad.writes==3 and buffer.tostring(bad.pixels)==string.char(2,242,7,128))
 print("Fitted lighting checks passed")
