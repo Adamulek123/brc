@@ -141,6 +141,27 @@ assert(w.live == 6 and owner("update", far) == 2)
 owner("clear")
 assert(w.live == 0)
 
+-- A callback can clear a borrower midway through a swap. The current call
+-- finishes, but keeping its handle must not keep the destroyed model alive.
+local sibling = create("new", shared)
+local borrower = create("new", shared)
+local models = setmetatable({borrower("model"), sibling("model")}, {__mode = "v"})
+w.onClone = function()
+    w.onClone = nil
+    borrower("clear")
+end
+assert(borrower("update", far) == 1 and w.live == 6)
+assert(sibling("update", far) == 2) -- Also replaces the mock's lastPart reference.
+for _ = 1, 4096 do
+    if not models[1] then break end
+    buffer.create(4096)
+end
+assert(not models[1] and models[2] == sibling("model"), "cleared handle retained its model")
+borrower("clear")
+assert(not pcall(borrower, "stats"))
+sibling("clear")
+assert(w.live == 0)
+
 -- A suspended builder should use a peer that completed first. A suspended
 -- placement that goes on to fail must never supply a peer's templates.
 for _, stage in {"onMesh", "onClone"} do

@@ -287,10 +287,13 @@ end
 
 return function(command, options)
     assert(command == "new", "Use new to create a scene pack")
-    local state = {model = Instance.new("Model"), resources = {}, switches = {}}
-    state.model.Name = "CompiledPack"
+    local live = {model = Instance.new("Model"), resources = {}, switches = {}}
+    live.model.Name = "CompiledPack"
     local function clear(external)
-        if state.closed then return end
+        local state = live
+        if not state then return end
+        -- Detach before cleanup can re-enter or throw. Queued ticks still see closed.
+        live = nil
         state.closed = true
         if state.ticker then state.ticker:Disconnect() end
         state.cleanup:Disconnect()
@@ -298,12 +301,13 @@ return function(command, options)
         release(state)
         table.clear(state.switches)
     end
-    state.cleanup = state.model.Destroying:Connect(function() clear(true) end)
-    local ok, err = pcall(build, state, options or {})
+    live.cleanup = live.model.Destroying:Connect(function() clear(true) end)
+    local ok, err = pcall(build, live, options or {})
     if not ok then clear(false) error(err) end
     return function(action, value)
         if action == "clear" then clear(false) return end
-        assert(not state.closed, "Pack already cleared")
+        -- A display callback can clear the handle during this update.
+        local state = assert(live, "Pack already cleared")
         if action == "stats" then return table.clone(state.stats) end
         if action == "model" then return state.model end
         if action == "update" then
