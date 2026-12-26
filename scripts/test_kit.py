@@ -328,6 +328,8 @@ def check(exe, work):
         auto = call("brc_optimize", input=spec["input"])["structuredContent"]["result"]
         assert auto["selected"]["decisions"]["normal_transfer"] is False
         assert auto["visual"] == "coverage_control"
+        checked = call("brc_optimize", input=spec["input"], multi_angle=True)
+        assert checked["structuredContent"]["result"]["selected"]["multi_angle"]["passed"]
         named = dict(input=spec["input"], profile="field")
         expect_error("brc_optimize", "brc init", **named, plan=True)
         policy = work / "brc.json"
@@ -346,6 +348,9 @@ def check(exe, work):
         assert built["limits"] == plan["limits"] == cli["limits"]
         assert built["selected"]["actual"] == cli["selected"]["actual"]
         assert (work / built["selected"]["module"]).read_bytes() == (work / cli["selected"]["module"]).read_bytes()
+        checked = call("brc_optimize", **named, multi_angle=True)["structuredContent"]["result"]
+        assert checked["limits"] == cli["limits"]
+        assert checked["selected"]["multi_angle"]["passed"]
         policy.unlink()
         doctor = rpc("tools/call", {"name": "brc_doctor"})["result"]
         assert not doctor["isError"]

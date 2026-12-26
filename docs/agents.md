@@ -19,6 +19,8 @@ brc optimize prop.glb --target roblox-mobile --json
 
 On exit 0 from the build, run `brc verify PATH --json` with `result.selected.module` as PATH. Return the path, `result.selected.actual`, limits, warnings and which views you checked. Plans never produce modules. For an explicitly requested draft, add `--fast` and report visual quality as unmeasured.
 
+For static GLBs, add `--multi-angle` to both commands to require [five additional source views](fit-glb.md#check-five-source-views). JSON and MCP optimize and fit requests accept `"multi_angle":true`. Inspect `selected.multi_angle.views` on success or the last measured view on each rejected candidate. Keep the option enabled on retries.
+
 On exit 1, report the failed checks and keep the requested limits. On exit 2, read the diagnostic and fix the input or command. Never pick up an old module by searching the output directory.
 
 For repeated drafts, keep one `brc --worker` process open in the asset project. Send one JSON object per line and read one reply before sending the next. This avoids launching the compiler for each model.
