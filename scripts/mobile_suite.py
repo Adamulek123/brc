@@ -16,6 +16,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import mobile_assets
 from bench_mobile import ROOT, invoke, invoke_ready
 
 MANIFEST = ROOT / "assets/mobile/sources.json"
@@ -514,9 +515,7 @@ def main():
         args.blender = str(Path(blender).resolve())
     catalog = MANIFEST.read_bytes()
     manifest_digest = hashlib.sha256(catalog).hexdigest()
-    subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)
-    require(sha(MANIFEST) == manifest_digest, "mobile manifest changed")
-    models = json.loads(catalog)["models"]
+    sources, models = mobile_assets.catalog(json.loads(catalog))
     if args.split != "all":
         models = [
             m
@@ -528,6 +527,8 @@ def main():
             parser.error("--limit must be positive")
         models = models[: args.limit]
     require(models, "no inputs")
+    mobile_assets.verify(sources, models)
+    require(sha(MANIFEST) == manifest_digest, "mobile manifest changed")
     SCRATCH.mkdir(parents=True, exist_ok=True)
     exe_digest = sha(args.exe)
     blender_digest = None if args.compile_only else sha(Path(args.blender))
@@ -539,7 +540,7 @@ def main():
         sha(args.exe) == exe_digest and len(rows) == len(models) * len(POLICIES),
         "incomplete or changed run",
     )
-    subprocess.run([sys.executable, str(ROOT / "scripts/mobile_assets.py")], check=True)
+    mobile_assets.verify(sources, models)
     require(sha(MANIFEST) == manifest_digest, "mobile manifest changed")
     if not args.compile_only:
         require(

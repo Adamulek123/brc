@@ -39,6 +39,68 @@ class MobileTests(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory(dir=suite.ROOT)))
 
+    def test_limit_verifies_selected_assets_and_rejects_changes(self):
+        manifest = suite.MANIFEST.read_bytes()
+        first = json.loads(manifest)["models"][0]
+        with tempfile.TemporaryDirectory(dir=suite.ROOT) as folder:
+            root = Path(folder)
+            catalog = root / "sources.json"
+            catalog.write_bytes(manifest)
+            output = root / "report.json"
+            argv = [
+                "mobile_suite",
+                __file__,
+                str(output),
+                "--compile-only",
+                "--limit",
+                "1",
+            ]
+
+            def change_manifest(args, models, workspace):
+                self.assertEqual(models, [first])
+                catalog.write_bytes(manifest + b" ")
+                return {tier: {} for tier in suite.POLICIES}
+
+            with (
+                patch.object(suite, "MANIFEST", catalog),
+                patch.object(suite, "SCRATCH", root),
+                patch.object(suite.sys, "argv", argv),
+                patch.object(suite.mobile_assets, "verify_family") as verify,
+                patch.object(suite, "run", change_manifest),
+                self.assertRaisesRegex(ValueError, "manifest changed"),
+            ):
+                suite.main()
+            self.assertFalse(output.exists())
+            self.assertEqual(verify.call_count, 2)
+            for family, source, rows, fetch in (c.args for c in verify.call_args_list):
+                self.assertEqual(family, first["family"])
+                self.assertEqual(rows, [first])
+                self.assertTrue(source["files"])
+                self.assertFalse(fetch)
+
+    def test_filtered_catalog_still_rejects_duplicate_ids(self):
+        manifest = json.loads(suite.MANIFEST.read_bytes())
+        manifest["models"][-1]["id"] = manifest["models"][-2]["id"]
+        with self.assertRaisesRegex(ValueError, "Duplicate model id"):
+            suite.mobile_assets.catalog(manifest)
+
+    def test_filtered_catalog_checks_unselected_kit_metadata(self):
+        manifest = json.loads(suite.MANIFEST.read_bytes())
+        model = manifest["models"][-1]
+        source = manifest["sources"][model["family"]]
+        for row, key, value, error in (
+            (source, "url", "invalid", "Invalid source"),
+            (source, "files", source["files"][1:], "supporting files"),
+            (model, "path", "misplaced.glb", "Unexpected asset path"),
+            (model, "sha256", "incomplete", "Invalid SHA-256"),
+        ):
+            with (
+                self.subTest(key=key),
+                patch.dict(row, {key: value}),
+                self.assertRaisesRegex(ValueError, error),
+            ):
+                suite.mobile_assets.catalog(manifest)
+
     def test_ready_worker_transport(self):
         # A measured refusal has process exit 0 and request exit 1.
         child = """
@@ -372,9 +434,9 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         manifest = self.work / "sources.json"
         blender = self.work / "blender.exe"
         output = self.work / "report.json"
-        argv = ["suite", sys.executable, str(output)]
+        argv = ["suite", sys.executable, str(output), "--limit", "1"]
         for target in (manifest, blender):
-            manifest.write_bytes(b'{"models":[{}]}')
+            manifest.write_bytes(suite.MANIFEST.read_bytes())
             blender.write_bytes(b"before")
 
             def run(*args, target=target):
@@ -385,7 +447,7 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                 patch.object(suite, "MANIFEST", manifest),
                 patch.object(suite, "SCRATCH", self.work),
                 patch.object(suite, "run", run),
-                patch("subprocess.run"),
+                patch.object(mobile_assets, "verify_family"),
                 patch("shutil.which", return_value=str(blender)),
                 patch.object(sys, "argv", argv),
                 self.assertRaisesRegex(ValueError, "changed"),

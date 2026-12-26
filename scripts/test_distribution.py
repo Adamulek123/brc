@@ -67,7 +67,7 @@ import production_views
         check=True,
     )
     for tool in ("compare_glb", "mobile_views", "production_views", "production_colors",
-                 "mobile_suite", "bench_mobile"):
+                 "mobile_suite", "bench_mobile", "mobile_assets"):
         script = tool + ".py"
         assert (kit / "review" / script).read_bytes() == (ROOT / "scripts" / script).read_bytes()
     subprocess.run(
