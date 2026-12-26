@@ -35,7 +35,7 @@ Blender reconstructions show the decoded module. Only Studio captures demonstrat
 
 ## Change the compiler
 
-Stay inside this repository and keep all scratch files in the workspace. Leave adjacent games, templates and live sessions alone. No publishing or asset uploads.
+Stay inside this repository and keep all scratch files in the workspace. Leave adjacent games, templates and live sessions alone. Do not publish Roblox experiences or upload assets.
 
 1. Record the branch, base SHA, working changes, failing frame and hypothesis. Use a release build. Reproduce one failure with the [preview guide](docs/preview-benchmarks.md). For target work follow [Studio capture](docs/studio.md).
 2. Inspect the first miss, neighbors and worst metric in `index.html`. Check extraction, camera, edge sampling, capture and scoring before changing a general rule. Bound resource costs. Never choose output from reference pixels, scores, case names or frame IDs.
@@ -70,7 +70,12 @@ console.log(Object.keys(brc))
 - Check `git rev-parse --show-toplevel` and `git status -sb`. On local `main`, use `t3_worktree_handoff` to move to an external worktree before editing unless the user directs otherwise. Preserve existing changes. Never reset automatically or nest worktrees.
 - Delegate only when authorized. Check capabilities and placement before `delegate_task`. Give each editor a separate T3 worktree from the same local commit (`isolation: "worktree"`). If unavailable, report the blocker. Never create child checkouts manually or delegate recursively.
 - Use one owner per file, one Studio operator and the [queue](docs/workflow.md). Keep `target/` and `runs/` per checkout.
-- Stage only task changes. Publish only with authorization. Finish authorized PRs or report the unpublished branch, HEAD SHA and reason.
+
+### Pull requests
+
+- When the user requests a fix or implementation, run the relevant checks, stage and commit only the task changes, push the task branch and open a PR without asking again. Update the task's existing open PR instead of creating a duplicate. Return the PR link or, if blocked, the branch, HEAD SHA and reason.
+- Honor local-only, no-push and no-PR instructions. Requests for advice or read-only audits do not authorize changes. For delegated work, leave the PR to the parent unless it assigns you that responsibility.
+- Merge authority stays with the existing review workflow. Releases and repository visibility changes require separate authorization.
 
 ### Communication between agents
 
