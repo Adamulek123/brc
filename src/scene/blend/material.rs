@@ -229,9 +229,13 @@ pub(super) fn atlas(d: &Dna<'_>, materials: &[u64], size: usize) -> Result<(Vec<
             double_sided,
             rect: [x + 2, y + 2, stride - 4],
             fit_height: None,
+            clear_wall: None,
             strips: None,
             constant: false,
+            glossy_coat: 0.,
+            clear_sheet: false,
             panel: None,
+            relief: None,
         });
     }
     Ok((tiles, pixels.into_flattened()))

@@ -5,7 +5,7 @@ use glam::Affine2;
 use gltf::material::AlphaMode;
 use serde::Deserialize;
 
-type Bridge = Option<(Option<usize>, Option<usize>, usize)>;
+pub(super) type Bridge = Option<(Option<usize>, Option<usize>, usize)>;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Map {
@@ -78,7 +78,6 @@ pub(super) fn texture(t: gltf::Texture<'_>, set: u32, transform: Option<&Value>)
 pub(super) struct Sample<'a> {
     pub img: &'a Pixels,
     pub map: Map,
-    pub nearest: bool,
 }
 impl<'a> Sample<'a> {
     pub fn new(map: Map, images: &'a [Option<Pixels>], mips: &'a [(Map, Pixels)]) -> Self {
@@ -88,7 +87,6 @@ impl<'a> Sample<'a> {
                 |(_, pixels)| pixels,
             ),
             map,
-            nearest: map.nearest,
         }
     }
     fn get<const ALPHA: bool>(
@@ -101,7 +99,8 @@ impl<'a> Sample<'a> {
             uv = t.transform_point2(uv);
             bridge = bridge.map(|(_, _, s)| (None, None, s));
         }
-        self.img.sample::<ALPHA>(uv, self.nearest, decode, bridge)
+        self.img
+            .sample::<ALPHA>(uv, self.map.nearest, decode, bridge)
     }
     pub fn rgb(self, uv: Vec2, decode: Option<&[f32; 256]>, bridge: Bridge) -> Vec3 {
         self.get::<false>(uv, decode, bridge)
@@ -119,6 +118,9 @@ pub(super) struct Layers {
     mode: AlphaMode,
     cutoff: f32,
     opacity: f32,
+    specular: Vec3,
+    specular_map: Option<Map>,
+    specular_color: Option<Map>,
     pub coat: f32,
     coat_rough: f32,
     coat_map: Option<Map>,
@@ -130,6 +132,8 @@ pub(super) struct Layers {
     pub transmission: f32,
     pub slab_throughput: f32,
     transmission_map: Option<Map>,
+    emits: bool,
+    has_cutout: bool,
     pub(super) backlit_coating: bool,
     pub diffuse: f32,
     diffuse_map: Option<Map>,
@@ -145,7 +149,8 @@ pub(super) struct Layers {
 pub(super) fn known(ext: &str) -> bool {
     matches!(
         ext,
-        "KHR_materials_clearcoat"
+        "KHR_materials_specular"
+            | "KHR_materials_clearcoat"
             | "KHR_materials_sheen"
             | "KHR_materials_ior"
             | "KHR_materials_emissive_strength"
@@ -156,8 +161,50 @@ pub(super) fn known(ext: &str) -> bool {
 }
 
 impl Layers {
+    // Restrict the vessel approximation to clear, uncoated, untinted
+    // interfaces. A color absorption map or a varying transmission mask
+    // must keep its authored UVs and the ordinary material path.
+    pub(super) fn clear_wall(&self, images: &[Option<Pixels>]) -> bool {
+        self.mode == AlphaMode::Opaque
+            && self.transmission == 1.
+            && self.transmission_map.is_none()
+            && self.thickness > 0.
+            && self.attenuation == Vec3::ONE
+            && self.coat == 0.
+            && self.sheen == Vec3::ZERO
+            && self.diffuse == 0.
+            && (0.90..=0.94).contains(&self.slab_throughput)
+            // Only green encodes thickness. Constant masks, including a
+            // zero-thickness sheet, must match the unmapped material path.
+            && self.thickness_map.is_some_and(|map| {
+                let data = &images[map.index].as_ref().expect("referenced image").data;
+                data.chunks_exact(3).skip(1).any(|p| p[1] != data[1])
+            })
+    }
+
+    pub(super) fn uniform_volume(&self) -> bool {
+        self.transmission > 0.
+            && self.transmission_map.is_none()
+            && self.thickness > 0.
+            && self.thickness_map.is_none()
+            && self.slab_throughput > 0.
+    }
+
+    // Fit a single reflective lobe to a textured slab. Use roughness to
+    // soften broad returns, roll off saturated pigment, and deduct the
+    // interface loss at both boundaries. This does not model refraction.
+    pub(super) fn volume_response(&self, c: Vec3, rough: f32, t: f32) -> (Vec3, f32) {
+        // The first-order fit is only useful for moderate attenuation.
+        // Bound its loss to retain pigment even at unit roughness.
+        let gain = (1. + 2. * t * (1. / 3. - rough) - t * t * c.max_element()).max(1. / 3.);
+        let rgb = c * (Vec3::ONE - c * (t / 3.)) * gain;
+        let metal = t * (1. - 2. * t * (1. - self.slab_throughput)).max(0.);
+        (rgb.min(Vec3::ONE), metal)
+    }
+
     pub fn new(m: &gltf::Material<'_>, file: &gltf::Document, opacity: f32) -> Result<Self> {
         let ext = |key| m.extension_value(key).unwrap_or(&Value::Null);
+        let spec = ext("KHR_materials_specular");
         let coat = ext("KHR_materials_clearcoat");
         let sheen = ext("KHR_materials_sheen");
         let transmission = ext("KHR_materials_transmission");
@@ -211,9 +258,7 @@ impl Layers {
         let ior = number(ext("KHR_materials_ior"), "ior", 1.5, f32::MAX)?;
         ensure!(ior == 0. || ior >= 1., "invalid refractive index");
         let cutoff = m.alpha_cutoff().unwrap_or(0.5);
-        let [red, green, blue, _] = m.pbr_metallic_roughness().base_color_factor();
-        let volume_tint = Vec3::new(red, green, blue);
-        ensure!(volume_tint.is_finite(), "invalid base color");
+        let emits = m.emissive_factor().iter().any(|&v| v > 0.);
         ensure!(
             cutoff >= 0. && (0.0..=1.0).contains(&opacity),
             "invalid alpha"
@@ -222,6 +267,10 @@ impl Layers {
             mode: m.alpha_mode(),
             opacity,
             cutoff,
+            specular: color(spec, "specularColorFactor", Vec3::ONE)?
+                * number(spec, "specularFactor", 1., 1.)?,
+            specular_map: map(spec, "specularTexture")?,
+            specular_color: map(spec, "specularColorTexture")?.map(Map::color),
             coat: factor(coat, "clearcoatFactor")?,
             coat_rough: factor(coat, "clearcoatRoughnessFactor")?,
             coat_map: map(coat, "clearcoatTexture")?,
@@ -233,9 +282,11 @@ impl Layers {
             transmission: factor(transmission, "transmissionFactor")?,
             slab_throughput: slab_throughput(ior),
             transmission_map: map(transmission, "transmissionTexture")?,
+            emits,
+            has_cutout: false,
             backlit_coating: m.alpha_mode() == AlphaMode::Mask
                 && m.emissive_texture().is_some()
-                && m.emissive_factor().iter().any(|&v| v > 0.),
+                && emits,
             diffuse: factor(diffuse, "diffuseTransmissionFactor")?,
             diffuse_map: map(diffuse, "diffuseTransmissionTexture")?,
             diffuse_color: map(diffuse, "diffuseTransmissionColorTexture")?.map(Map::color),
@@ -255,6 +306,8 @@ impl Layers {
 
     pub fn textures(&self) -> impl Iterator<Item = Map> {
         [
+            self.specular_map,
+            self.specular_color,
             self.coat_map,
             self.coat_rough_map,
             self.sheen_map,
@@ -269,6 +322,7 @@ impl Layers {
     }
     pub fn alpha_maps(&self, base: Option<Map>) -> impl Iterator<Item = Map> {
         [
+            self.specular_map,
             base.filter(|_| self.mode != AlphaMode::Opaque),
             self.diffuse_map,
             self.sheen_rough_map,
@@ -278,6 +332,9 @@ impl Layers {
     }
     pub fn simple(&self) -> bool {
         self.mode == AlphaMode::Opaque && self.textures().next().is_none()
+    }
+    pub(super) fn transmissive_solid(&self) -> bool {
+        self.transmission > 0. && self.thickness > 0.
     }
     pub fn composite(&self) -> bool {
         self.sheen_map.is_some() || self.diffuse > 0. || self.distance.is_finite()
@@ -291,7 +348,48 @@ impl Layers {
         (a * 255.).round() as u8
     }
     pub fn is_dielectric_sheet_or_solid(&self) -> bool {
-        self.transmission > 0. && self.mode == AlphaMode::Opaque
+        self.transmission > 0. && (self.mode == AlphaMode::Opaque || self.cutout_sheet())
+    }
+
+    pub(super) fn clear_sheet(&self) -> bool {
+        self.mode == AlphaMode::Opaque
+            && self.transmission == 1.
+            && self.transmission_map.is_none()
+            && self.thickness == 0.
+            && self.coat == 0.
+    }
+
+    // A metalness proxy colors the reflection with the full pigment. For a
+    // tinted dielectric slab some of that return is neutral interface light.
+    // Mix in an achromatic component at constant mean intensity, then account
+    // for the outbound and return traversals in linear light. Leave clear
+    // slabs and variable path lengths to the coverage calculation.
+    pub(super) fn solid_tint(&self, linear: Vec3, transmitted: f32) -> Option<Vec3> {
+        if self.thickness == 0.
+            || self.thickness_map.is_some()
+            || self.slab_throughput == 0.
+            || transmitted == 0.
+        {
+            return None;
+        }
+        let high = linear.max_element();
+        let low = linear.min_element();
+        if high == low {
+            return None;
+        }
+        let saturation = (high - low) / high;
+        let loss = transmitted * saturation * (1. - self.slab_throughput);
+        let neutral = Vec3::splat(linear.element_sum() / 3.);
+        Some(linear.lerp(neutral, loss) * (1. - loss).powi(2))
+    }
+
+    pub(super) fn set_cutout(&mut self, lo: u8, hi: u8) {
+        self.has_cutout =
+            self.opacity(f32::from(lo) / 255.) == 0 && self.opacity(f32::from(hi) / 255.) == 255;
+    }
+
+    pub(super) fn cutout_sheet(&self) -> bool {
+        self.mode == AlphaMode::Mask && self.thickness == 0. && !self.emits && self.has_cutout
     }
 
     // Sample the transmission texture once. The same factor drives both
@@ -317,20 +415,19 @@ impl Layers {
         if transmitted <= 0. || coverage == 0 {
             return (coverage, 0.);
         }
+        // MASK defines holes independently of transmission. On a thin sheet,
+        // reserve alpha for that binary coverage and carry the surviving
+        // surface's tint through the specular proxy. This keeps the cutout
+        // readable but cannot show objects through the reflective regions.
+        if self.cutout_sheet() {
+            return (coverage, transmitted);
+        }
         // A straight-alpha surface cannot refract or filter the background.
         // For colored solids, only the least-transmitted fraction of white
         // light may pass unchanged. Thin sheets keep the bridge policy.
         let throughput = if self.thickness > 0. {
             let tint = volume_tint
-                * base.map_or(Vec3::ONE, |i| {
-                    i.rgb(uv, None, bridge).map(|c| {
-                        if c <= 0.04045 {
-                            c / 12.92
-                        } else {
-                            ((c + 0.055) / 1.055).powf(2.4)
-                        }
-                    })
-                });
+                * base.map_or(Vec3::ONE, |i| i.rgb(uv, None, bridge).map(super::linear));
             let d = self.thickness
                 * image(self.thickness_map).map_or(1., |i| i.rgb(uv, None, bridge).y);
             if d > 0. {
@@ -397,6 +494,40 @@ impl Layers {
         }
         c
     }
+    // Roblox has no independent dielectric F0 map. Match the GGX peak
+    // (proportional to F0 / roughness^4) using a broader lobe. Preserve
+    // the metallic fraction and leave the base color and opacity alone.
+    pub fn specular_width<'a>(
+        &self,
+        rough: f32,
+        metal: f32,
+        uv: Vec2,
+        bridge: Bridge,
+        image: &impl Fn(Option<Map>) -> Option<Sample<'a>>,
+        decode: &[f32; 256],
+    ) -> f32 {
+        if metal >= 1.
+            || (self.specular == Vec3::ONE
+                && self.specular_map.is_none()
+                && self.specular_color.is_none())
+        {
+            return rough;
+        }
+        let color = self.specular
+            * image(self.specular_color).map_or(Vec3::ONE, |i| i.rgb(uv, Some(decode), bridge));
+        let weight = image(self.specular_map).map_or(1., |i| i.alpha(uv, bridge));
+        let gain = weight * color.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        if gain >= 1. {
+            return rough;
+        }
+        let width = if gain <= 0. {
+            1.
+        } else {
+            (rough.max(0.045) / gain.sqrt().sqrt()).min(1.)
+        };
+        rough + (width - rough) * (1. - metal)
+    }
+
     pub fn roughness<'a>(
         &self,
         rough: f32,
@@ -432,6 +563,87 @@ fn slab_throughput(ior: f32) -> f32 {
 fn approximate_alpha(coverage: u8, transmitted: f32, throughput: f32, coat: f32) -> u8 {
     let throughput = throughput.min(1. - 0.96 * coat.clamp(0., 1.));
     (coverage as f32 * (1. - throughput * transmitted)).round() as u8
+}
+
+#[test]
+fn adaptive_thin_mask_keeps_holes_distinct_from_transmission() {
+    let doc = gltf::Gltf::from_slice(
+        br#"{
+        "asset":{"version":"2.0"},
+        "materials":[{"alphaMode":"MASK","extensions":{
+            "KHR_materials_transmission":{"transmissionFactor":1.0}
+        }}]
+    }"#,
+    )
+    .unwrap();
+    let mut layers = Layers::new(&doc.materials().next().unwrap(), &doc, 1.).unwrap();
+    let sample = |layers: &Layers, adaptive| {
+        layers.optics(None, Vec2::ZERO, None, &|_| None, adaptive, Vec3::ONE)
+    };
+    assert_eq!(sample(&layers, true), (31, 1.));
+    layers.set_cutout(128, 255);
+    assert_eq!(sample(&layers, true), (31, 1.));
+    layers.set_cutout(0, 255);
+    assert!(layers.is_dielectric_sheet_or_solid());
+    assert_eq!(sample(&layers, true), (255, 1.));
+    assert_eq!(sample(&layers, false), (31, 1.));
+    layers.opacity = 0.4;
+    assert_eq!(sample(&layers, true), (0, 0.));
+    layers.opacity = 1.;
+    layers.mode = AlphaMode::Blend;
+    assert_eq!(sample(&layers, true), (31, 1.));
+    layers.mode = AlphaMode::Mask;
+    layers.thickness = 1.;
+    assert_eq!(sample(&layers, true), (20, 1.));
+    layers.thickness = 0.;
+    layers.emits = true;
+    assert!(!layers.is_dielectric_sheet_or_solid());
+    assert_eq!(sample(&layers, true), (31, 1.));
+    layers.backlit_coating = true;
+    assert!(!layers.is_dielectric_sheet_or_solid());
+    assert_eq!(sample(&layers, true), (31, 1.));
+}
+
+#[test]
+fn solid_reflection_uses_linear_pigment_and_neutral_interface_light() {
+    let doc = gltf::Gltf::from_slice(
+        br#"{
+        "asset":{"version":"2.0"},
+        "materials":[{"extensions":{
+            "KHR_materials_volume":{"thicknessFactor":1.0},
+            "KHR_materials_transmission":{"transmissionFactor":1.0}
+        }}]
+    }"#,
+    )
+    .unwrap();
+    let mut layers = Layers::new(&doc.materials().next().unwrap(), &doc, 1.).unwrap();
+    let pigment = Vec3::new(1., 0.25, 0.);
+    assert_eq!(layers.solid_tint(Vec3::ONE, 1.), None);
+    assert_eq!(layers.solid_tint(pigment, 0.), None);
+    let corrected = layers.solid_tint(pigment, 1.).unwrap();
+    assert!(layers.uniform_volume());
+    assert_eq!(layers.volume_response(pigment, 0.3, 0.), (pigment, 0.));
+    for c in [Vec3::ZERO, Vec3::ONE, pigment, Vec3::splat(0.5)] {
+        let (smooth, specular) = layers.volume_response(c, 0., 0.75);
+        let (rough, weight) = layers.volume_response(c, 1., 0.75);
+        assert!(smooth.cmple(Vec3::ONE).all() && rough.cmpge(Vec3::ZERO).all());
+        assert!(rough.cmple(smooth).all());
+        assert_eq!(weight, specular);
+        assert!((0.0..0.75).contains(&weight));
+        if c != Vec3::ZERO {
+            for r in [0.5, 1.] {
+                assert!(layers.volume_response(c, r, 1.).0.max_element() > 0.);
+            }
+        }
+    }
+    assert!(corrected.x < pigment.x && corrected.z > 0.);
+    assert!(
+        (corrected.element_sum() - pigment.element_sum() * layers.slab_throughput.powi(2)).abs()
+            < 1e-6
+    );
+    layers.thickness = 0.;
+    assert!(!layers.uniform_volume());
+    assert_eq!(layers.solid_tint(pigment, 1.), None);
 }
 
 #[test]

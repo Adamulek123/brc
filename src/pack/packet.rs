@@ -136,10 +136,8 @@ impl Mesh {
         let vertices = bytes
             .chunks_exact(12)
             .map(|p| {
-                std::array::from_fn(|i| {
-                    i16::from_le_bytes([p[i * 2], p[i * 2 + 1]]) as f32
-                        / if i < 3 { 16383. } else { 32767. }
-                })
+                let (p, n) = crate::scene::decode_vertex(p);
+                [p.x, p.y, p.z, n.x, n.y, n.z]
             })
             .collect::<Vec<[f32; 6]>>();
         let mut bounds = EMPTY;
