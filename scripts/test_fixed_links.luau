@@ -90,9 +90,16 @@ for _,pin in fixed.pins do
     assert(fixed.pieces[1].mesh.positions[pin.offset]==pin.point.target)
 end
 
--- A zero frame rate can generate NaN pin targets during playback.
-local broken=make({colliders={},fps=0},{fixed},1,{selfCollision=true})
-assert(not pcall(step,broken,1/60,function() fixed.pins[1].point.target=V.one*(0/0) end))
+-- A malformed clip or seek can produce a NaN target. The original self-contact
+-- grid rejected it before any mesh writes, even when every pin was fixed.
+for _,fps in {0,60} do
+    local t=track(quad,{1,1,1,1},faces)
+    local broken=make({colliders={},fps=fps},{t},1,{selfCollision=true})
+    local success=pcall(step,broken,1/60,function()
+        t.pins[4].point.target=V.new(0,0,0/0)
+    end)
+    assert(not success and next(t.pieces[1].mesh.positions)==nil)
+end
 
 -- A fractional point on another track needs contacts even without active links.
 local loose=track({V.yAxis*0.5},{254/255},{0,0,0})

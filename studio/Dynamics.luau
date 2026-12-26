@@ -163,10 +163,7 @@ local function clothState(scene,tracks,level,opts)
     if count>0 then sim.cell=math.max(0.001,length/count*1.35) end
     sim.linkCount=#sim.links+fixedLinks
     -- Targets animate, but pin weights are fixed for the lifetime of the cloth.
-    -- Keep the original solver path if a malformed clip can produce invalid targets.
-    local fps=scene.fps
-    local validRate=fps==nil or (type(fps)=="number" and fps>0 and fps<math.huge)
-    sim.iterations=if allPinned and #sim.points>0 and validRate then 0 else 5
+    sim.iterations=if allPinned and #sim.points>0 then 0 else 5
     return sim
 end
 
@@ -183,6 +180,12 @@ local function stepCloth(sim,seconds,advance)
             local x=p.x
             p.x=(x+(x-p.old)*0.989+accel):Lerp(p.target,p.pin)
             p.old=x
+        end
+        if sim.iterations==0 and sim.cell then
+            -- The skipped self-contact grid would reject a NaN key before upload.
+            for _,p in sim.points do
+                if p.group and p.x~=p.x then error("NaN in self-contact position") end
+            end
         end
         for iteration=1,sim.iterations do
             for _,e in sim.links do
