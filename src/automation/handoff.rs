@@ -279,7 +279,12 @@ impl Options {
             } else {
                 found.get(&key).cloned()
             };
-            let mut row = if self.exclude.contains(&sku) {
+            let mut row = if revoked.contains(&key)
+                && let Some(dir) = &stage_dir
+                && dir.join(format!("{sku}.rbxmx")).try_exists()?
+            {
+                json!({"status":"revoked_staged","error":"Remove the existing staged file for this revoked SKU before delivery"})
+            } else if self.exclude.contains(&sku) {
                 json!({"status":"excluded"})
             } else if revoked.contains(&key) {
                 json!({"status":"revoked"})

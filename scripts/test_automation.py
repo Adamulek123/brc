@@ -273,6 +273,9 @@ def exercise(exe, root):
         assert cli(*options)["verdicts"] == dict(good="ok", second="duplicate")
         assert cli(*options)["items"]["good"]["stage"] == "verified_existing"
         dest = root / "shipment/good.rbxmx"
+        recalled = cli(*options, "--revoke", pin, code=1)
+        assert not recalled["gate_passed"] and sha(dest) == pin
+        assert recalled["verdicts"] == dict(good="revoked_staged", second="revoked")
         dest.write_bytes(b"stale")
         assert cli(*options, "--exclude", "second", code=1)["verdicts"]["good"] == "stage_failed"
         assert dest.read_bytes() == b"stale"
@@ -408,6 +411,9 @@ def exercise(exe, root):
         call("handoff", 2, manifest="signed.json", verdicts_out="checked.json")
         staged = call("handoff", manifest="signed.json", search=["runs"], stage="pickup")
         assert staged["items"]["item"]["stage"] == "copied"
+        recalled = call("handoff", 1, manifest="signed.json", search=["runs"],
+                        stage="pickup", revoke=[approved["item"]["sha256"]])
+        assert not recalled["gate_passed"] and recalled["verdicts"] == {"item": "revoked_staged"}
         assert sha(root / "pickup/item.rbxmx") == approved["item"]["sha256"]
         inspection = call("inspect", input="input.glb")
         assert inspection == inspected

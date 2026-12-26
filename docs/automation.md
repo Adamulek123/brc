@@ -76,6 +76,8 @@ Search uses only the named directories recursively and matches .rbxmx files by d
 It skips redirected entries. Use a trusted workspace without concurrent writers.
 `--stage` copies verified modules to a top-level directory as SKU.rbxmx,
 rechecks each copy and refuses to replace mismatches. It leaves unrelated files intact.
-Use `--exclude SKU` or `--revoke SHA256` repeatedly as needed. `--deduplicate` keeps
+Use `--exclude SKU` or `--revoke SHA256` repeatedly as needed. If a revoked SKU's
+destination already exists under `--stage`, the gate fails with `revoked_staged`.
+Inspect and remove the file manually. BRC leaves it untouched. `--deduplicate` keeps
 the first passing SKU per digest in lexical order. Set `--packet-bytes` and
 `--module-bytes` independently to limit encoded packets and complete files.
