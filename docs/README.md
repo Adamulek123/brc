@@ -4,14 +4,14 @@
 
 [Install or update BRC](distribution.md) · [Optimize your first model](quickstart.md) · [Use the module in Studio](runtime.md)
 
-For a single static prop, start with `brc optimize prop.glb --target roblox-mobile --json`. A successful build gives you a module path in `result.selected.module`. Run the command from your asset project so BRC finds its budget.
+For a single static prop, start with `brc optimize prop.glb --target roblox-mobile --json`. A successful build gives you a module path in `result.selected.module`. Run the command from your asset project so BRC finds its budget. If texture detail drops under a tight packet cap, check the [packet retry decision](project.md#packet-limits).
 
 ## User guides
 
 | I want to… | Guide |
 | --- | --- |
 | Give an agent a task and verify what it delivers | [Install the skill](agents.md#install-the-brc-skill) · [Agent workflow and JSON examples](agents.md) |
-| Keep the same limits across builds | [Project profiles](project.md) · [Packet limits](project.md#packet-limits) |
+| Keep the same limits across builds | [Project profiles](project.md) |
 | Fit one large model under explicit caps | [Triangle, part and texture limits](fit-glb.md) |
 | Fit several props into one scene | [Shared budgets and textures](pack.md) |
 | Bring in animation or lights | [Scenes](scenes.md) · [Relighting](relighting.md) |
