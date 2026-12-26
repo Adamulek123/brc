@@ -91,7 +91,13 @@ Pass the selected module to `brc-studio.ps1 path/to/Scene.rbxmx -Open` and press
 
 For offline use download [brc-setup.ps1]({base}/brc-setup.ps1) and run
 `./brc-setup.ps1`. It includes the kit. To switch back after an update,
-run `brc-rollback.ps1`. For manual verification, download and review
+run `brc-rollback.ps1`.
+
+If PowerShell blocks scripts, download the [standalone ZIP]({base}/{ARCHIVE})
+and follow the [portable instructions](https://github.com/{repo}/blob/{tag}/docs/distribution.md#portable-install-on-restricted-windows-machines).
+Confirm the SHA-256 with the maintainer before extraction.
+
+For manual verification with scripts enabled, download and review
 [install.ps1]({base}/install.ps1) and use a fresh destination.
 
 ```powershell

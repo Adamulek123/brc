@@ -10,7 +10,7 @@
 
 **Windows x64** · Get `brc-setup.ps1` from the private alpha kit. In PowerShell, run `.\brc-setup.ps1` from its folder. Static GLBs need no Python, Rust, npm or administrator rights.
 
-[Linux test build, portable installs and updates](docs/distribution.md)
+[Windows with restricted scripts](docs/distribution.md#portable-install-on-restricted-windows-machines) · [Linux and updates](docs/distribution.md)
 
 From your asset project, run
 

@@ -14,6 +14,30 @@ from release import windows_setup
 from test_first_run import ROOT, first_conversion
 
 
+def check_portable(ps, stage, env, digest):
+    guide = (ROOT / "docs/distribution.md").read_text(encoding="utf-8")
+    section = guide.split("## Portable install on restricted Windows machines\n", 1)[1]
+    command = section.split("```powershell\n", 1)[1].split("\n```", 1)[0]
+    folder = stage / "brc-portable"
+
+    def run(expected):
+        return subprocess.run(
+            [*ps, "-ExecutionPolicy", "Restricted", "-Command",
+             command.replace("PASTE_TRUSTED_SHA256_HERE", expected)],
+            cwd=stage, env=env, capture_output=True, timeout=60,
+        )
+
+    bad = run("0" * 64)
+    assert bad.returncode and b"Unexpected BRC archive" in bad.stderr and not folder.exists(), bad
+    ok = run(digest)
+    assert ok.returncode == 0 and f"brc {VERSION}".encode() in ok.stdout, ok
+    first_conversion(folder, folder / "brc.exe", env)
+    # A second paste must stop before tar can replace any existing file.
+    guide = folder / "START.md"
+    guide.write_bytes(b"keep")
+    assert run(digest).returncode and guide.read_bytes() == b"keep"
+
+
 def check(dist, work):
     win = os.name == "nt"
     label = "windows-x86_64.zip" if win else "linux-x86_64.tar.gz"
@@ -49,6 +73,7 @@ def check(dist, work):
             "-NoProfile",
             "-NonInteractive",
         ]
+        check_portable(ps, stage, env, digest)
         local = [*ps, "-File", script]
         standalone = work / "brc-setup.ps1"
         standalone.write_bytes(windows_setup(dist, digest, repo))
