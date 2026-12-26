@@ -48,10 +48,11 @@ assert(a.colliders[2].half.X==3 and a.colliders[3].frame.Position.X==7)
 assert(solver(packet()).colliders[1].keys~=a.colliders[1].keys)
 assert(#mount(scene,{},1,{collisions=false}).colliders==0)
 
--- A failed conversion must not publish the first obstacle, even with collisions off.
+-- Disabled collisions skip conversion. A failed enabled mount must not publish any keys.
 local broken=packet()
 broken.obstacles[2].keys={}
-assert(not pcall(mount,broken,{},1,{collisions=false}))
+assert(#mount(broken,{},1,{collisions=false}).colliders==0)
+assert(not pcall(mount,broken,{},1,{}))
 broken.obstacles[1].keys[1][1]=9
 broken.obstacles[2].keys={key(2,1),key(6,3)}
 local fixed=solver(broken)

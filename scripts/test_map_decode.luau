@@ -1,6 +1,7 @@
 -- From the checkout root with Lune 0.10.4: lune run scripts/test_map_decode.luau
 -- Exercise the whole player with raw map strings and a held pose, no geometry.
 local fs,luau,rb=require("@lune/fs"),require("@lune/luau"),require("@lune/roblox")
+local task=require("@lune/task")
 local source=fs.readFile("studio/Scene.luau")
 local function noop() end
 local function map(byte,size)
@@ -42,14 +43,15 @@ local function player(maps,rig,lighting)
         if self.fail=="surface" then error("surface failed") end
         if self.pause then
             self.pause=false
-            coroutine.yield(images)
+            self.paused,self.pendingImages=coroutine.running(),images
+            coroutine.yield()
         end
         self.images=images
         return resource()
     end
     local function find() return {Name="prop",Value="",GetChildren=function() return {} end} end
     local create=luau.load(source,{environment={
-        game={GetService=function() return api end},script={FindFirstChild=find,FindFirstChildWhichIsA=find},
+        task=task,game={GetService=function() return api end},script={FindFirstChild=find,FindFirstChildWhichIsA=find},
         Instance={new=function() return {Destroying={Connect=noop},Destroy=noop} end},
         Content={fromObject=function(image) return image end},Enum=rb.Enum,
         Vector2=rb.Vector2,Vector3=rb.Vector3,CFrame=rb.CFrame,mountLamps=noop,seekLamps=noop,
@@ -62,21 +64,22 @@ end
 local maps={ColorMap=map("c"),NormalMap=map("n"),MetalnessMap=map("m"),RoughnessMap=map("m")}
 local mount,api=player(maps)
 api.pause=true
-local pending=coroutine.create(mount)
-local ok,first=coroutine.resume(pending)
-assert(ok and api.decodes==4 and api.writes==4)
+local a
+task.spawn(function() a=mount() end)
+assert(api.paused and not a and api.decodes==4 and api.writes==4)
 local b=mount()
 assert(api.decodes==6 and api.writes==8,"only the two equal maps should decode again")
 assert(type(maps.MetalnessMap.rgba)=="string" and type(maps.RoughnessMap.rgba)=="string")
-for name,image in first do
+for name,image in api.pendingImages do
     local other=api.images[name]
     assert(image~=other and buffer.tostring(image.pixels)==buffer.tostring(other.pixels))
     buffer.writeu8(other.pixels,0,0)
     assert(buffer.readu8(image.pixels,0)~=0)
 end
 b("clear")
-local resumed,a=coroutine.resume(pending)
-assert(resumed and api.live==5)
+task.spawn(api.paused)
+task.wait()
+assert(a and api.live==5)
 local c=mount()
 assert(api.decodes==8 and api.writes==12 and buffer.tostring(api.images.ColorMap.pixels)==map("c").rgba)
 a("clear") a("clear") c("clear")
