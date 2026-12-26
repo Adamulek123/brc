@@ -4,7 +4,14 @@
 
 ## Private and offline installs
 
-Obtain the files from the maintainer or download the matching `brc-windows-x86_64` or `brc-linux-x86_64` artifact from a successful full [CI run](../.github/workflows/ci.yml) while signed in. Extract the outer artifact. Keep the two files below together and leave the inner archive packed.
+On Windows, get **brc-setup.ps1** from the maintainer or the Windows artifact of a successful full [CI run](../.github/workflows/ci.yml). Keep just this file. It includes the kit. Use a trusted copy and run it from its folder in Windows PowerShell 5.1 or PowerShell 7.
+
+```powershell
+.\brc-setup.ps1
+brc doctor --json
+```
+
+If your policy blocks scripts, use the manual install below. The smaller installers also work offline if you keep the matching archive beside them.
 
 | Platform | Files | Run in that folder |
 | --- | --- | --- |
@@ -21,7 +28,7 @@ export PATH="$HOME/.brc/bin:$PATH"
 
 Check the installation with `brc doctor --json`, then [convert your first model](quickstart.md). An MCP host can use the absolute native executable path the installer prints. That path stays on the same version across upgrades.
 
-**Updates and rollback** work the same way. Run the desired release's installer again with its matching archive. No automatic downloads occur during conversion. Set `BRC_HOME` to an absolute, private folder for a separate installation. With a custom folder Windows leaves the persistent PATH alone.
+**Updates and rollback.** Run the new release's installer to update. On Windows, run `brc-rollback.ps1` to switch back offline. Run it again to return to the newer build. The launcher tracks the last two managed kits. Each distinct kit and its ZIP stay under `~/.brc/kits` and `~/.brc/archives` for integrity checks. If an older install has no saved ZIP, or on Linux, rerun the installer for the desired version. Conversion never checks for updates. Set `BRC_HOME` to an absolute, private folder for a separate installation. With a custom folder Windows leaves the persistent PATH alone.
 
 **Manual install** if scripts are restricted or you prefer a portable copy. Verify the archive against an independently trusted SHA-256 with `Get-FileHash` or `sha256sum`, extract it into a new directory and run `.\brc.exe` or `./brc` there. Keep the whole directory together. The offline guide is `START.md`.
 
@@ -79,7 +86,7 @@ $hash = (Get-Content "$kit.sha256").Split(' ')[0]
 ./scripts/install.ps1 $kit $hash
 python scripts/test_kit.py brc-kit/brc.exe
 python scripts/test_distribution.py brc-kit
-python scripts/release.py target/dist --repo Adamulek123/brc
+python scripts/release.py target/dist --repo Adamulek123/brc --setup target/brc-setup.ps1
 ```
 
 Rebuild after source changes. The packager checks the executable version against Cargo and derives the CPU label from the binary. It writes the ZIP, checksum and digest-pinned installer and prints JSON with the archive path, SHA-256 and size. Fixed metadata and sorted entries avoid changing the ZIP just because source timestamps differ. This does not guarantee bit-identical compiler builds.
@@ -88,13 +95,20 @@ Kits include the MIT [license](../LICENSE), [third-party notices](../THIRD_PARTY
 
 ## Release process
 
-The [workflow](../.github/workflows/ci.yml) runs with read-only repository permissions. Pull requests and pushes to main build, package and install both native kits with faster code generation. They run Rust checks, offline tests, CLI, JSON Lines and MCP examples, then score the smoke fixtures. No Blender download, remote corpus or redistributable build is needed for this path.
+During alpha, aim for a release every two weeks if there are useful changes. Ship urgent data-loss or installer fixes sooner. Skip a release when verification is incomplete. Publication stays manual.
 
-1. For a candidate, update Cargo.toml and Cargo.lock together. Review the changelog and outstanding visual failures. Use **Run workflow** with **benchmark** to rehearse, or **upload_kit** on main to also retain installation artifacts. Both request full release settings.
+| Event | [Workflow](../.github/workflows/ci.yml) |
+| --- | --- |
+| PR into main or manual run with no options | One Linux job checks formatting, offline reports, a debug build, project policies and the pinned preview smoke set. |
+| Merge into main | No second run. Keep [local checks](../CONTRIBUTING.md#local-checks) with the PR. |
+| Manual `benchmark` or `upload_kit` | Full Windows and Linux integration, including prebuilt installation and independent asset checks. Only `upload_kit` on main retains kits. |
+| Version tag | Full matrix and unsigned candidate kits. The owner reviews both jobs before publishing. |
+
+1. Update Cargo.toml and Cargo.lock together. Review the changelog and outstanding visual failures. For a rehearsal use **Run workflow** with **benchmark** or **upload_kit**. Record the exact SHA. A skipped job or an exhausted Actions allowance leaves that platform unverified.
 2. With owner approval, tag the exact commit `v<Cargo version>-alpha` (for example `v0.1.0-alpha`). A version tag runs the full suite and saves unsigned kits. No workflow creates tags or publishes releases.
 3. Check both jobs. Full runs add all preview fixtures, worker and pack tests, pinned Blender 4.5.17, native import and retention checks, library inputs and both manual and automatic 600-build mobile matrices. Linux runs the more expensive [30-prop visual checks](showcase/mobile.md#visual-checks) once. A missing input, changed selection or new unsupported prop blocks approval. Six known failures remain visible. Inspect their metrics before approval. Run the independent suite locally with `--require-all` to reject any missed selection.
 4. Save the reports, archive digests and installer files before artifacts expire in seven days. Only promote a fully successful workflow. A single platform can finish while the other is still running. Treat Linux as a test kit during the Windows alpha. Studio and phone validation remain separate.
 
 `scripts/release.py` checks the exact Windows x64 ZIP, checksum and generated installer, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout. The proposed tag is `v0.1.0-alpha` for Cargo version `0.1.0`. The URLs are placeholders until an owner creates that release. The workflow never creates tags, drafts or releases.
 
-Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm a clean install from the Windows ZIP. Attach that ZIP, its checksum, the matching generated `target/dist/get.ps1` and `scripts/install.ps1` from the tested commit, then review the generated notes and download access. Keep the release marked as a prerelease.
+Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm a clean install from the Windows ZIP. Attach the tested single-file `target/brc-setup.ps1`, that ZIP, its checksum, the matching generated `target/dist/get.ps1` and `scripts/install.ps1` from the tested commit, then review the generated notes and download access. Keep the release marked as a prerelease.

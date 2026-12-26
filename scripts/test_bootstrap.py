@@ -6,9 +6,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 from package import REPO, TAG, VERSION, bootstrap
+from release import windows_setup
 from test_first_run import ROOT, first_conversion
 
 
@@ -48,6 +50,33 @@ def check(dist, work):
             "-NonInteractive",
         ]
         local = [*ps, "-File", script]
+        standalone = work / "brc-setup.ps1"
+        standalone.write_bytes(windows_setup(dist, digest, repo))
+        single_home = work / "standalone"
+        single_env = dict(env, BRC_HOME=str(single_home))
+        subprocess.run(
+            [*ps, "-File", standalone], cwd=work, env=single_env,
+            check=True, capture_output=True, timeout=90,
+        )
+        assert (single_home / "archives" / f"{digest}.zip").read_bytes() == kit.read_bytes()
+        first_conversion(single_home, single_home / "bin/brc.cmd", single_env)
+
+        # A digest alone cannot ensure the ZIP can be extracted. Fail cleanly
+        # and permit a retry with a valid kit at the same portable destination.
+        bad = work / "incomplete.zip"
+        bad.write_bytes(b"not a zip")
+        dest = work / "portable kit"
+        portable = [*ps, "-File", ROOT / "scripts/install.ps1"]
+        result = subprocess.run(
+            [*portable, bad, hashlib.sha256(bad.read_bytes()).hexdigest(), dest],
+            cwd=work, env=env, capture_output=True, timeout=90,
+        )
+        assert result.returncode and not dest.exists() and not list(work.glob(".brc-*"))
+        subprocess.run(
+            [*portable, kit, digest, dest],
+            cwd=work, env=env, check=True, capture_output=True, timeout=90,
+        )
+        assert (dest / "brc.exe").is_file() and not list(work.glob(".brc-*"))
         # Simulate the HTTP response, exercising iex without trusting a live release.
         pipe = [
             *ps,
@@ -94,12 +123,20 @@ cp "$TEST_KIT" "$8"
         local = ["sh", script]
         pipe = ["sh"]
 
-    def run(piped=False, error=None):
+    def run(piped=False, error=None, rollback=False):
+        command = pipe if piped else local
+        environment = env
+        if rollback:
+            command = [*ps, "-Command", "$ErrorActionPreference='Stop'; brc-rollback.ps1; brc --version"]
+            environment = dict(
+                env, PATH=str(home / "bin") + os.pathsep + env["PATH"],
+                BRC_HOME=str(work / "different home"),
+            )
         proc = subprocess.run(
-            pipe if piped else local,
+            command,
             check=False,
             cwd=work,
-            env=env,
+            env=environment,
             capture_output=True,
             input=expected if piped else None,
             timeout=90,
@@ -108,6 +145,7 @@ cp "$TEST_KIT" "$8"
             assert proc.returncode and error in proc.stderr, proc
         else:
             assert not proc.returncode and b"Installed brc " in proc.stdout, proc
+        return proc.stdout
 
     run()
     first_conversion(work, launcher, env)
@@ -135,6 +173,53 @@ cp "$TEST_KIT" "$8"
         exe.chmod(mode)
     run(piped=True)
     assert launcher.read_bytes() == original
+    expected_kits = {prior, kits / digest}
+    if win:
+        run(rollback=True, error=b"No previous cached kit")
+        # A ZIP comment changes the release digest without modifying kit files.
+        with zipfile.ZipFile(kit, "a") as archive:
+            archive.comment = b"second release"
+        second = hashlib.sha256(kit.read_bytes()).hexdigest()
+        expected_kits.add(kits / second)
+        script.write_bytes(bootstrap(name, second, repo)[1])
+        assert b"brc-rollback.ps1" in run()
+        updated = launcher.read_bytes()
+        assert second.encode() in updated.splitlines()[-1]
+        run()
+        assert launcher.read_bytes() == updated
+        # No download or saved installer is needed to undo or redo.
+        kit.unlink()
+        script.unlink()
+        cache = home / "archives" / f"{digest}.zip"
+        cache.unlink()
+        run(rollback=True, error=b"Previous archive missing")
+        assert launcher.read_bytes() == updated
+        cache.write_bytes(b"corrupt")
+        run(rollback=True, error=b"SHA-256 mismatch")
+        assert launcher.read_bytes() == updated
+        shutil.copyfile(dist / name, cache)
+        bridge = kits / digest / "blender/scene_export.py"
+        source = bridge.read_bytes()
+        bridge.write_bytes(b"changed")
+        run(rollback=True, error=b"Installed kit changed")
+        assert launcher.read_bytes() == updated
+        bridge.write_bytes(source)
+        run(rollback=True)
+        assert digest.encode() in launcher.read_bytes().splitlines()[-1]
+        run(rollback=True)
+        assert launcher.read_bytes() == updated
+        assert not (work / "different home").exists()
+        shutil.copyfile(dist / name, kit)
+        script.write_bytes(expected)
+        run(piped=True)
+        original = launcher.read_bytes()
+        assert digest.encode() in original.splitlines()[-1]
+        helper = home / "bin/brc-rollback.ps1"
+        owned = helper.read_bytes()
+        helper.write_bytes(b"custom")
+        run(error=b"unmanaged rollback script")
+        assert launcher.read_bytes() == original and helper.read_bytes() == b"custom"
+        helper.write_bytes(owned)
     with kit.open("ab") as archive:
         archive.write(b"changed")
     run(error=b"SHA-256 mismatch")
@@ -146,7 +231,7 @@ cp "$TEST_KIT" "$8"
     launcher.write_bytes(b"unmanaged")
     run(error=b"unmanaged launcher")
     assert launcher.read_bytes() == b"unmanaged"
-    assert set(kits.iterdir()) == {prior, kits / digest}
+    assert set(kits.iterdir()) == expected_kits
     assert pinned.read_bytes() == old_bytes
     assert (prior / ".binary-sha256").read_bytes() == old_hash
 
