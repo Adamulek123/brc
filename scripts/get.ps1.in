@@ -116,9 +116,19 @@
             Publish-File $helper $undo
         }
         # The target and rollback pointer change in one atomic replacement.
-        # Legacy installations have no verified archive to switch back to.
-        if ($active -and $active -ne $key) {
-            $previous = if ([IO.File]::Exists((Join-Path $cache "$active.zip"))) { $active }
+        if ($active -and $active -ne $key) { $previous = $active }
+        # A damaged return archive must not block recovery to a verified kit.
+        if ($previous) {
+            $returnArchive = Join-Path $cache "$previous.zip"
+            try {
+                $returnHash = (Get-FileHash -LiteralPath $returnArchive -Algorithm SHA256 -ErrorAction Stop).Hash
+            } catch {
+                $returnHash = $null
+            }
+            if ($returnHash -ne $previous) {
+                $previous = $null
+                Write-Warning 'Offline return unavailable. The previous archive is missing, unreadable or corrupt.'
+            }
         }
         $next = Join-Path $tmp 'brc.cmd'
         $lines = @($marker)

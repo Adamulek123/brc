@@ -209,6 +209,20 @@ cp "$TEST_KIT" "$8"
         run(rollback=True)
         assert launcher.read_bytes() == updated
         assert not (work / "different home").exists()
+        outgoing = home / "archives" / f"{second}.zip"
+        shutil.copyfile(outgoing, kit)
+        script.write_bytes(bootstrap(name, second, repo)[1])
+        for damaged in (b"corrupt", None):
+            if damaged is None:
+                outgoing.unlink()
+            else:
+                outgoing.write_bytes(damaged)
+            output = run(rollback=True)
+            assert b"Offline return unavailable" in output and b"switch back offline" not in output
+            assert launcher.read_bytes() == original
+            run(rollback=True, error=b"No previous cached kit")
+            run()  # Reinstall the second release from its intact local ZIP.
+            assert launcher.read_bytes() == updated
         shutil.copyfile(dist / name, kit)
         script.write_bytes(expected)
         run(piped=True)
