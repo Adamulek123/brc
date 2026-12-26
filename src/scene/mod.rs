@@ -654,8 +654,16 @@ fn sample(
     center: [f32; 3],
     scale: f32,
 ) -> Result<Vec<[f32; 6]>> {
+    decode_sample(&sample_bytes(root, key, count)?, center, scale)
+}
+
+fn sample_bytes(root: &Path, key: [usize; 2], count: usize) -> Result<Vec<u8>> {
     let data = fs::read(root.join(format!("{}-{}.bin", key[0], key[1])))?;
     ensure!(data.len() == 24 * count, "invalid vertex buffer");
+    Ok(data)
+}
+
+fn decode_sample(data: &[u8], center: [f32; 3], scale: f32) -> Result<Vec<[f32; 6]>> {
     data.chunks_exact(24)
         .map(|p| {
             let mut v = std::array::from_fn(|i| {
@@ -1720,18 +1728,30 @@ fn geometry(
                 tracks.push((part, ids));
             }
         }
+        // Blender writes separate files even for held poses. Only reuse a
+        // validated sample from this packing pass, never the processed bind.
+        let mut previous = None;
         for i in 1..stage.times.len() {
-            if obj.samples[i] == obj.samples[i - 1] {
-                for (part, _) in &mut tracks {
-                    part.keys.push(part.poses.len());
+            let pose = if obj.samples[i] == obj.samples[i - 1] {
+                None
+            } else if samples.is_some() {
+                Some(read(i)?)
+            } else {
+                let data = sample_bytes(root, obj.samples[i], obj.uv.len())?;
+                if previous.as_ref() == Some(&data) {
+                    None
+                } else {
+                    let pose = decode_sample(&data, stage.center, stage.scale)?;
+                    previous = (data.capacity() <= 2 * 1024 * 1024).then_some(data);
+                    Some(pose)
                 }
-                continue;
-            }
-            let pose = read(i)?;
+            };
             for (part, ids) in &mut tracks {
-                let data = pack(&pose, ids);
-                if part.poses.last() != Some(&data) {
-                    part.poses.push(data);
+                if let Some(pose) = &pose {
+                    let data = pack(pose, ids);
+                    if part.poses.last() != Some(&data) {
+                        part.poses.push(data);
+                    }
                 }
                 part.keys.push(part.poses.len());
             }
@@ -3026,16 +3046,20 @@ fn test_glb(scene: &Value, binary: &[u8]) -> Vec<u8> {
     out
 }
 
-#[test]
-fn prepared_glb_keeps_the_decoded_source_identity() -> Result<()> {
-    struct TestDir(std::path::PathBuf);
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            if let Err(error) = fs::remove_dir_all(&self.0) {
-                eprintln!("Failed to clean up {}: {error}", self.0.display());
-            }
+#[cfg(test)]
+struct TestDir(std::path::PathBuf);
+
+#[cfg(test)]
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("Failed to clean up {}: {error}", self.0.display());
         }
     }
+}
+
+#[test]
+fn prepared_glb_keeps_the_decoded_source_identity() -> Result<()> {
     let dir = TestDir(output_dir(None)?);
     let input = dir.0.join("scene.glb");
     let vertices = [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.]];
@@ -3165,6 +3189,45 @@ fn joint_tracks_and_native_skin_hierarchy() {
         });
         assert!(validate_bones(&stage).is_err());
     }
+}
+
+#[test]
+fn held_sample_files_preserve_motion_and_validate_late_changes() -> Result<()> {
+    let dir = TestDir(output_dir(None)?);
+    let mut stage = triangle_stage(&[0, 1, 2], 3, 5);
+    let write = |i, nz| {
+        let vertices = [
+            [0f32, 0., 0., 0., 0., 1.],
+            [1., 0., 0., 0., 0., 1.],
+            [0., 1., 0., 0., 0., nz],
+        ];
+        let bytes: Vec<_> = vertices
+            .into_iter()
+            .flatten()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        fs::write(dir.0.join(format!("{i}-0.bin")), bytes)
+    };
+    for (i, nz) in [1., 0.5, 0.5, 0.5, 1.].into_iter().enumerate() {
+        write(i, nz)?;
+    }
+    let mut compile = || {
+        geometry(
+            &mut stage,
+            &dir.0,
+            None,
+            16,
+            1,
+            &Args::default(),
+            Reduction::Ordinary,
+        )
+    };
+    let (_, parts) = compile()?;
+    assert_eq!(parts[0].keys, [1, 2, 2, 2, 3]);
+    assert_eq!(parts[0].poses[0], parts[0].poses[2]);
+    write(4, f32::NAN)?;
+    assert!(matches!(compile(), Err(e) if e.to_string() == "invalid normalized vertex"));
+    Ok(())
 }
 
 #[test]
