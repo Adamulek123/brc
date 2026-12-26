@@ -1,13 +1,16 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
+pub(crate) mod angles;
 mod attachments;
 mod blend;
 mod charts;
 mod components;
+mod crossbars;
 mod extent;
 mod fittings;
 mod glazing;
 mod hollow;
 mod panels;
+mod recess;
 mod relief;
 
 pub(crate) use blend::check_blend_size;
@@ -828,8 +831,23 @@ fn optimize(
             return vec![meshopt::optimize_vertex_cache(&reduced, verts.len())];
         }
     }
-    let locks = vec![false; verts.len()];
+    let mut locks = vec![false; verts.len()];
     let mut seams = None;
+    if matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
+        && lods == 1
+        && budget >= 256
+        && idx.len() <= 3 * 128_000
+    {
+        let pocket = recess::anchors(idx, &pos);
+        if !pocket.is_empty() {
+            let mut flags = seam_flags(&pos, uv);
+            for &id in &pocket {
+                locks[id] = true;
+                flags[id] = meshopt::SimplifyVertex::Lock;
+            }
+            seams = Some(flags);
+        }
+    }
     let mut last = idx.to_vec();
     for level in 0..lods {
         let target = (budget >> level).max(1) * 3;
@@ -1498,6 +1516,25 @@ fn geometry(
                 }
                 let mut anchored = false;
                 if adaptive
+                    && !redistribute
+                    && opens.is_empty()
+                    && lods == 1
+                    && batch == 1
+                    && !sheet
+                    && !tile.constant
+                    && tile.panel.is_none()
+                    && tile.strips.is_none()
+                    && tile.relief.is_none()
+                    && is_static(obj)
+                    && levels[0].len() <= goal * 3
+                    && let Some(improved) = crossbars::refine(&good, &bind, &obj.uv, &levels[0])
+                {
+                    levels[0] = improved;
+                    anchored = true;
+                    stage.issues.push(json!({"code":"crossbar_geometry","object":obj.name,"material":group.material}));
+                }
+                if adaptive
+                    && !anchored
                     && !redistribute
                     && lods == 1
                     && !tile.constant
@@ -2303,6 +2340,7 @@ fn compile_profile(
     } = options(args, input)?;
     let mut native = None;
     let mut pattern = None;
+    let mut surface = None;
     let mut source_digest = None;
     let mut external_images = Vec::new();
     let (output, batch_extract_ms, decoded, start) = match prepared {
@@ -2333,6 +2371,9 @@ fn compile_profile(
             external_images = source.external_images;
             if args.fit_search && args.fit_adaptive {
                 pattern = direct::pattern::Plan::detect(&source.scene);
+                if size == 256 && !args.fit_baseline && pattern.is_none() {
+                    surface = Some(direct::surface::Filter::new(&source.scene));
+                }
             }
             let import = source.scene.paint_with_layout(
                 size,
@@ -2568,11 +2609,14 @@ fn compile_profile(
             }
         }
     }
-    let repeated = if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
-        plan.apply(&mut stage, &mut parts, atlas, static_fit)
-    } else {
-        false
-    };
+    let repeated =
+        if static_fit && let (Some(filter), Some(atlas)) = (surface, direct_atlas.as_mut()) {
+            filter.apply(&mut stage, &mut parts, atlas, budget)
+        } else if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
+            plan.apply(&mut stage, &mut parts, atlas, static_fit)
+        } else {
+            false
+        };
     let mut baked = false;
     if static_fit
         && !repeated
@@ -2796,7 +2840,11 @@ fn compile_profile(
         // Supplied references always run their own render and comparison.
         let mut packet_digest = None;
         if let Some(path) = &args.fit_reference {
-            let reuse = static_fit && args.direct_glb && scratch.automatic && !args.fit_coverage;
+            let reuse = static_fit
+                && args.direct_glb
+                && scratch.automatic
+                && !args.fit_coverage
+                && !scratch.multi_angle;
             let prior = if reuse && let Some((previous, score)) = scratch.passes.get(&size) {
                 let key = hash(data.as_bytes());
                 let matched = previous == &key;
@@ -2829,6 +2877,19 @@ fn compile_profile(
                 fit_score = results["1"].take();
                 if !pass {
                     return Ok(None);
+                }
+                if scratch.multi_angle {
+                    let checks = scratch
+                        .angles
+                        .as_ref()
+                        .context("missing GLB angle controls")?
+                        .check(&parts, &atlas, size)?;
+                    let passed = checks["passed"] == true;
+                    fit_score["multi_angle"] = checks;
+                    if !passed {
+                        fit_score["passed"] = false.into();
+                        return Ok(None);
+                    }
                 }
                 if reuse {
                     let key = packet_digest.get_or_insert_with(|| hash(data.as_bytes()));
