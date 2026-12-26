@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { test } from "node:test"
-import { searchSource } from "./search-source.mjs"
+import { searchSource } from "../scripts/search-source.mjs"
 
 function checkout(t) {
     mkdirSync("runs", { recursive: true })

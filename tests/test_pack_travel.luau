@@ -1,4 +1,4 @@
--- From the checkout root with Lune 0.10.4: lune run scripts/test_pack_travel.luau
+-- From the checkout root with Lune 0.10.4: lune run tests/test_pack_travel.luau
 local R = require("@lune/roblox")
 local C, V = R.CFrame, R.Vector3
 local far = C.new(0, 0, 500)

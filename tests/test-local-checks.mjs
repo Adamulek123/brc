@@ -13,9 +13,9 @@ function fixture(t) {
     const root = mkdtempSync(join(runs, "check test "))
     t.after(() => rmSync(root, { recursive: true }))
     mkdirSync(join(root, "scripts"))
-    copyFileSync(new URL("./run-state.mjs", import.meta.url), join(root, "scripts", "run-state.mjs"))
+    copyFileSync(new URL("../scripts/run-state.mjs", import.meta.url), join(root, "scripts", "run-state.mjs"))
     const module = join(root, "scripts", "local-checks.mjs")
-    copyFileSync(new URL("./local-checks.mjs", import.meta.url), module)
+    copyFileSync(new URL("../scripts/local-checks.mjs", import.meta.url), module)
     for (const file of ["fmt", "clippy", "test", "build", "run",
                         "scripts/test_mobile_suite.py", "scripts/test_production.py"]) {
         writeFileSync(join(root, file), 'console.log(JSON.stringify(process.argv.slice(2)))')

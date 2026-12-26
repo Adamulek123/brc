@@ -1,5 +1,5 @@
 -- From the checkout root with Lune 0.10.4:
--- lune run scripts/test_pack_lod.luau [path/to/previous/Pack.luau]
+-- lune run tests/test_pack_lod.luau [path/to/previous/Pack.luau]
 -- Use the module before stationary caching (7441a77^) for paired timings. No Roblox services are contacted.
 local R = require("@lune/roblox")
 local C, V = R.CFrame, R.Vector3

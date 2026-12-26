@@ -1,6 +1,6 @@
 -- From the checkout root with Lune 0.10.4:
--- lune run scripts/test_seek.luau
--- lune run scripts/test_seek.luau --bench [path/to/baseline/Scene.luau]
+-- lune run tests/test_seek.luau
+-- lune run tests/test_seek.luau --bench [path/to/baseline/Scene.luau]
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")

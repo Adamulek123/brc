@@ -1,4 +1,4 @@
--- From the checkout root: lune run scripts/test_particle_pool.luau
+-- From the checkout root: lune run tests/test_particle_pool.luau
 -- Optional paired benchmark: pass a saved pre-change Scene.luau as the first argument.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")

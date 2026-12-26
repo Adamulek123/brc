@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot "../.local/test-$([guid]::NewGuid().ToString('N'))"
 $placeKind = 'Benchmark'
-$runtime = Join-Path $PSScriptRoot 'studio-runtime.ps1'
+$runtime = Join-Path $PSScriptRoot '../scripts/studio-runtime.ps1'
 function Get-CimInstance { return $synthetic }
 function New-TestRun($expiry, $source='Benchmark.rbxlx') {
     $id = [guid]::NewGuid().ToString('N')

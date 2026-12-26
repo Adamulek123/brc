@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
-import { findText, tail } from "./inspect.mjs"
+import { findText, tail } from "../scripts/inspect.mjs"
 
 function fixture(t) {
     const runs = fileURLToPath(new URL("../runs/", import.meta.url))

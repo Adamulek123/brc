@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { join, resolve } from "node:path"
 import { test } from "node:test"
-import { cacheEnvironment } from "./cargo-cache.mjs"
+import { cacheEnvironment } from "../scripts/cargo-cache.mjs"
 
 const build = ["build", "--release", "--locked"]
 

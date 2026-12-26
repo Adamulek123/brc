@@ -1,4 +1,4 @@
--- From the checkout root: lune run scripts/test_obstacles.luau [trials] [baseline.luau] [compat]
+-- From the checkout root: lune run tests/test_obstacles.luau [trials] [baseline.luau] [compat]
 -- Without a baseline, one shape per call exercises the unculled narrow phase.
 local fs=require("@lune/fs")
 local r=require("@lune/roblox")

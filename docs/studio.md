@@ -21,7 +21,7 @@ The wrapper validates the registered source, renews the lease during capture, ch
 
 For development only, pass `reuse:"previousRun"` to copy identical frames from a visually reviewed managed run. The profile is operator-supplied. If uncertain, omit reuse. The cache checks the embedded renderer, capture scripts, Studio version, profile, packet, fixture and original byte hashes. Inspect captures/verified.json for provenance. Use fresh captures for performance, noise measurements, release runs and baseline promotion. Keep the existing ingestion and scoring checks.
 
-One active registered run per repository across worktrees. On contention wait and retry. Reserve `-Parallel` for explicitly isolated concurrent testing. The 45-minute lease can be changed with `-LeaseMinutes`. For manual recovery use `scripts/studio-session.ps1 Status`, `Renew -RunId <id>`, `Stop -RunId <id>` or `Reap` for expired leases. Never repurpose a managed editor. Run tests with pwsh -File scripts/test-session.ps1, python scripts/test_capture_cache.py and node scripts/test-managed.js.
+One active registered run per repository across worktrees. On contention wait and retry. Reserve `-Parallel` for explicitly isolated concurrent testing. The 45-minute lease can be changed with `-LeaseMinutes`. For manual recovery use `scripts/studio-session.ps1 Status`, `Renew -RunId <id>`, `Stop -RunId <id>` or `Reap` for expired leases. Never repurpose a managed editor. Run tests with pwsh -File tests/test-session.ps1, python scripts/test_capture_cache.py and node tests/test-managed.js.
 
 4. In the repository convert the raw JPEG or PNG captures using Python with Pillow, then use Rust to score the same selection.
 

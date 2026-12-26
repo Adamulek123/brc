@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { test } from "node:test"
-import { readRun, run } from "./agent-jobs.mjs"
+import { readRun, run } from "../scripts/agent-jobs.mjs"
 
 function start(t, ...args) {
     const job = run(...args)
@@ -54,9 +54,9 @@ async function withLauncher(t) {
     mkdirSync("runs", { recursive: true })
     const dir = mkdtempSync(resolve("runs", "job fixture-"))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    copyFileSync(new URL("./run-state.mjs", import.meta.url), join(dir, "run-state.mjs"))
+    copyFileSync(new URL("../scripts/run-state.mjs", import.meta.url), join(dir, "run-state.mjs"))
     const script = join(dir, "agent-jobs.mjs")
-    copyFileSync(new URL("./agent-jobs.mjs", import.meta.url), script)
+    copyFileSync(new URL("../scripts/agent-jobs.mjs", import.meta.url), script)
     writeFileSync(join(dir, "agent-cargo.mjs"),
         "console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 7")
     return import(pathToFileURL(script).href)
@@ -100,7 +100,7 @@ test("Cargo retries preserve the original arguments and ignore program flags for
 })
 
 test("a lost session leaves a recoverable, non-passing record", async t => {
-    const module = new URL("./agent-jobs.mjs", import.meta.url)
+    const module = new URL("../scripts/agent-jobs.mjs", import.meta.url)
     // End the owner before it can handle the child's close event.
     const parent = spawnSync(process.execPath, ["--input-type=module", "-e", `
         import { run } from ${JSON.stringify(module.href)}

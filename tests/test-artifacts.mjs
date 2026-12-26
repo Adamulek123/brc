@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { files, fingerprint } from "./artifacts.mjs"
+import { files, fingerprint } from "../scripts/artifacts.mjs"
 
 function scratch(t) {
     mkdirSync("runs", { recursive: true })

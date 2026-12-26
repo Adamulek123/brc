@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { logMatches } from "./log-matches.mjs"
+import { logMatches } from "../scripts/log-matches.mjs"
 
 function log(t) {
     mkdirSync("runs", { recursive: true })

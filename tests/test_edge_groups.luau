@@ -1,4 +1,4 @@
--- From the checkout root: lune run scripts/test_edge_groups.luau
+-- From the checkout root: lune run tests/test_edge_groups.luau
 local fs=require("@lune/fs")
 local luau=require("@lune/luau")
 local V=require("@lune/roblox").Vector3

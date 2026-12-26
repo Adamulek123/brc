@@ -111,7 +111,7 @@ python scripts/runtime_probe.py light-demo cloth-demo rig-demo runtime-demo
 pwsh -File scripts/studio-session.ps1 Start -Run runtime-demo -Owner compiler
 ```
 
-Follow [managed Studio validation](studio.md). Only in the matching local Edit session, run [the Luau probe](../scripts/test_runtime.luau) through the Studio adapter before managed capture. It exercises two independent live cloth instances, opposite winds over 90 steps, obstacle contact, pin stability, a second-level native rig, camera isolation and cleanup. Record returned JSON separately. Managed capture checks the lighting preview. The two inserted modules keep their own data and run without the inspection API.
+Follow [managed Studio validation](studio.md). Only in the matching local Edit session, run [the Luau probe](../tests/test_runtime.luau) through the Studio adapter before managed capture. It exercises two independent live cloth instances, opposite winds over 90 steps, obstacle contact, pin stability, a second-level native rig, camera isolation and cleanup. Record returned JSON separately. Managed capture checks the lighting preview. The two inserted modules keep their own data and run without the inspection API.
 
 ## Additional model pool
 

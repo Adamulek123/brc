@@ -1,4 +1,4 @@
--- From the checkout root: lune run scripts/test_static_tracks.luau
+-- From the checkout root: lune run tests/test_static_tracks.luau
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local rb = require("@lune/roblox")
