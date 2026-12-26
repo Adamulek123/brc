@@ -103,7 +103,8 @@ def contents():
         files[f"update/{tool}"] = root / "scripts" / tool
     for name in BRIDGE_FILES:
         files[name] = root / name
-    for tool in ("compare_glb", "mobile_views", "production_views", "production_colors"):
+    for tool in ("compare_glb", "mobile_views", "production_views", "production_colors",
+                 "mobile_suite", "bench_mobile"):
         files[f"review/{tool}.py"] = root / "scripts" / f"{tool}.py"
     for doc in (
         "README",

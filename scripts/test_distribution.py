@@ -54,7 +54,20 @@ def check_kit(kit):
             ), identity
     for path in [*legal, *licenses, "blender/scene_export.py", "skills/brc/SKILL.md"]:
         assert (kit / path).read_bytes() == (ROOT / path).read_bytes(), path
-    for tool in ("compare_glb", "mobile_views", "production_views", "production_colors"):
+    # --help skips Blender's import path. Isolate the kit from checkout modules.
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-c", """
+import sys
+from unittest.mock import MagicMock
+sys.path.insert(0, sys.argv[1])
+for name in ("bpy", "mathutils", "numpy"):
+    sys.modules[name] = MagicMock()
+import production_views
+""", str((kit / "review").resolve())],
+        check=True,
+    )
+    for tool in ("compare_glb", "mobile_views", "production_views", "production_colors",
+                 "mobile_suite", "bench_mobile"):
         script = tool + ".py"
         assert (kit / "review" / script).read_bytes() == (ROOT / "scripts" / script).read_bytes()
     subprocess.run(
