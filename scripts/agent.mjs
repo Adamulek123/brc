@@ -12,7 +12,9 @@ function lines(file, first, last) {
     }
     const info = statSync(file)
     if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new RangeError("Expected a small source file")
-    return readFileSync(file, "utf8").split(/\r?\n/).slice(first - 1, last).join("\n")
+    const rows = readFileSync(file, "utf8").split(/\r?\n/)
+    if (rows.at(-1) === "") rows.pop()
+    return rows.slice(first - 1, last).join("\n")
 }
 
 // Only load known helpers. An error inside an installed module must surface.
@@ -45,7 +47,10 @@ if (revisionReader) {
 async function close() {
     const active = [worker, reader].filter(Boolean)
     worker = reader = undefined
-    await Promise.all(active.map(handle => handle.close()))
+    // Let both children finish shutting down even if one close throws immediately.
+    const results = await Promise.allSettled(active.map(async handle => handle.close()))
+    const failure = results.find(result => result.status === "rejected")
+    if (failure) throw failure.reason
 }
 
 const { startChecks } = await optional("local-checks")
