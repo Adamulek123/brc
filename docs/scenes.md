@@ -1,6 +1,10 @@
 # Compiling a scene
 
-Use `brc timeline shot.blend --json` or MCP `brc_timeline` for the saved frame, range, step and effective FPS. This opens a trusted file with automatic scripts disabled. After export, `brc verify Scene.rbxmx --json` reports the actual sample frames and elapsed seconds from first to last. `sampled_poses` compares packed positions and normals between adjacent samples and reports the largest endpoint position difference in model units. Skinning, simulation and in-engine playback need separate checks.
+Use `brc timeline shot.blend --json` or MCP `brc_timeline` for the saved frame, range, step and effective FPS. This opens a trusted file with automatic scripts disabled. Use `result.export.all_frames` for the whole range at step 1. It is null when the range cannot fit a single export. Each export supports up to 600 samples.
+
+`brc --input shot.blend --frames 1:25:3 --name cut --json` preserves the source rate automatically. The step controls sampling. At 24 FPS this cut has nine samples spanning one second. Optional `--fps 24` checks the native rate during export and fails on a mismatch. It never retimes the clip.
+
+After export, `brc verify Scene.rbxmx --json` reports the actual sample frames and elapsed seconds from first to last. `sampled_poses` compares packed positions and normals between adjacent samples and reports the largest endpoint position difference in model units. Skinning, simulation and in-engine playback need separate checks.
 
 Run from the compiler repository root with Rust, a C++ toolchain for meshoptimizer and Blender 4.5 LTS. The Python tests and Studio ingestion also use Pillow. The only required source for an ordinary import is a trusted .blend, .glb or .gltf with its external buffers and textures. The importer starts factory Blender with automatic script execution disabled. Treat models as trusted local input since file import and external asset resolution still happen in Blender.
 

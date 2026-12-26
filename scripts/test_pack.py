@@ -251,6 +251,18 @@ def check_mcp(exe, root, spec, expected):
         initial = set((root / "runs").iterdir())
         compared = compare(input="next.json", against="spec.json")
         assert compared["result"]["diff"]["placements"][0]["after"]["pose"] == [4, 0, 0, 45]
+        assert compared["result"]["name"] == "revised"
+        assert compared["result"]["limits"]["parts"] == 3
+        assert compared["result"]["diff"]["name"] == {"before": None, "after": "revised"}
+        removed = compare(input="spec.json", against="next.json")
+        assert removed["result"]["diff"]["name"] == {"before": "revised", "after": None}
+        assert "name" not in compare(input="next.json", against="next.json")["result"]["diff"]
+        renamed = dict(spec, name="renamed", parts=3)
+        renamed["assets"] = json.loads((root / "next.json").read_text())["assets"]
+        (root / "rename.json").write_text(json.dumps(renamed))
+        assert compare(input="rename.json", against="next.json")["result"]["diff"] == {
+            "placements": [], "name": {"before": "revised", "after": "renamed"}
+        }
         assert compared["result"]["part_blocker"]["minimum_excess"] == 1
         assert compare(input="../next.json", against="spec.json")["exit"] == 2
         assert compare(input="next.json", against="spec.json", plan=False)["exit"] == 2
@@ -304,11 +316,13 @@ def main():
         changed = json.loads(json.dumps(req))
         changed["assets"][0]["placements"][1][3] = 45
         changed["parts"] = 3
+        changed["name"] = "revised"
         (root / "next.json").write_text(json.dumps(changed), encoding="utf-8")
         preview = subprocess.check_output(
             [exe, "pack", "next.json", "--plan", "--against", "spec.json", "--json"], cwd=root
         )
         diff = json.loads(preview)["result"]["plan"]["diff"]
+        assert diff["name"] == {"before": None, "after": "revised"}
         assert diff["limits"]["after"]["parts"] == 3
         change, = diff["placements"]
         assert (change["group"], change["instance"]) == (1, 2)

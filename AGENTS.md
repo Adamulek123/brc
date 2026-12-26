@@ -15,7 +15,7 @@ Run BRC from the asset project with trusted inputs. Honor the user's caps and lo
 | Check signed files or save a verdict per SKU | [`brc_handoff`](docs/automation.md#verify-a-manifest) or `brc handoff MANIFEST --verdicts-out REPORT.json --json`. Omit the output for read-only checks. Exit 1 still includes verdicts. |
 | Recover modules by SHA-256 | `brc handoff MANIFEST --search DIR --stage DEST --json` verifies copies. Repeat `--search` for allowed roots. Use `--exclude SKU` or `--revoke SHA256` for restrictions. |
 | Revise placements, LOD or scene limits | Keep both specs. Build with [`brc pack NEW --against OLD --json`](docs/pack.md) to check the diff. For comparison only, add `--plan` or call `brc_pack_diff`. |
-| Motion or effects | Read native timing with `brc_timeline` or `brc timeline FILE.blend --json`. Use [scene export](docs/scenes.md) for playback or [snapshots](docs/brcmesh.md) to compare frames |
+| Motion or effects | Read `brc_timeline` or `brc timeline FILE.blend --json`. [Export](docs/scenes.md) with `brc --input FILE.blend --frames START:END:STEP --name RUN --json`. Native FPS is automatic. Use step 1 for every frame or [snapshots](docs/brcmesh.md) to compare frames |
 
 Check `brc --capabilities --json` for supported options. Add `--plan` before building to check the resolved limits without writing files. For repeated requests use [JSON Lines or MCP](docs/agents.md). Use `--brief` in loops.
 

@@ -41,7 +41,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "timeline",
-        "Read the saved frame, animation range, step and FPS of a trusted local .blend without exporting.",
+        "Read the saved pose frame, range, step and native FPS of a trusted local .blend. Returns the frame range for export. Timing is inherited automatically.",
         true,
     ),
     (
@@ -76,7 +76,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "pack_diff",
-        "Compare two pack specification files without building. Check ordered placements, yaw, LOD distance, collision settings and caps before revising a scene.",
+        "Compare two pack specification files without building. Check the pack name, ordered placements, yaw, LOD distance, collision settings and caps before revising a scene.",
         true,
     ),
     ("doctor", "Check this local compiler installation.", true),
@@ -251,6 +251,8 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
             let old = plan("against")?;
             let new = plan("input")?;
             Ok(json!({"op":"pack_diff","diff":pack::diff(&old,&new),
+                "name":new["name"],"limits":new["limits"],"collision_boxes":new["collision_boxes"],
+                "lod_distance":new["lod_distance"],"visual":new["visual"],
                 "placement_columns":new["plan"]["placement_columns"],"placements":new["placements"],
                 "required_collision_parts":new["required_collision_parts"],"part_blocker":new["part_blocker"]}))
         }

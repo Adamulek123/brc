@@ -366,6 +366,7 @@ fn ascii_json(data: String) -> String {
 pub fn check_legacy(a: &Args) -> Result<()> {
     ensure!(
         a.frames.is_none()
+            && a.fps.is_none()
             && a.scene_views.is_none()
             && !a.direct_glb
             && !a.blender_atlas
@@ -2157,6 +2158,12 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
             "stage already sampled"
         );
     }
+    if let Some(fps) = args.fps {
+        ensure!(
+            ext == "blend" && fps.is_finite() && fps > 0.,
+            "fps requires a positive finite native rate and a .blend input"
+        );
+    }
     let times = frames(args.frames.as_deref())?;
     ensure!(
         !(args.bake_lighting || args.fit_studio_lighting) || times.len() <= 1,
@@ -2209,6 +2216,9 @@ pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
         "budget":opts.budget,"lods":opts.lods,"atlas_size":(!stage).then_some(opts.size),
         "requested_frames":args.frames
     });
+    if let Some(fps) = args.fps {
+        plan["expected_native_fps"] = json!(fps);
+    }
     include_import_flags(args, &mut plan);
     if let Some(views) = &args.scene_views {
         plan["scene_views"] = views.preflight()?;
@@ -2443,6 +2453,13 @@ fn compile_profile(
             && stage.particles.len() == stage.times.len(),
         "invalid stage"
     );
+    if let Some(expected) = args.fps {
+        ensure!(
+            (stage.fps - expected).abs() <= expected * 1e-6,
+            "native FPS is {}, expected {expected}. Export preserves Blender timing. Omit --fps to accept the source rate",
+            stage.fps
+        );
+    }
     validate_bones(&stage)?;
     let extraction_ms = start.elapsed().as_millis();
     if !args.module_only

@@ -285,7 +285,18 @@ pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {
                 .rev()
                 .find_map(|s| s.strip_prefix("BRC_TIMELINE "))
                 .context("missing Blender timeline response")?;
-            Ok(serde_json::from_str(line)?)
+            let mut result: Value = serde_json::from_str(line)?;
+            let start = result["frame_start"]
+                .as_i64()
+                .context("missing frame start")?;
+            let end = result["frame_end"].as_i64().context("missing frame end")?;
+            result["export"] = json!({
+                "all_frames":(start <= end && end - start < 600).then(|| format!("{start}:{end}:1")),
+                "max_samples":600,
+                "usage":"brc --input FILE.blend --frames START:END:STEP --name RUN --json",
+                "timing":"Native FPS is automatic. Step changes sampling only."
+            });
+            Ok(result)
         }
         Request::Inspect { input } => glb::analyze(&path(root, &input, "glb", false)?, None),
         Request::Repair { input, output } => {

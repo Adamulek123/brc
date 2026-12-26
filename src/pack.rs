@@ -393,7 +393,13 @@ pub(crate) fn diff(old: &Value, new: &Value) -> Value {
         .map(|key| json!({"group":key.0,"instance":key.1,"before":a.get(key),"after":b.get(key)}))
         .collect::<Vec<_>>();
     let mut result = json!({"placements":changes});
-    for field in ["limits", "collision_boxes", "lod_distance", "visual"] {
+    for field in [
+        "name",
+        "limits",
+        "collision_boxes",
+        "lod_distance",
+        "visual",
+    ] {
         if old[field] != new[field] {
             result[field] = json!({"before":old[field],"after":new[field]});
         }
@@ -436,7 +442,7 @@ pub(crate) fn run(request: &Value) -> Result<Value> {
     }
     let req: Request = serde_json::from_value(request.clone())?;
     let (sources, groups) = plan(&req)?;
-    let mut report = json!({"op":"pack","limits":req.limits,"placements":n,"distinct_inputs":sources.len(),
+    let mut report = json!({"op":"pack","name":req.name,"limits":req.limits,"placements":n,"distinct_inputs":sources.len(),
         "visual":if req.budget_only{"disabled"}else{"per_asset_first_lit"},"packet_capacity":PACKET_CAP,
         "resource_passed":null,"gate_passed":null,"selected":null,
         "collision_boxes":req.collision_boxes,"lod_distance":req.lod_distance});

@@ -8,7 +8,10 @@ Keep the original spec and build the revision with `brc pack new.json --against 
 Inspect `result.diff` in the reply and verify the selected module. For a read-only preview,
 add `--plan` and read `result.plan.diff`, or call MCP `brc_pack_diff` with
 `{"input":"new.json","against":"old.json"}` for the diff without a build.
-The earlier specification is optional. Groups and instances are one-based in the diff,
+A changed pack name appears in `diff.name.before` and `diff.name.after`.
+A null name means the spec left it to the compiler. An unchanged name has no diff entry.
+The MCP comparison also returns the candidate name, limits, collision setting, LOD distance
+and visual policy, even when unchanged. The earlier specification is optional. Groups and instances are one-based in the diff,
 compared in order. Each resolved placement uses studs and yaw in degrees.
 An insertion can shift all following instances. Check the collision part lower bound
 before fitting. Measured builds include remaining caps after the last assembled attempt.
