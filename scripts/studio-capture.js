@@ -19,7 +19,7 @@
             code:'return require(game.ReplicatedStorage.Benchmark)("'+tag+'")'})
         if (result.isError || result.content[0].text!==tag) throw Error(key+" "+result.content[0].text)
         await new Promise(resolve=>setTimeout(resolve,240))
-        const response = await tools.mcp__Roblox_Studio__screen_capture({studio_id,capture_id:"brc_"+key.replace("/","_")})
+        const response = await tools.mcp__Roblox_Studio__screen_capture({studio_id,datamodel_type:"Edit",capture_id:"brc_"+key.replace("/","_")})
         const image = response.content.find(c=>c.type==="image")
         if (!image || !/^image\/(jpeg|png)$/.test(image.mimeType)) throw Error("missing "+key)
         const file = dir+"/captures/"+tag+".b64"
