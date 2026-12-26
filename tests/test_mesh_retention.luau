@@ -59,12 +59,33 @@ local function check(kind,shared)
         FindFirstChildWhichIsA=function() return {Name="clip"} end,
         FindFirstChild=function() return {Value="",GetChildren=function() return {} end} end,
     }
-    local instance = {new=function() return {Destroying={Connect=noop},Destroy=noop} end}
+    -- Observe the private mount and clear functions through their calls into
+    -- the model mock. The public handle stays reachable across both collections.
+    local functions = setmetatable({}, {__mode="v"})
+    local mounted,cleared
+    local instance = {new=function()
+        functions.mount = assert(debug.info(2,"f"))
+        mounted=true
+        local callback
+        local signal = {Connect=function(_,f)
+            callback=f
+            return {Disconnect=function()
+                functions.clear = assert(debug.info(2,"f"))
+                cleared=true
+                callback=nil
+            end}
+        end}
+        return {Destroying=signal,Destroy=function()
+            if callback then callback() end
+        end}
+    end}
     local enum = {AlphaMode={},CollisionFidelity={},CreateContentResult={Success=true}}
     local api = player({GetService=function() return services end},script,instance,rb.Vector3,rb.Vector2,
         rb.CFrame,rb.Color3,{fromObject=noop},enum,{},noop,noop)
     local handle = api("new",{sampled=kind=="sampled",freezeStatic=kind=="frozen"})
+    assert(mounted)
     collect()
+    assert(not functions.mount,"Live instance retained its builder")
     if kind=="sampled" or kind=="sparse" then
         assert(refs.id and refs.pose,kind)
         handle("seek",2)
@@ -74,9 +95,18 @@ local function check(kind,shared)
         assert(pcall(handle,"seek",2)==(kind~="missing"),kind)
         assert(writes==0,kind)
     end
-    handle("clear")
+    if shared then handle("model"):Destroy() else handle("clear") end
+    assert(cleared)
     collect()
     assert(next(refs)==nil,kind)
+    assert(not functions.clear,"Cleared instance retained its player")
+    assert(select("#",handle("clear"))==0)
+    assert(select("#",handle("stop"))==1 and handle("stop")==nil)
+    assert(not pcall(handle,"model"))
+    local ok,message = pcall(handle,"step",-1)
+    assert(not ok and message:find("Invalid timestep",1,true))
+    ok,message = pcall(handle,"clip")
+    assert(not ok and message:find("Unknown instance command",1,true))
 end
 
 for _,kind in {"static","native","frozen","sampled","sparse","missing"} do check(kind) end

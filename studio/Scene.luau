@@ -152,8 +152,9 @@ local function indexParticles(frames)
     return indices
 end
 
-local function player()
-    local active,mounting
+local closed
+local function player(opts)
+    local active,mounting,handle
     local function abandoned()
         return mounting and coroutine.status(mounting)=="dead"
     end
@@ -190,6 +191,7 @@ local function player()
             end
             destroyAll(active.resources)
             active = nil
+            handle = closed
         end
     end
 
@@ -670,7 +672,7 @@ local function player()
         return key
     end
 
-    return function(command,arg,options)
+    handle = function(command,arg,options)
         if command=="clear" then clear() return end
         if command=="model" then return active.model end
         if command=="lights" then return active.lights end
@@ -726,15 +728,13 @@ local function player()
         end
         if not ok then error(result) end
         return result
-    end,abandoned
-end
+    end
 
-local inspect,abandoned=player()
-return function(command,arg)
-    if command=="new" then
-        local handle=player()
-        local opts=arg or {}
+    if opts then
         handle(script:FindFirstChildWhichIsA("StringValue").Name,opts.level or 1,opts)
+        -- A private instance cannot remount. Release the builder now and
+        -- the rest of the player once clear finishes, even on external destroy.
+        mount=nil
         return function(action,value)
             assert(action=="model" or action=="lights" or action=="suns" or action=="seek" or action=="play" or action=="stop" or
                 action=="joint" or action=="step" or action=="stats" or action=="wind" or action=="clear" or action=="obstacles",
@@ -742,6 +742,26 @@ return function(command,arg)
             return handle(action,value)
         end
     end
+    return handle,abandoned
+end
+
+-- Repeated errors on cleared handles share validation, but even a package
+-- kept indefinitely need not retain an idle player after collection.
+local idle=setmetatable({}, {__mode="v"})
+closed = function(action,value)
+    if action=="clear" then return end
+    if action=="stop" then return nil end
+    local dispatch=idle[1]
+    if not dispatch then
+        dispatch=player()
+        idle[1]=dispatch
+    end
+    return dispatch(action,value)
+end
+
+local inspect,abandoned=player()
+return function(command,arg)
+    if command=="new" then return player(arg or {}) end
     assert(not runtimeOnly,"Use new to create a scene instance")
     -- A retry must not overwrite the cancelled inspector's private resources
     -- while its worker is still completing an allocation for other callers.
