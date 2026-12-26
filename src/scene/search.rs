@@ -300,7 +300,7 @@ pub(crate) fn fit_profiles(
         let size = job.atlas_size.unwrap();
         let budget = job.budget.unwrap();
         let baseline = job.fit_baseline;
-        let fallback = auto && job.direct_glb && !baseline && !job.fit_bake_normals;
+        let fallback = auto && job.fit_adaptive && !baseline && !job.fit_bake_normals;
         if fallback && !retry {
             continue;
         }
@@ -378,7 +378,7 @@ pub(crate) fn fit_profiles(
                 "review_fine_detail": has("protected_label_tiles") || has("component_proxies")
                     || has("directional_texture_strips") || has("attachment_anchors")
                     || issues.iter().any(|i| i["channel"] == "Sheen Weight"),
-                "review_other_angles": marginal,
+                "review_other_angles": marginal || report["visual"] == "disabled",
                 "review_transparency":issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
             });
         }
