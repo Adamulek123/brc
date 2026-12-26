@@ -10,10 +10,13 @@ export function run(file, args = []) {
         args.some(arg => typeof arg !== "string")) {
         throw new TypeError("Expected an executable and a string array")
     }
+    // An asynchronous Cargo retry must use the arguments supplied at launch.
+    args = [...args]
     // The launcher reads local Git config and process.env outside the REPL.
     const launcher = new URL("./agent-cargo.mjs", import.meta.url)
+    const flags = args.includes("--") ? args.slice(0, args.indexOf("--")) : args
     if (file === "cargo" && ["run", "build", "test"].includes(args[0]) &&
-        args.includes("--release") && existsSync(launcher)) {
+        flags.includes("--release") && existsSync(launcher)) {
         file = globalThis.process?.execPath ?? "node"
         args = [fileURLToPath(launcher), ...args]
     }
