@@ -21,16 +21,16 @@ def check(data, expected, label):
         raise ValueError(f"{label} SHA-256 mismatch")
 
 
-def download(source):
+def download_bytes(source, timeout):
     # The public download button returns an expiring URL tied to the page visit.
     page = source["url"]
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
     )
 
-    def read(url, limit):
+    def read(url, limit, timeout=60):
         request = urllib.request.Request(url, headers={"Referer": page})
-        with opener.open(request, timeout=60) as response:
+        with opener.open(request, timeout=timeout) as response:
             data = response.read(limit + 1)
         if len(data) > limit:
             raise ValueError(f"Oversized response for {page}")
@@ -43,16 +43,23 @@ def download(source):
     link = json.loads(read(f"{SITE}/download-link/{match[1]}", 16384))["url"]
     if not link.startswith(f"{SITE}/download/"):
         raise ValueError(f"Unexpected download URL for {page}")
-    data = read(link, 16 * 1024 * 1024)
+    data = read(link, 16 * 1024 * 1024, timeout)
     check(data, source["archive_sha256"], page)
-    return zipfile.ZipFile(io.BytesIO(data))
+    return data
+
+
+def download(source):
+    return zipfile.ZipFile(io.BytesIO(download_bytes(source, 60)))
 
 
 def verify_family(family, source, models, fetch):
     if source["url"] != f"{SITE}/assets/{family}":
         raise ValueError(f"Invalid source for {family}")
     expected = {"License.txt", source["prefix"] + "Textures/colormap.png"}
-    if {row["member"] for row in source["files"]} != expected:
+    if (
+        len(source["files"]) != len(expected)
+        or {row["member"] for row in source["files"]} != expected
+    ):
         raise ValueError(f"Missing or unexpected supporting files for {family}")
     missing = []
     for row in source["files"] + models:

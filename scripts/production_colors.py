@@ -2,13 +2,10 @@
 
 import argparse
 import base64
-import hashlib
-import io
 import json
 import math
 import struct
 import sys
-import xml.etree.ElementTree as ET
 import zlib
 from functools import lru_cache
 from pathlib import Path
@@ -89,7 +86,7 @@ def color_node(mat):
 
 def coordinates(mesh, tex):
     if tex is None:
-        return np.zeros((len(mesh.loops), 2))
+        return None
     vector = tex.inputs["Vector"]
     mapping = None
     if vector.is_linked and vector.links[0].from_node.type == "MAPPING":
@@ -182,8 +179,8 @@ def draw(
     uv,
     texture,
     factor,
-    repeat=True,
-    nearest=False,
+    repeat,
+    nearest,
     tint=None,
 ):
     depth, rgb = target
@@ -203,7 +200,7 @@ def draw(
             denom = np.where(determinant != 0, determinant, 1)
             s = (dx * v[face, 1] - dy * v[face, 0]) / denom
             t = (dy * u[face, 0] - dx * u[face, 1]) / denom
-            inside = (s >= 0) & (t >= 0) & (s + t <= 1) & (area[face] != 0)
+            inside = (s >= 0) & (t >= 0) & (s + t <= 1) & (determinant != 0)
             if not inside.any():
                 continue
             idx = (y * W + x)[inside]
@@ -275,7 +272,7 @@ def sources(meshes):
             yield (
                 vertices,
                 faces[mask],
-                uv[loops[mask]],
+                uv[loops[mask]] if uv is not None else None,
                 decode(tex.image) if tex else None,
                 factor,
                 True,
@@ -326,18 +323,13 @@ def reference(path, digest):
 
 
 def parts(packet, texture):
-    for part in packet["parts"]:
-        (pose,) = part["poses"]
-        points = np.frombuffer(
-            base64.b64decode(pose, validate=True), dtype="<i2"
-        ).reshape(-1, 6)
-        indices = np.asarray(part["levels"][0]).reshape(-1, 3)
+    for part, points, indices in geometry.static_meshes(packet):
         uv = np.asarray(part["uv"], dtype=float)
         if uv.shape != (len(points), 2) or not np.all((uv >= 0) & (uv <= 1)):
             raise ValueError("invalid module UVs")
         # Module UVs and the packed map both start at the top.
         yield (
-            points[:, :3] / 16383.0,
+            points,
             indices,
             uv[indices],
             texture,
@@ -348,8 +340,7 @@ def parts(packet, texture):
 
 
 def evidence(path, source, actual):
-    left, right = source, actual
-    delta = np.abs(left - right) * 4
+    delta = np.abs(source - actual) * 4
 
     def chunk(name, data):
         return (
@@ -361,7 +352,7 @@ def evidence(path, source, actual):
 
     # The mobile camera basis points left and down from the observer.
     row = np.concatenate(
-        [a.reshape(W, W, 3)[:, ::-1] for a in (left, right, delta)], axis=1
+        [a.reshape(W, W, 3)[:, ::-1] for a in (source, actual, delta)], axis=1
     )
     raw = np.rint(row.clip(0, 1) * 255).astype(np.uint8)
     with path.open("xb") as f:
@@ -374,24 +365,10 @@ def evidence(path, source, actual):
 
 
 def compare(row, folder):
-    source, module = Path(row["source"]), Path(row["module"])
-    if (
-        not source.is_absolute()
-        or not module.is_absolute()
-        or source.suffix.lower() != ".glb"
-    ):
-        raise ValueError("expected absolute GLB and module paths")
+    source, module = geometry.job_paths(row)
     digest = geometry.check(row, "source_sha256", geometry.sha(source))
     count, directions, refs, notes = reference(source, digest)
-    data = module.read_bytes()
-    module_sha = geometry.check(row, "module_sha256", hashlib.sha256(data).hexdigest())
-    # Existing packet reader checks the signed mesh layout, chunk order and checksum.
-    n = len(mobile.candidate(io.BytesIO(data)))
-    packet = mobile.packet(io.BytesIO(data))
-    key = ET.fromstring(data).findtext(
-        "./Item[@class='ModuleScript']/Item[@class='StringValue']/Properties/string[@name='Name']"
-    )
-    packet_sha = geometry.check(row, "packet_sha256", key.removeprefix("model/1-"))
+    module_sha, packet_sha, packet = geometry.read_module(row, module)
     color = packet["maps"]["ColorMap"]
     size = color["size"]
     if type(size) is not int or not 1 <= size <= 1024:
@@ -420,7 +397,7 @@ def compare(row, folder):
         "module_sha256": module_sha,
         "packet_sha256": packet_sha,
         "source_triangles": count,
-        "module_triangles": n,
+        "module_triangles": sum(len(p["levels"][0]) // 3 for p in packet["parts"]),
         "directions": directions,
         "scope": "opaque_base_color",
         "flags": notes,
@@ -441,28 +418,11 @@ def main():
         raise ValueError("expected a nonempty job list and fresh results path")
     if args.images:
         args.images.mkdir()
-    results = []
-    for i, row in enumerate(jobs):
-        result = {"id": None, "passed": False, "colors": [], "ious": []}
-        try:
-            result["id"] = row["id"]
-            result.update(compare(row, args.images / str(i) if args.images else None))
-        except (
-            OSError,
-            ValueError,
-            TypeError,
-            KeyError,
-            OverflowError,
-            IndexError,
-            AttributeError,
-            RuntimeError,
-            ET.ParseError,
-            struct.error,
-        ) as exc:
-            result["error"] = f"{type(exc).__name__}: {exc}"
-        results.append(result)
-    with args.results.open("x", encoding="utf-8") as file:
-        json.dump(results, file, indent=2, allow_nan=False)
+
+    def compare_job(row, index):
+        return compare(row, args.images / str(index) if args.images else None)
+
+    geometry.run_jobs(jobs, args.results, compare_job, colors=True)
 
 
 if __name__ == "__main__":
