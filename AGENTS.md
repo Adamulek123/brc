@@ -47,6 +47,21 @@ For static scenery, test `freezeStatic = true` in the [runtime](docs/runtime.md)
 
 This is a standalone Rust tool and benchmark. Work in this Git repository. The adjacent games, assets, running game sessions and template are unrelated. Keep checkouts, evidence and temporary files within the workspace. No publishing or asset uploads.
 
+## Agent tools
+
+In a trusted checkout with a persistent Node 20+ REPL, initialize once at the repository root on the first inspection. Use the resulting tools by default for repeated calls. Skip this setup when the REPL is unavailable.
+
+```js
+var brc = (await import((await import("node:url")).pathToFileURL("scripts/agent.mjs").href)).default
+nodeRepl.write(Object.keys(brc))
+```
+
+- Read source with `brc.lines(file, first, last)` (one-based, inclusive). Use `brc.files(folder, suffix)`, `brc.fingerprint(file)` and `brc.statusChanges(before, after)` for repeated evidence checks.
+- Use available helpers for the current checkout. Prefer `await brc.searchSource("src", /pattern/)`, `await brc.logMatches(file, /error/i)` and `await brc.at(fullCommit, file, first, last)`. Use the usual commands for missing helpers or unsupported scopes.
+- For repeated JSON requests to the default release binary use `await brc.request(job)` when available. Send one at a time and inspect every exit. Keep standalone verification separate. Run `await brc.close()` before rebuilding, switching checkouts and ending the session. Reinitialize in a fresh REPL after switching checkouts.
+- For other long commands, prefer `var job = brc.run(file, args)` when available. Do independent work, use `job.status()` for progress, then check `await job.done` and the log. Avoid repeated blocking polls.
+- If available, start local validation with `var checks = await brc.checks()`. Review the diff while it runs, keeping inputs stable. Read `checks.status()` as needed and inspect `await checks.done` before sign-off. Only a passed result counts.
+
 ## One iteration
 
 1. Read README.md and docs/studio.md for target work. Record the branch, base SHA, git status, case, failing frame and one hypothesis. Use the release binary. Run `pwsh -File scripts/check.ps1 -Only burst -Quality -FailFast` with your own case. Exit 1 means a measured miss. Exit 2 means invalid evidence or invocation.
