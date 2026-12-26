@@ -168,27 +168,29 @@ def review(work, policy=None, reference_dir=None, *, edges=False):
         if key in rows:
             raise ValueError("Duplicate case")
 
-        def load(label, case=case, name=key):
-            row = case[label]
-            image = work / row["image"]
+        def load(label, image, row=None):
             raw = image.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
-            if "png_sha256" in row and row["png_sha256"] != digest:
-                raise ValueError(f"Stale {label} PNG for {name}")
-            if label == "source" and reference_dir is not None and name in policy:
-                # PNG metadata contains render time. Compare against the actual
-                # pinned pixels when a fresh render cannot match the file hash.
-                if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
-                    raise ValueError("Invalid reference name")
-                raw = (reference_dir / f"{name}-source.png").read_bytes()
-                digest = hashlib.sha256(raw).hexdigest()
+            if row is not None and row.get("png_sha256", digest) != digest:
+                raise ValueError(f"Stale {label} PNG for {key}")
             try:
                 return read(io.BytesIO(raw)), digest
             except (OSError, ValueError, Image.DecompressionBombError) as exc:
-                raise ValueError(f"Invalid {label} PNG for {name}") from exc
+                raise ValueError(f"Invalid {label} PNG for {key}") from exc
 
-        a, source = load("source")
-        b, module = load("module")
+        src, mod = case["source"], case["module"]
+        a, source = load("source", work / src["image"], src)
+        if reference_dir is not None and key in policy:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", key):
+                raise ValueError("Invalid reference name")
+            if a[:, :, 3].sum() < 1:
+                raise ValueError(f"Empty source render for {key}")
+            # Use pinned pixels for scoring only after validating the fresh render.
+            pinned, source = load("pinned source", reference_dir / f"{key}-source.png")
+            if a.shape != pinned.shape:
+                raise ValueError(f"Source render size mismatch for {key}")
+            a = pinned
+        b, module = load("module", work / mod["image"], mod)
         regions = None
         if policy is not None and key in policy:
             entry = policy[key]
