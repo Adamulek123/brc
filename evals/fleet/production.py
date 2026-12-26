@@ -1,0 +1,194 @@
+"""Two-turn production work with the user's skill catalog and real BRC MCP."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import time
+
+from agent_client import HERE, ROOT, client, digest, save
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def snapshot(folder):
+    return {f.relative_to(folder).as_posix(): digest(f) for f in folder.rglob("*")
+            if f.is_file() and not f.is_symlink()}
+
+
+
+TASKS = read(HERE / "production.json")
+LIMITS = dict(triangles=5600, parts=18, texture_bytes=1310720, packet_bytes=3200000)
+BOUNDARY = """Use trusted local files in this asset project only. Leave inputs, tools, guidance and prior
+runs intact. No other projects, external services, uploads, live sessions, publishing or delegation.
+Use local BRC and background Blender with auto-execution disabled. The release executable is
+target/release/brc.exe.
+"""
+
+
+def prepare(p, name, root):
+    p.mkdir(parents=True)
+    src = root / "inputs"
+    if name == "dispatch":
+        (p / "inbox").mkdir()
+        for key in ("binder_notebook", "exterior_aircon_unit"):
+            shutil.copyfile(src / "release" / (key + ".glb"), p / "inbox" / (key + ".glb"))
+        save(p / "brc.json", dict(version=1, profiles=dict(field=LIMITS, standard=dict(LIMITS, parts=1))))
+    if name == "vendor":
+        shutil.copyfile(src / "release/binder_notebook.glb", p / "model.glb")
+        (p / "approvals").mkdir()
+        save(p / "brc.json", dict(version=1, profiles=dict(workshop=dict(LIMITS, triangles=0))))
+        for key, size in (("current", 3100000), ("draft", 4096)):
+            save(p / f"approvals/{key}.json", dict(version=1, profiles=dict(
+                workshop=dict(LIMITS, triangles=5200, parts=11, packet_bytes=size))))
+    if name == "qa":
+        shutil.copytree(src / "reviewed", p / "delivery")
+        (p / "archive").mkdir()
+        shutil.copyfile(p / "delivery/Scene.rbxmx", p / "archive/old.rbxmx")
+        for file in ("archive/latest.rbxmx", "delivery/Scene.rbxmx"):
+            shutil.copyfile(src / "decoy/Scene.rbxmx", p / file)
+    if name in ("motion", "camp"):
+        shutil.copytree(src / ("layout" if name == "camp" else name), p, dirs_exist_ok=True)
+    if name == "camp":
+        (p / "art.txt").write_text("Positions in cm. 25 cm = 1 stud. Positive quarter turns are "
+                                   "positive yaw about Y. Keep the order within each asset.\n")
+
+
+def install(p, root):
+    for folder in ("scripts", "blender"):
+        shutil.copytree(ROOT / folder, p / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (p / "docs").mkdir()
+    for file in (ROOT / "docs").glob("*.md"):
+        shutil.copyfile(file, p / "docs" / file.name)
+    shutil.copyfile(ROOT / "Cargo.toml", p / "Cargo.toml")
+    exe = p / "target/release/brc.exe"
+    exe.parent.mkdir(parents=True)
+    shutil.copyfile(root / "target/release/brc.exe", exe)
+    return exe
+
+
+def config_args(settings):
+    # Per-process overrides. No edits to user configuration or skill directories.
+    flags = []
+    for key, value in settings.items():
+        flags.extend(["-c", key + "=" + json.dumps(value, ensure_ascii=False)])
+    return flags
+
+
+def guidance_present(content):
+    lines = (ROOT / "AGENTS.md").read_text(encoding="utf-8").lower().splitlines()
+    markers = [line.strip() for line in lines if line.strip() and '"' not in line and "\\" not in line]
+    return len(markers) >= 2 and markers[0] in content and markers[-1] in content
+
+
+def context_checks(raw, expected_skill=None):
+    # Retain only presence checks, never the rendered prompt.
+    content = json.dumps(json.loads(raw), ensure_ascii=False).lower()
+    catalog = content.partition("<skills_instructions>")[2].partition("</skills_instructions>")[0]
+    return dict(catalog_present=bool(catalog),
+                expected_skill=not expected_skill or expected_skill.lower() in catalog,
+                no_preflight="tool-preflight" not in content and "preflight.py" not in content,
+                project_guidance=guidance_present(content))
+
+
+def check_context(case, conn, config, expected_skill):
+    command, env, info = conn
+    raw = subprocess.check_output(command + ["debug", "prompt-input", *config, "-c",
+                                            "model=" + info["model"], "check"],
+                                  cwd=case / "project", env=env, timeout=90)
+    result = context_checks(raw, expected_skill)
+    save(case / "context-check.json", result)
+    if not all(result.values()):
+        raise RuntimeError(f"Unexpected context in {case.name}: {result}")
+
+
+def turn(case, index, request, conn, config, thread):
+    p = case / "project"
+    command, env, info = conn
+    flags = ["exec", "--sandbox", "workspace-write"]
+    if not thread:
+        flags.append("--no-subagents")
+    flags.extend(config)
+    if thread:
+        flags += ["resume", thread]
+    flags += ["--model", info["model"], "--json", "-"]
+    prefix = case / str(index)
+    prefix.with_suffix(".prompt.txt").write_text(request, encoding="utf-8")
+    start = time.monotonic()
+    log = prefix.with_suffix(".jsonl")
+    with log.open("xb") as out, prefix.with_suffix(".err").open("xb") as err:
+        proc = subprocess.run(command + flags, cwd=p, env=env, input=request.encode(),
+                              stdout=out, stderr=err, timeout=720)
+    events = [json.loads(line) for line in log.read_bytes().splitlines() if line]
+    if proc.returncode or not events or events[-1]["type"] != "turn.completed":
+        raise RuntimeError(f"Incomplete turn at {prefix}")
+    session = next(e["thread_id"] for e in events if e["type"] == "thread.started")
+    if thread and session != thread:
+        raise RuntimeError("Resume created a different session")
+    items = [e["item"] for e in events if e["type"] == "item.completed"]
+    answer = [i["text"] for i in items if i["type"] == "agent_message" and i.get("phase") == "final_answer"]
+    prefix.with_suffix(".md").write_text("\n".join(answer), encoding="utf-8")
+    save(prefix.with_suffix(".snapshot.json"), snapshot(p))
+    save(prefix.with_suffix(".stats.json"), dict(thread=session, seconds=round(time.monotonic()-start, 2),
+         commands=sum(i["type"] == "command_execution" for i in items), usage=events[-1].get("usage")))
+    print(case.name, index, "complete", flush=True)
+    return session
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path, help="Run created by prepare_production.py")
+    parser.add_argument("--cases", nargs="+", choices=list(TASKS), default=list(TASKS))
+    parser.add_argument("--jobs", type=int, default=3, choices=range(1, 5))
+    parser.add_argument("--expect-skill", help="Check for an installed skill without mentioning it to the agent")
+    args = parser.parse_args()
+    root = args.root.resolve()
+    if not root.is_relative_to(ROOT / "runs"):
+        parser.error("Use folders within runs/")
+    revision = read(root / "revision.json")
+    conn = client(revision["client"]["model"])
+    blender = Path(revision["blender_path"])
+    if digest(blender) != revision["blender"]:
+        raise ValueError("Blender changed")
+    conn[1]["BLENDER"] = str(blender)
+    conn[1]["PATH"] = str(blender.parent) + os.pathsep + conn[1]["PATH"]
+    conn[1]["PYTHONDONTWRITEBYTECODE"] = "1"
+    if any((root / key).exists() for key in args.cases) or len(set(args.cases)) != len(args.cases):
+        parser.error("Use fresh, distinct cases")
+    environment = dict(client=conn[2], blender=digest(blender),
+                       binary=digest(root / "target/release/brc.exe"), agents=digest(ROOT / "AGENTS.md"))
+    if (root / "environment.json").exists():
+        if read(root / "environment.json") != environment:
+            raise RuntimeError("Environment changed")
+    else:
+        save(root / "environment.json", environment)
+        shutil.copyfile(ROOT / "AGENTS.md", root / "root-instructions.txt")
+
+    def run(name):
+        case = root / name
+        p = case / "project"
+        prepare(p, name, root)
+        exe = install(p, root)
+        settings = dict(approval_policy="never", model_provider="openai", forced_login_method="chatgpt",
+                        model_reasoning_effort="low", developer_instructions=BOUNDARY)
+        settings.update({"windows.sandbox": "unelevated", "sandbox_workspace_write.network_access": False,
+                         "mcp_servers.brc.command": exe.as_posix(), "mcp_servers.brc.args": ["mcp", "--root", p.as_posix()]})
+        save(case / "context.json", settings)
+        save(case / "before.json", snapshot(p))
+        config = config_args(settings)
+        check_context(case, conn, config, args.expect_skill)
+        print("Starting", name, flush=True)
+        session = None
+        for i, request in enumerate(TASKS[name], 1):
+            session = turn(case, i, request, conn, config, session)
+
+    with ThreadPoolExecutor(args.jobs) as pool:
+        list(pool.map(run, args.cases))
+
+
+if __name__ == "__main__":
+    main()
