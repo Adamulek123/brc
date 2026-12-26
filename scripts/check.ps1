@@ -4,6 +4,14 @@ Set-Location "$PSScriptRoot/.."
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     $env:Path = "$HOME/.cargo/bin;$env:Path"
 }
+$driver = 'cargo'
+$prefix = @()
+if ((Get-Command node -CommandType Application -ErrorAction SilentlyContinue) -and
+    (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) -and
+    (git config --local --get brc.sccache 2>$null)) {
+    $driver = 'node'
+    $prefix = @("$PSScriptRoot/agent-cargo.mjs")
+}
 $flags = @()
 if ($All) { $flags += '--all' }
 if ($Only) { $flags += @('--only', $Only) }
@@ -20,7 +28,7 @@ elseif ($Shared -and !$Focus) { $flags += @('--jobs', '2') }
 if ($Name) { $flags += @('--name',$Name) }
 if (-not $Quality) { $flags += @('--against','baselines/preview.json') }
 if (!$Shared) {
-    cargo run --quiet --locked --release -- @flags
+    & $driver @prefix run --quiet --locked --release -- @flags
     exit $LASTEXITCODE
 }
 
@@ -40,7 +48,7 @@ try {
         # The previous host exited while holding the mutex. We now own it.
         $acquired = $true
     }
-    cargo run --quiet --locked --release --jobs 2 -- @flags
+    & $driver @prefix run --quiet --locked --release --jobs 2 -- @flags
     $code = $LASTEXITCODE
 } finally {
     if ($acquired) { $queue.ReleaseMutex() }

@@ -42,3 +42,13 @@ console.log(await logMatches("runs/check.log", /^error|^test result:/i, { last: 
 ```
 
 Each query counts matching lines in the current file and returns the last matches in order with one-based line numbers and neighboring lines. With a live writer the final line may be incomplete. Confirm the command's exit and review the complete log before sign-off. Use a JavaScript regex without `g` or `y`. The helper accepts files up to 8 MiB and returns at most 32,768 characters of line text. Use a streaming search for larger logs.
+
+### Reuse dependency builds in linked worktrees
+
+An operator can enable [sccache](https://github.com/mozilla/sccache) once per trusted local repository. Each checkout keeps its own `target/` and `runs/`. The cache handles eligible Rust compiler calls. Linking still happens locally and simultaneous first builds can both miss. Never reuse another checkout's test verdict.
+
+1. Prepare a private, ignored directory under the main checkout, such as `.local/brc-agent-cache`. Put a trusted sccache binary there as `sccache` or `sccache.exe` (tested with 0.23.0). Use an empty `config.toml` and a text file named `port` containing a dedicated unused loopback port, for example `48567`.
+2. Run `git config --local brc.sccache "/absolute/path/to/that/directory"` once. Linked worktrees share this setting. Only do this if Cargo has no existing wrapper configured in its TOML files.
+3. With Node 20+ available, `scripts/check.ps1` picks up the setting automatically. For individual release commands run `node scripts/agent-cargo.mjs build --release --locked --bin brc`. The launcher also supports release `test` and `run`. It preserves arguments and exit codes. Plain Cargo commands are unchanged.
+
+The launcher sets a 2 GB local cache under `objects/` and a three-minute server idle timeout. It skips caching for an absent installation, caller-supplied wrapper or sccache environment variables, explicit Cargo configuration arguments and forced incremental builds. Use `git config --local --unset brc.sccache` to disable it. The launcher never installs tools or changes global settings.
