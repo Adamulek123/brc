@@ -7,28 +7,55 @@ pub(super) fn degenerate(v: &[[f32; 6]], ids: &[u32]) -> bool {
     (p(1) - p(0)).cross(p(2) - p(0)).length_squared() < 1e-22
 }
 
+pub(crate) fn decode_vertex(p: &[u8]) -> (Vec3, Vec3) {
+    (packed_vector(p) / 16383., packed_vector(&p[6..]) / 32767.)
+}
+
 fn decode(data: &str) -> Result<Vec<(Vec3, Vec3)>> {
     let buf = BASE64_STANDARD.decode(data)?;
-    Ok(buf
-        .chunks_exact(12)
-        .map(|p| {
-            let v = |i| i16::from_le_bytes([p[i], p[i + 1]]) as f32;
-            (
-                Vec3::new(v(0), v(2), v(4)) / 16383.,
-                Vec3::new(v(6), v(8), v(10)) / 32767.,
-            )
-        })
-        .collect())
+    Ok(buf.chunks_exact(12).map(decode_vertex).collect())
+}
+
+// The atlas points down in V, while the normal map points up in green.
+// Bake and shade in the same orthonormal frame, including on mirrored UVs.
+pub(super) struct TangentFrame {
+    tangent: Vec3,
+    orientation: Vec3,
+}
+
+impl TangentFrame {
+    pub(super) fn new([a, b, c]: [Vec3; 3], [u, v, w]: [Vec2; 3]) -> Self {
+        let sign = (v - u).perp_dot(w - u).signum();
+        Self {
+            tangent: ((b - a) * (w - u).y - (c - a) * (v - u).y) * sign,
+            orientation: (b - a).cross(c - a) * sign,
+        }
+    }
+
+    pub(super) fn axes(&self, n: Vec3) -> Option<(Vec3, Vec3)> {
+        let t = (self.tangent - n * self.tangent.dot(n)).try_normalize()?;
+        let b = if self.orientation.dot(n) < 0. {
+            n.cross(t)
+        } else {
+            -n.cross(t)
+        };
+        Some((t, b))
+    }
+
+    pub(super) fn mapped_normal(&self, n: Vec3, normal_map: &[u8]) -> Vec3 {
+        let bump = rgb(normal_map) / 127.5 - Vec3::ONE;
+        let (t, b) = self.axes(n).unwrap_or_default();
+        (t * bump.x + b * bump.y + n * bump.z).normalize_or_zero()
+    }
 }
 
 fn rgb(tex: &[u8]) -> Vec3 {
     Vec3::new(tex[0] as f32, tex[1] as f32, tex[2] as f32)
 }
 
-fn color(tex: &[u8], n: Vec3, t: Vec3, b: Vec3) -> (Vec3, Vec3) {
+fn color(tex: &[u8], n: Vec3, frame: &TangentFrame) -> (Vec3, Vec3) {
     let c = rgb(tex);
-    let bump = Vec3::new(tex[4] as f32, tex[5] as f32, tex[6] as f32) / 127.5 - Vec3::ONE;
-    let n = (t * bump.x + b * bump.y + n * bump.z).normalize_or_zero();
+    let n = frame.mapped_normal(n, &tex[4..7]);
     let metal = tex[7] as f32 / 255.;
     let rough = tex[8] as f32 / 255.;
     let l = Vec3::new(-0.4, 0.65, 0.65).normalize();
@@ -42,6 +69,7 @@ fn color(tex: &[u8], n: Vec3, t: Vec3, b: Vec3) -> (Vec3, Vec3) {
 
 const W: usize = 256;
 const S: usize = W * 2;
+const FILTER_HALO: f32 = 4.;
 
 // Up to four million samples are sorted together. Keep the original atlas
 // bytes until blending and use the same owner representation as Buffer.
@@ -113,13 +141,11 @@ impl Buffer {
             });
         out
     }
-    fn coverage(&self) -> Vec<u8> {
-        if self.z.is_empty() {
-            return self.coverage.clone();
+    fn ensure_coverage(&mut self) {
+        if self.coverage.is_empty() {
+            self.coverage.resize(W * W, 0);
+            coverage_rows(&self.z, &mut self.coverage);
         }
-        let mut mask = vec![0; W * W];
-        coverage_rows(&self.z, &mut mask);
-        mask
     }
 }
 // Count covered subpixels independently of foreground brightness. Transparent
@@ -134,7 +160,14 @@ fn coverage_rows(depth: &[f32], dst: &mut [u8]) {
     }
 }
 
-fn coverage_metrics(a: &[u8], b: &[u8], original: &Image, output: &Image) -> Value {
+#[derive(Serialize)]
+struct CoverageMetrics {
+    iou: f64,
+    color: f64,
+    union_samples: u32,
+}
+
+fn coverage_metrics(a: &[u8], b: &[u8], original: &Image, output: &Image) -> CoverageMetrics {
     let mut intersection = 0u32;
     let mut union = 0u32;
     let mut color = 0u64;
@@ -146,8 +179,11 @@ fn coverage_metrics(a: &[u8], b: &[u8], original: &Image, output: &Image) -> Val
                 u64::from(original.data[i][j].abs_diff(output.data[i][j])) * u64::from(x.max(y));
         }
     }
-    json!({"iou":intersection as f64/union.max(1) as f64,
-        "color":color as f64/(765.*f64::from(union.max(1))),"union_samples":union})
+    CoverageMetrics {
+        iou: intersection as f64 / union.max(1) as f64,
+        color: color as f64 / (765. * f64::from(union.max(1))),
+        union_samples: union,
+    }
 }
 fn resolve_rows(depth: &[f32], data: &[Vec3], pixels: &mut [[u8; 3]]) {
     pixels.iter_mut().enumerate().for_each(|(i, p)| {
@@ -245,11 +281,7 @@ fn render(
                     let [i, j, k] = [tri[0], tri[1], tri[2]].map(|x| x as usize);
                     let [(a, na), (b, nb), (c, nc)] = [i, j, k].map(|i| verts[i]);
                     let [u, v, w] = [i, j, k].map(|i| Vec2::from_array(part.uv[i]));
-                    let det = (v - u).perp_dot(w - u).signum();
-                    let tangent =
-                        (((b - a) * (w - u).y - (c - a) * (v - u).y) * det).normalize_or_zero();
-                    let bitangent =
-                        (((c - a) * (v - u).x - (b - a) * (w - u).x) * det).normalize_or_zero();
+                    let tangent_frame = TangentFrame::new([a, b, c], [u, v, w]);
                     let [pa, pb, pc] = [a, b, c].map(project);
                     let e = (pb - pa).truncate();
                     let f = (pc - pa).truncate();
@@ -257,8 +289,8 @@ fn render(
                     if area.abs() < 1e-7 || (!part.double_sided && area > 0.) {
                         continue;
                     }
-                    let lo = pa.min(pb).min(pc) - Vec3::splat(4.);
-                    let hi = pa.max(pb).max(pc) + Vec3::splat(4.);
+                    let lo = pa.min(pb).min(pc) - Vec3::splat(FILTER_HALO);
+                    let hi = pa.max(pb).max(pc) + Vec3::splat(FILTER_HALO);
                     let rows = (lo.y as usize).max(first)..(hi.y.ceil() as usize).min(last);
                     let left = lo.x as usize;
                     let right = (hi.x.ceil() as usize).min(S);
@@ -306,7 +338,7 @@ fn render(
                                 }
                                 let normal = (na * weights.x + nb * weights.y + nc * weights.z)
                                     .normalize_or_zero();
-                                let (base, lit) = color(texel, normal, tangent, bitangent);
+                                let (base, lit) = color(texel, normal, &tangent_frame);
                                 if texel[3] < 255 {
                                     // A second pose may use at most 32K extra
                                     // translucent fragments. Keep the original
@@ -415,12 +447,11 @@ fn render(
     for (_, x, y, z, r) in &stage.particles[frame] {
         let p = project(Vec3::new(*x, *y, *z));
         let radius = r * p.z * W as f32 / 18f32.to_radians().tan();
-        for y in (p.y - radius) as usize..((p.y + radius).ceil() as usize).min(S) {
-            for x in (p.x - radius) as usize..((p.x + radius).ceil() as usize).min(S) {
+        let extent = radius + FILTER_HALO;
+        for y in (p.y - extent) as usize..((p.y + extent).ceil() as usize).min(S) {
+            for x in (p.x - extent) as usize..((p.x + extent).ceil() as usize).min(S) {
                 let j = y * S + x;
-                if p.z > out.z[j]
-                    && (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - p.truncate()).length_squared()
-                        < radius * radius
+                if p.z > out.z[j] && location(x, y).distance_squared(p.truncate()) < radius * radius
                 {
                     out.lit[j] = Vec3::splat(255.);
                     if let Some(base) = out.base.get_mut(j) {
@@ -554,17 +585,10 @@ pub(super) fn lit(
     let pass = if strip { Strip } else { Lit };
     let mut buf = render(stage, parts, atlas, samples, 0, 0, pass)?;
     let image = buf.ready.take().unwrap_or_else(|| buf.resolve(&buf.lit));
-    Ok((image, buf.coverage()))
+    buf.ensure_coverage();
+    Ok((image, buf.coverage))
 }
 
-pub(super) fn verdict(
-    views: &Views,
-    stage: &Stage,
-    parts: &[Part],
-    atlas: &[u8],
-) -> Result<(Value, bool)> {
-    score(views, stage, parts, atlas, &camera(), None, false)
-}
 pub(super) fn score(
     views: &Views,
     stage: &Stage,
@@ -615,31 +639,30 @@ pub(super) fn score(
             // External references still need visible pixels.
             let dark = control.is_some_and(|(_, _, coverage)| coverage)
                 && !original.data.iter().flatten().any(|&x| x >= 48);
-            let metrics = if dark {
+            let mut metrics = if dark {
                 None
             } else {
-                Some(crate::pixels::compare::<false>(original, &image, None)?.0)
+                Some(crate::pixels::compare_motion::<false>(original, &image, None)?.0)
             };
-            let mut ok = metrics
-                .as_ref()
-                .is_some_and(|m| m.iou >= IOU && m.color <= COLOR);
-            let mut row = json!({"passed":ok,"metrics":metrics,"reference":path,"rgb_sha256":hash(image.data.as_flattened())});
+            let passes = |m: crate::pixels::Metrics| m.iou >= IOU && m.color <= COLOR;
+            let mut row = json!({"reference":path,"rgb_sha256":hash(image.data.as_flattened())});
             if let Some((_, mask, by_coverage)) = control {
-                let coverage = coverage_metrics(mask, &buf.coverage(), original, &image);
+                buf.ensure_coverage();
+                let coverage = coverage_metrics(mask, &buf.coverage, original, &image);
                 if by_coverage {
-                    let iou = coverage["iou"].as_f64().context("missing sample IoU")?;
-                    let color = coverage["color"]
-                        .as_f64()
-                        .context("missing coverage color")?;
-                    row["brightness"] =
-                        json!({"passed":metrics.as_ref().map(|_|ok),"metrics":metrics});
-                    row["metrics"] = json!({"iou":iou,"color":color,"motion":0.0});
+                    row["brightness"] = json!({"passed":metrics.map(passes),"metrics":metrics});
+                    metrics = Some(crate::pixels::Metrics {
+                        iou: coverage.iou,
+                        color: coverage.color,
+                        motion: 0.,
+                    });
                     row["method"] = json!("coverage_control");
-                    ok = iou >= IOU && color <= COLOR;
-                    row["passed"] = ok.into();
                 }
-                row["coverage"] = coverage;
+                row["coverage"] = json!(coverage);
             }
+            let ok = metrics.is_some_and(passes);
+            row["passed"] = ok.into();
+            row["metrics"] = json!(metrics);
             if !ok {
                 if strip {
                     buf = render(stage, parts, atlas, samples, frame, level, StripOwners)?;
@@ -735,7 +758,7 @@ pub(super) fn inspect(
         return Ok(Value::Null);
     };
     let original = Image::reference(path)?;
-    let (metrics, panel) = crate::pixels::compare::<true>(&original, &base, None)?;
+    let (metrics, panel, _) = crate::pixels::compare_motion::<true>(&original, &base, None)?;
     fs::write(dir.join("difference.png"), panel.encode()?)?;
     Ok(
         json!({"metrics":metrics,"passed":metrics.iou>=IOU && metrics.color<=COLOR,
@@ -758,6 +781,40 @@ fn camera_vectors_preserve_all_calibrated_samples() {
 }
 
 #[test]
+fn particles_cover_calibrated_samples_including_the_filter_halo() {
+    let mut stage: Stage = serde_json::from_value(json!({
+        "size":1,"tiles":[],"objects":[],"issues":[],
+        "center":[0.,0.,0.],"scale":1.,"times":[1],
+        "fps":24.,"bones":{},"particles":[[]],"clips":[]
+    }))
+    .unwrap();
+    // Center a tiny disk on a sample outside its nominal grid cell.
+    let center = location(255, 253);
+    let scale = 8. * 18f32.to_radians().tan() / W as f32;
+    let offset = (center - Vec2::splat(W as f32)) * scale;
+    stage.particles[0].push(("dot".into(), offset.x, -offset.y, 0., 0.1 * scale));
+    let buf = render(&stage, &[], &[], &[], 0, 0, Score).unwrap();
+    assert_eq!(buf.owner[253 * S + 255], (u32::MAX, 1));
+    for (i, &depth) in buf.z.iter().enumerate() {
+        let inside = location(i % S, i / S).distance(center) < 0.1;
+        assert_eq!(depth > 0., inside, "sample {i}");
+    }
+}
+
+#[cfg(test)]
+fn triangle_pose(raw: [[i16; 3]; 3]) -> String {
+    let bytes: Vec<_> = raw
+        .into_iter()
+        .flat_map(|[x, y, z]| {
+            [x, y, z, 0, 0, i16::MAX]
+                .into_iter()
+                .flat_map(i16::to_le_bytes)
+        })
+        .collect();
+    BASE64_STANDARD.encode(bytes)
+}
+
+#[test]
 fn pose_writes_are_ordered_with_and_without_fragment_fallback() {
     let stage: Stage = serde_json::from_value(json!({
         "size":1,"tiles":[],"objects":[],"issues":[],
@@ -769,17 +826,7 @@ fn pose_writes_are_ordered_with_and_without_fragment_fallback() {
     // normal fragment limit. Overlapping transparencies exercise ties.
     let poses = [-12000i16, -6000, 0, 6000]
         .into_iter()
-        .map(|tip| {
-            let bytes: Vec<_> = [[-32767i16, -32767], [32767, -32767], [tip, 32767]]
-                .into_iter()
-                .flat_map(|[x, y]| {
-                    [x, y, 0, 0, 0, i16::MAX]
-                        .into_iter()
-                        .flat_map(i16::to_le_bytes)
-                })
-                .collect();
-            BASE64_STANDARD.encode(bytes)
-        })
+        .map(|tip| triangle_pose([[-32767, -32767, 0], [32767, -32767, 0], [tip, 32767, 0]]))
         .collect();
     let parts = [Part {
         ranges: vec![],
@@ -847,12 +894,12 @@ fn coverage_is_independent_of_light_and_counts_partial_pixels() {
         data: vec![[255, 255, 255]; 2],
     };
     let all = coverage_metrics(&[4, 2], &[4, 2], &black, &white);
-    assert_eq!(all["iou"], 1.);
-    assert_eq!(all["color"], 1.);
+    assert_eq!(all.iou, 1.);
+    assert_eq!(all.color, 1.);
     let partial = coverage_metrics(&[4, 0], &[3, 2], &black, &black);
-    assert_eq!(partial["iou"], 0.5);
-    assert_eq!(partial["union_samples"], 6);
-    assert_eq!(partial["color"], 0.);
+    assert_eq!(partial.iou, 0.5);
+    assert_eq!(partial.union_samples, 6);
+    assert_eq!(partial.color, 0.);
 }
 
 #[test]
@@ -864,14 +911,6 @@ fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
     }))
     .unwrap();
     let raw = [[-16211i16, -27831, 0], [20543, -912, 0], [77, 29100, 0]];
-    let bytes: Vec<_> = raw
-        .iter()
-        .flat_map(|&[x, y, z]| {
-            [x, y, z, 0, 0, i16::MAX]
-                .into_iter()
-                .flat_map(i16::to_le_bytes)
-        })
-        .collect();
     let parts = [Part {
         ranges: vec![],
         mesh_collider: false,
@@ -883,37 +922,56 @@ fn calibrated_coverage_matches_scalar_at_edges_and_band_boundaries() {
         material: 0,
         uv: vec![[0.; 2]; 3],
         levels: vec![vec![0, 1, 2], vec![2, 1, 0]],
-        poses: vec![BASE64_STANDARD.encode(bytes)],
+        poses: vec![triangle_pose(raw)],
         keys: vec![1, 1],
     }];
     let camera = camera();
     for alpha in [255, 127] {
         let map = [220, 160, 40, alpha, 128, 128, 255, 0, 255, 0];
-        let first = render(&stage, &parts, &map, &camera, 0, 0, Score).unwrap();
+        let mut first = render(&stage, &parts, &map, &camera, 0, 0, Score).unwrap();
         let strip = render(&stage, &parts, &map, &camera, 0, 0, Strip);
         if alpha == 255 {
             let strip = strip.unwrap();
-            assert_eq!(strip.coverage(), first.coverage());
+            first.ensure_coverage();
+            assert_eq!(strip.coverage, first.coverage);
             assert_eq!(strip.ready.unwrap().data, first.resolve(&first.lit).data);
             // Force a miss and compare the attributed face for every region.
             let mut reference = Image::new(W, W);
-            reference.data.fill([255; 3]);
+            reference.data[128 * W + 128] = [0, 0, 255];
             let views = Views([(views::View::Pose(0), Path::new("unused").to_owned())].into());
-            let check = |strip| {
+            let check = |reference: &Image, strip, coverage| {
                 score(
                     &views,
                     &stage,
                     &parts,
                     &map,
                     &camera,
-                    Some((&reference, &first.coverage(), false)),
+                    Some((reference, &first.coverage, coverage)),
                     strip,
                 )
                 .unwrap()
             };
-            let regular = check(false);
+            let regular = check(&reference, false, false);
             assert!(!regular.1);
-            assert_eq!(regular, check(true));
+            assert_eq!(regular, check(&reference, true, false));
+            let peak = &regular.0["1"]["regions"][0];
+            assert_eq!(peak["peak"], json!([128, 128]));
+            assert_eq!(
+                peak["target"],
+                json!({"object":"edge","material":"test","triangle":0,"part":0})
+            );
+            reference.data.fill([255; 3]);
+            let white = check(&reference, false, false);
+            assert!(!white.1);
+            assert_eq!(white, check(&reference, true, false));
+            reference.data.fill([0; 3]);
+            let dark = check(&reference, true, true);
+            assert_eq!(
+                dark.0["1"]["brightness"],
+                json!({"passed":null,"metrics":null})
+            );
+            assert_eq!(dark.0["1"]["metrics"]["iou"], 1.);
+            assert_eq!(dark, check(&reference, false, true));
             let small = render(&stage, &parts, &map, &camera, 0, 0, StripOwners).unwrap();
             assert_eq!(small.owner.len(), W * W);
             for (i, p) in small.owner.into_iter().enumerate() {

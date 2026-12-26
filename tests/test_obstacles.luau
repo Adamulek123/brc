@@ -1,4 +1,4 @@
--- From the checkout root: lune run scripts/test_obstacles.luau [trials] [baseline.luau] [compat]
+-- lune run tests/test_obstacles.luau [trials] [baseline.luau] [compat]
 -- Without a baseline, one shape per call exercises the unculled narrow phase.
 local fs=require("@lune/fs")
 local r=require("@lune/roblox")
@@ -69,6 +69,32 @@ crossing(center-V.xAxis*8,center+V.xAxis*8,translated,translated)
 crossing(V.zero,V.zero,{frame=C.new(10000,0,0),radius=0.5},{frame=C.new(-10000,0,0),radius=0.5})
 local thin={frame=C.new(0,0.011,0),size=V.new(2000,1e-6,1)}
 crossing(V.zero,V.zero,thin,thin)
+
+-- A swept hit can end outside the padded shape. Later solver passes
+-- must ignore the old position, even for partially pinned vertices.
+for _,shape in {{frame=C.new(),size=V.one},{frame=C.new(),radius=0.5}} do
+    local edge=(V.one*0.5+V.one*0.012).X
+    local crossingPoint={old=-V.xAxis*2,rest=V.xAxis*2,pin=0.5}
+    local pinned={old=V.zero,rest=V.zero,pin=1}
+    local miss={old=V.new(-2,edge+0.001,0),rest=V.new(2,edge+0.001,0),pin=0}
+    local sim={points={crossingPoint,pinned,miss},extra={}}
+    setObstacles(sim,C.new(),{shape})
+    for _,sweep in {false,true} do
+        reset(sim)
+        points(sim,sim.extra,sweep)
+        assert(sim.contacts==(sweep and 1 or 0))
+        local expected=sweep and -V.xAxis*edge or crossingPoint.rest
+        assert((crossingPoint.x-expected).Magnitude<1e-6)
+        assert(pinned.x==pinned.rest and miss.x==miss.rest)
+    end
+end
+
+-- A static box boundary is a miss. An interior tie still projects along X.
+local boundary=V.one*0.5+V.one*0.012
+local box={points={{x=boundary,pin=0},{x=V.zero,pin=0}},extra={},contacts=0}
+setObstacles(box,C.new(),{{frame=C.new(),size=V.one}})
+points(box,box.extra,false)
+assert(box.contacts==1 and box.points[1].x==boundary and box.points[2].x==V.xAxis*boundary.X)
 
 -- Only the first sphere overlaps initially. For faces only the pinned end
 -- reaches its center, but the free edge moves into the second sphere.

@@ -10,6 +10,7 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).parent))
 from cycles_device import configure
+from light_fit import studio_rig
 from scene_export import load
 
 
@@ -24,26 +25,8 @@ def render(name, root, out):
     scene.render.image_settings.file_format = "PNG"
     scene.render.film_transparent = True
     scene.render.image_settings.color_mode = "RGBA"
-    scene.world = bpy.data.worlds.new("Studio")
-    scene.world.color = (0.4, 0.4, 0.4)
-    points = [
-        o.matrix_world @ Vector(v)
-        for o in scene.objects
-        if o.type == "MESH"
-        for v in o.bound_box
-    ]
-    lo = Vector(map(min, zip(*points)))
-    hi = Vector(map(max, zip(*points)))
-    center = (lo + hi) * 0.5
-    scale = (hi - lo).length
-    for offset, power in [((-0.6, -0.75, 0.9), 50), ((0.8, 0.4, 0.4), 90)]:
-        bpy.ops.object.light_add(type="AREA", location=center + Vector(offset) * scale)
-        light = bpy.context.object
-        light.rotation_euler = (
-            (center - light.location).to_track_quat("-Z", "Y").to_euler()
-        )
-        light.data.size = scale * 0.6
-        light.data.energy = scale**2 * power
+    meshes = [obj for obj in scene.objects if obj.type == "MESH"]
+    center, scale = studio_rig(scene, meshes)
     bpy.ops.object.camera_add()
     cam = scene.camera = bpy.context.object
     cam.data.angle = math.radians(40)

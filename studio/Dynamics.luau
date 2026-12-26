@@ -5,6 +5,18 @@ local function frameOf(scene,v)
     return CFrame.fromMatrix(p,Vector3.new(v[1],v[5],v[9]).Unit,Vector3.new(v[2],v[6],v[10]).Unit)
 end
 
+-- Each decoded packet owns distinct joint tables. Only live native rigs
+-- should keep their converted poses alive, even if sampled handles remain.
+local nativeFrames=setmetatable({}, {__mode="kv"})
+local function poseFrames(scene,data)
+    local frames=nativeFrames[data]
+    if frames then return frames end
+    frames={}
+    for k,pose in data.poses do frames[k]=frameOf(scene,pose) end
+    nativeFrames[data]=table.freeze(frames)
+    return frames
+end
+
 local function skeleton(scene,skin,mesh)
     local byName,ordered,byIndex = {},{},{}
     for i,name in skin.names do byName[name]=i end
@@ -24,8 +36,7 @@ local function skeleton(scene,skin,mesh)
         bone.Name = label
         bone:SetAttribute("SourceJoint",name)
         bone.CFrame = parent and parent.rest:ToObjectSpace(rest) or rest
-        local record = {rest=rest,id=id,bone=bone,parent=parent,frames={}}
-        for k,pose in data.poses do record.frames[k]=frameOf(scene,pose) end
+        local record = {rest=rest,id=id,bone=bone,parent=parent,frames=poseFrames(scene,data)}
         byIndex[i]=record
         table.insert(ordered,record)
         return record
@@ -63,10 +74,10 @@ end
 -- Verlet integration with fixed timesteps, distance constraints and sphere contacts.
 -- Points sharing an original vertex stay welded across UV, normal and part splits.
 local function clothState(scene,tracks,level,opts)
-    local sim={points={},faces={},links={},carry=0,steps=0,colliders=collisionShapes(scene),wind=Vector3.zero,
+    local sim={points={},faces={},links={},carry=0,steps=0,wind=opts.wind or Vector3.zero,
+        colliders=opts.collisions==false and {} or collisionShapes(scene),
         edges={},edgeGrid={},buckets={},long={},surfaces={},meshContacts=0,edgeContacts=0,
         grid={},contacts=0,selfContacts=0,faceContacts=0,extra={}}
-    if opts.collisions==false then sim.colliders={} end
     for _,s in sim.colliders do
         if s.rigid and #s.keys>1 then
             for _,track in tracks do
@@ -75,13 +86,15 @@ local function clothState(scene,tracks,level,opts)
         end
     end
     local groups={}
-    local length,count=0,0
+    local allPinned=true
+    local length,count,fixedLinks=0,0,0
     local objects,edges={},{}
     local function edge(a,b,opposite)
         if a==b then return end
         if a.index>b.index then a,b=b,a end
         local key=a.index*1000000+b.index
         local other=edges[key]
+        local strength=1
         if not other then
             if a.group then
                 if opts.edgeCollision~=false then table.insert(sim.edges,{a,b}) end
@@ -90,9 +103,17 @@ local function clothState(scene,tracks,level,opts)
                 count+=1
             end
             edges[key]=opposite
-            table.insert(sim.links,{a,b,(a.rest-b.rest).Magnitude,1})
         elseif other~=opposite then
-            table.insert(sim.links,{other,opposite,(other.rest-opposite.rest).Magnitude,0.12})
+            a,b,strength=other,opposite,0.12
+        else
+            return
+        end
+        -- Animation moves pin targets, but two fully pinned endpoints always have zero mobility.
+        local rest=(a.rest-b.rest).Magnitude
+        if a.pin==1 and b.pin==1 then
+            fixedLinks+=1
+        else
+            table.insert(sim.links,{a,b,rest,strength})
         end
     end
     for _,track in tracks do
@@ -115,6 +136,7 @@ local function clothState(scene,tracks,level,opts)
                 if not point then
                     local x=piece.mesh:GetPosition(v.id)
                     point={rest=x,x=x,old=x,pin=info[2],refs={},index=#sim.points+1}
+                    if point.pin~=1 then allPinned=false end
                     point.group=groups[src.name]
                     point.target=x
                     if point.pin>0 and opts.animatedPins~=false then
@@ -139,6 +161,9 @@ local function clothState(scene,tracks,level,opts)
         end
     end
     if count>0 then sim.cell=math.max(0.001,length/count*1.35) end
+    sim.linkCount=#sim.links+fixedLinks
+    -- Targets animate, but pin weights are fixed for the lifetime of the cloth.
+    sim.iterations=if allPinned and #sim.points>0 then 0 else 5
     return sim
 end
 
@@ -156,7 +181,13 @@ local function stepCloth(sim,seconds,advance)
             p.x=(x+(x-p.old)*0.989+accel):Lerp(p.target,p.pin)
             p.old=x
         end
-        for iteration=1,5 do
+        if sim.iterations==0 and sim.cell then
+            -- The skipped self-contact grid would reject a NaN key before upload.
+            for _,p in sim.points do
+                if p.group and p.x~=p.x then error("NaN in self-contact position") end
+            end
+        end
+        for iteration=1,sim.iterations do
             for _,e in sim.links do
                 local a,b=e[1],e[2]
                 local d=b.x-a.x
@@ -209,9 +240,13 @@ local function clothStats(sim)
         if p.pin==1 then drift=math.max(drift,(p.x-p.target).Magnitude) end
         motion=math.max(motion,delta)
         if p.pin<1 then minFree=math.min(minFree,p.x.Y) end
-        depth=math.max(depth,penetration(p,sim.colliders),penetration(p,sim.extra))
     end
-    return {steps=sim.steps,points=#sim.points,links=#sim.links,displacement=motion,pinDrift=drift,
+    local count=#sim.colliders+#sim.extra
+    if count>0 then
+        local bounds=count>=4 and #sim.points>=64 and clothBounds(sim,false)
+        depth=math.max(penetration(sim.points,sim.colliders,bounds),penetration(sim.points,sim.extra,bounds))
+    end
+    return {steps=sim.steps,points=#sim.points,links=sim.linkCount,displacement=motion,pinDrift=drift,
         meshContacts=sim.meshContacts,edgeContacts=sim.edgeContacts,
         penetration=depth,meanX=center.X/math.max(1,#sim.points),meanY=center.Y/math.max(1,#sim.points),
         contacts=sim.contacts,faceContacts=sim.faceContacts,selfContacts=sim.selfContacts,minFreeY=minFree<math.huge and minFree or nil}

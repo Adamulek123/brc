@@ -2,17 +2,39 @@
 //! Decode and reduce one image at a time when the full stack would exceed
 //! the normal allowance. External images still use the ordinary read limit.
 use super::{Context, Pixels, Result, ensure};
-pub(super) fn divisor(
-    images: &[gltf::Image],
-    used: &[bool],
-    alpha: &[bool],
-    bin: &[u8],
-) -> Result<usize> {
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Usage {
+    pub color: bool,
+    pub data: bool,
+    pub alpha: bool,
+}
+
+impl Usage {
+    pub fn used(self) -> bool {
+        self.color || self.data
+    }
+
+    pub fn mixed(self) -> bool {
+        self.color && self.data
+    }
+}
+
+pub(super) fn check_dimensions(width: usize, height: usize) -> Result<()> {
+    ensure!(
+        (1..=4096).contains(&width) && (1..=4096).contains(&height),
+        "invalid texture size"
+    );
+    Ok(())
+}
+
+pub(super) fn divisor(images: &[gltf::Image], usage: &[Usage], bin: &[u8]) -> Result<usize> {
     const MIB: usize = 1024 * 1024;
     let mut sizes = Vec::new();
     let mut total = 0usize;
-    for (i, image) in images.iter().enumerate() {
-        if !used[i] {
+    let mut fixed = 0;
+    for (image, planes) in images.iter().zip(usage) {
+        if !planes.used() {
             continue;
         }
         let gltf::image::Source::View { view, mime_type } = image.source() else {
@@ -35,23 +57,25 @@ pub(super) fn divisor(
             }
             _ => anyhow::bail!("unsupported texture type"),
         };
-        ensure!(
-            (1..=4096).contains(&w) && (1..=4096).contains(&h),
-            "invalid texture size"
-        );
-        let channels = 3 + usize::from(alpha[i]);
+        check_dimensions(w, h)?;
+        let channels = 3 + usize::from(planes.alpha);
         total += w * h * channels;
         ensure!(total <= 512 * MIB, "texture decode work limit exceeded");
-        sizes.push((w, h, channels));
+        if planes.mixed() {
+            fixed += w * h * channels;
+        } else {
+            sizes.push((w, h, channels));
+        }
     }
     let mut div = 1;
     while total > 96 * MIB {
         ensure!(div < 4096, "texture budget exceeded");
         div *= 2;
-        total = sizes
-            .iter()
-            .map(|&(w, h, c)| w.div_ceil(div) * h.div_ceil(div) * c)
-            .sum();
+        total = fixed
+            + sizes
+                .iter()
+                .map(|&(w, h, c)| w.div_ceil(div) * h.div_ceil(div) * c)
+                .sum::<usize>();
     }
     Ok(div)
 }
@@ -97,16 +121,21 @@ impl Pixels {
         let tables = srgb.then(transfers);
         let width = self.width.div_ceil(div);
         let height = self.height.div_ceil(div);
-        let mut data = Vec::with_capacity(width * height * 3);
-        let mut alpha = Vec::with_capacity(if self.alpha.is_empty() {
-            0
+        use rayon::prelude::*;
+        let mut data = vec![0; width * height * 3];
+        let mut alpha = if self.alpha.is_empty() {
+            vec![]
         } else {
-            width * height
-        });
-        for y in (0..self.height).step_by(div) {
-            for x in (0..self.width).step_by(div) {
+            vec![0; width * height]
+        };
+        // Each task writes complete, disjoint rows. Avoid temporary planes,
+        // nested pools and parallel dispatch for small textures.
+        let row = |r: usize, rgb: &mut [u8], mut coverage: Option<&mut [u8]>| {
+            let y = r * div;
+            let h = div.min(self.height - y);
+            for (i, pixel) in rgb.chunks_exact_mut(3).enumerate() {
+                let x = i * div;
                 let w = div.min(self.width - x);
-                let h = div.min(self.height - y);
                 let n = (w * h) as u64;
                 let mut sum = [n / 2; 4];
                 for row in y..y + h {
@@ -118,21 +147,36 @@ impl Pixels {
                             });
                         }
                     }
-                    if !self.alpha.is_empty() {
+                    if coverage.is_some() {
                         sum[3] += self.alpha[start..start + w]
                             .iter()
                             .map(|&a| u64::from(a))
                             .sum::<u64>();
                     }
                 }
-                for c in &sum[..3] {
-                    let avg = (c / n) as usize;
-                    data.push(tables.map_or(avg as u8, |(_, encode)| encode[avg]));
+                for c in 0..3 {
+                    let avg = (sum[c] / n) as usize;
+                    pixel[c] = tables.map_or(avg as u8, |(_, encode)| encode[avg]);
                 }
-                if !self.alpha.is_empty() {
-                    alpha.push((sum[3] / n) as u8);
+                if let Some(a) = coverage.as_deref_mut() {
+                    a[i] = (sum[3] / n) as u8;
                 }
             }
+        };
+        let stride = width * 3;
+        if self.width * self.height < 512 * 512 || height < 4 {
+            for (i, rgb) in data.chunks_exact_mut(stride).enumerate() {
+                row(i, rgb, alpha.get_mut(i * width..(i + 1) * width))
+            }
+        } else if alpha.is_empty() {
+            data.par_chunks_mut(stride)
+                .enumerate()
+                .for_each(|(i, rgb)| row(i, rgb, None));
+        } else {
+            data.par_chunks_mut(stride)
+                .zip(alpha.par_chunks_mut(width))
+                .enumerate()
+                .for_each(|(i, (rgb, a))| row(i, rgb, Some(a)));
         }
         Self {
             width,
@@ -148,7 +192,7 @@ impl Pixels {
 pub(super) fn filtered(
     material: &super::Material,
     images: &[Option<Pixels>],
-    width: usize,
+    [width, height]: [usize; 2],
 ) -> Vec<(super::Map, Pixels)> {
     use super::Vec2;
     let span = if material.min.min_element() < -0.0001 || material.max.max_element() > 1.0001 {
@@ -169,9 +213,9 @@ pub(super) fn filtered(
         let image = images[map.index].as_ref().expect("referenced image");
         let size = Vec2::new(image.width as f32, image.height as f32);
         let matrix = map.transform.unwrap_or_default().matrix2;
-        let minification = ((size * matrix.x_axis).length() * span.x)
-            .min((size * matrix.y_axis).length() * span.y)
-            / (width - 4) as f32;
+        let dx = (size * matrix.x_axis).length() * span.x / (width - 4) as f32;
+        let dy = (size * matrix.y_axis).length() * span.y / (height - 4) as f32;
+        let minification = dx.min(dy);
         if minification < 4. {
             continue;
         }
@@ -188,6 +232,58 @@ pub(super) fn filtered(
         }
     }
     filtered
+}
+
+#[test]
+fn shared_color_and_data_planes_are_charged_at_full_size() {
+    use serde_json::json;
+    // The sizing pass needs only the image dimensions.
+    let mut header = [0; 24];
+    header[16..].copy_from_slice(&4096u32.to_be_bytes().repeat(2));
+    let doc = gltf::Document::from_json(
+        serde_json::from_value(json!({
+            "asset":{"version":"2.0"},
+            "buffers":[{"byteLength":24}],
+            "bufferViews":[{"buffer":0, "byteLength":24}],
+            "images": vec![json!({"bufferView":0,"mimeType":"image/png"}); 6]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let images: Vec<_> = doc.images().collect();
+    let mut usage = [Usage {
+        color: true,
+        ..Usage::default()
+    }; 6];
+    assert_eq!(divisor(&images, &usage, &header).unwrap(), 2);
+    usage[0].data = true;
+    assert_eq!(divisor(&images, &usage, &header).unwrap(), 4);
+    usage[1].data = true;
+    assert!(divisor(&images, &usage, &header).is_err());
+}
+
+#[test]
+fn filter_uses_each_interior_axis() {
+    let mut m = super::tinted_material(
+        serde_json::json!({"normalTexture":{"index":0}}),
+        glam::Vec4::ONE,
+    )
+    .unwrap();
+    let images = [Some(Pixels {
+        width: 256,
+        height: 512,
+        data: vec![0; 256 * 512 * 3],
+        alpha: vec![],
+    })];
+    let level = filtered(&m, &images, [64, 128]);
+    assert_eq!((level[0].1.width, level[0].1.height), (64, 128));
+    assert!(filtered(&m, &images, [128, 64]).is_empty());
+    m.normal
+        .as_mut()
+        .unwrap()
+        .transform([0.; 2], std::f32::consts::FRAC_PI_2, [1.; 2])
+        .unwrap();
+    assert_eq!(filtered(&m, &images, [128, 64]).len(), 1);
 }
 
 #[test]
@@ -225,4 +321,44 @@ fn srgb_reductions_average_linear_light_and_keep_alpha_linear() {
     assert_eq!(color.data, [188; 3]);
     assert_eq!(color.alpha, [128]);
     assert_eq!(image.box_filter(2, false).data, [128; 3]);
+}
+
+#[test]
+fn parallel_filter_matches_individual_strips() {
+    let (w, h) = (523usize, 515usize);
+    for alpha in [false, true] {
+        let p = Pixels {
+            width: w,
+            height: h,
+            data: (0..3 * w * h)
+                .map(|i| (i.wrapping_mul(17) ^ (i >> 8)) as u8)
+                .collect(),
+            alpha: if alpha {
+                (0..w * h).map(|i| (i / 7) as u8).collect()
+            } else {
+                vec![]
+            },
+        };
+        for s in [false, true] {
+            let out = p.box_filter(8, s);
+            for (i, rows) in p.data.chunks(w * 3 * 8).enumerate() {
+                let single = Pixels {
+                    width: w,
+                    height: rows.len() / (3 * w),
+                    data: rows.to_vec(),
+                    alpha: if alpha {
+                        p.alpha[i * 8 * w..((i + 1) * 8 * w).min(w * h)].to_vec()
+                    } else {
+                        vec![]
+                    },
+                }
+                .box_filter(8, s);
+                let n = out.width;
+                assert_eq!(single.data, out.data[i * 3 * n..(i + 1) * 3 * n]);
+                if alpha {
+                    assert_eq!(single.alpha, out.alpha[i * n..(i + 1) * n]);
+                }
+            }
+        }
+    }
 }

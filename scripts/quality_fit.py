@@ -68,39 +68,33 @@ def brc(folder, args, log):
     return proc.returncode, reply["result"]
 
 
+def limit_args(limits):
+    for field, value in limits.items():
+        yield "--" + field.replace("_", "-")
+        yield str(value)
+
+
 def compile_fit(exe, model, folder, key, limits, row):
     folder.mkdir()
-    options = ["--coverage-control", "--brief"]
-    for field, value in limits.items():
-        options.extend(["--" + field.replace("_", "-"), str(value)])
+    options = ["--coverage-control", "--brief", *limit_args(limits)]
     if key in {"adaptive", "baked"}:
         options.append("--adaptive")
     if key == "baked":
         options.append("--bake-normals")
     code, result = brc(folder, [exe, "fit", model["path"], *options], "reply.json")
-    expected = {
-        "triangles": limits["triangles"],
-        "mesh_parts": limits["parts"],
-        "texture_rgba_bytes": limits["texture_bytes"],
-        "packet_bytes": limits["packet_bytes"],
-    }
     require(
-        result["limits"] == expected
-        and result["visual"] == "coverage_control"
+        result["visual"] == "coverage_control"
         and result.get("adaptive", False) is (key in {"adaptive", "baked"})
         and result.get("bake_normals", False) is (key == "baked"),
         "fit policy mismatch",
     )
     path = folder / "candidate.rbxmx"
-    row.update(verify_fit(model, "standard", folder, path, code, result))
+    require(sha(Path(model["path"])) == model["sha256"], "source changed during fit")
+    row.update(verify_fit(model, "standard", folder, path, code, result, limits=limits))
     row["source_sha256"] = model["sha256"]
     if code:
         refusal(row, result)
         return None
-    require(all(row["actual"][k] <= n for k, n in expected.items()), "over budget")
-    require(
-        all(row[k] == row["coverage"][k] for k in ("color", "iou")), "coverage mismatch"
-    )
     row["packet_sha256"] = packet_cost(path)[1]
     code, checked = brc(
         folder, [exe, "verify", path, "--sha256", row["module_sha256"]], "verify.json"
@@ -112,12 +106,41 @@ def compile_fit(exe, model, folder, key, limits, row):
         and all(checked[f] == row[f] for f in ("packet_sha256", "module_sha256")),
         "module verification failed",
     )
+    return render_job(key, model["path"], path, row)
+
+
+def render_job(key, source, path, row):
     return {
         "id": key,
-        "source": model["path"],
+        "source": str(source),
         "module": str(path),
         **{k: row[k] for k in ("source_sha256", "module_sha256", "packet_sha256")},
     }
+
+
+def render_lighting(
+    blender, work, jobs, *, straight_alpha, share_quality_renders=False, **options
+):
+    if not jobs:
+        return
+    (work / "lights.json").write_text(json.dumps(jobs), encoding="utf-8")
+    command = [
+        blender,
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "--python",
+        ROOT / "scripts/verify_lighting.py",
+        "--",
+        work,
+    ]
+    if straight_alpha:
+        command.append("--straight-alpha")
+    if share_quality_renders:
+        command.append("--share-quality-renders")
+    subprocess.run(command, check=True, **options)
 
 
 def score(row, light):
@@ -149,7 +172,9 @@ def score(row, light):
         row["status"] = "lighting"
     row["worst_iou"] = min(masks)
     row["worst_color"] = max(colors)
-    row["worst_fraction"] = max((1 - min(masks)) / 0.05, max(colors) / 0.06)
+    row["worst_fraction"] = max(
+        (1 - row["worst_iou"]) / 0.05, row["worst_color"] / 0.06
+    )
 
 
 def choose(rows, bake_normals=False):
@@ -212,28 +237,17 @@ def search(exe, model, work, blender, report):
         ) as exc:
             rows[key].update(status="invalid", error=str(exc))
     if jobs:
-        (work / "lights.json").write_text(json.dumps(jobs), encoding="utf-8")
         verify_geometry(blender, work, jobs, rows, colors=True)
         with (work / "blender.log").open("wb") as log:
-            subprocess.run(
-                [
-                    blender,
-                    "-b",
-                    "--factory-startup",
-                    "--disable-autoexec",
-                    "--python-exit-code",
-                    "1",
-                    "--python",
-                    ROOT / "scripts/verify_lighting.py",
-                    "--",
-                    work,
-                    "--straight-alpha",
-                    "--share-quality-renders",
-                ],
+            render_lighting(
+                blender,
+                work,
+                jobs,
+                straight_alpha=True,
+                share_quality_renders=True,
                 cwd=work,
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                check=True,
                 timeout=2400,
             )
         origins = {}

@@ -3,12 +3,20 @@ mod attachments;
 mod blend;
 mod charts;
 mod components;
+mod extent;
+mod fittings;
+mod glazing;
+mod hollow;
 mod panels;
+mod relief;
+
 pub(crate) use blend::check_blend_size;
 mod direct;
+mod gloss;
 mod lighting;
 mod normal_bake;
 mod raster;
+pub(crate) use raster::decode_vertex;
 mod search;
 pub(crate) use search::{FitGroup, fit_profiles};
 pub(crate) const FIT_IOU: f64 = raster::IOU;
@@ -31,16 +39,25 @@ struct Tile {
     #[serde(skip)]
     fit_height: Option<usize>,
     #[serde(skip)]
+    clear_wall: Option<f32>,
+    #[serde(skip)]
     strips: Option<std::sync::Arc<direct::strips::Plan>>,
     #[serde(skip)]
     constant: bool,
     #[serde(skip)]
+    glossy_coat: f32,
+    #[serde(skip)]
+    clear_sheet: bool,
+    #[serde(skip)]
     panel: Option<panels::Plan>,
+    #[serde(skip)]
+    relief: Option<relief::Plan>,
+
     double_sided: bool,
 }
 #[derive(Deserialize, Serialize)]
 struct Stage {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     basis: Option<[[f32; 4]; 4]>,
     #[serde(default)]
     lamps: Vec<Lamp>,
@@ -75,6 +92,13 @@ struct Object {
     uv: Vec<[f32; 2]>,
     samples: Vec<[usize; 2]>,
 }
+
+fn sole_material_user(objects: &[Object], id: usize) -> Option<&Object> {
+    let mut users = objects.iter().filter(|o| o.groups[0].material == id);
+    let first = users.next()?;
+    users.next().is_none().then_some(first)
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Skin {
     names: Vec<String>,
@@ -118,21 +142,85 @@ impl LampKey {
         // The player constructs a CFrame from the first two columns.
         // Reject non-rigid inputs before normalizing those axes in Luau.
         let m = &self.frame;
-        let column = |i: usize| [m[i], m[i + 4], m[i + 8]];
+        let column = |i: usize| glam::Vec3::new(m[i], m[i + 4], m[i + 8]);
         let [a, b, c] = [column(0), column(1), column(2)];
-        let norm = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>();
-        let det = a[0] * (b[1] * c[2] - b[2] * c[1])
-            + a[1] * (b[2] * c[0] - b[0] * c[2])
-            + a[2] * (b[0] * c[1] - b[1] * c[0]);
         m.iter().all(|x| x.is_finite())
-            && [a, b, c].into_iter().all(|v| (norm(v) - 1.).abs() < 1e-4)
-            && (det - 1.).abs() < 1e-4
+            && [a, b, c]
+                .into_iter()
+                .all(|v| (v.length_squared() - 1.).abs() < 1e-4)
+            && [a.dot(b), b.dot(c), c.dot(a)]
+                .into_iter()
+                .all(|d| d.abs() < 1e-4)
+            && (a.dot(b.cross(c)) - 1.).abs() < 1e-4
             && self.color.iter().all(|x| (0.0..=1.0).contains(x))
             && (0.0..=180.).contains(&self.angle)
             && (0.01..=60.).contains(&self.range)
             && (0.0..=1000.).contains(&self.brightness)
             && self.size.iter().all(|x| (0.001..=2048.).contains(x))
     }
+}
+
+// Match the two axes used by Dynamics.frameOf and the exporter's
+// determinant threshold after normalization. Bone scale is allowed.
+fn skin_frame(frame: &[f32; 12]) -> bool {
+    let axis = |i: usize| glam::Vec3::new(frame[i], frame[i + 4], frame[i + 8]).try_normalize();
+    matches!((axis(0), axis(1)), (Some(x), Some(y)) if x.cross(y).length_squared() >= 0.99999)
+}
+
+fn validate_bones(stage: &Stage) -> Result<()> {
+    use std::collections::HashSet;
+    let bones = stage.bones.as_object().context("invalid bone tracks")?;
+    let mut native = HashSet::new();
+    for skin in stage.objects.iter().filter_map(|obj| obj.skin.as_ref()) {
+        let names = &skin.names;
+        ensure!(
+            (1..=200).contains(&names.len())
+                && names.len() == skin.rest.len()
+                && skin.rest.iter().all(skin_frame),
+            "invalid skin bind frames"
+        );
+        let selected: HashSet<_> = names.iter().map(String::as_str).collect();
+        ensure!(selected.len() == names.len(), "duplicate skin joint");
+        for name in names {
+            ensure!(
+                !name.is_empty() && bones.contains_key(name),
+                "invalid skin joint {name}"
+            );
+        }
+        for &name in &selected {
+            // External parents are roots for this skin. A chain of n
+            // joints can have at most n-1 parent links.
+            let mut joint = name;
+            for depth in 1..=names.len() {
+                let Some(parent) = bones[joint]["parent"]
+                    .as_str()
+                    .filter(|p| selected.contains(p))
+                else {
+                    break;
+                };
+                ensure!(depth < names.len(), "cyclic skin hierarchy at {name}");
+                joint = parent;
+            }
+        }
+        native.extend(selected);
+    }
+    // Sampled rigs also expose every pose through the joint API.
+    for (name, bone) in bones {
+        let poses = bone["poses"].as_array().context("invalid bone poses")?;
+        ensure!(
+            poses.len() == stage.times.len(),
+            "invalid pose count for {name}"
+        );
+        let skinned = native.contains(name.as_str());
+        for pose in poses {
+            let frame = <[f32; 12]>::deserialize(pose).context("invalid bone frame")?;
+            ensure!(
+                frame.iter().all(|x| x.is_finite()) && (!skinned || skin_frame(&frame)),
+                "invalid bone frame for {name}"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Serialize)]
@@ -414,8 +502,13 @@ pub(crate) fn blender_command() -> Result<Command> {
     Ok(command)
 }
 
-fn extract(args: &Args, input: &Path, dir: &Path, size: usize) -> Result<Option<String>> {
-    let frames = frames(args.frames.as_deref())?;
+fn extract(
+    args: &Args,
+    input: &Path,
+    dir: &Path,
+    size: usize,
+    frames: Vec<i32>,
+) -> Result<Option<String>> {
     fs::create_dir(dir)?;
     if args.direct_blend {
         return blend::export(input, frames, &[(dir.to_owned(), size)])
@@ -543,6 +636,14 @@ fn maps(
     Ok(entries.into_iter().flatten().collect())
 }
 
+fn normalize_vertex(v: &mut [f32; 6], center: [f32; 3], scale: f32) -> Result<()> {
+    for (x, c) in v[..3].iter_mut().zip(center) {
+        *x = (*x - c) * scale;
+    }
+    ensure!(v.iter().all(|x| x.abs() <= 2.), "invalid normalized vertex");
+    Ok(())
+}
+
 fn sample(
     root: &Path,
     key: [usize; 2],
@@ -554,14 +655,10 @@ fn sample(
     ensure!(data.len() == 24 * count, "invalid vertex buffer");
     data.chunks_exact(24)
         .map(|p| {
-            let v: [f32; 6] = std::array::from_fn(|i| {
-                let x = f32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
-                if i < 3 { (x - center[i]) * scale } else { x }
+            let mut v = std::array::from_fn(|i| {
+                f32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap())
             });
-            ensure!(
-                v.iter().all(|x| x.is_finite() && x.abs() <= 2.),
-                "invalid normalized vertex"
-            );
+            normalize_vertex(&mut v, center, scale)?;
             Ok(v)
         })
         .collect()
@@ -571,7 +668,7 @@ fn seam_flags(pos: &[[f32; 3]], uv: &[[f32; 2]]) -> Vec<meshopt::SimplifyVertex>
     let mut seen = std::collections::HashMap::with_capacity(pos.len());
     let mut flags = vec![meshopt::SimplifyVertex::None; pos.len()];
     for (i, p) in pos.iter().enumerate() {
-        let first = *seen.entry(p.map(f32::to_bits)).or_insert(i);
+        let first = *seen.entry(position_key(*p)).or_insert(i);
         if uv[i] != uv[first] {
             flags[i] = meshopt::SimplifyVertex::Protect;
             flags[first] = meshopt::SimplifyVertex::Protect;
@@ -620,6 +717,61 @@ pub(crate) fn pack_lod(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Vec<
         .unwrap()
 }
 
+fn attributes(verts: &[[f32; 6]], uv: &[[f32; 2]]) -> Vec<f32> {
+    verts
+        .iter()
+        .zip(uv)
+        .flat_map(|(v, t)| [v[3], v[4], v[5], t[0], t[1]])
+        .collect()
+}
+
+fn relax_seams(flags: &mut [meshopt::SimplifyVertex]) {
+    for flag in flags {
+        if *flag == meshopt::SimplifyVertex::Protect {
+            *flag = meshopt::SimplifyVertex::Priority;
+        }
+    }
+}
+
+fn reduce_preserving_folds(
+    idx: &[u32],
+    pos: &[[f32; 3]],
+    attr: &[f32],
+    flags: &[meshopt::SimplifyVertex],
+    target: usize,
+) -> Vec<u32> {
+    meshopt::simplify_with_attributes_and_locks_decoder(
+        idx,
+        pos,
+        attr,
+        &[0.015, 0.015, 0.015, 0.15, 0.15],
+        20,
+        flags,
+        target,
+        0.075,
+        meshopt::SimplifyOptions::Permissive
+            | meshopt::SimplifyOptions::ErrorClamped
+            | meshopt::SimplifyOptions::PreserveFolds,
+        None,
+    )
+}
+
+// A highly reduced backlit assembly can lose the thin support rings
+// behind its panels. Preserve angular coverage within the same part budget.
+fn rail_trim(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]], budget: usize) -> Option<Vec<u32>> {
+    if idx.len() > 300_000 || verts.len() > 150_000 || budget < 256 || idx.len() < budget * 6 {
+        return None;
+    }
+    let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
+    let flags = attachments::rails(idx, &pos, budget)?;
+    let attr = attributes(verts, uv);
+    let reduced = reduce_preserving_folds(idx, &pos, &attr, &flags, budget * 3);
+    if !reduced.is_empty() && reduced.len() <= budget * 3 && !loses_extent(&pos, idx, &reduced) {
+        return Some(meshopt::optimize_vertex_cache(&reduced, verts.len()));
+    }
+    None
+}
+
 fn optimize(
     idx: &[u32],
     verts: &[[f32; 6]],
@@ -635,22 +787,14 @@ fn optimize(
     }
     let mut result: Vec<Vec<u32>> = vec![];
     let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
-    let attr: Vec<f32> = verts
-        .iter()
-        .zip(uv)
-        .flat_map(|(v, t)| [v[3], v[4], v[5], t[0], t[1]])
-        .collect();
+    let attr = attributes(verts, uv);
     // At very high reduction ratios a sequence of full-size regular,
     // permissive and retry passes spends most of its time on vertices that
     // cannot survive. Start with one attribute-aware pass. Anchor extrema so
     // that broad planar sections and long narrow projections retain scale.
     if fit && lods == 1 && idx.len() / 3 >= 32 * budget {
         let mut flags = seam_flags(&pos, uv);
-        for flag in &mut flags {
-            if *flag == meshopt::SimplifyVertex::Protect {
-                *flag = meshopt::SimplifyVertex::Priority;
-            }
-        }
+        relax_seams(&mut flags);
         let mut bounds = [idx[0] as usize; 6];
         for &v in idx {
             let i = v as usize;
@@ -766,26 +910,20 @@ fn optimize(
                 // A hard lock at every chart junction can strand a large
                 // number of triangles on otherwise planar surfaces. Prefer
                 // those junctions, while allowing a bounded collapse.
-                let mut priority = seam_flags(&pos, uv);
-                for flag in &mut priority {
-                    if *flag == meshopt::SimplifyVertex::Protect {
-                        *flag = meshopt::SimplifyVertex::Priority;
-                    }
+                let mut priority = seams.get_or_insert_with(|| seam_flags(&pos, uv)).clone();
+                relax_seams(&mut priority);
+                let reduce = |flags: &[meshopt::SimplifyVertex]| {
+                    reduce_preserving_folds(idx, &pos, &attr, flags, target)
+                };
+                let mut retry = reduce(&priority);
+                if mode == Reduction::AdaptiveRedistribute
+                    && !retry.is_empty()
+                    && retry.len() < last.len()
+                    && loses_extent(&pos, idx, &retry)
+                {
+                    extent::lock_faces(idx, &pos, &mut priority);
+                    retry = reduce(&priority);
                 }
-                let retry = meshopt::simplify_with_attributes_and_locks_decoder(
-                    idx,
-                    &pos,
-                    &attr,
-                    &[0.015, 0.015, 0.015, 0.15, 0.15],
-                    20,
-                    &priority,
-                    target,
-                    0.075,
-                    meshopt::SimplifyOptions::Permissive
-                        | meshopt::SimplifyOptions::ErrorClamped
-                        | meshopt::SimplifyOptions::PreserveFolds,
-                    None,
-                );
                 if !retry.is_empty() && retry.len() < last.len() && !loses_extent(&pos, idx, &retry)
                 {
                     last = retry;
@@ -850,14 +988,75 @@ fn reduced_normals_respect_splits_and_preserve_aligned_sources() {
 }
 
 fn pack(verts: &[[f32; 6]], ids: &[usize]) -> String {
-    let mut bytes = Vec::with_capacity(ids.len() * 12);
-    for &id in ids {
-        for (i, x) in verts[id].iter().enumerate() {
+    pack_rows(ids.iter().map(|&id| &verts[id]))
+}
+
+fn pack_all(verts: &[[f32; 6]]) -> String {
+    pack_rows(verts.iter())
+}
+
+fn pack_rows<'a>(rows: impl ExactSizeIterator<Item = &'a [f32; 6]>) -> String {
+    let mut bytes = Vec::with_capacity(rows.len() * 12);
+    for row in rows {
+        for (i, x) in row.iter().enumerate() {
             let q = (x * if i < 3 { 16383. } else { 32767. }).round() as i16;
             bytes.extend(q.to_le_bytes());
         }
     }
     BASE64_STANDARD.encode(bytes)
+}
+
+// Inspect the final grid after all topology and position edits, before
+// pooling builds material ranges. i64 keeps the i16 cross product exact.
+fn prune_collapsed(parts: &mut Vec<Part>, issues: &mut Vec<Value>) -> Result<()> {
+    for part in parts.iter_mut() {
+        if part.keys.len() != 1 || part.skin.is_some() || part.cloth.is_some() {
+            continue;
+        }
+        let packed = BASE64_STANDARD.decode(&part.poses[0])?;
+        let point = |id: u32| {
+            let row = &packed[id as usize * 12..];
+            let at = |i: usize| i64::from(i16::from_le_bytes([row[i], row[i + 1]]));
+            glam::I64Vec3::new(at(0), at(2), at(4))
+        };
+        for (lod, indices) in part.levels.iter_mut().enumerate() {
+            let mut end = 0;
+            for start in (0..indices.len()).step_by(3) {
+                let a = point(indices[start]);
+                let b = point(indices[start + 1]);
+                let c = point(indices[start + 2]);
+                if (b - a).cross(c - a) != glam::I64Vec3::ZERO {
+                    if start != end {
+                        indices.copy_within(start..start + 3, end);
+                    }
+                    end += 3;
+                }
+            }
+            if end < indices.len() {
+                if issues.len() < 1024 {
+                    issues.push(json!({"code":"collapsed_after_packing","object":part.name,
+                        "material":part.material,"lod":lod,"triangles":(indices.len()-end)/3}));
+                }
+                indices.truncate(end);
+            }
+        }
+        // A part must have a drawable index buffer at every LOD.
+        if let Some(mut fallback) = part.levels.iter().position(|l| !l.is_empty()) {
+            for i in 0..part.levels.len() {
+                if part.levels[i].is_empty() {
+                    part.levels[i] = part.levels[fallback].clone();
+                } else {
+                    fallback = i;
+                }
+            }
+        }
+    }
+    parts.retain(|p| !p.levels[0].is_empty());
+    ensure!(
+        !parts.is_empty(),
+        "no usable triangles after position packing"
+    );
+    Ok(())
 }
 
 // Rest positions can be far outside the animated bounds. Preserve their range.
@@ -880,11 +1079,32 @@ fn pack_skin(s: &Skin, ids: &[usize]) -> Value {
     json!({"names":s.names,"rest":s.rest,"bind":BASE64_STANDARD.encode(bytes),"max_error":s.max_error})
 }
 
-// Canonical cyclic ordering keeps opposite winding distinct across UV/normal splits.
-fn winding(tri: &[u32], vertices: &[[f32; 6]]) -> [[u32; 3]; 3] {
+fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+fn packed_vector(bytes: &[u8]) -> glam::Vec3 {
+    let coord = |i: usize| i16::from_le_bytes([bytes[i], bytes[i + 1]]) as f32;
+    glam::Vec3::new(coord(0), coord(2), coord(4))
+}
+
+fn position_key(p: [f32; 3]) -> [u32; 3] {
+    p.map(|v| if v == 0. { 0 } else { v.to_bits() })
+}
+
+// Only shared vertex IDs guarantee coincidence throughout deformation.
+// For static surfaces, weld opposite faces across UV and normal splits.
+fn winding(tri: &[u32], vertices: &[[f32; 6]], deforming: bool) -> [[u32; 3]; 3] {
     let mut keys = [tri[0], tri[1], tri[2]].map(|i| {
+        if deforming {
+            return [i, 0, 0];
+        }
         let p = vertices[i as usize];
-        [p[0], p[1], p[2]].map(|v| if v == 0. { 0 } else { v.to_bits() })
+        position_key([p[0], p[1], p[2]])
     });
     let start = if keys[1] < keys[0] && keys[1] < keys[2] {
         1
@@ -897,9 +1117,29 @@ fn winding(tri: &[u32], vertices: &[[f32; 6]]) -> [[u32; 3]; 3] {
     keys
 }
 
-fn atlas_uv(uv: [f32; 2], [x, y, w]: [usize; 3], size: usize) -> [f32; 2] {
+impl Tile {
+    fn height(&self) -> usize {
+        self.fit_height.unwrap_or(self.rect[2])
+    }
+
+    fn fits(&self, size: usize) -> bool {
+        let [x, y, w] = self.rect;
+        let h = self.height();
+        w > 0 && w <= size && h > 0 && h <= size && x <= size - w && y <= size - h
+    }
+
+    fn small_outline(&self) -> bool {
+        self.rect[2].max(self.height()) <= 32
+    }
+}
+
+fn atlas_uv(uv: [f32; 2], rect: [usize; 3], size: usize) -> [f32; 2] {
+    rect_uv(uv, rect, rect[2], size)
+}
+
+fn rect_uv(uv: [f32; 2], [x, y, w]: [usize; 3], h: usize, size: usize) -> [f32; 2] {
     std::array::from_fn(|axis| {
-        let p = [x, y][axis] as f32 + uv[axis] * w as f32;
+        let p = [x, y][axis] as f32 + uv[axis] * [w, h][axis] as f32;
         (p / size as f32 * 1e7).round() * 1e-7
     })
 }
@@ -910,23 +1150,41 @@ fn geometry(
     samples: Option<&[Vec<[f32; 6]>]>,
     budget: usize,
     lods: usize,
-    conservative: bool,
+    policy: &Args,
     mode: Reduction,
 ) -> Result<(usize, Vec<Part>)> {
+    let conservative = policy.conservative_lods;
     let fit = mode != Reduction::Ordinary;
-    let total: usize = stage
-        .objects
-        .iter()
-        .flat_map(|o| &o.groups)
-        .map(|g| g.indices.len() / 3)
-        .sum();
+    let adaptive = matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute);
+    let is_static = |obj: &Object| {
+        stage.times.len() == 1 && !obj.mesh_collider && obj.skin.is_none() && obj.cloth.is_none()
+    };
+    // An extra outline must leave room for every other material batch,
+    // including both sides when needed. Pooling is not guaranteed.
+    let reserve_parts = adaptive && policy.resource_limits.is_some();
+    let mut reserved = 0;
+    let mut total = 0;
+    for group in stage.objects.iter().flat_map(|o| &o.groups) {
+        total += group.indices.len() / 3;
+        if reserve_parts {
+            reserved += if stage
+                .tiles
+                .get(group.material)
+                .is_some_and(|t| t.double_sided)
+            {
+                2
+            } else {
+                1
+            };
+        }
+    }
     ensure!(total > 0, "empty scene");
     // Dense small details can consume most of a proportional budget. For
     // static requests reserve a quarter by world-space surface area so large
     // low-density panels can retain their hard edges and material boundaries.
     // At extreme reductions neither a dense tiny prop nor a broad flat
     // surface should consume the budget for the whole assembly.
-    let assembly = total / budget.max(1) >= 64 && stage.objects.len() >= 8;
+    let assembly = total / budget >= 64 && stage.objects.len() >= 8;
     let mut areas = samples
         .filter(|_| fit && budget < total && stage.objects.len() > 1)
         .map(|samples| {
@@ -964,25 +1222,39 @@ fn geometry(
     let plain = |obj: &Object| stage.tiles[obj.groups[0].material].constant;
     let redistribute =
         !assembly && stage.tiles.iter().any(|tile| tile.panel.is_some()) && surface > 0.;
-    let weights = if redistribute {
-        let samples = samples.context("missing direct mesh samples")?;
+    let mut gloss_budget = gloss::SEARCH_LIMIT;
+    let mut glass_budget = glazing::SEARCH_LIMIT;
+    let coated = !assembly && surface > 0. && stage.tiles.iter().any(|tile| tile.glossy_coat > 0.);
+    let weights = if (redistribute || coated)
+        && let (Some(samples), Some(areas)) = (samples, &areas)
+    {
         let weights: Vec<_> = stage
             .objects
             .iter()
-            .zip(areas.as_ref().unwrap())
+            .zip(areas)
             .map(|(obj, a)| {
                 let share = obj.groups[0].indices.len() as f64 / (3. * total as f64);
                 let weight = 0.75 * share + 0.25 * a / surface;
-                let mut min = glam::Vec3::splat(f32::INFINITY);
-                let mut max = -min;
-                for v in &samples[obj.samples[0][0]] {
-                    let p = glam::Vec3::from_slice(v);
-                    min = min.min(p);
-                    max = max.max(p);
+                if !redistribute {
+                    // Glossy reflections swing by twice the normal error.
+                    // Mix squared sensitivities of 1 and 4, then distribute
+                    // the fixed budget proportional to their RMS.
+                    let gloss = f64::from(stage.tiles[obj.groups[0].material].glossy_coat);
+                    return weight * (1. + 3. * gloss).sqrt();
                 }
+                let large = || {
+                    let mut min = glam::Vec3::splat(f32::INFINITY);
+                    let mut max = -min;
+                    for v in &samples[obj.samples[0][0]] {
+                        let p = glam::Vec3::from_slice(v);
+                        min = min.min(p);
+                        max = max.max(p);
+                    }
+                    (max - min).max_element() * stage.scale >= 3.
+                };
                 if detail(obj) {
                     weight * 1.5
-                } else if plain(obj) || (max - min).max_element() * stage.scale >= 3. {
+                } else if plain(obj) || large() {
                     weight * 0.9
                 } else {
                     0.2 * share + 0.6 * a / surface
@@ -991,6 +1263,28 @@ fn geometry(
             .collect();
         let sum: f64 = weights.iter().sum();
         Some((weights, sum))
+    } else {
+        None
+    };
+    // A one-sided matched shell can use a double-sided film at source
+    // resolution. Spend only the saved faces on repeated relief.
+    let shell = if redistribute && lods == 1 && stage.tiles.iter().any(|tile| tile.relief.is_some())
+    {
+        stage.objects.iter().enumerate().find_map(|(id, obj)| {
+            let [group] = obj.groups.as_slice() else {
+                return None;
+            };
+            let tile = &stage.tiles[group.material];
+            let p = tile.panel.as_ref()?;
+            if tile.double_sided || p.shelves.is_empty() || !is_static(obj) {
+                return None;
+            }
+            let (weights, sum) = weights.as_ref()?;
+            let allowed = (budget as f64 * weights[id] / sum) as usize;
+            let faces = p.outer_faces(&samples?[obj.samples[0][0]], allowed)?;
+            let spare = allowed - faces.len() / 3;
+            Some((id, faces, spare))
+        })
     } else {
         None
     };
@@ -1020,13 +1314,7 @@ fn geometry(
             if let Some(samples) = samples {
                 let mut vertices = samples[obj.samples[i][0]].clone();
                 for v in &mut vertices {
-                    for (x, c) in v[..3].iter_mut().zip(stage.center) {
-                        *x = (*x - c) * stage.scale
-                    }
-                    ensure!(
-                        v.iter().all(|x| x.is_finite() && x.abs() <= 2.),
-                        "invalid normalized vertex"
-                    );
+                    normalize_vertex(v, stage.center, stage.scale)?;
                 }
                 return Ok(vertices);
             }
@@ -1041,20 +1329,7 @@ fn geometry(
         let bind = read(0)?;
         if let Some(s) = &obj.skin {
             ensure!(
-                !s.names.is_empty()
-                    && s.names.len() <= 200
-                    && s.names.len() == s.rest.len()
-                    && s.names.iter().all(|n| stage
-                        .bones
-                        .get(n)
-                        .and_then(|b| b["poses"].as_array())
-                        .is_some_and(|frames| frames.len() == stage.times.len()
-                            && frames.iter().all(|p| {
-                                p.as_array().is_some_and(|v| {
-                                    v.len() == 12 && v.iter().all(Value::is_number)
-                                })
-                            })))
-                    && s.vertices.len() == bind.len()
+                s.vertices.len() == bind.len()
                     && s.weights.len() == bind.len()
                     && s.weights.iter().all(|row| (1..=4).contains(&row.len())
                         && row.iter().all(
@@ -1070,15 +1345,23 @@ fn geometry(
             !obj.mesh_collider || (obj.cloth.is_none() && obj.skin.is_none()),
             "invalid mesh collider"
         );
+        ensure!(
+            obj.self_distance
+                .is_none_or(|d| obj.cloth.is_some() && d > 0. && d.is_finite()),
+            "invalid cloth self distance on {}",
+            obj.name
+        );
         if let Some(c) = &obj.cloth {
             ensure!(
                 obj.skin.is_none()
-                    && obj.self_distance.is_none_or(|d| d > 0. && d.is_finite())
                     && c.len() == bind.len()
                     && c.iter().all(|p| (0.0..=1.0).contains(&p.1)),
                 "invalid cloth"
             );
         }
+        let animated = obj.samples.iter().any(|key| *key != obj.samples[0]);
+        let deforming = animated || obj.skin.is_some() || obj.cloth.is_some();
+        let mut collapsed = std::collections::HashSet::new();
         let mut sides = std::collections::HashSet::new();
         let two_sided = obj
             .groups
@@ -1092,7 +1375,29 @@ fn geometry(
                 obj.name
             );
             if two_sided {
-                sides.extend(g.indices.chunks_exact(3).map(|t| winding(t, &bind)));
+                sides.extend(
+                    g.indices
+                        .chunks_exact(3)
+                        .map(|t| winding(t, &bind, deforming)),
+                );
+            }
+            if animated {
+                for tri in g.indices.chunks_exact(3) {
+                    if raster::degenerate(&bind, tri) {
+                        collapsed.insert([tri[0], tri[1], tri[2]]);
+                    }
+                }
+            }
+        }
+        // Only re-read poses for objects with a collapsed first sample.
+        // Stop as soon as every such triangle has opened.
+        for i in 1..obj.samples.len() {
+            if collapsed.is_empty() {
+                break;
+            }
+            if obj.samples[i] != obj.samples[i - 1] {
+                let pose = read(i)?;
+                collapsed.retain(|tri| raster::degenerate(&pose, tri));
             }
         }
         let mut tracks = vec![];
@@ -1102,44 +1407,41 @@ fn geometry(
                 .tiles
                 .get(group.material)
                 .context("invalid material")?;
-            let [x, y, w] = tile.rect;
-            let h = tile.fit_height.unwrap_or(w);
-            ensure!(
-                w > 0
-                    && w <= stage.size
-                    && h > 0
-                    && h <= stage.size
-                    && x <= stage.size - w
-                    && y <= stage.size - h,
-                "invalid atlas rectangle"
-            );
+            ensure!(tile.fits(stage.size), "invalid atlas rectangle");
             let mut batches = [Vec::new(), Vec::new()];
+            let mut opening = [Vec::new(), Vec::new()];
             for (i, tri) in idx.chunks_exact(3).enumerate() {
-                if raster::degenerate(&bind, tri) {
+                let closed = raster::degenerate(&bind, tri);
+                if closed && (!animated || collapsed.contains(tri)) {
                     if stage.issues.len() < 1024 {
                         stage.issues.push(json!({"code":"degenerate","object":obj.name,"material":tile.name,"source_triangle":i}));
                     }
                 } else {
                     let mut double = tile.double_sided;
                     if double {
-                        let [a, b, c] = winding(tri, &bind);
+                        let [a, b, c] = winding(tri, &bind, deforming);
                         double = !sides.contains(&[a, c, b]);
                     }
-                    batches[usize::from(double)].extend_from_slice(tri)
+                    let target = if closed { &mut opening } else { &mut batches };
+                    target[usize::from(double)].extend_from_slice(tri)
                 }
             }
-            if tile.double_sided && !batches[0].is_empty() {
-                stage.issues.push(json!({"code":"paired_faces","object":obj.name,"material":tile.name,"faces":batches[0].len()/3}));
+            let paired = (batches[0].len() + opening[0].len()) / 3;
+            if tile.double_sided && paired > 0 {
+                stage.issues.push(json!({"code":"paired_faces","object":obj.name,"material":tile.name,"faces":paired}));
             }
             for (batch, good) in batches.into_iter().enumerate() {
-                if good.is_empty() {
+                let opens = &opening[batch];
+                let faces = (good.len() + opens.len()) / 3;
+                if faces == 0 {
                     continue;
                 }
                 // Allocate proportional budgets. Small components keep a minimum silhouette.
-                let goal = ((density * budget as f64 * (good.len() / 3) as f64 / total as f64)
-                    as usize)
+                let goal = ((density * budget as f64 * faces as f64 / total as f64) as usize)
                     .max(16)
-                    .min(good.len() / 3);
+                    .min(faces)
+                    .saturating_sub(opens.len() / 3)
+                    .max(1);
                 let simplified = (fit && lods == 1 && tile.constant)
                     .then(|| components::reduce(&good, &bind, goal))
                     .flatten();
@@ -1149,6 +1451,14 @@ fn geometry(
                         stage.issues.push(json!({"code":"component_proxies","object":obj.name,"source_triangles":good.len()/3,"triangles":indices.len()/3}));
                         (vec![indices], Some(vertices))
                     }
+                    None if let Some((id, faces, _)) = &shell
+                        && *id == object_index =>
+                    {
+                        stage
+                            .issues
+                            .push(json!({"code":"paired_sheet","object":obj.name}));
+                        (vec![faces.clone()], None)
+                    }
                     None if let Some(indices) = tile
                         .panel
                         .as_ref()
@@ -1157,22 +1467,42 @@ fn geometry(
                     {
                         (vec![indices], None)
                     }
+                    None if redistribute
+                        && !tile.constant
+                        && tile.panel.is_none()
+                        && lods == 1
+                        && adaptive
+                        && let Some(indices) = rail_trim(&good, &bind, &obj.uv, goal) =>
+                    {
+                        (vec![indices], None)
+                    }
+                    None if good.is_empty() => (vec![vec![]; lods], None),
                     None => (
                         optimize(&good, &bind, &obj.uv, goal, lods, conservative, mode),
                         None,
                     ),
                 };
+                // A bind-pose simplifier can weld vertices that separate later.
+                for level in &mut levels {
+                    level.extend_from_slice(opens);
+                }
+                let sheet = shell.as_ref().is_some_and(|(i, _, _)| *i == object_index);
+                if let Some((_, _, spare)) = &shell
+                    && let Some(plan) = &tile.relief
+                    && let Some(refined) = plan.refine(&good, &bind, &obj.uv, &levels[0], *spare)
+                {
+                    levels[0] = refined;
+                    stage
+                        .issues
+                        .push(json!({"code":"retained_relief","object":obj.name}));
+                }
                 let mut anchored = false;
-                if matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
+                if adaptive
                     && !redistribute
                     && lods == 1
-                    && !proxy
                     && !tile.constant
                     && tile.panel.is_none()
-                    && stage.times.len() == 1
-                    && !obj.mesh_collider
-                    && obj.skin.is_none()
-                    && obj.cloth.is_none()
+                    && is_static(obj)
                     && let Some(improved) = attachments::refine(
                         &good,
                         &bind,
@@ -1192,6 +1522,32 @@ fn geometry(
                         .issues
                         .push(json!({"code":"attachment_anchors","object":obj.name}));
                 }
+                if adaptive
+                    && lods == 1
+                    && !anchored
+                    && !tile.constant
+                    && tile.panel.is_none()
+                    && tile.strips.is_none()
+                    && tile.relief.is_none()
+                    && tile.small_outline()
+                    && policy
+                        .resource_limits
+                        .as_ref()
+                        .is_none_or(|l| !l.exceeds_parts(reserved + 1))
+                    && is_static(obj)
+                    && let Some(part) = fittings::split(
+                        &good,
+                        &bind,
+                        &obj.uv,
+                        &mut levels[0],
+                        group.material,
+                        &obj.name,
+                    )
+                {
+                    stage.issues.push(json!({"code":"fitting_outlines","object":obj.name,"components":part.uv.len()/5}));
+                    reserved += 1;
+                    tracks.push((part, vec![]));
+                }
                 let mut remap = vec![u32::MAX; bind.len()];
                 let mut ids = vec![];
                 for id in levels.iter_mut().flatten() {
@@ -1206,22 +1562,20 @@ fn geometry(
                 let mut uv = ids
                     .iter()
                     .map(|&i| {
-                        if fit {
-                            tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i))
+                        let point = if let Some(plan) = &tile.relief {
+                            plan.packed(i)
                         } else {
-                            let point = tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i));
-                            let mut result = atlas_uv(point, tile.rect, stage.size);
-                            if h != w {
-                                result[1] = ((y as f32 + point[1] * h as f32) / stage.size as f32
-                                    * 1e7)
-                                    .round()
-                                    * 1e-7;
-                            }
-                            result
+                            tile.panel.as_ref().map_or(obj.uv[i], |p| p.packed(i))
+                        };
+                        if fit {
+                            point
+                        } else {
+                            rect_uv(point, tile.rect, tile.height(), stage.size)
                         }
                     })
                     .collect();
                 let pose = if fit
+                    && !sheet
                     && !proxy
                     && lods == 1
                     && levels[0].len() <= 3 * 6000
@@ -1229,6 +1583,47 @@ fn geometry(
                 {
                     let mut rows: Vec<_> = ids.iter().map(|&i| bind[i]).collect();
                     reduced_normals(&mut rows, &levels[0]);
+                    if coated
+                        && !redistribute
+                        && (tile.glossy_coat > 0. || tile.clear_sheet)
+                        && !anchored
+                        && is_static(obj)
+                        && let Some(n) = gloss::fit_bounded(
+                            &bind,
+                            &good,
+                            &mut rows,
+                            &levels[0],
+                            &mut gloss_budget,
+                        )
+                    {
+                        stage.issues.push(
+                            json!({"code":"glossy_normal_transfer","object":obj.name,"vertices":n}),
+                        );
+                    }
+                    if adaptive
+                        && tile.clear_sheet
+                        && tile.constant
+                        && is_static(obj)
+                        && let Some(n) = glazing::fit(
+                            &bind,
+                            &good,
+                            &mut rows,
+                            &mut levels[0],
+                            &mut uv,
+                            &mut glass_budget,
+                        )
+                    {
+                        stage
+                            .issues
+                            .push(json!({"code":"glazing_normals","object":obj.name,"vertices":n}));
+                    }
+                    if let Some(plan) = &tile.relief {
+                        for (row, &i) in rows.iter_mut().zip(&ids) {
+                            if plan.protected(i) {
+                                row[3..].copy_from_slice(&bind[i][3..]);
+                            }
+                        }
+                    }
                     // Coarse spokes can inherit the normal of a flat cap.
                     // Retain some authored curvature on anchored meshes while
                     // keeping the actual reduced surface dominant.
@@ -1245,10 +1640,8 @@ fn geometry(
                     }
                     if !tile.constant
                         && tile.panel.is_none()
-                        && stage.times.len() == 1
-                        && obj.skin.is_none()
-                        && obj.cloth.is_none()
-                        && !obj.mesh_collider
+                        && tile.relief.is_none()
+                        && is_static(obj)
                     {
                         let count = charts::repair(
                             &mut rows,
@@ -1263,7 +1656,7 @@ fn geometry(
                             stage.issues.push(json!({"code":"reprojected_uv","object":obj.name,"triangles":count}));
                         }
                     }
-                    pack(&rows, &(0..rows.len()).collect::<Vec<_>>())
+                    pack_all(&rows)
                 } else {
                     pack(adjusted.as_deref().unwrap_or(&bind), &ids)
                 };
@@ -1279,7 +1672,7 @@ fn geometry(
                         .cloth
                         .as_ref()
                         .map(|c| ids.iter().map(|&i| c[i]).collect()),
-                    double_sided: proxy || batch == 1,
+                    double_sided: sheet || proxy || batch == 1,
                     name: obj.name.clone(),
                     material: group.material,
                     uv,
@@ -1312,7 +1705,7 @@ fn geometry(
     Ok((total, parts))
 }
 
-fn digest_file(path: &Path) -> Result<String> {
+pub(crate) fn digest_file(path: &Path) -> Result<String> {
     digest_stream(Sha256::new(), fs::File::open(path)?)
 }
 
@@ -1334,14 +1727,14 @@ fn digest_stream(mut sha: Sha256, mut file: impl std::io::Read) -> Result<String
 pub struct Blender(Option<std::process::Child>);
 
 impl Blender {
-    fn export(&mut self, mut command: Command, request: &Path, mut log: fs::File) -> Result<()> {
+    fn export(&mut self, request: &Path, mut log: fs::File) -> Result<()> {
         use std::{
             io::{BufRead, BufReader, Write},
             process::Stdio,
         };
         if self.0.is_none() {
             self.0 = Some(
-                command
+                blender_command()?
                     .arg("--stream")
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
@@ -1394,8 +1787,8 @@ pub struct Extracted {
     ms: u128,
 }
 
-// A batch pays for one Blender process. Only explicit profiles share
-// evaluation. Every job writes a new stage in an exclusive directory.
+// External batches use one new or retained Blender process. Only explicit
+// profiles share evaluation. Each job writes a stage in an exclusive directory.
 pub fn extract_batch(
     jobs: Vec<Args>,
     start: Instant,
@@ -1403,35 +1796,30 @@ pub fn extract_batch(
     shared: bool,
 ) -> Result<Extracted> {
     ensure!(
-        jobs.len() <= crate::agent::MAX_BLENDER,
-        "at most eight Blender jobs"
+        (1..=crate::agent::MAX_BLENDER).contains(&jobs.len()),
+        "expected one to eight Blender jobs"
     );
     let mut requests = vec![];
     let mut prepared = vec![];
+    let mut targets = vec![];
+    let mut ranges = vec![];
     for mut job in jobs {
         let input = job.input.take().context("missing input")?;
-        let size = job.atlas_size.unwrap_or(if job.mobile { 256 } else { 512 });
-        ensure!(
-            job.albedo.is_none()
-                && !job.bake_lighting
-                && !job.fit_studio_lighting
-                && !job.native_materials_only
-                && size.is_power_of_two()
-                && (32..=1024).contains(&size)
-                && (!job.mobile || size <= 256)
-                && (!job.module_only || job.reference.is_none()),
-            "expected PBR Blender batch"
-        );
+        let Options { size, times, .. } = batch_options(&job, &input)?;
         let dir = output_dir(job.name.clone())?;
         let stage = dir.join("stage");
         fs::create_dir(&stage)?;
         requests.push(json!([
             std::path::absolute(&input)?,
             std::path::absolute(&stage)?,
-            frames(job.frames.as_deref())?,
+            times,
             size,
             job.clip
         ]));
+        if job.direct_blend {
+            targets.push((stage, size));
+            ranges.push(times);
+        }
         prepared.push((job, input, dir));
     }
     let root = prepared[0].2.join("stage");
@@ -1445,25 +1833,22 @@ pub fn extract_batch(
     };
     fs::write(&request, serde_json::to_vec(&payload)?)?;
     if prepared[0].0.direct_blend {
-        let targets = prepared
-            .iter()
-            .map(|(job, _, dir)| {
-                (
-                    dir.join("stage"),
-                    job.atlas_size.unwrap_or(if job.mobile { 256 } else { 512 }),
-                )
-            })
-            .collect::<Vec<_>>();
         let width = if shared { prepared.len() } else { 1 };
         let mut retained = vec![];
         let mut digests = Vec::with_capacity(prepared.len());
-        for (group, outputs) in prepared.chunks(width).zip(targets.chunks(width)) {
-            let (job, input, _) = &group[0];
-            let (snapshots, digest) = blend::export(input, frames(job.frames.as_deref())?, outputs).context(
+        for (index, outputs) in targets.chunks(width).enumerate() {
+            let first = index * width;
+            let input = &prepared[first].1;
+            let (snapshots, digest) = blend::export(
+                input,
+                std::mem::take(&mut ranges[first]),
+                outputs,
+            )
+            .context(
                 "direct .blend import failed, retry without direct_blend for Blender evaluation",
             )?;
             retained.extend(snapshots);
-            digests.extend(std::iter::repeat_n(digest, group.len()));
+            digests.extend(std::iter::repeat_n(digest, outputs.len()));
         }
         return Ok(Extracted {
             retained,
@@ -1473,13 +1858,12 @@ pub fn extract_batch(
         });
     }
     let log = fs::File::create(root.join("blender.log"))?;
-    let mut command = blender_command()?;
     if let Some(worker) = blender {
         worker
-            .export(command, &request, log)
+            .export(&request, log)
             .with_context(|| format!("Blender batch failed, see {}/blender.log", root.display()))?;
     } else {
-        let status = command
+        let status = blender_command()?
             .arg("--batch")
             .arg(std::path::absolute(request)?)
             .stdout(log.try_clone()?)
@@ -1675,6 +2059,7 @@ pub fn direct_last(mut job: Args, ready: Decoded) -> Result<Value> {
 }
 
 struct Options {
+    times: Vec<i32>,
     dynamic: bool,
     ext: String,
     size: usize,
@@ -1757,7 +2142,6 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
     ensure!(
         !args.direct_blend
             || (ext == "blend"
-                && !args.direct_glb
                 && args.clip.is_none()
                 && !args.bake_lighting
                 && !args.fit_studio_lighting),
@@ -1772,13 +2156,12 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
                 && !args.bake_lighting,
             "stage already sampled"
         );
-    } else if let Some(range) = &args.frames {
-        let times = frames(Some(range))?;
-        ensure!(
-            !(args.bake_lighting || args.fit_studio_lighting) || times.len() == 1,
-            "combined lighting requires one sample"
-        );
     }
+    let times = frames(args.frames.as_deref())?;
+    ensure!(
+        !(args.bake_lighting || args.fit_studio_lighting) || times.len() <= 1,
+        "combined lighting requires one sample"
+    );
     if let Some(views) = &args.scene_views {
         ensure!(
             (args.direct_blend || args.direct_glb || ext == "brcstage")
@@ -1786,20 +2169,26 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
                 && args.reference.is_none(),
             "scene_views requires direct_glb, direct_blend or a stage, without reference or module_only"
         );
-        let count = if ext == "brcstage" {
-            None
-        } else {
-            Some(frames(args.frames.as_deref())?.len().max(1))
-        };
+        let count = (ext != "brcstage").then_some(times.len().max(1));
         views.validate(count, lods)?;
     }
     Ok(Options {
+        times,
         dynamic,
         ext,
         size,
         budget,
         lods,
     })
+}
+
+fn include_import_flags(args: &Args, row: &mut Value) {
+    if args.blender_atlas {
+        row["blender_atlas"] = true.into();
+    }
+    if args.conservative_lods {
+        row["conservative_lods"] = true.into();
+    }
 }
 
 pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
@@ -1820,12 +2209,7 @@ pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
         "budget":opts.budget,"lods":opts.lods,"atlas_size":(!stage).then_some(opts.size),
         "requested_frames":args.frames
     });
-    if args.blender_atlas {
-        plan["blender_atlas"] = true.into();
-    }
-    if args.conservative_lods {
-        plan["conservative_lods"] = true.into();
-    }
+    include_import_flags(args, &mut plan);
     if let Some(views) = &args.scene_views {
         plan["scene_views"] = views.preflight()?;
     }
@@ -1834,14 +2218,18 @@ pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
 
 // Validate the entire mixed request before either side claims output paths.
 pub fn check_batch_job(args: &Args) -> Result<()> {
-    options(args, args.input.as_deref().context("missing input")?)?;
+    batch_options(args, args.input.as_deref().context("missing input")?).map(drop)
+}
+
+fn batch_options(args: &Args, input: &Path) -> Result<Options> {
+    let opts = options(args, input)?;
     if !args.direct_glb && !args.verdict_only {
         ensure!(
             !args.bake_lighting && !args.fit_studio_lighting && !args.native_materials_only,
             "expected PBR Blender batch"
         );
     }
-    Ok(())
+    Ok(opts)
 }
 
 pub(super) fn verdicts(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Result<Vec<Value>> {
@@ -1906,6 +2294,7 @@ fn compile_profile(
 ) -> Result<Value> {
     let start = Instant::now();
     let Options {
+        times,
         dynamic,
         ext,
         size,
@@ -1913,6 +2302,7 @@ fn compile_profile(
         lods,
     } = options(&args, input)?;
     let mut native = None;
+    let mut pattern = None;
     let mut source_digest = None;
     let mut external_images = Vec::new();
     let (output, batch_extract_ms, decoded, start) = match prepared {
@@ -1941,6 +2331,9 @@ fn compile_profile(
             };
             source_digest = Some(source.sha256);
             external_images = source.external_images;
+            if args.fit_search && args.fit_adaptive {
+                pattern = direct::pattern::Plan::detect(&source.scene);
+            }
             let import = source.scene.paint_with_layout(
                 size,
                 args.blender_atlas,
@@ -1955,7 +2348,7 @@ fn compile_profile(
             }
             native = Some(import);
         } else if args.verdict_only {
-            let (import, digest) = blend::in_memory(input, frames(args.frames.as_deref())?, size)?;
+            let (import, digest) = blend::in_memory(input, times, size)?;
             native = Some(import);
             source_digest = Some(digest);
         } else if !extracted {
@@ -1964,12 +2357,13 @@ fn compile_profile(
                 input,
                 d.as_deref().context("missing stage directory")?,
                 size,
+                times,
             )?;
         }
         d.map_or_else(|| input.to_owned(), |d| d.join("scene.brcstage"))
     };
     let root = path.parent().unwrap();
-    let (mut stage, samples, direct_atlas) = if let Some(d) = native {
+    let (mut stage, samples, mut direct_atlas) = if let Some(d) = native {
         (d.stage, Some(d.samples), Some(d.atlas))
     } else {
         let data = fs::read(&path)?;
@@ -2018,7 +2412,7 @@ fn compile_profile(
             .as_ref()
             .context("missing material audit, re-extract source")?;
         ensure!(
-            audit.is_empty() && !args.bake_lighting && stage.probes.is_empty(),
+            audit.is_empty() && stage.probes.is_empty(),
             "native materials required, unsupported: {}",
             audit.join(", ")
         );
@@ -2049,6 +2443,7 @@ fn compile_profile(
             && stage.particles.len() == stage.times.len(),
         "invalid stage"
     );
+    validate_bones(&stage)?;
     let extraction_ms = start.elapsed().as_millis();
     if !args.module_only
         && let Some(dir) = &output
@@ -2068,32 +2463,39 @@ fn compile_profile(
     // Both direct and grouped Blender fit jobs share one geometry evaluation.
     // Blender export() computes tracks before painting any atlas. The map is
     // scoped to that single export. Standalone stage replays never enter it.
-    let reusable_geometry = static_fit && !stage.tiles.iter().any(|t| t.strips.is_some());
+    // Outline eligibility depends on the packed resolution.
+    let reusable_geometry = static_fit
+        && !stage.tiles.iter().any(|t| {
+            t.strips.is_some()
+                || t.panel.is_some()
+                || (args.fit_adaptive && !t.constant && t.small_outline())
+        });
     let (source, mut parts) = if reusable_geometry && let Some(saved) = reusable.get(&budget) {
         stage.issues.extend_from_slice(&saved.issues);
         (saved.source, saved.parts.clone())
     } else {
         let existing_issues = stage.issues.len();
-        let (source, mut parts) = geometry(
-            &mut stage,
-            root,
-            samples.as_deref(),
-            budget,
-            lods,
-            args.conservative_lods,
-            if static_fit && args.fit_adaptive {
-                Reduction::Adaptive
-            } else if static_fit {
-                Reduction::Fit
-            } else {
-                Reduction::Ordinary
-            },
-        )?;
+        let reduce = |stage: &mut Stage, target, mode| {
+            geometry(stage, root, samples.as_deref(), target, lods, &args, mode)
+        };
+        let mode = if !static_fit {
+            Reduction::Ordinary
+        } else if args.fit_adaptive {
+            Reduction::Adaptive
+        } else {
+            Reduction::Fit
+        };
+        let (source, mut parts) = reduce(&mut stage, budget, mode)?;
         // Per-group floors and indivisible edge collapses can leave a small
         // overshoot. Redistribute it before the planner halves the target.
         // Always use the original geometry. A stalled part can't force retries
         // indefinitely, even when its topology makes a collapse impossible.
         if static_fit {
+            let retry = if args.fit_adaptive {
+                Reduction::AdaptiveRedistribute
+            } else {
+                Reduction::Redistribute
+            };
             let count = |parts: &[Part]| parts.iter().map(|p| p.levels[0].len() / 3).sum::<usize>();
             let initial = count(&parts);
             let mut target = budget;
@@ -2116,20 +2518,7 @@ fn compile_profile(
                 target = adjusted;
                 drop(parts);
                 stage.issues.truncate(existing_issues);
-                parts = geometry(
-                    &mut stage,
-                    root,
-                    samples.as_deref(),
-                    target,
-                    lods,
-                    false,
-                    if args.fit_adaptive {
-                        Reduction::AdaptiveRedistribute
-                    } else {
-                        Reduction::Redistribute
-                    },
-                )?
-                .1;
+                parts = reduce(&mut stage, target, retry)?.1;
                 let next = count(&parts);
                 if next >= actual && !release {
                     break;
@@ -2161,12 +2550,33 @@ fn compile_profile(
     };
     // Bake only on the final reduced topology. Never feed an already baked
     // normal map back into a subsequent fit with another triangle budget.
-    let mut direct_atlas = direct_atlas;
+    let mut sheet_alpha = false;
+    if static_fit && let Some(atlas) = direct_atlas.as_mut() {
+        for part in &parts {
+            let tile = &stage.tiles[part.material];
+            if tile.panel.is_none() || tile.double_sided || !part.double_sided {
+                continue;
+            }
+            let [x, y, w] = tile.rect;
+            let h = tile.height();
+            sheet_alpha = true;
+            for j in y - 2..y + h + 2 {
+                for i in x - 2..x + w + 2 {
+                    let a = &mut atlas[10 * (j * stage.size + i) + 3];
+                    *a = panels::sheet_alpha(*a);
+                }
+            }
+        }
+    }
+    let repeated = if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
+        plan.apply(&mut stage, &mut parts, atlas, static_fit)
+    } else {
+        false
+    };
     let mut baked = false;
     if static_fit
+        && !repeated
         && args.fit_bake_normals
-        && args.direct_glb
-        && lods == 1
         && let (Some(samples), Some(atlas)) = (samples.as_deref(), direct_atlas.as_mut())
     {
         baked = normal_bake::apply(&mut stage, &parts, samples, atlas)?;
@@ -2174,23 +2584,21 @@ fn compile_profile(
     if static_fit {
         for part in &mut parts {
             let tile = stage.tiles.get(part.material).context("invalid fit tile")?;
-            let rect = tile.rect;
-            let [x, y, w] = rect;
-            let h = tile.fit_height.unwrap_or(w);
-            ensure!(
-                w > 0 && w <= size && h > 0 && h <= size && x <= size - w && y <= size - h,
-                "invalid fit rectangle"
-            );
+            ensure!(tile.fits(size), "invalid fit rectangle");
             for uv in &mut part.uv {
-                let v = uv[1];
-                *uv = atlas_uv(*uv, rect, size);
-                if h != w {
-                    uv[1] = ((y as f32 + v * h as f32) / size as f32 * 1e7).round() * 1e-7;
-                }
+                *uv = rect_uv(*uv, tile.rect, tile.height(), size);
             }
         }
     }
+    let hollow = static_fit
+        && !baked
+        && !repeated
+        && args.fit_adaptive
+        && direct_atlas
+            .as_mut()
+            .is_some_and(|atlas| hollow::apply(&mut stage, &mut parts, atlas));
     drop(samples);
+    prune_collapsed(&mut parts, &mut stage.issues)?;
     let (atlas, lighting) = if let Some(atlas) = direct_atlas {
         (atlas, None)
     } else if stage.probes.is_empty() {
@@ -2208,7 +2616,7 @@ fn compile_profile(
             .iter()
             .map(|t| {
                 let [x, y, w] = t.rect;
-                (y..y + t.fit_height.unwrap_or(w)).all(|v| {
+                (y..y + t.height()).all(|v| {
                     atlas[(v * size + x) * 10..(v * size + x + w) * 10]
                         .chunks_exact(10)
                         .all(|texel| texel[3] == 255)
@@ -2257,7 +2665,15 @@ fn compile_profile(
         "pbr"
     };
     if let Some(views) = &args.scene_views {
-        let (results, passed) = raster::verdict(views, &stage, &parts, &atlas)?;
+        let (results, passed) = raster::score(
+            views,
+            &stage,
+            &parts,
+            &atlas,
+            scratch.camera.get_or_init(raster::camera),
+            None,
+            false,
+        )?;
         let mut report = json!({"name":args.name,"verdict_only":true,"scored":true,
             "source_sha256":source_digest.context("missing scene identity")?,
             "views":results,"gate_passed":passed,"limits":{"iou":raster::IOU,"color":raster::COLOR},
@@ -2431,11 +2847,10 @@ fn compile_profile(
             .clone()
             .map_or_else(|| digest_file(input), Ok)?;
         let key = format!("model/1-{digest}");
-        let player = PLAYER;
         if !args.module_only {
             studio::scene_preview(
                 &dir,
-                &format!("local runtimeOnly=false\n{player}"),
+                &format!("local runtimeOnly=false\n{PLAYER}"),
                 &digest,
                 data.as_bytes(),
             )?;
@@ -2447,7 +2862,7 @@ fn compile_profile(
         } else {
             studio::game_module(
                 &dir,
-                &format!("local runtimeOnly=true\n{player}"),
+                &format!("local runtimeOnly=true\n{PLAYER}"),
                 &digest,
                 data.as_bytes(),
             )?;
@@ -2468,7 +2883,14 @@ fn compile_profile(
             (write(), inspect())
         };
     let outputs = outputs?;
-    if static_fit && !baked && matches!(size, 32 | 64 | 128 | 256) {
+    if static_fit
+        && args.direct_glb
+        && !sheet_alpha
+        && !repeated
+        && !baked
+        && !hollow
+        && matches!(size, 32 | 64 | 128 | 256)
+    {
         scratch.atlases.insert(size, atlas);
     }
     let comparison = if fit_score.is_null() {
@@ -2476,6 +2898,7 @@ fn compile_profile(
     } else {
         fit_score
     };
+    let mesh_colliders = stage.objects.iter().filter(|o| o.mesh_collider).count();
     let moving_meshes = parts
         .iter()
         .filter(|p| p.mesh_collider && p.poses.len() > 1)
@@ -2488,8 +2911,8 @@ fn compile_profile(
         "light_probes":stage.probes.len(),
         "profile":profile,"lamps":lamps,
         "material_blockers":stage.material_audit,
-        "mesh_colliders":stage.objects.iter().filter(|o|o.mesh_collider).count(),
-        "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len())+stage.objects.iter().filter(|o|o.mesh_collider).count(),
+        "mesh_colliders":mesh_colliders,
+        "cloth_parts":parts.iter().filter(|p|p.cloth.is_some()).count(),"colliders":stage.obstacles.len().max(stage.colliders.len())+mesh_colliders,
         "moving_colliders":stage.obstacles.iter().filter(|o|o.keys.len()>1).count()+moving_meshes,
         "self_collision_parts":parts.iter().filter(|p|p.self_distance.is_some()).count(),
         "triangles":counts,"parts":parts.len(),"materials":stage.tiles.len(),"frames":stage.times,"clips":stage.clips,
@@ -2497,12 +2920,7 @@ fn compile_profile(
         "batch_extract_ms":batch_extract_ms,
         "extract_ms":extraction_ms,
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
-    if args.blender_atlas {
-        report["blender_atlas"] = true.into();
-    }
-    if args.conservative_lods {
-        report["conservative_lods"] = true.into();
-    }
+    include_import_flags(&args, &mut report);
     if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
         if scratch.packed.is_none() {
             report["game_module"] = json!(dir.join("Scene.rbxmx"));
@@ -2531,38 +2949,52 @@ fn compile_profile(
     Ok(report)
 }
 
+#[cfg(test)]
+fn test_glb(scene: &Value, binary: &[u8]) -> Vec<u8> {
+    assert!(binary.len().is_multiple_of(4));
+    let mut doc = serde_json::to_vec(scene).unwrap();
+    doc.resize(doc.len().next_multiple_of(4), b' ');
+    let mut out = b"glTF\x02\0\0\0".to_vec();
+    out.extend(((28 + binary.len() + doc.len()) as u32).to_le_bytes());
+    out.extend((doc.len() as u32).to_le_bytes());
+    out.extend(b"JSON");
+    out.extend(doc);
+    out.extend((binary.len() as u32).to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend_from_slice(binary);
+    out
+}
+
 #[test]
 fn prepared_glb_keeps_the_decoded_source_identity() -> Result<()> {
-    let dir = Path::new(".local").join(format!("glb-digest-{}", std::process::id()));
-    fs::create_dir_all(".local")?;
-    fs::create_dir(&dir)?;
-    let input = dir.join("scene.glb");
-    let mut json = serde_json::to_vec(&json!({
+    struct TestDir(std::path::PathBuf);
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            if let Err(error) = fs::remove_dir_all(&self.0) {
+                eprintln!("Failed to clean up {}: {error}", self.0.display());
+            }
+        }
+    }
+    let dir = TestDir(output_dir(None)?);
+    let input = dir.0.join("scene.glb");
+    let vertices = [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    let binary: Vec<_> = vertices
+        .into_iter()
+        .chain([[0., 0., 1.]; 3])
+        .flatten()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let scene = json!({
         "asset":{"version":"2.0"}, "scenes":[{"nodes":[0]}], "nodes":[{"mesh":0}],
         "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}],
-        "buffers":[{"byteLength":72}],
+        "buffers":[{"byteLength":binary.len()}],
         "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36}],
         "accessors":[
             {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
             {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}
         ]
-    }))?;
-    json.resize(json.len().next_multiple_of(4), b' ');
-    let mut bytes = b"glTF\x02\0\0\0".to_vec();
-    bytes.extend((100 + json.len() as u32).to_le_bytes());
-    bytes.extend((json.len() as u32).to_le_bytes());
-    bytes.extend(b"JSON");
-    bytes.extend(json);
-    bytes.extend(72u32.to_le_bytes());
-    bytes.extend(b"BIN\0");
-    let vertices = [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.]];
-    bytes.extend(
-        vertices
-            .into_iter()
-            .chain([[0., 0., 1.]; 3])
-            .flatten()
-            .flat_map(f32::to_le_bytes),
-    );
+    });
+    let bytes = test_glb(&scene, &binary);
     fs::write(&input, &bytes)?;
     let source = Box::new(direct::decode(&input, 32)?);
     fs::write(&input, b"replaced after decode")?;
@@ -2575,10 +3007,9 @@ fn prepared_glb_keeps_the_decoded_source_identity() -> Result<()> {
     let row = compile_scene(
         args,
         &input,
-        Prepared::Direct(dir.clone(), source, Instant::now()),
+        Prepared::Direct(dir.0.clone(), source, Instant::now()),
     )?;
     assert_eq!(row["source_sha256"], hash(&bytes));
-    fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -2599,11 +3030,172 @@ fn cdata_survives_unicode_and_markup() {
 }
 
 #[test]
+fn rectangular_atlas_uses_each_axis_and_checks_both_edges() {
+    let mut stage = triangle_stage(&[0, 1, 2], 3, 1);
+    let tile = &mut stage.tiles[0];
+    tile.rect = [8, 16, 24];
+    tile.fit_height = Some(16);
+    assert!(tile.fits(32));
+    assert_eq!(rect_uv([1., 0.5], tile.rect, tile.height(), 32), [1., 0.75]);
+    tile.fit_height = Some(17);
+    assert!(!tile.fits(32));
+}
+
+#[test]
+fn lamp_rejects_shear_even_with_near_unit_determinant() {
+    let mut key = LampKey {
+        frame: [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.],
+        color: [1.; 3],
+        brightness: 1.,
+        range: 1.,
+        angle: 90.,
+        size: [1.; 2],
+    };
+    assert!(key.valid());
+    key.frame[1] = 0.01;
+    key.frame[5] = 0.99995;
+    assert!(!key.valid());
+}
+
+#[cfg(test)]
+fn triangle_stage(indices: &[u32], count: usize, frames: usize) -> Stage {
+    serde_json::from_value(json!({
+        "size":32, "tiles":[{"name":"base", "rect":[2,2,28], "double_sided":true}],
+        "objects":[{"name":"mesh", "uv":vec![[0.,0.];count],
+            "groups":[{"material":0,"indices":indices}],
+            "samples":(0..frames).map(|i| [i,0]).collect::<Vec<_>>()}],
+        "issues":[],"center":[0,0,0],"scale":1,"times":(0..frames).collect::<Vec<_>>(),
+        "fps":24,"bones":{},"particles":vec![Vec::<Particle>::new();frames],"clips":[]
+    }))
+    .unwrap()
+}
+
+#[test]
+fn joint_tracks_and_native_skin_hierarchy() {
+    let mut stage = triangle_stage(&[0, 1, 2], 3, 2);
+    let scaled = [2., 0., 0., 0., 0., 3., 0., 0., 0., 0., 1., 0.];
+    stage.bones = json!({"a":{"parent":"b","poses":[scaled]}});
+    assert!(validate_bones(&stage).is_err());
+    stage.bones["a"]["poses"] = json!([scaled, scaled]);
+    validate_bones(&stage).unwrap();
+    let skin = Skin {
+        names: vec!["a".into()],
+        rest: vec![scaled],
+        vertices: vec![],
+        weights: vec![],
+        max_error: 0.,
+    };
+    std::sync::Arc::make_mut(&mut stage.objects)[0].skin = Some(skin.clone());
+    validate_bones(&stage).unwrap(); // b is outside this skin.
+    stage.bones["a"]["poses"][1] = json!(vec![0.; 12]);
+    assert!(validate_bones(&stage).is_err());
+    stage.bones["a"]["poses"][1] = json!(scaled);
+    stage.bones["b"] = json!({"parent":"a","poses":[scaled,scaled]});
+    for (names, rest) in [
+        (vec!["a".into()], vec![[0.; 12]]),
+        (vec!["a".into(), "missing".into()], vec![scaled; 2]),
+        (vec!["a".into(), "a".into()], vec![scaled; 2]),
+        (vec!["a".into(), "b".into()], vec![scaled; 2]),
+    ] {
+        std::sync::Arc::make_mut(&mut stage.objects)[0].skin = Some(Skin {
+            names,
+            rest,
+            ..skin.clone()
+        });
+        assert!(validate_bones(&stage).is_err());
+    }
+}
+
+#[test]
+fn opening_faces_survive_and_separating_faces_remain_double_sided() -> Result<()> {
+    let a = [0., 0., 0., 0., 0., 1.];
+    let b = [1., 0., 0., 0., 0., 1.];
+    let c = [0., 1., 0., 0., 0., 1.];
+    let d = [0., 1., 1., 0., 0., 1.];
+    let mut stage = triangle_stage(&[0, 1, 2, 0, 1, 3], 4, 2);
+    let samples = [vec![a, b, a, a], vec![a, b, c, a]];
+    let (source, mut parts) = geometry(
+        &mut stage,
+        Path::new("."),
+        Some(&samples),
+        16,
+        3,
+        &Args::default(),
+        Reduction::Ordinary,
+    )?;
+    prune_collapsed(&mut parts, &mut stage.issues)?;
+    assert_eq!(source, 2);
+    assert_eq!(parts[0].levels, vec![vec![0, 1, 2]; 3]);
+    assert_eq!(
+        parts[0].poses,
+        [pack(&samples[0], &[0, 1, 2]), pack(&samples[1], &[0, 1, 2])]
+    );
+    assert_eq!(stage.issues[0]["source_triangle"], 1);
+    let samples = [vec![a, b, c, c], vec![a, b, c, d]];
+    for (other, double) in [(3, true), (2, false)] {
+        let mut stage = triangle_stage(&[0, 1, 2, 0, other, 1], 4, 2);
+        let (_, parts) = geometry(
+            &mut stage,
+            Path::new("."),
+            Some(&samples),
+            16,
+            1,
+            &Args::default(),
+            Reduction::Ordinary,
+        )?;
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].double_sided, double);
+    }
+    Ok(())
+}
+
+#[test]
+fn packed_area_and_orphan_self_collision() -> Result<()> {
+    let samples = [vec![
+        [0., 0., 0., 0., 0., 1.],
+        [1., 0., 0., 0., 0., 1.],
+        [0., 0.00001, 0., 0., 0., 1.],
+        [0., 1., 0., 0., 0., 1.],
+    ]];
+    let compile = |stage: &mut Stage| {
+        geometry(
+            stage,
+            Path::new("."),
+            Some(&samples),
+            16,
+            1,
+            &Args::default(),
+            Reduction::Ordinary,
+        )
+    };
+    let mut stage = triangle_stage(&[0, 1, 2, 0, 1, 3], 4, 1);
+    let (source, mut parts) = compile(&mut stage)?;
+    prune_collapsed(&mut parts, &mut stage.issues)?;
+    assert_eq!(source, 2);
+    assert_eq!(parts[0].levels[0].len(), 3);
+    assert_eq!(stage.issues[0]["code"], "collapsed_after_packing");
+    let mut stage = triangle_stage(&[0, 1, 2], 4, 1);
+    let (_, mut parts) = compile(&mut stage)?;
+    assert!(prune_collapsed(&mut parts, &mut stage.issues).is_err());
+    for distance in [-1., 0.1] {
+        std::sync::Arc::make_mut(&mut stage.objects)[0].self_distance = Some(distance);
+        assert!(compile(&mut stage).is_err_and(|e| e.to_string().contains("self distance")));
+    }
+    Ok(())
+}
+
+#[test]
 fn opposite_winding_and_uv_seams() {
-    let p = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 0.]];
+    let p = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [-0., 0., 0.]];
     let v = p.map(|[x, y, z]| [x, y, z, 0., 0., 1.]);
-    assert_eq!(winding(&[0, 1, 2], &v), winding(&[1, 2, 3], &v));
-    assert_ne!(winding(&[0, 1, 2], &v), winding(&[3, 2, 1], &v));
+    assert_eq!(
+        winding(&[0, 1, 2], &v, false),
+        winding(&[1, 2, 3], &v, false)
+    );
+    assert_ne!(
+        winding(&[0, 1, 2], &v, false),
+        winding(&[3, 2, 1], &v, false)
+    );
     use meshopt::SimplifyVertex as Flag;
     let flags = seam_flags(&p, &[[0., 0.], [0., 1.], [1., 0.], [1., 1.]]);
     assert_eq!(

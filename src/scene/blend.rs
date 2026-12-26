@@ -127,9 +127,7 @@ fn validate_object(d: &Dna<'_>, obj: u64) -> Result<()> {
     Ok(())
 }
 
-fn material_of(d: &Dna<'_>, obj: u64) -> Result<u64> {
-    let data = d.ptr(obj, "data")?;
-    d.require(data, "Mesh")?;
+fn material_of(d: &Dna<'_>, obj: u64, data: u64) -> Result<u64> {
     for (p, name) in [
         (obj, "adt"),
         (data, "adt"),
@@ -142,13 +140,14 @@ fn material_of(d: &Dna<'_>, obj: u64) -> Result<u64> {
             "mesh animation or linked dependency {name}"
         );
     }
-    if d.i(data, "totcol")? == 0 && d.i(obj, "totcol")? == 0 {
-        return Ok(0);
-    }
+    let slots = d.i(data, "totcol")?;
     ensure!(
-        d.i(data, "totcol")? == 1 && d.i(obj, "totcol")? == 1,
+        matches!(slots, 0 | 1) && d.i(obj, "totcol")? == slots,
         "one material per mesh required"
     );
+    if slots == 0 {
+        return Ok(0);
+    }
     let bits = d.ptr(obj, "matbits")?;
     ensure!(
         bits == 0 || d.bytes(bits, "")?.first() == Some(&0),
@@ -270,13 +269,14 @@ fn parse(bytes: &[u8], mut times: Vec<i32>) -> Result<Scene<'_>> {
     for obj in scene_objects(&d, scene)? {
         match d.i(obj, "type")? {
             1 => {
-                let mat = material_of(&d, obj)?;
+                let mesh = d.ptr(obj, "data")?;
+                d.require(mesh, "Mesh")?;
+                let mat = material_of(&d, obj, mesh)?;
                 let slot = materials.iter().position(|&p| p == mat).unwrap_or_else(|| {
                     materials.push(mat);
                     materials.len() - 1
                 });
                 let (linear, location) = local(&d, obj)?;
-                let mesh = d.ptr(obj, "data")?;
                 let count = usize::try_from(d.i(mesh, "totloop")?)?;
                 for field in ["totvert", "totedge"] {
                     elements += u64::try_from(d.i(mesh, field)?)?;
@@ -291,13 +291,13 @@ fn parse(bytes: &[u8], mut times: Vec<i32>) -> Result<Scene<'_>> {
                 let (mut object, vertices) = mesh::read(
                     &d,
                     obj,
+                    mesh,
                     orient(BASIS, linear),
                     apply_basis(BASIS, location),
                     slot,
                 )?;
                 for &[x, y, z, ..] in &vertices {
                     let v = Vec3::new(x, y, z);
-                    ensure!(v.is_finite(), "nonfinite geometry");
                     lo = lo.min(v);
                     hi = hi.max(v);
                 }
@@ -325,10 +325,8 @@ fn parse(bytes: &[u8], mut times: Vec<i32>) -> Result<Scene<'_>> {
         .into_iter()
         .map(|p| lamps::read(&d, p, BASIS, &mut curves, scale, &mut lamp_issues))
         .collect::<Result<_>>()?;
-    let mut actions = d.blocks("bAction");
-    actions.sort_by_key(|&p| d.bytes(p, "").map(|s| s.as_ptr()).ok());
-    let clips = actions
-        .into_iter()
+    let clips = d
+        .actions_in_file_order()
         .map(|p| {
             Ok(d.text(p, "id.name")?
                 .get(2..)
@@ -375,14 +373,7 @@ impl Scene<'_> {
         self.stage.tiles = tiles;
         if let Some(dir) = dir {
             fs::write(dir.join("atlas.bin"), &atlas)?;
-            for (i, sample) in self.samples.iter().enumerate() {
-                let bytes = sample
-                    .as_flattened()
-                    .iter()
-                    .flat_map(|x| x.to_le_bytes())
-                    .collect::<Vec<_>>();
-                fs::write(dir.join(format!("{i}-0.bin")), bytes)?;
-            }
+            super::direct::write_samples(dir, &self.samples)?;
         }
         let stage = serde_json::to_vec(&self.stage)?;
         if let Some(dir) = dir {
@@ -447,23 +438,31 @@ fn retention_limit() -> Result<()> {
     let root = Path::new(".local").join(format!("retention-{}", std::process::id()));
     fs::create_dir_all(".local")?;
     fs::create_dir(&root)?;
-    let mut targets = Vec::new();
-    for i in 0..3 {
-        let dir = root.join(i.to_string());
-        fs::create_dir(&dir)?;
-        targets.push((dir, 256));
-    }
+    let targets = |pass: &str, sizes: &[usize]| {
+        sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &size)| {
+                let dir = root.join(format!("{pass}-{i}"));
+                fs::create_dir(&dir)?;
+                Ok((dir, size))
+            })
+            .collect::<Result<Vec<_>>>()
+    };
     // A single export never retains. Three small profiles fit the byte
     // budget but only the first two may survive. Two 512px atlases alone
     // exceed 4 MiB, so the small third profile must stay on disk as well.
-    assert!(export(&input, vec![1], &targets[..1])?.0.is_empty());
-    let (small, digest) = export(&input, vec![1], &targets)?;
+    assert!(
+        export(&input, vec![1], &targets("single", &[256])?)?
+            .0
+            .is_empty()
+    );
+    let (small, digest) = export(&input, vec![1], &targets("small", &[256; 3])?)?;
     assert_eq!(digest, crate::hash(&fs::read(&input)?));
     assert_eq!(small.len(), 2);
     assert!(std::sync::Arc::ptr_eq(&small[0].samples, &small[1].samples));
     drop(small);
-    targets[0].1 = 512;
-    targets[1].1 = 512;
+    let targets = targets("mixed", &[512, 512, 256])?;
     let (first, captured) = export(&input, vec![1], &targets)?;
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].atlas.len(), 512 * 512 * 10);
@@ -473,7 +472,12 @@ fn retention_limit() -> Result<()> {
     let jobs = targets
         .into_iter()
         .map(|(dir, size)| {
-            assert!(dir.join("scene.brcstage").is_file());
+            let stage: Stage = serde_json::from_slice(&fs::read(dir.join("scene.brcstage"))?)?;
+            assert_eq!(stage.size, size);
+            assert_eq!(
+                fs::metadata(dir.join("atlas.bin"))?.len(),
+                (size * size * 10) as u64
+            );
             let run = dir.with_extension("run");
             fs::create_dir(&run)?;
             fs::rename(dir, run.join("stage"))?;
@@ -493,6 +497,8 @@ fn retention_limit() -> Result<()> {
         ms: 0,
     })?;
     assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["studio_key"], rows[1]["studio_key"]);
+    assert_ne!(rows[1]["studio_key"], rows[2]["studio_key"]);
     for row in rows {
         assert_eq!(row["source_sha256"], digest);
     }

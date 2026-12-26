@@ -3,20 +3,18 @@
 import argparse
 import json
 import shutil
-import subprocess
 import uuid
+from contextlib import chdir
 from pathlib import Path
 
 from runtime_probe import run
 from test_direct import triangle
 from test_scene import verify
-from test_worker import ask
+from test_worker import ask, text_worker
 
 
 def reject(worker, request, reason):
-    print(json.dumps(request), file=worker.stdin, flush=True)
-    error = json.loads(worker.stdout.readline())
-    assert error["exit"] == 2 and reason in error["error"], error
+    ask(worker, request, 2, error=reason)
 
 
 def check_mixed(worker, path, jobs, independent, tag):
@@ -149,9 +147,7 @@ def check_profiles(worker, path, jobs, independent, tag):
         assert not (folder / "Benchmark.rbxlx").exists()
 
 
-def check(worker, name, check_batch=False):
-    tag = "relight-test-" + uuid.uuid4().hex[:8]
-    root = run(name + "-R0mobile")
+def check(worker, tag, root, rig_path):
     stage = root / "stage/scene.brcstage"
     request = {"input": str(stage), "mobile": True, "name": tag}
     for i, options in enumerate(
@@ -185,7 +181,6 @@ def check(worker, name, check_batch=False):
             lamp["kind"] = "LASER"
         if damage == "baked":
             source["issues"].append({"code": "static_combined"})
-        # Place intentionally invalid stages in their own evidence directory.
         bad = run(tag + f"-invalid{i}")
         bad.mkdir()
         file = bad / "bad.brcstage"
@@ -205,6 +200,7 @@ def check(worker, name, check_batch=False):
         m["size"] ** 2 * 4 for m in packet["maps"].values()
     )
     assert packet["mobile"] and "lighting" not in packet
+    assert len(packet["rig"]) == 4
     rig = {lamp["kind"]: lamp["keys"] for lamp in packet["rig"]}
     assert set(rig) == {"SUN", "POINT", "AREA", "SPOT"}
     a, b = rig["POINT"]
@@ -214,12 +210,13 @@ def check(worker, name, check_batch=False):
     assert rig["AREA"][0]["size"][0] > rig["AREA"][0]["size"][1]
     assert abs(rig["SPOT"][0]["angle"] - 65) < 1e-4
     plain = ask(worker, {"input": str(stage), "name": tag + "-plain"})
-    assert "rig" not in verify(plain)[1]
+    _, plain_packet = verify(plain)
+    assert "rig" not in plain_packet
     assert any(i["code"] == "ignored_lights" for i in plain["issues"])
-    if check_batch:
+    if rig_path is not None:
         jobs = [
             {
-                "input": str(run(name + "-source") / "rig.blend"),
+                "input": str(rig_path),
                 "name": tag + "-pair-" + tier,
                 "frames": "1:25:24",
                 "mobile": tier == "mobile",
@@ -231,9 +228,9 @@ def check(worker, name, check_batch=False):
         path.write_text(json.dumps(jobs))
         pair = ask(worker, {"batch": str(path)})
         assert not pair["shared_evaluation"]
-        assert (
-            pair["jobs"][0]["batch_extract_ms"] == pair["jobs"][1]["batch_extract_ms"]
-        )
+        durations = [job["batch_extract_ms"] for job in pair["jobs"]]
+        assert all(type(ms) is int and ms >= 0 for ms in durations)
+        assert durations[0] == durations[1]
         for job, compiled in zip(jobs, pair["jobs"], strict=True):
             folder, _ = verify(compiled)
             assert folder == run(job["name"])
@@ -266,25 +263,26 @@ def check(worker, name, check_batch=False):
                 Path(actual["game_module"]).read_bytes()
                 == Path(pair["jobs"][i]["game_module"]).read_bytes()
             )
-    print(
-        "Light tracks, rejected inputs, native profile isolation and mobile replay passed"
-    )
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     p = argparse.ArgumentParser()
     p.add_argument("name")
     p.add_argument("--check-batch", action="store_true")
-    with subprocess.Popen(
-        [str(Path("target/release/brc").resolve()), "--worker"],
-        text=True,
-        encoding="utf-8",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as w:
-        try:
-            options = p.parse_args()
-            check(w, options.name, options.check_batch)
-        finally:
-            w.stdin.close()
-    assert w.returncode == 0
+    options = p.parse_args()
+    binary = Path("target/release/brc").resolve()
+    root = run(options.name + "-R0mobile").resolve(strict=True)
+    rig_path = None
+    if options.check_batch:
+        rig_path = (run(options.name + "-source") / "rig.blend").resolve(strict=True)
+    tag = "relight-test-" + uuid.uuid4().hex[:8]
+    work = run(tag)
+    work.mkdir()
+    (work / "runs").mkdir()
+    with chdir(work), text_worker(binary) as w:
+        check(w, tag, root, rig_path)
+    print("Light tracks, rejected inputs and mobile replay passed")
+    if options.check_batch:
+        print("Native profile isolation passed")

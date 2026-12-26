@@ -1,15 +1,18 @@
 """Check relief transfer, per-request isolation and hard budgets in the installed kit."""
 
+import base64
 import json
 import math
 import struct
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+from test_kit import runner, write_glb
+from test_pack import payload
 
-def relief(root):
+
+def relief(root, *, transmission=False):
     # Four smooth ridges on a 32 by 32 quad grid, with an initially flat map.
     verts = []
     uv = []
@@ -76,83 +79,113 @@ def relief(root):
         "bufferViews": views,
         "buffers": [{"byteLength": len(binary)}],
     }
-    d = json.dumps(glb).encode()
-    d += (-len(d) % 4) * b" "
-    (root / "fan.glb").write_bytes(
-        b"glTF"
-        + struct.pack("<III", 2, 28 + len(d) + len(binary), len(d))
-        + b"JSON"
-        + d
-        + struct.pack("<I", len(binary))
-        + b"BIN\x00"
-        + binary
-    )
+    if transmission:
+        ext = "KHR_materials_transmission"
+        glb["extensionsUsed"] = [ext]
+        glb["materials"][0]["extensions"] = {ext: {"transmissionFactor": 0.55}}
+    write_glb(root / ("glass.glb" if transmission else "fan.glb"), glb, binary)
+
+
+def normal_map(module):
+    packet, _ = payload(module)
+    normal = packet["maps"]["NormalMap"]
+    rgba = base64.b64decode(normal["rgba"], validate=True)
+    assert rgba and len(rgba) == 4 * normal["size"] ** 2
+    return rgba
 
 
 def check(exe, root):
     relief(root)
-    job = {
-        "input": "fan.glb",
+    limits = {
         "triangles": 64,
         "texture_bytes": 1310720,
         "packet_bytes": 3200000,
         "parts": 24,
+    }
+    job = {
+        "input": "fan.glb",
+        **limits,
         "adaptive": True,
         "coverage_control": True,
     }
     baked = {**job, "bake_normals": True}
 
-    def invoke(request, expected):
-        p = subprocess.run(
-            [exe, "--json", "-"],
-            check=False,
-            cwd=root,
-            input=json.dumps(request).encode(),
-            capture_output=True,
-        )
-        assert p.returncode == expected, (p.stderr, p.stdout[:500])
-        return json.loads(p.stdout)["result"]
-
-    batch = invoke([job, baked, job], 0)["fits"]
+    run = runner(exe, root)
+    batch = run("-", request=[job, baked, job])["fits"]
     a, b, c = [x["result"]["selected"] for x in batch]
 
     def data(x):
         return (root / x["module"]).read_bytes()
 
     assert data(a) == data(c) != data(b)
+    flat = normal_map(root / a["module"])
+    assert flat == bytes((128, 128, 255, 255)) * (len(flat) // 4)
+    relief_map = normal_map(root / b["module"])
+    # The ridges slope in both X directions. Overlap texels can remain flat.
+    x, y, z = (relief_map[i::4] for i in range(3))
+    assert min(x) < 128 < max(x)
+    assert max(x) - min(x) > max(y) - min(y) and min(z) > 240
     assert b["actual"]["texture_rgba_bytes"] > a["actual"]["texture_rgba_bytes"]
     assert b["actual"]["triangles"] == a["actual"]["triangles"] <= 64
-    assert data(invoke({"fit": baked}, 0)["selected"]) == data(b)
-    limited = invoke({"fit": {**baked, "texture_bytes": 16}}, 1)
-    assert limited["selected"] is None
+    standalone = run("-", request={"fit": baked})["selected"]
+    assert data(standalone) == data(b)
+
+    def check_overrun(candidate, limit):
+        assert "texture_rgba_bytes" in candidate["violations"], candidate
+        assert candidate["actual"]["texture_rgba_bytes"] > limit, candidate
+
+    limit = 16
+    limited = run("-", request={"fit": {**baked, "texture_bytes": limit}}, code=1)
+    assert limited["selected"] is None and limited["resource_passed"] is False
+    check_overrun(limited["candidates"][0], limit)
+
+    # An explicit reference forces serial execution even on this small GLB.
+    # Check both directions across a budget change and a failed row.
+    ref = batch[0]["result"]["control"]["reference"]
+    external = dict(job, coverage_control=False, reference=ref)
+    missing = dict(external, reference="missing.png")
+    for first, second, before, after in [(job, baked, a, b), (baked, job, b, a)]:
+        other = dict(external, bake_normals=second.get("bake_normals", False))
+        jobs = [first, dict(other, texture_bytes=0), other, missing, second]
+        rows = run("-", request=jobs, code=2)["fits"]
+        assert [row["exit"] for row in rows] == [0, 1, 0, 2, 0]
+        assert data(rows[0]["result"]["selected"]) == data(before)
+        assert data(rows[2]["result"]["selected"]) == data(after)
+        assert data(rows[4]["result"]["selected"]) == data(after)
+
+    # Coalescing before scheduling could pair the third file with the fan
+    # and send its translucent pixels to the opaque-only renderer.
+    relief(root, transmission=True)
+    glass = dict(job, input="glass.glb")
+    tail = run("-", request=[job, baked, glass])["fits"][2]["result"]["selected"]
+    assert data(tail) == data(run("-", request={"fit": glass})["selected"])
 
     def automatic(texture_bytes):
-        profile = {
-            "triangles": 64,
-            "parts": 24,
-            "texture_bytes": texture_bytes,
-            "packet_bytes": 3200000,
-        }
+        profile = dict(limits, texture_bytes=texture_bytes)
         (root / "brc.json").write_text(
             json.dumps({"version": 1, "profiles": {"standard": profile}})
         )
-        return invoke(
-            {
+        return run(
+            "-",
+            request={
                 "op": "optimize",
-                "input": "fan.glb",
+                "input": job["input"],
                 "target": "roblox-mobile",
                 "brief": True,
             },
-            0,
         )
 
-    rich = automatic(1310720)["selected"]
+    rich = automatic(limits["texture_bytes"])["selected"]
     assert rich["decisions"]["normal_transfer"] and data(rich) == data(b)
-    tight = automatic(a["actual"]["texture_rgba_bytes"])
+    flat_limit = a["actual"]["texture_rgba_bytes"]
+    tight = automatic(flat_limit)
     assert tight["selected"]["decisions"]["retried_without_transfer"]
-    assert tight["candidates"][0]["violations"] and data(tight["selected"]) == data(a)
+    check_overrun(tight["candidates"][0], flat_limit)
+    assert data(tight["selected"]) == data(a)
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for normal fit checks")
     with tempfile.TemporaryDirectory(dir=".") as scratch:
         check(Path(sys.argv[1]).resolve(), Path(scratch).resolve())

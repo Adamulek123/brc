@@ -1,5 +1,6 @@
 """Check direct GLB source digests through the CLI and a persistent JSONL worker."""
 
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -9,18 +10,23 @@ import sys
 import tempfile
 import zlib
 
+from test_worker import ask, text_worker
 
-def png(r, g, b):
-    """Make a one-pixel RGB8 PNG without external fixtures or dependencies."""
+
+def rgb_png(width, height, rows):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(bytes([0, r, g, b])))
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"".join(b"\0" + row for row in rows)))
         + chunk(b"IEND", b"")
     )
+
+
+def png(r, g, b):
+    return rgb_png(1, 1, [bytes([r, g, b])])
 
 
 def triangle(embedded=None, multiple=False):
@@ -63,6 +69,10 @@ def triangle(embedded=None, multiple=False):
             dict(bufferView=2, componentType=5126, count=3, type="VEC2"),
         ],
     }
+    return encode_glb(scene, binary)
+
+
+def encode_glb(scene, binary):
     data = json.dumps(scene).encode()
     data += b" " * (-len(data) % 4)
     binary += b"\0" * (-len(binary) % 4)
@@ -171,10 +181,11 @@ def exercise(root, ask):
         ask(dict(base, name=name), 2)
         assert not (root / "runs" / name / "manifest.json").exists(), name
     path.write_bytes(valid)
-    assert convert("recovered")["source_sha256"] == plain["source_sha256"]
+    recovered = convert("recovered")
+    assert recovered["source_sha256"] == plain["source_sha256"]
 
 
-def cli(exe, root):
+def cli_request(exe, root):
     def ask(job, code=0):
         args = [exe]
         for key, value in job.items():
@@ -193,26 +204,16 @@ def cli(exe, root):
         if code != 2:
             return json.loads(proc.stdout)
 
-    exercise(root, ask)
+    return ask
+
+
+def cli(exe, root):
+    exercise(root, cli_request(exe, root))
 
 
 def worker(exe, root):
-    with subprocess.Popen([exe, "--worker"], cwd=root, text=True, encoding="utf-8",
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-        def ask(job, code=0):
-            print(json.dumps(job), file=process.stdin, flush=True)
-            reply = json.loads(process.stdout.readline())
-            assert reply["exit"] == code, (job, reply)
-            if code == 2:
-                assert reply["error"] and "result" not in reply, reply
-            else:
-                return reply["result"]
-
-        try:
-            exercise(root, ask)
-        finally:
-            process.stdin.close()
-    assert process.returncode == 0
+    with text_worker(exe, cwd=root) as process:
+        exercise(root, partial(ask, process))
 
 
 if __name__ == "__main__":

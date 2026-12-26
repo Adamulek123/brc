@@ -1,6 +1,4 @@
--- From the checkout root with Lune 0.10.4:
--- lune run scripts/test_seek.luau
--- lune run scripts/test_seek.luau --bench [path/to/baseline/Scene.luau]
+-- lune run tests/test_seek.luau --bench [path/to/baseline/Scene.luau]
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
@@ -8,7 +6,8 @@ local process = require("@lune/process")
 -- Run the real player with a held pose, no geometry and a manual Heartbeat.
 -- Observe exactly the two samples and weight passed to the lighting system.
 local function loadPlayer(path)
-    return luau.load("local game,script,Instance,CFrame,Enum,mountLamps,seekLamps = ...\n"..fs.readFile(path))
+    return luau.load("local game,script,Instance,CFrame,Enum,mountLamps,seekLamps = ...\n"..fs.readFile(path),
+        {environment = {task = require("@lune/task")}})
 end
 local function noop() end
 local function player(factory,times,fps)

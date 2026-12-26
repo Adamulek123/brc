@@ -10,6 +10,8 @@ target/release/brc --input models/drape.blend --frames 1:48:2 --name motion
 python scripts/test_scene.py target/release/brc.exe
 ```
 
+The scene test removes its temporary outputs on success or failure. Add `--keep-runs` to retain the named runs for Studio inspection.
+
 All names must be fresh. The worker accepts the same options in snake_case. A single import returns the manifest as JSON. The default frame is the scene's current frame. The range is inclusive with positive step and at most 600 samples. Simulation evaluation advances through intervening frames even when exporting a sparse range. For one armature with a single-slot action use `--clip Walk`, for example. Discover action names in `clips`. The active action or NLA stack otherwise controls each animated object.
 
 ## Reading the result
@@ -20,6 +22,8 @@ All names must be fresh. The worker accepts the same options in snake_case. A si
 - Inspect ColorMap, NormalMap, MetalnessMap and RoughnessMap PNGs under `model`. Atlases use padded tiles, sRGB color, linear data channels, and alpha in ColorMap. Uniform channels take one texel in the player. The atlas side must be a power of two from 32 to 1024. Increase resolution for many materials or repeated detail.
 - A soft finest-level budget from 16 to 2,000,000 triangles is shared proportionally. Small components keep a minimum allocation. Levels 1 through 5 halve the target each step. Simplification considers normals and UVs, retries split normals with seam protection and reorders indices for locality. Hard boundaries can keep a level over budget. Check `budget_limited` and the actual counts. Studio chunks parts at 16,000 faces.
 - `stage/blender.log` records extraction failures. `stage/scene.brcstage` and its sibling binary files form an internal snapshot. Recompile it with `--input` for fast Rust iterations. Regenerate the entire stage after importer, frame, material or atlas changes. This intermediate format can change between revisions.
+
+For animated cloth, inspect seams across the full frame range. Compare packet bytes and retained pins at each level, then test wind response and pin drift in Studio. A matching first frame cannot establish motion parity.
 
 ## Visual diagnostics
 
@@ -58,7 +62,7 @@ python scripts/holdout.py private --name validation
 python scripts/score_holdout.py private validation validation-check
 ```
 
-The seeded split orders distinct source hashes by HMAC. There are 60 development models and 609 private models. The private command requires a complete batch and emits aggregate metrics in `runs/<prefix>/summary.json`. The split is local workflow isolation. Agents with filesystem access can read individual artifacts. For strict blind review run private jobs on a separate coordinator checkout with its own key and expose only summaries. Repeated evaluation on one split reduces its value as an independent test.
+The seeded split orders distinct source hashes by HMAC. There are 60 development models and 609 private models. The private command requires a complete batch and emits aggregate metrics in `runs/<prefix>/summary.json`. Individual case outputs stay under `results/<prefix>/runs/` in the prepared local source directory. The split is local workflow isolation. Agents with filesystem access can read individual artifacts. For strict blind review run private jobs on a separate coordinator checkout with its own key and expose only summaries. Repeated evaluation on one split reduces its value as an independent test.
 
 The batch runs one Blender process, resets between imports, and renders the original unsimplified surface with Cycles. Reference and prediction share framing and source evaluation. Cycles uses emission for base color and transparent mixes for alpha. The reference explicitly culls backfaces because emission ignores the viewport flag. Coincident reversed sheets receive one shading surface per side. The Rust rasterizer separately applies winding and the project's calibrated camera offsets. The scorer verifies source assignment and stage, atlas and reference digests before each worker request. It records all missing and failed cases. Timings reported by the scorer exclude Blender generation.
 

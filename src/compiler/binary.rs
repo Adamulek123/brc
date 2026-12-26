@@ -1,5 +1,5 @@
 //! Little-endian BRCMESH1 snapshots, decoded directly into compiler input.
-use super::{Light, Mesh, Source};
+use super::{Light, Mesh, Point, Source};
 use anyhow::{Result, ensure};
 
 type Word = [u8; 4];
@@ -25,6 +25,14 @@ fn index(word: Word) -> usize {
     u32::from_le_bytes(word) as usize
 }
 
+fn triples(rows: &[[Word; 3]]) -> Result<Vec<Point>> {
+    let mut values = Vec::with_capacity(rows.len());
+    for &row in rows {
+        values.push(floats(row)?);
+    }
+    Ok(values)
+}
+
 fn mesh(words: &mut &[Word]) -> Result<Mesh> {
     let [nv, nt, nc, nu] = records::<4>(words, 1)?[0].map(index);
     ensure!(nu == 0 || nu == nt, "UV count mismatch");
@@ -35,20 +43,14 @@ fn mesh(words: &mut &[Word]) -> Result<Mesh> {
     let palette = records::<3>(words, nc)?;
     let coords = records::<6>(words, nu)?;
 
-    let mut vertices = Vec::with_capacity(nv);
-    for &p in positions {
-        vertices.push(floats(p)?);
-    }
+    let vertices = triples(positions)?;
     let mut triangles = Vec::with_capacity(nt);
     for &face in faces {
         let [a, b, c, m] = face.map(index);
         ensure!(a < nv && b < nv && c < nv && m < nc, "invalid face");
         triangles.push([a, b, c, m]);
     }
-    let mut colors = Vec::with_capacity(nc);
-    for &color in palette {
-        colors.push(floats(color)?);
-    }
+    let colors = triples(palette)?;
     let mut uv = Vec::with_capacity(nu);
     for &corners in coords {
         let [u0, v0, u1, v1, u2, v2] = floats(corners)?;
@@ -201,10 +203,18 @@ mod tests {
         for i in [4, 5, MESH, MESH + 1, MESH + 2, MESH + 3] {
             rejects_word(i, u32::MAX);
         }
-        rejects_word(MESH + 3, 2);
         for i in FACE..FACE + 3 {
             rejects_word(i, 3);
         }
         rejects_word(FACE + 3, 2);
+    }
+
+    #[test]
+    fn rejects_extra_uv_record_even_with_valid_following_mesh() {
+        let mut bytes = snapshot();
+        bytes[(MESH + 3) * 4..][..4].copy_from_slice(&2u32.to_le_bytes());
+        let next_mesh = (UV + 6) * 4;
+        bytes.splice(next_mesh..next_mesh, [0; 6 * 4]);
+        assert!(matches!(decode(&bytes), Err(e) if e.to_string() == "UV count mismatch"));
     }
 }

@@ -3,18 +3,19 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import runpy
 import sys
 
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixture_setup import fit_poses, setup_render
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
 PACK = ROOT / 'assets/complex'
 SOURCES = json.loads((PACK / 'sources.json').read_text())['models']
-configure = runpy.run_path(str(ROOT / 'blender/cycles_device.py'))['configure']
 LIGHT = Vector((-.4, -.6, .7)).normalized()
 BUDGET = 8600
 
@@ -39,24 +40,7 @@ def load(model):
         o.data.transform(matrix)
         o.matrix_world = Matrix.Identity(4)
         o.data.update()
-    scene.render.engine = 'CYCLES'
-    configure(scene)
-    scene.cycles.samples = 32
-    scene.cycles.use_adaptive_sampling = False
-    scene.cycles.use_denoising = False
-    scene.cycles.max_bounces = 0
-    scene.render.resolution_x = scene.render.resolution_y = 256
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = 'PNG'
-    scene.render.image_settings.color_mode = 'RGB'
-    scene.render.image_settings.color_depth = '8'
-    scene.render.dither_intensity = 0
-    scene.view_settings.view_transform = 'Standard'
-    scene.world = bpy.data.worlds.new("Black")
-    scene.world.color = (0, 0, 0)
-    bpy.ops.object.camera_add(location=(0, -8, 0), rotation=(math.pi / 2, 0, 0))
-    scene.camera = bpy.context.object
-    scene.camera.data.angle = math.radians(36)
+    setup_render(scene, 32)
     return scene, objects
 
 
@@ -152,9 +136,7 @@ def views(objects, frames):
     poses = [Matrix.Rotation(math.radians(10 + 7 * (f % 3)), 4, 'X')
              @ Matrix.Rotation(math.radians(24 + (f - 1) * 67), 4, 'Z')
              @ Matrix.Translation(-(lo + hi) / 2) for f in frames]
-    slope = .88 * math.tan(math.radians(18))
-    extent = max(max(abs(x), abs(z)) - slope * y for pose in poses for x, y, z in (pose @ p for p in points))
-    return [Matrix.Scale(8 * slope / extent, 4) @ pose for pose in poses]
+    return fit_poses(poses, points)
 
 
 def snapshot(mesh, pose, colors):

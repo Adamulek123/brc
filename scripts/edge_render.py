@@ -60,9 +60,10 @@ def main():
         if key not in records:
             parser.error("no source and selected module for " + key)
         src, module = records[key]
+        source_sha, module_sha = sha(src), sha(module)
         if report.is_file() and (
-            sha(src) != rows[key]["source_sha256"]
-            or sha(module) != rows[key]["module_sha256"]
+            source_sha != rows[key]["source_sha256"]
+            or module_sha != rows[key]["module_sha256"]
         ):
             parser.error("changed inputs for " + key)
         cases.append(
@@ -72,10 +73,10 @@ def main():
                 "yaw": args.yaw,
                 "source": {
                     "path": src.relative_to(ROOT).as_posix(),
-                    "sha256": sha(src),
+                    "sha256": source_sha,
                     "image": f"images/{key}-source.png",
                 },
-                "module": {"sha256": sha(module), "image": f"images/{key}-module.png"},
+                "module": {"sha256": module_sha, "image": f"images/{key}-module.png"},
             }
         )
     args.out.mkdir(parents=True)

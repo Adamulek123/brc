@@ -1,26 +1,27 @@
-# Driving the compiler from an agent
+# Automate BRC
 
-For “shrink this model for mobile”, use the [quick start](quickstart.md). Fit is a static or saved-frame workflow. Only deliver the selected module. No selection is a valid, actionable result.
+Give your agent the path to the executable and the asset project. For example, ask it to “Fit `prop.glb` to our mobile budget, verify the module and report the triangle count and decoded texture bytes.” Keep the whole kit together. The same [commands](README.md) work in a terminal.
 
 ## Install the BRC skill
 
-The kit and source checkout include a self-contained [SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` directory to a skill search path supported by your agent. The resulting path should end in `brc/SKILL.md`. The skill provides instructions. Install the native executable separately, keep its `blender` folder beside it and put the executable directory on the agent's PATH.
+The source checkout and offline kit both include [skills/brc/SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` folder into your agent's skill directory, then reload skills. For a host that reads `~/.agents/skills`, the installed path is `~/.agents/skills/brc/SKILL.md`. Review any existing copy before replacing it. The skill contains instructions. Keep the executable on PATH and its `blender` folder beside it.
 
-For example, from the kit or checkout root, install for one user in a host that reads `~/.agents/skills`. These examples leave an existing installation alone.
+Ask the agent to “Use $brc to plan a Roblox mobile fit for prop.glb and show the limits.” A plan reports the resolved budget without writing a module.
+
+## First conversion
+
+Run from the asset project so BRC reads the right `brc.json`.
 
 ```sh
-dest="$HOME/.agents/skills"
-mkdir -p "$dest" && mkdir "$dest/brc" && cp -R skills/brc/. "$dest/brc/"
+brc optimize prop.glb --target roblox-mobile --plan --json
+brc optimize prop.glb --target roblox-mobile --json
 ```
 
-```powershell
-$dest = Join-Path $HOME '.agents/skills/brc'
-if (Test-Path -LiteralPath $dest) { throw "Skill already present at $dest" }
-New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
-Copy-Item -Path 'skills/brc/*' -Destination $dest -Recurse
-```
+On exit 0 from the build, run `brc verify PATH --json` with `result.selected.module` as PATH. Return the path, `result.selected.actual`, limits, warnings and which views you checked. Plans never produce modules. For an explicitly requested draft, add `--fast` and report visual quality as unmeasured.
 
-For a project-only installation, choose the agent's project skill directory instead. Reload skills or start a fresh session. Try “Use $brc to plan a Roblox mobile fit for prop.glb and show the limits.” Confirm that the agent finds the executable and reports the plan without writing a module. Hosts without skill discovery can read the same file directly.
+On exit 1, report the failed checks and keep the requested limits. On exit 2, read the diagnostic and fix the input or command. Never pick up an old module by searching the output directory.
+
+For repeated drafts, keep one `brc --worker` process open in the asset project. Send one JSON object per line and read one reply before sending the next. This avoids launching the compiler for each model.
 
 ## Choose the shortest route
 
@@ -94,7 +95,7 @@ Register BRC alongside the [Roblox Studio MCP server](https://create.roblox.com/
 {"mcpServers":{"brc":{"command":"/path/to/brc","args":["mcp","--root","/path/to/asset-workspace"]}}}
 ```
 
-For a static GLB, call `brc_optimize` with `{"input":"props/chair.glb","plan":true}`, then remove `plan` to build. An optional `reference` is a relative PNG. This uses the root project's standard budget or built-in limits and reports the [automatic decisions](project.md). For caller-defined caps, use `brc_fit`.
+For a static GLB, call `brc_optimize` with `{"input":"props/chair.glb","plan":true}`, then remove `plan` to build. For an explicit draft, pass `"fast":true` to skip visual checks and keep the caps. An optional `reference` is a relative PNG and conflicts with fast mode. This uses the root project's standard budget or built-in limits and reports the [automatic decisions](project.md). For caller-defined caps, use `brc_fit`.
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 

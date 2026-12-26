@@ -51,7 +51,7 @@ All four limits are inclusive, nonnegative integers. The compiler tries a mobile
 
 ## Mount from a LocalScript
 
-Insert the generated `Scene.rbxmx` under ReplicatedStorage. The module stays inert until mounted. Each mount creates one editable image per shared map and templates for the unique near and available far geometry. Rendered copies share those resources within that handle.
+Insert the generated `Scene.rbxmx` under ReplicatedStorage. The module stays inert until mounted. By default each mount creates its own editable images, surface appearances and templates for the unique near and available far geometry. Rendered copies share those resources within that handle.
 
 ```luau
 local create = require(game.ReplicatedStorage.CompiledScene)
@@ -61,9 +61,11 @@ print(scene("stats").placements, scene("model").Name)
 scene("clear")
 ```
 
+For overlapping copies of the same module, pass `shareStatic = true` on each mount to reuse those resources while the packet bytes match. Treat the underlying meshes and images as read-only. Models, visible parts, pivots, proxies and LOD state remain independent. Stats count the resources used by each handle, including shared ones. Sharing retains the packet bytes for comparison until the last participating handle clears. A later mount builds fresh resources.
+
 With a positive `lod_distance` (up to 1,000,000 studs), eligible parts switch at that distance and return to near detail at 90% of it. Parts without a conservative reduction stay at near detail. The initial camera determines detail at mount, then the auto controller checks at about 5 Hz. For manual control pass `autoLOD = false` and call `scene("update", cameraPosition)`. It returns the number of distant parts. A switch replaces the visible MeshPart. Keep gameplay references on stable instances.
 
-Optional boxes are transparent, anchored local proxies using quantized asset bounds with a minimum thickness of 0.05 studs. Use server-owned collisions for authoritative gameplay. Call `clear` when unloading. Cleanup disconnects the controller and destroys owned templates, appearances, editable meshes and images. A second clear is harmless. The model's Destroying event also triggers cleanup.
+Optional boxes are transparent, anchored local proxies using quantized asset bounds with a minimum thickness of 0.05 studs. Use server-owned collisions for authoritative gameplay. Call `clear` when unloading. Cleanup disconnects the controller and releases the handle's resources. A second clear is harmless. The model's Destroying event also triggers cleanup.
 
 ## Reproduce the checks
 
