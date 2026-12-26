@@ -1,0 +1,2171 @@
+{
+  "rounds": 4,
+  "binaries": {
+    "before": "211d327dc0128d5a1e0a29a31cede19a787640c3ec8bf4af0e573ddcee602bae",
+    "after": "fa8526fd8e0ff59627297cb5ec5b0ce268dc8d3b618ba203049a5c032474c79a"
+  },
+  "rows": {
+    "brass_diya_lantern": {
+      "source_sha256": "9a46ab386c44e6043f470813f8773cfc9992a447f14bcec2a31fb618de6fdc8c",
+      "before": {
+        "module_sha256": "fe5146ccc5776c8efdcd67551e7747e5b275b5f00d5a27dd3ac35e8d42ee554c",
+        "cost": {
+          "triangles": 5530,
+          "mesh_parts": 5,
+          "packet_bytes": 2022798,
+          "texture_rgba_bytes": 1310720,
+          "module_bytes": 2074061
+        },
+        "trials": [
+          {
+            "wall_ms": 459.071,
+            "peak_bytes": 70475776,
+            "reply_bytes": 2054
+          },
+          {
+            "wall_ms": 346.383,
+            "peak_bytes": 70623232,
+            "reply_bytes": 2054
+          },
+          {
+            "wall_ms": 458.009,
+            "peak_bytes": 70434816,
+            "reply_bytes": 2054
+          },
+          {
+            "wall_ms": 504.939,
+            "peak_bytes": 70623232,
+            "reply_bytes": 2054
+          }
+        ],
+        "wall_ms": 458.54,
+        "peak_bytes": 70549504.0
+      },
+      "after": {
+        "module_sha256": "fe5146ccc5776c8efdcd67551e7747e5b275b5f00d5a27dd3ac35e8d42ee554c",
+        "cost": {
+          "triangles": 5530,
+          "mesh_parts": 5,
+          "packet_bytes": 2022798,
+          "texture_rgba_bytes": 1310720,
+          "module_bytes": 2074061
+        },
+        "trials": [
+          {
+            "wall_ms": 380.04,
+            "peak_bytes": 70377472,
+            "reply_bytes": 2103
+          },
+          {
+            "wall_ms": 401.805,
+            "peak_bytes": 70680576,
+            "reply_bytes": 2103
+          },
+          {
+            "wall_ms": 474.082,
+            "peak_bytes": 70524928,
+            "reply_bytes": 2103
+          },
+          {
+            "wall_ms": 486.363,
+            "peak_bytes": 70500352,
+            "reply_bytes": 2103
+          }
+        ],
+        "wall_ms": 437.9435,
+        "peak_bytes": 70512640.0
+      }
+    },
+    "circuit_board": {
+      "source_sha256": "e8e79c6b950a7208a3efcdfc86fde635a42d2d88f46a52416d17ddfe8eeccc09",
+      "after": {
+        "module_sha256": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+        "cost": {
+          "triangles": 5992,
+          "mesh_parts": 2,
+          "packet_bytes": 1901335,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1952450
+        },
+        "trials": [
+          {
+            "wall_ms": 380.052,
+            "peak_bytes": 71901184,
+            "reply_bytes": 2056
+          },
+          {
+            "wall_ms": 390.329,
+            "peak_bytes": 71610368,
+            "reply_bytes": 2059
+          },
+          {
+            "wall_ms": 445.836,
+            "peak_bytes": 71888896,
+            "reply_bytes": 2059
+          },
+          {
+            "wall_ms": 415.089,
+            "peak_bytes": 72011776,
+            "reply_bytes": 2059
+          }
+        ],
+        "wall_ms": 402.709,
+        "peak_bytes": 71895040.0
+      },
+      "before": {
+        "module_sha256": "87aed8099f639a8071410f28087726811de8ef0fa502d3c383d3e71358fffe2f",
+        "cost": {
+          "triangles": 5992,
+          "mesh_parts": 2,
+          "packet_bytes": 1901335,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1952450
+        },
+        "trials": [
+          {
+            "wall_ms": 416.521,
+            "peak_bytes": 71770112,
+            "reply_bytes": 2010
+          },
+          {
+            "wall_ms": 391.451,
+            "peak_bytes": 71950336,
+            "reply_bytes": 2010
+          },
+          {
+            "wall_ms": 402.337,
+            "peak_bytes": 72019968,
+            "reply_bytes": 2010
+          },
+          {
+            "wall_ms": 482.003,
+            "peak_bytes": 71671808,
+            "reply_bytes": 2010
+          }
+        ],
+        "wall_ms": 409.429,
+        "peak_bytes": 71860224.0
+      }
+    },
+    "filmstrip_projector_8mm": {
+      "source_sha256": "bca75fd6506f15f5e2c55a26adb9c2ec09e413927d046fda6afd14d37c8da3d3",
+      "before": {
+        "module_sha256": "5416059558e639def3d4eaac165f152c968dee932d2805060abc997e9395b0c3",
+        "cost": {
+          "triangles": 5862,
+          "mesh_parts": 2,
+          "packet_bytes": 1777956,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1828923
+        },
+        "trials": [
+          {
+            "wall_ms": 378.043,
+            "peak_bytes": 71163904,
+            "reply_bytes": 2075
+          },
+          {
+            "wall_ms": 421.189,
+            "peak_bytes": 71254016,
+            "reply_bytes": 2072
+          },
+          {
+            "wall_ms": 440.265,
+            "peak_bytes": 71163904,
+            "reply_bytes": 2075
+          },
+          {
+            "wall_ms": 442.684,
+            "peak_bytes": 71315456,
+            "reply_bytes": 2075
+          }
+        ],
+        "wall_ms": 430.727,
+        "peak_bytes": 71208960.0
+      },
+      "after": {
+        "module_sha256": "5416059558e639def3d4eaac165f152c968dee932d2805060abc997e9395b0c3",
+        "cost": {
+          "triangles": 5862,
+          "mesh_parts": 2,
+          "packet_bytes": 1777956,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1828923
+        },
+        "trials": [
+          {
+            "wall_ms": 386.718,
+            "peak_bytes": 71368704,
+            "reply_bytes": 2124
+          },
+          {
+            "wall_ms": 402.923,
+            "peak_bytes": 71139328,
+            "reply_bytes": 2124
+          },
+          {
+            "wall_ms": 457.791,
+            "peak_bytes": 71364608,
+            "reply_bytes": 2124
+          },
+          {
+            "wall_ms": 429.96,
+            "peak_bytes": 71237632,
+            "reply_bytes": 2124
+          }
+        ],
+        "wall_ms": 416.4415,
+        "peak_bytes": 71301120.0
+      }
+    },
+    "korean_fire_extinguisher_01": {
+      "source_sha256": "8b1aef4dbfbcd5f0c5164d6320b1e4eeeac8c3dd886340472c0cf62e2b5b2180",
+      "after": {
+        "module_sha256": "8c327c58475a98789fa45ddd017eb818a46b80b2d4e8407f888cf0ca6e593cac",
+        "cost": {
+          "triangles": 5994,
+          "mesh_parts": 3,
+          "packet_bytes": 1651686,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1702653
+        },
+        "trials": [
+          {
+            "wall_ms": 502.189,
+            "peak_bytes": 53817344,
+            "reply_bytes": 2070
+          },
+          {
+            "wall_ms": 489.934,
+            "peak_bytes": 53792768,
+            "reply_bytes": 2067
+          },
+          {
+            "wall_ms": 589.301,
+            "peak_bytes": 53813248,
+            "reply_bytes": 2070
+          },
+          {
+            "wall_ms": 503.729,
+            "peak_bytes": 53796864,
+            "reply_bytes": 2070
+          }
+        ],
+        "wall_ms": 502.959,
+        "peak_bytes": 53805056.0
+      },
+      "before": {
+        "module_sha256": "8c327c58475a98789fa45ddd017eb818a46b80b2d4e8407f888cf0ca6e593cac",
+        "cost": {
+          "triangles": 5994,
+          "mesh_parts": 3,
+          "packet_bytes": 1651686,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1702653
+        },
+        "trials": [
+          {
+            "wall_ms": 503.544,
+            "peak_bytes": 53800960,
+            "reply_bytes": 2021
+          },
+          {
+            "wall_ms": 497.625,
+            "peak_bytes": 53788672,
+            "reply_bytes": 2021
+          },
+          {
+            "wall_ms": 525.397,
+            "peak_bytes": 53784576,
+            "reply_bytes": 2021
+          },
+          {
+            "wall_ms": 463.413,
+            "peak_bytes": 53796864,
+            "reply_bytes": 2021
+          }
+        ],
+        "wall_ms": 500.5845,
+        "peak_bytes": 53792768.0
+      }
+    },
+    "vintage_suitcase": {
+      "source_sha256": "bb3456c71e4df6d60cbf33a58f5886b51a2f4592a8ca2bda9c071a90be6613fc",
+      "before": {
+        "module_sha256": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+        "cost": {
+          "triangles": 5978,
+          "mesh_parts": 2,
+          "packet_bytes": 1700227,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1751194
+        },
+        "trials": [
+          {
+            "wall_ms": 456.454,
+            "peak_bytes": 99729408,
+            "reply_bytes": 1987
+          },
+          {
+            "wall_ms": 329.288,
+            "peak_bytes": 99688448,
+            "reply_bytes": 1987
+          },
+          {
+            "wall_ms": 382.033,
+            "peak_bytes": 99631104,
+            "reply_bytes": 1987
+          },
+          {
+            "wall_ms": 331.346,
+            "peak_bytes": 99823616,
+            "reply_bytes": 1987
+          }
+        ],
+        "wall_ms": 356.6895,
+        "peak_bytes": 99708928.0
+      },
+      "after": {
+        "module_sha256": "2f7b63c92a07273f1804713bd60fb1ddf7b9677b39234b74b2d6c42e69ff99b4",
+        "cost": {
+          "triangles": 5978,
+          "mesh_parts": 2,
+          "packet_bytes": 1700227,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1751194
+        },
+        "trials": [
+          {
+            "wall_ms": 407.314,
+            "peak_bytes": 99823616,
+            "reply_bytes": 2036
+          },
+          {
+            "wall_ms": 341.824,
+            "peak_bytes": 99778560,
+            "reply_bytes": 2036
+          },
+          {
+            "wall_ms": 352.734,
+            "peak_bytes": 99971072,
+            "reply_bytes": 2033
+          },
+          {
+            "wall_ms": 346.933,
+            "peak_bytes": 99569664,
+            "reply_bytes": 2036
+          }
+        ],
+        "wall_ms": 349.83349999999996,
+        "peak_bytes": 99801088.0
+      }
+    },
+    "wheelchair_01": {
+      "source_sha256": "df10b44e3c5ccea3a3ea8451e6ae23251631c027d1e012a7d56331da34345a61",
+      "after": {
+        "module_sha256": "13e264d315a12cbe189aefdd427cda777382f98a6c442e2805fda40f9d8e3c78",
+        "cost": {
+          "triangles": 5970,
+          "mesh_parts": 1,
+          "packet_bytes": 1710474,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1761441
+        },
+        "trials": [
+          {
+            "wall_ms": 356.108,
+            "peak_bytes": 65314816,
+            "reply_bytes": 2034
+          },
+          {
+            "wall_ms": 336.1,
+            "peak_bytes": 65409024,
+            "reply_bytes": 2034
+          },
+          {
+            "wall_ms": 326.519,
+            "peak_bytes": 65396736,
+            "reply_bytes": 2034
+          },
+          {
+            "wall_ms": 330.843,
+            "peak_bytes": 65400832,
+            "reply_bytes": 2034
+          }
+        ],
+        "wall_ms": 333.4715,
+        "peak_bytes": 65398784.0
+      },
+      "before": {
+        "module_sha256": "13e264d315a12cbe189aefdd427cda777382f98a6c442e2805fda40f9d8e3c78",
+        "cost": {
+          "triangles": 5970,
+          "mesh_parts": 1,
+          "packet_bytes": 1710474,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1761441
+        },
+        "trials": [
+          {
+            "wall_ms": 389.695,
+            "peak_bytes": 65417216,
+            "reply_bytes": 1985
+          },
+          {
+            "wall_ms": 303.467,
+            "peak_bytes": 65630208,
+            "reply_bytes": 1985
+          },
+          {
+            "wall_ms": 365.846,
+            "peak_bytes": 65376256,
+            "reply_bytes": 1985
+          },
+          {
+            "wall_ms": 330.581,
+            "peak_bytes": 65503232,
+            "reply_bytes": 1985
+          }
+        ],
+        "wall_ms": 348.2135,
+        "peak_bytes": 65460224.0
+      }
+    },
+    "khronos-abeautifulgame": {
+      "source_sha256": "bd7133b4b322aae97c589b8839dae8155ad2546acb35ae32a127e722a959d007",
+      "before": {
+        "module_sha256": "0d980524363b1be8d2df98a15fc6d1e2cae6e2b7e69dd70fa9065dca1e556e68",
+        "cost": {
+          "triangles": 5978,
+          "mesh_parts": 17,
+          "packet_bytes": 1686534,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1737501
+        },
+        "trials": [
+          {
+            "wall_ms": 5803.116,
+            "peak_bytes": 159993856,
+            "reply_bytes": 2158
+          },
+          {
+            "wall_ms": 5658.232,
+            "peak_bytes": 159973376,
+            "reply_bytes": 2158
+          },
+          {
+            "wall_ms": 6856.499,
+            "peak_bytes": 159977472,
+            "reply_bytes": 2158
+          },
+          {
+            "wall_ms": 5392.984,
+            "peak_bytes": 159985664,
+            "reply_bytes": 2158
+          }
+        ],
+        "wall_ms": 5730.674,
+        "peak_bytes": 159981568.0
+      },
+      "after": {
+        "module_sha256": "0d980524363b1be8d2df98a15fc6d1e2cae6e2b7e69dd70fa9065dca1e556e68",
+        "cost": {
+          "triangles": 5978,
+          "mesh_parts": 17,
+          "packet_bytes": 1686534,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1737501
+        },
+        "trials": [
+          {
+            "wall_ms": 5469.114,
+            "peak_bytes": 159969280,
+            "reply_bytes": 2204
+          },
+          {
+            "wall_ms": 5926.481,
+            "peak_bytes": 159969280,
+            "reply_bytes": 2207
+          },
+          {
+            "wall_ms": 6617.424,
+            "peak_bytes": 159977472,
+            "reply_bytes": 2207
+          },
+          {
+            "wall_ms": 5522.188,
+            "peak_bytes": 159981568,
+            "reply_bytes": 2207
+          }
+        ],
+        "wall_ms": 5724.3345,
+        "peak_bytes": 159973376.0
+      }
+    },
+    "khronos-antiquecamera": {
+      "source_sha256": "ae89695479ad997f09ebea8060a5ad01312ad8fe7ffb92f73b4e895109feecd2",
+      "after": {
+        "module_sha256": "2e4d2e9c5d0a4a24fdc5fee6e84f57949415536929d1d2a492fe322a7d6da0cf",
+        "cost": {
+          "triangles": 5990,
+          "mesh_parts": 2,
+          "packet_bytes": 1809000,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1860115
+        },
+        "trials": [
+          {
+            "wall_ms": 397.986,
+            "peak_bytes": 101429248,
+            "reply_bytes": 2074
+          },
+          {
+            "wall_ms": 441.663,
+            "peak_bytes": 102211584,
+            "reply_bytes": 2074
+          },
+          {
+            "wall_ms": 353.495,
+            "peak_bytes": 102121472,
+            "reply_bytes": 2074
+          },
+          {
+            "wall_ms": 321.195,
+            "peak_bytes": 102121472,
+            "reply_bytes": 2074
+          }
+        ],
+        "wall_ms": 375.7405,
+        "peak_bytes": 102121472.0
+      },
+      "before": {
+        "module_sha256": "2e4d2e9c5d0a4a24fdc5fee6e84f57949415536929d1d2a492fe322a7d6da0cf",
+        "cost": {
+          "triangles": 5990,
+          "mesh_parts": 2,
+          "packet_bytes": 1809000,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1860115
+        },
+        "trials": [
+          {
+            "wall_ms": 426.277,
+            "peak_bytes": 101449728,
+            "reply_bytes": 2025
+          },
+          {
+            "wall_ms": 384.238,
+            "peak_bytes": 102043648,
+            "reply_bytes": 2025
+          },
+          {
+            "wall_ms": 352.791,
+            "peak_bytes": 102100992,
+            "reply_bytes": 2025
+          },
+          {
+            "wall_ms": 314.81,
+            "peak_bytes": 102080512,
+            "reply_bytes": 2025
+          }
+        ],
+        "wall_ms": 368.5145,
+        "peak_bytes": 102062080.0
+      }
+    },
+    "khronos-carconcept": {
+      "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b",
+      "before": {
+        "module_sha256": "bc9b37512c0193e23f524f0144df31c8c86a42de97c6628e3fa5a7cc6972966e",
+        "cost": {
+          "triangles": 5631,
+          "mesh_parts": 22,
+          "packet_bytes": 2052863,
+          "texture_rgba_bytes": 1310720,
+          "module_bytes": 2104126
+        },
+        "trials": [
+          {
+            "wall_ms": 929.892,
+            "peak_bytes": 56483840,
+            "reply_bytes": 2195
+          },
+          {
+            "wall_ms": 1176.736,
+            "peak_bytes": 56545280,
+            "reply_bytes": 2195
+          },
+          {
+            "wall_ms": 1008.432,
+            "peak_bytes": 56553472,
+            "reply_bytes": 2195
+          },
+          {
+            "wall_ms": 901.164,
+            "peak_bytes": 56582144,
+            "reply_bytes": 2195
+          }
+        ],
+        "wall_ms": 969.162,
+        "peak_bytes": 56549376.0
+      },
+      "after": {
+        "module_sha256": "9b4b634bdec5a98217d3505ec0b5f5f0dce64e48235131af7caca177151d2a17",
+        "cost": {
+          "triangles": 5631,
+          "mesh_parts": 22,
+          "packet_bytes": 2056171,
+          "texture_rgba_bytes": 1310720,
+          "module_bytes": 2107434
+        },
+        "trials": [
+          {
+            "wall_ms": 953.515,
+            "peak_bytes": 56602624,
+            "reply_bytes": 2264
+          },
+          {
+            "wall_ms": 1245.071,
+            "peak_bytes": 56512512,
+            "reply_bytes": 2262
+          },
+          {
+            "wall_ms": 995.223,
+            "peak_bytes": 56668160,
+            "reply_bytes": 2264
+          },
+          {
+            "wall_ms": 907.751,
+            "peak_bytes": 56598528,
+            "reply_bytes": 2264
+          }
+        ],
+        "wall_ms": 974.3689999999999,
+        "peak_bytes": 56600576.0
+      }
+    },
+    "khronos-diffusetransmissionteacup": {
+      "source_sha256": "d4f567186fea262819aac6664cb9d7cef7f4600406038046771a69e10363935b",
+      "after": {
+        "module_sha256": "e611d1195ec2d4d677a134ca34df624d336307ca9e3cd3794f42fd094e91cb8c",
+        "cost": {
+          "triangles": 5998,
+          "mesh_parts": 2,
+          "packet_bytes": 1853003,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1904118
+        },
+        "trials": [
+          {
+            "wall_ms": 326.173,
+            "peak_bytes": 61403136,
+            "reply_bytes": 2091
+          },
+          {
+            "wall_ms": 339.048,
+            "peak_bytes": 61476864,
+            "reply_bytes": 2088
+          },
+          {
+            "wall_ms": 362.486,
+            "peak_bytes": 61419520,
+            "reply_bytes": 2091
+          },
+          {
+            "wall_ms": 355.644,
+            "peak_bytes": 61550592,
+            "reply_bytes": 2088
+          }
+        ],
+        "wall_ms": 347.346,
+        "peak_bytes": 61448192.0
+      },
+      "before": {
+        "module_sha256": "e611d1195ec2d4d677a134ca34df624d336307ca9e3cd3794f42fd094e91cb8c",
+        "cost": {
+          "triangles": 5998,
+          "mesh_parts": 2,
+          "packet_bytes": 1853003,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1904118
+        },
+        "trials": [
+          {
+            "wall_ms": 317.126,
+            "peak_bytes": 61542400,
+            "reply_bytes": 2042
+          },
+          {
+            "wall_ms": 379.801,
+            "peak_bytes": 61440000,
+            "reply_bytes": 2042
+          },
+          {
+            "wall_ms": 454.831,
+            "peak_bytes": 61628416,
+            "reply_bytes": 2042
+          },
+          {
+            "wall_ms": 305.606,
+            "peak_bytes": 61329408,
+            "reply_bytes": 2042
+          }
+        ],
+        "wall_ms": 348.46349999999995,
+        "peak_bytes": 61491200.0
+      }
+    },
+    "khronos-flighthelmet": {
+      "source_sha256": "431248ff518d3ad2b4cf5757d1baa7fdc8273aef8a001d4dca8d579a58b6ffcb",
+      "before": {
+        "module_sha256": "5c4d43000168cd091c064615276f3e224bccb523ea5a3dd761ddea649f995860",
+        "cost": {
+          "triangles": 5993,
+          "mesh_parts": 6,
+          "packet_bytes": 1652112,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1703079
+        },
+        "trials": [
+          {
+            "wall_ms": 889.183,
+            "peak_bytes": 108720128,
+            "reply_bytes": 2081
+          },
+          {
+            "wall_ms": 848.175,
+            "peak_bytes": 108728320,
+            "reply_bytes": 2081
+          },
+          {
+            "wall_ms": 1078.85,
+            "peak_bytes": 108728320,
+            "reply_bytes": 2075
+          },
+          {
+            "wall_ms": 821.279,
+            "peak_bytes": 108711936,
+            "reply_bytes": 2081
+          }
+        ],
+        "wall_ms": 868.679,
+        "peak_bytes": 108724224.0
+      },
+      "after": {
+        "module_sha256": "5c4d43000168cd091c064615276f3e224bccb523ea5a3dd761ddea649f995860",
+        "cost": {
+          "triangles": 5993,
+          "mesh_parts": 6,
+          "packet_bytes": 1652112,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1703079
+        },
+        "trials": [
+          {
+            "wall_ms": 865.763,
+            "peak_bytes": 108716032,
+            "reply_bytes": 2130
+          },
+          {
+            "wall_ms": 959.412,
+            "peak_bytes": 108716032,
+            "reply_bytes": 2127
+          },
+          {
+            "wall_ms": 954.641,
+            "peak_bytes": 108724224,
+            "reply_bytes": 2130
+          },
+          {
+            "wall_ms": 911.595,
+            "peak_bytes": 108716032,
+            "reply_bytes": 2130
+          }
+        ],
+        "wall_ms": 933.1179999999999,
+        "peak_bytes": 108716032.0
+      }
+    },
+    "khronos-glassbrokenwindow": {
+      "source_sha256": "66c4261fc0f5fe77f11a4f457b61774e5c7f43f9a382b49720cef0e128738416",
+      "after": {
+        "module_sha256": "f2b0f1be6f6336f18510f026276148b52a61f5a95c2e27100f89d6d5a0b86081",
+        "cost": {
+          "triangles": 987,
+          "mesh_parts": 3,
+          "packet_bytes": 1447602,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1498422
+        },
+        "trials": [
+          {
+            "wall_ms": 210.065,
+            "peak_bytes": 32673792,
+            "reply_bytes": 2073
+          },
+          {
+            "wall_ms": 191.888,
+            "peak_bytes": 32698368,
+            "reply_bytes": 2076
+          },
+          {
+            "wall_ms": 231.959,
+            "peak_bytes": 32718848,
+            "reply_bytes": 2076
+          },
+          {
+            "wall_ms": 199.327,
+            "peak_bytes": 32698368,
+            "reply_bytes": 2076
+          }
+        ],
+        "wall_ms": 204.696,
+        "peak_bytes": 32698368.0
+      },
+      "before": {
+        "module_sha256": "f2b0f1be6f6336f18510f026276148b52a61f5a95c2e27100f89d6d5a0b86081",
+        "cost": {
+          "triangles": 987,
+          "mesh_parts": 3,
+          "packet_bytes": 1447602,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1498422
+        },
+        "trials": [
+          {
+            "wall_ms": 206.331,
+            "peak_bytes": 32722944,
+            "reply_bytes": 2024
+          },
+          {
+            "wall_ms": 196.554,
+            "peak_bytes": 32698368,
+            "reply_bytes": 2027
+          },
+          {
+            "wall_ms": 240.82,
+            "peak_bytes": 32681984,
+            "reply_bytes": 2027
+          },
+          {
+            "wall_ms": 218.363,
+            "peak_bytes": 32702464,
+            "reply_bytes": 2027
+          }
+        ],
+        "wall_ms": 212.34699999999998,
+        "peak_bytes": 32700416.0
+      }
+    },
+    "khronos-glassvaseflowers": {
+      "source_sha256": "faa2e19329961652b585cc62132ef50b1d95dca8a6a2fd63409158e680563761",
+      "before": {
+        "module_sha256": "e669fa813a443c558a3c3119b6e13e739552d1ecdb2947945db9c1fde1ec2290",
+        "cost": {
+          "triangles": 5997,
+          "mesh_parts": 4,
+          "packet_bytes": 1625340,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1676307
+        },
+        "trials": [
+          {
+            "wall_ms": 260.629,
+            "peak_bytes": 38244352,
+            "reply_bytes": 2029
+          },
+          {
+            "wall_ms": 239.437,
+            "peak_bytes": 37769216,
+            "reply_bytes": 2029
+          },
+          {
+            "wall_ms": 289.858,
+            "peak_bytes": 39493632,
+            "reply_bytes": 2029
+          },
+          {
+            "wall_ms": 239.107,
+            "peak_bytes": 39563264,
+            "reply_bytes": 2032
+          }
+        ],
+        "wall_ms": 250.03300000000002,
+        "peak_bytes": 38868992.0
+      },
+      "after": {
+        "module_sha256": "c721616b2560337cb2d39939fc60a51ca1710a734887bec586005121ad4442e8",
+        "cost": {
+          "triangles": 5997,
+          "mesh_parts": 4,
+          "packet_bytes": 1625340,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1676307
+        },
+        "trials": [
+          {
+            "wall_ms": 248.769,
+            "peak_bytes": 39165952,
+            "reply_bytes": 2082
+          },
+          {
+            "wall_ms": 235.202,
+            "peak_bytes": 37617664,
+            "reply_bytes": 2082
+          },
+          {
+            "wall_ms": 262.437,
+            "peak_bytes": 38043648,
+            "reply_bytes": 2079
+          },
+          {
+            "wall_ms": 241.687,
+            "peak_bytes": 39489536,
+            "reply_bytes": 2082
+          }
+        ],
+        "wall_ms": 245.228,
+        "peak_bytes": 38604800.0
+      }
+    },
+    "khronos-mosquitoinamber": {
+      "source_sha256": "1c0b49000650e8a8c00d69bc8d64e46d33527871a47d74e4f2278887325cc35f",
+      "after": {
+        "module_sha256": "8cba9d169a9b54c6edb68169150256441ee3bf0e4627fa24dbe6dd380d523f13",
+        "cost": {
+          "triangles": 5995,
+          "mesh_parts": 3,
+          "packet_bytes": 1763923,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1814890
+        },
+        "trials": [
+          {
+            "wall_ms": 842.923,
+            "peak_bytes": 107671552,
+            "reply_bytes": 2127
+          },
+          {
+            "wall_ms": 729.019,
+            "peak_bytes": 107667456,
+            "reply_bytes": 2127
+          },
+          {
+            "wall_ms": 911.909,
+            "peak_bytes": 107679744,
+            "reply_bytes": 2127
+          },
+          {
+            "wall_ms": 936.292,
+            "peak_bytes": 107679744,
+            "reply_bytes": 2127
+          }
+        ],
+        "wall_ms": 877.4159999999999,
+        "peak_bytes": 107675648.0
+      },
+      "before": {
+        "module_sha256": "8cba9d169a9b54c6edb68169150256441ee3bf0e4627fa24dbe6dd380d523f13",
+        "cost": {
+          "triangles": 5995,
+          "mesh_parts": 3,
+          "packet_bytes": 1763923,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1814890
+        },
+        "trials": [
+          {
+            "wall_ms": 871.798,
+            "peak_bytes": 107671552,
+            "reply_bytes": 2078
+          },
+          {
+            "wall_ms": 725.269,
+            "peak_bytes": 107679744,
+            "reply_bytes": 2078
+          },
+          {
+            "wall_ms": 883.287,
+            "peak_bytes": 107675648,
+            "reply_bytes": 2078
+          },
+          {
+            "wall_ms": 744.274,
+            "peak_bytes": 107679744,
+            "reply_bytes": 2078
+          }
+        ],
+        "wall_ms": 808.0360000000001,
+        "peak_bytes": 107677696.0
+      }
+    },
+    "khronos-potofcoals": {
+      "source_sha256": "fac3323e77309413e96285e3ee86dd92ef5e797325e173aa180ba6472aba58ed",
+      "before": {
+        "module_sha256": "a144794a2044237a15b2cf9ce170fc973272a4740b34fbeb1a68e4d095410f2c",
+        "cost": {
+          "triangles": 5996,
+          "mesh_parts": 2,
+          "packet_bytes": 2244858,
+          "texture_rgba_bytes": 1310720,
+          "module_bytes": 2296269
+        },
+        "trials": [
+          {
+            "wall_ms": 411.673,
+            "peak_bytes": 109740032,
+            "reply_bytes": 2026
+          },
+          {
+            "wall_ms": 414.411,
+            "peak_bytes": 109535232,
+            "reply_bytes": 2026
+          },
+          {
+            "wall_ms": 444.358,
+            "peak_bytes": 116809728,
+            "reply_bytes": 2026
+          },
+          {
+            "wall_ms": 400.685,
+            "peak_bytes": 110542848,
+            "reply_bytes": 2026
+          }
+        ],
+        "wall_ms": 413.04200000000003,
+        "peak_bytes": 110141440.0
+      },
+      "after": {
+        "module_sha256": "a144794a2044237a15b2cf9ce170fc973272a4740b34fbeb1a68e4d095410f2c",
+        "cost": {
+          "triangles": 5996,
+          "mesh_parts": 2,
+          "packet_bytes": 2244858,
+          "texture_rgba_bytes": 1310720,
+          "module_bytes": 2296269
+        },
+        "trials": [
+          {
+            "wall_ms": 418.304,
+            "peak_bytes": 109686784,
+            "reply_bytes": 2075
+          },
+          {
+            "wall_ms": 519.6,
+            "peak_bytes": 111321088,
+            "reply_bytes": 2072
+          },
+          {
+            "wall_ms": 423.033,
+            "peak_bytes": 109514752,
+            "reply_bytes": 2072
+          },
+          {
+            "wall_ms": 400.641,
+            "peak_bytes": 113721344,
+            "reply_bytes": 2075
+          }
+        ],
+        "wall_ms": 420.6685,
+        "peak_bytes": 110503936.0
+      }
+    },
+    "khronos-scifihelmet": {
+      "source_sha256": "6f61ed114efde5418d2f132801bb3fdfff85212c648bae35a763c64ff3f6a692",
+      "after": {
+        "module_sha256": "6fa3c0d91ec0688cf68b519ea129ccc96d5e335e9f1f48d70d620e4186ac790c",
+        "cost": {
+          "triangles": 5999,
+          "mesh_parts": 1,
+          "packet_bytes": 1935332,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1986447
+        },
+        "trials": [
+          {
+            "wall_ms": 440.979,
+            "peak_bytes": 91983872,
+            "reply_bytes": 2059
+          },
+          {
+            "wall_ms": 474.397,
+            "peak_bytes": 91353088,
+            "reply_bytes": 2059
+          },
+          {
+            "wall_ms": 520.158,
+            "peak_bytes": 91930624,
+            "reply_bytes": 2056
+          },
+          {
+            "wall_ms": 406.902,
+            "peak_bytes": 91447296,
+            "reply_bytes": 2059
+          }
+        ],
+        "wall_ms": 457.688,
+        "peak_bytes": 91688960.0
+      },
+      "before": {
+        "module_sha256": "6fa3c0d91ec0688cf68b519ea129ccc96d5e335e9f1f48d70d620e4186ac790c",
+        "cost": {
+          "triangles": 5999,
+          "mesh_parts": 1,
+          "packet_bytes": 1935332,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1986447
+        },
+        "trials": [
+          {
+            "wall_ms": 428.863,
+            "peak_bytes": 91533312,
+            "reply_bytes": 2010
+          },
+          {
+            "wall_ms": 420.319,
+            "peak_bytes": 91598848,
+            "reply_bytes": 2010
+          },
+          {
+            "wall_ms": 502.197,
+            "peak_bytes": 91942912,
+            "reply_bytes": 2010
+          },
+          {
+            "wall_ms": 417.111,
+            "peak_bytes": 91475968,
+            "reply_bytes": 2010
+          }
+        ],
+        "wall_ms": 424.591,
+        "peak_bytes": 91566080.0
+      }
+    },
+    "khronos-sheencloth": {
+      "source_sha256": "f474f7b7559f8a39e38f0789f8e10cdfbb06e79d08659160a0c580da31837737",
+      "before": {
+        "module_sha256": "9e92145d824039d1e0349f9acd55a50e49a2cf72249a72e5985972971d9dbcac",
+        "cost": {
+          "triangles": 5993,
+          "mesh_parts": 1,
+          "packet_bytes": 1830996,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1882111
+        },
+        "trials": [
+          {
+            "wall_ms": 1884.591,
+            "peak_bytes": 55513088,
+            "reply_bytes": 2050
+          },
+          {
+            "wall_ms": 2082.521,
+            "peak_bytes": 55517184,
+            "reply_bytes": 2053
+          },
+          {
+            "wall_ms": 1861.539,
+            "peak_bytes": 55500800,
+            "reply_bytes": 2050
+          },
+          {
+            "wall_ms": 1813.943,
+            "peak_bytes": 55500800,
+            "reply_bytes": 2050
+          }
+        ],
+        "wall_ms": 1873.065,
+        "peak_bytes": 55506944.0
+      },
+      "after": {
+        "module_sha256": "9e92145d824039d1e0349f9acd55a50e49a2cf72249a72e5985972971d9dbcac",
+        "cost": {
+          "triangles": 5993,
+          "mesh_parts": 1,
+          "packet_bytes": 1830996,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1882111
+        },
+        "trials": [
+          {
+            "wall_ms": 1966.727,
+            "peak_bytes": 55623680,
+            "reply_bytes": 2099
+          },
+          {
+            "wall_ms": 2018.378,
+            "peak_bytes": 55504896,
+            "reply_bytes": 2102
+          },
+          {
+            "wall_ms": 1809.31,
+            "peak_bytes": 55504896,
+            "reply_bytes": 2102
+          },
+          {
+            "wall_ms": 1794.321,
+            "peak_bytes": 55517184,
+            "reply_bytes": 2102
+          }
+        ],
+        "wall_ms": 1888.0185000000001,
+        "peak_bytes": 55511040.0
+      }
+    },
+    "khronos-stainedglasslamp": {
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "after": {
+        "module_sha256": "04844834a2c1af9ccb03acc0f443498691d34dfe4525d87c332e96ed4903061e",
+        "cost": {
+          "triangles": 5953,
+          "mesh_parts": 9,
+          "packet_bytes": 2083729,
+          "texture_rgba_bytes": 1310720,
+          "module_bytes": 2134992
+        },
+        "trials": [
+          {
+            "wall_ms": 768.061,
+            "peak_bytes": 98148352,
+            "reply_bytes": 2289
+          },
+          {
+            "wall_ms": 1020.267,
+            "peak_bytes": 98168832,
+            "reply_bytes": 2289
+          },
+          {
+            "wall_ms": 767.779,
+            "peak_bytes": 98164736,
+            "reply_bytes": 2289
+          },
+          {
+            "wall_ms": 800.726,
+            "peak_bytes": 98152448,
+            "reply_bytes": 2289
+          }
+        ],
+        "wall_ms": 784.3935,
+        "peak_bytes": 98158592.0
+      },
+      "before": {
+        "module_sha256": "7304eb77b9ed03063ad68aa4e013f39378db6aa4f47a4dc227af0469b54ac688",
+        "cost": {
+          "triangles": 5983,
+          "mesh_parts": 8,
+          "packet_bytes": 2093420,
+          "texture_rgba_bytes": 1310720,
+          "module_bytes": 2144683
+        },
+        "trials": [
+          {
+            "wall_ms": 778.833,
+            "peak_bytes": 98181120,
+            "reply_bytes": 2225
+          },
+          {
+            "wall_ms": 858.793,
+            "peak_bytes": 98168832,
+            "reply_bytes": 2225
+          },
+          {
+            "wall_ms": 776.828,
+            "peak_bytes": 98160640,
+            "reply_bytes": 2225
+          },
+          {
+            "wall_ms": 793.739,
+            "peak_bytes": 98148352,
+            "reply_bytes": 2225
+          }
+        ],
+        "wall_ms": 786.2860000000001,
+        "peak_bytes": 98164736.0
+      }
+    },
+    "ph-bananas": {
+      "source_sha256": "14bec66b94a9f462d7b45bcf2db2a4e5db3ce1d612bda8df659b0eac3c16969e",
+      "before": {
+        "module_sha256": "9c760a263f51e416979571e3fde347357cef158557015503f12aff89b733de26",
+        "cost": {
+          "triangles": 5996,
+          "mesh_parts": 1,
+          "packet_bytes": 1269982,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1320655
+        },
+        "trials": [
+          {
+            "wall_ms": 280.262,
+            "peak_bytes": 58470400,
+            "reply_bytes": 1965
+          },
+          {
+            "wall_ms": 319.619,
+            "peak_bytes": 58474496,
+            "reply_bytes": 1965
+          },
+          {
+            "wall_ms": 274.618,
+            "peak_bytes": 58486784,
+            "reply_bytes": 1965
+          },
+          {
+            "wall_ms": 305.336,
+            "peak_bytes": 58523648,
+            "reply_bytes": 1962
+          }
+        ],
+        "wall_ms": 292.799,
+        "peak_bytes": 58480640.0
+      },
+      "after": {
+        "module_sha256": "9c760a263f51e416979571e3fde347357cef158557015503f12aff89b733de26",
+        "cost": {
+          "triangles": 5996,
+          "mesh_parts": 1,
+          "packet_bytes": 1269982,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1320655
+        },
+        "trials": [
+          {
+            "wall_ms": 289.922,
+            "peak_bytes": 58605568,
+            "reply_bytes": 2014
+          },
+          {
+            "wall_ms": 368.528,
+            "peak_bytes": 58417152,
+            "reply_bytes": 2014
+          },
+          {
+            "wall_ms": 297.345,
+            "peak_bytes": 58503168,
+            "reply_bytes": 2014
+          },
+          {
+            "wall_ms": 285.808,
+            "peak_bytes": 58556416,
+            "reply_bytes": 2014
+          }
+        ],
+        "wall_ms": 293.6335,
+        "peak_bytes": 58529792.0
+      }
+    },
+    "ph-tree-stump-02": {
+      "source_sha256": "47156e8472199bf10de2e8765deb69fda845dd215dd155d1a04b4e607d191365",
+      "after": {
+        "module_sha256": "336024be2160f2b51918afd02a249c55b88c7ecba8acc5c6e8e68dc42c1820d4",
+        "cost": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1275775,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1326448
+        },
+        "trials": [
+          {
+            "wall_ms": 373.183,
+            "peak_bytes": 71266304,
+            "reply_bytes": 2018
+          },
+          {
+            "wall_ms": 474.443,
+            "peak_bytes": 71372800,
+            "reply_bytes": 2018
+          },
+          {
+            "wall_ms": 359.491,
+            "peak_bytes": 71311360,
+            "reply_bytes": 2018
+          },
+          {
+            "wall_ms": 384.126,
+            "peak_bytes": 71344128,
+            "reply_bytes": 2018
+          }
+        ],
+        "wall_ms": 378.6545,
+        "peak_bytes": 71327744.0
+      },
+      "before": {
+        "module_sha256": "336024be2160f2b51918afd02a249c55b88c7ecba8acc5c6e8e68dc42c1820d4",
+        "cost": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1275775,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1326448
+        },
+        "trials": [
+          {
+            "wall_ms": 377.635,
+            "peak_bytes": 71245824,
+            "reply_bytes": 1963
+          },
+          {
+            "wall_ms": 487.828,
+            "peak_bytes": 71311360,
+            "reply_bytes": 1969
+          },
+          {
+            "wall_ms": 400.086,
+            "peak_bytes": 71294976,
+            "reply_bytes": 1969
+          },
+          {
+            "wall_ms": 354.484,
+            "peak_bytes": 71434240,
+            "reply_bytes": 1969
+          }
+        ],
+        "wall_ms": 388.8605,
+        "peak_bytes": 71303168.0
+      }
+    },
+    "ph-dead-tree-trunk": {
+      "source_sha256": "6c0ed9f5ec82e647a9e4184e8783aa97b7213f02aac88e840a05ba9dd44dd388",
+      "before": {
+        "module_sha256": "d45101e93489ea7108f85d165fc852cde59d82abbba0ac1ec2f1b0692c760b39",
+        "cost": {
+          "triangles": 5998,
+          "mesh_parts": 1,
+          "packet_bytes": 1267799,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1318472
+        },
+        "trials": [
+          {
+            "wall_ms": 476.279,
+            "peak_bytes": 81477632,
+            "reply_bytes": 1976
+          },
+          {
+            "wall_ms": 604.992,
+            "peak_bytes": 81252352,
+            "reply_bytes": 1973
+          },
+          {
+            "wall_ms": 440.501,
+            "peak_bytes": 81235968,
+            "reply_bytes": 1976
+          },
+          {
+            "wall_ms": 460.221,
+            "peak_bytes": 81498112,
+            "reply_bytes": 1976
+          }
+        ],
+        "wall_ms": 468.25,
+        "peak_bytes": 81364992.0
+      },
+      "after": {
+        "module_sha256": "d45101e93489ea7108f85d165fc852cde59d82abbba0ac1ec2f1b0692c760b39",
+        "cost": {
+          "triangles": 5998,
+          "mesh_parts": 1,
+          "packet_bytes": 1267799,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1318472
+        },
+        "trials": [
+          {
+            "wall_ms": 454.855,
+            "peak_bytes": 81379328,
+            "reply_bytes": 2025
+          },
+          {
+            "wall_ms": 566.18,
+            "peak_bytes": 81272832,
+            "reply_bytes": 2022
+          },
+          {
+            "wall_ms": 436.372,
+            "peak_bytes": 81240064,
+            "reply_bytes": 2025
+          },
+          {
+            "wall_ms": 551.171,
+            "peak_bytes": 81432576,
+            "reply_bytes": 2025
+          }
+        ],
+        "wall_ms": 503.01300000000003,
+        "peak_bytes": 81326080.0
+      }
+    },
+    "ph-drill-press-01": {
+      "source_sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+      "after": {
+        "module_sha256": "440d72ef1d74d6a3ad344b4af4d03e2f98d366c0d86a0d31d94f72909f780f30",
+        "cost": {
+          "triangles": 5993,
+          "mesh_parts": 1,
+          "packet_bytes": 1770983,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1821950
+        },
+        "trials": [
+          {
+            "wall_ms": 926.011,
+            "peak_bytes": 65245184,
+            "reply_bytes": 2147
+          },
+          {
+            "wall_ms": 1058.477,
+            "peak_bytes": 65355776,
+            "reply_bytes": 2147
+          },
+          {
+            "wall_ms": 732.598,
+            "peak_bytes": 65331200,
+            "reply_bytes": 2147
+          },
+          {
+            "wall_ms": 781.257,
+            "peak_bytes": 65368064,
+            "reply_bytes": 2147
+          }
+        ],
+        "wall_ms": 853.634,
+        "peak_bytes": 65343488.0
+      },
+      "before": {
+        "module_sha256": "440d72ef1d74d6a3ad344b4af4d03e2f98d366c0d86a0d31d94f72909f780f30",
+        "cost": {
+          "triangles": 5993,
+          "mesh_parts": 1,
+          "packet_bytes": 1770983,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1821950
+        },
+        "trials": [
+          {
+            "wall_ms": 856.025,
+            "peak_bytes": 65298432,
+            "reply_bytes": 2098
+          },
+          {
+            "wall_ms": 1008.173,
+            "peak_bytes": 65261568,
+            "reply_bytes": 2098
+          },
+          {
+            "wall_ms": 736.159,
+            "peak_bytes": 65265664,
+            "reply_bytes": 2098
+          },
+          {
+            "wall_ms": 854.287,
+            "peak_bytes": 65249280,
+            "reply_bytes": 2098
+          }
+        ],
+        "wall_ms": 855.156,
+        "peak_bytes": 65263616.0
+      }
+    },
+    "ph-spinning-wheel-01": {
+      "source_sha256": "6a1b12589d9ea8ea0e22cd9f18648d455cbe34734fe1b84105d67ebbdf2f1949",
+      "before": {
+        "module_sha256": "92d530b49408d2e827fde268c040588b83b93a9d0ebb6d8558e32e054f5f64fa",
+        "cost": {
+          "triangles": 5962,
+          "mesh_parts": 1,
+          "packet_bytes": 1725048,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1776015
+        },
+        "trials": [
+          {
+            "wall_ms": 418.847,
+            "peak_bytes": 68399104,
+            "reply_bytes": 1975
+          },
+          {
+            "wall_ms": 444.644,
+            "peak_bytes": 68345856,
+            "reply_bytes": 1975
+          },
+          {
+            "wall_ms": 314.032,
+            "peak_bytes": 68304896,
+            "reply_bytes": 1972
+          },
+          {
+            "wall_ms": 346.258,
+            "peak_bytes": 68468736,
+            "reply_bytes": 1975
+          }
+        ],
+        "wall_ms": 382.5525,
+        "peak_bytes": 68372480.0
+      },
+      "after": {
+        "module_sha256": "92d530b49408d2e827fde268c040588b83b93a9d0ebb6d8558e32e054f5f64fa",
+        "cost": {
+          "triangles": 5962,
+          "mesh_parts": 1,
+          "packet_bytes": 1725048,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1776015
+        },
+        "trials": [
+          {
+            "wall_ms": 416.758,
+            "peak_bytes": 68472832,
+            "reply_bytes": 2024
+          },
+          {
+            "wall_ms": 437.378,
+            "peak_bytes": 68505600,
+            "reply_bytes": 2024
+          },
+          {
+            "wall_ms": 356.838,
+            "peak_bytes": 68653056,
+            "reply_bytes": 2021
+          },
+          {
+            "wall_ms": 315.228,
+            "peak_bytes": 68538368,
+            "reply_bytes": 2024
+          }
+        ],
+        "wall_ms": 386.798,
+        "peak_bytes": 68521984.0
+      }
+    },
+    "ph-fire-hydrant": {
+      "source_sha256": "d9f0cbcb9bc7911bf399f97f5363bab61b9fb4d0d48be208cf633082b4b5b27c",
+      "after": {
+        "module_sha256": "ec0745d2303fe44201aaf3d75a5d044f6d17d6ea91972182ce448c77968df58a",
+        "cost": {
+          "triangles": 5678,
+          "mesh_parts": 2,
+          "packet_bytes": 1680218,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1731185
+        },
+        "trials": [
+          {
+            "wall_ms": 602.462,
+            "peak_bytes": 100634624,
+            "reply_bytes": 2077
+          },
+          {
+            "wall_ms": 560.284,
+            "peak_bytes": 101195776,
+            "reply_bytes": 2077
+          },
+          {
+            "wall_ms": 561.732,
+            "peak_bytes": 101011456,
+            "reply_bytes": 2077
+          },
+          {
+            "wall_ms": 528.796,
+            "peak_bytes": 101076992,
+            "reply_bytes": 2074
+          }
+        ],
+        "wall_ms": 561.008,
+        "peak_bytes": 101044224.0
+      },
+      "before": {
+        "module_sha256": "ec0745d2303fe44201aaf3d75a5d044f6d17d6ea91972182ce448c77968df58a",
+        "cost": {
+          "triangles": 5678,
+          "mesh_parts": 2,
+          "packet_bytes": 1680218,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1731185
+        },
+        "trials": [
+          {
+            "wall_ms": 602.231,
+            "peak_bytes": 100937728,
+            "reply_bytes": 2028
+          },
+          {
+            "wall_ms": 562.722,
+            "peak_bytes": 100978688,
+            "reply_bytes": 2028
+          },
+          {
+            "wall_ms": 530.883,
+            "peak_bytes": 101027840,
+            "reply_bytes": 2025
+          },
+          {
+            "wall_ms": 522.593,
+            "peak_bytes": 100966400,
+            "reply_bytes": 2028
+          }
+        ],
+        "wall_ms": 546.8025,
+        "peak_bytes": 100972544.0
+      }
+    },
+    "ph-concrete-road-barrier": {
+      "source_sha256": "9b4e2b2ed6d332d6f5d24085baf45e3b71a1717b1203c3d1bc445cc8d9902360",
+      "before": {
+        "module_sha256": "433aa1023ed001c8b2a50a9726da5eb7ecbbd10bb280727092056c9cbbd52b6a",
+        "cost": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1261378,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1312051
+        },
+        "trials": [
+          {
+            "wall_ms": 358.984,
+            "peak_bytes": 70537216,
+            "reply_bytes": 1980
+          },
+          {
+            "wall_ms": 443.849,
+            "peak_bytes": 70467584,
+            "reply_bytes": 1977
+          },
+          {
+            "wall_ms": 359.393,
+            "peak_bytes": 70373376,
+            "reply_bytes": 1980
+          },
+          {
+            "wall_ms": 345.275,
+            "peak_bytes": 70586368,
+            "reply_bytes": 1980
+          }
+        ],
+        "wall_ms": 359.1885,
+        "peak_bytes": 70502400.0
+      },
+      "after": {
+        "module_sha256": "433aa1023ed001c8b2a50a9726da5eb7ecbbd10bb280727092056c9cbbd52b6a",
+        "cost": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1261378,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1312051
+        },
+        "trials": [
+          {
+            "wall_ms": 350.314,
+            "peak_bytes": 70619136,
+            "reply_bytes": 2029
+          },
+          {
+            "wall_ms": 350.027,
+            "peak_bytes": 70475776,
+            "reply_bytes": 2029
+          },
+          {
+            "wall_ms": 354.464,
+            "peak_bytes": 70553600,
+            "reply_bytes": 2029
+          },
+          {
+            "wall_ms": 333.736,
+            "peak_bytes": 70516736,
+            "reply_bytes": 2029
+          }
+        ],
+        "wall_ms": 350.1705,
+        "peak_bytes": 70535168.0
+      }
+    },
+    "ph-chess-set": {
+      "source_sha256": "a87420bf8a5b85ebc81a6ddac1f1559268ec221420b8ddcb5c82f47774e3f680",
+      "after": {
+        "module_sha256": "0de4abd301d39655fc9fac9eba5dece5df9dcb2c2d19db26420c67e77af37288",
+        "cost": {
+          "triangles": 5978,
+          "mesh_parts": 1,
+          "packet_bytes": 1377067,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1427740
+        },
+        "trials": [
+          {
+            "wall_ms": 494.771,
+            "peak_bytes": 49508352,
+            "reply_bytes": 2116
+          },
+          {
+            "wall_ms": 536.045,
+            "peak_bytes": 49496064,
+            "reply_bytes": 2116
+          },
+          {
+            "wall_ms": 547.807,
+            "peak_bytes": 49246208,
+            "reply_bytes": 2113
+          },
+          {
+            "wall_ms": 439.575,
+            "peak_bytes": 49434624,
+            "reply_bytes": 2116
+          }
+        ],
+        "wall_ms": 515.408,
+        "peak_bytes": 49465344.0
+      },
+      "before": {
+        "module_sha256": "0de4abd301d39655fc9fac9eba5dece5df9dcb2c2d19db26420c67e77af37288",
+        "cost": {
+          "triangles": 5978,
+          "mesh_parts": 1,
+          "packet_bytes": 1377067,
+          "texture_rgba_bytes": 786436,
+          "module_bytes": 1427740
+        },
+        "trials": [
+          {
+            "wall_ms": 494.925,
+            "peak_bytes": 49487872,
+            "reply_bytes": 2067
+          },
+          {
+            "wall_ms": 541.115,
+            "peak_bytes": 49520640,
+            "reply_bytes": 2067
+          },
+          {
+            "wall_ms": 496.928,
+            "peak_bytes": 49328128,
+            "reply_bytes": 2067
+          },
+          {
+            "wall_ms": 467.08,
+            "peak_bytes": 49881088,
+            "reply_bytes": 2064
+          }
+        ],
+        "wall_ms": 495.92650000000003,
+        "peak_bytes": 49504256.0
+      }
+    },
+    "ph-tea-set-01": {
+      "source_sha256": "ca29aab60066bcc5e69850bcfb825a4cfb4c2caaa7a43fc357672952abc4e697",
+      "before": {
+        "module_sha256": "11c8420e69378595b93c94a8dbd89c279a911f262a419346e0521568dcda0d10",
+        "cost": {
+          "triangles": 5986,
+          "mesh_parts": 1,
+          "packet_bytes": 1629664,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1680631
+        },
+        "trials": [
+          {
+            "wall_ms": 271.545,
+            "peak_bytes": 57057280,
+            "reply_bytes": 1967
+          },
+          {
+            "wall_ms": 313.433,
+            "peak_bytes": 57151488,
+            "reply_bytes": 1967
+          },
+          {
+            "wall_ms": 263.248,
+            "peak_bytes": 57094144,
+            "reply_bytes": 1964
+          },
+          {
+            "wall_ms": 272.041,
+            "peak_bytes": 56958976,
+            "reply_bytes": 1967
+          }
+        ],
+        "wall_ms": 271.793,
+        "peak_bytes": 57075712.0
+      },
+      "after": {
+        "module_sha256": "11c8420e69378595b93c94a8dbd89c279a911f262a419346e0521568dcda0d10",
+        "cost": {
+          "triangles": 5986,
+          "mesh_parts": 1,
+          "packet_bytes": 1629664,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1680631
+        },
+        "trials": [
+          {
+            "wall_ms": 278.303,
+            "peak_bytes": 57077760,
+            "reply_bytes": 2013
+          },
+          {
+            "wall_ms": 348.329,
+            "peak_bytes": 56934400,
+            "reply_bytes": 2013
+          },
+          {
+            "wall_ms": 287.363,
+            "peak_bytes": 57155584,
+            "reply_bytes": 2016
+          },
+          {
+            "wall_ms": 273.438,
+            "peak_bytes": 57131008,
+            "reply_bytes": 2016
+          }
+        ],
+        "wall_ms": 282.83299999999997,
+        "peak_bytes": 57104384.0
+      }
+    },
+    "ph-strawberry-chocolate-cake": {
+      "source_sha256": "10539a35da6679782970a3ff68b9b5f328062459281991d13727b5b5c6f45579",
+      "after": {
+        "module_sha256": "125f142f997f3fb316ce8f3f3db849f70cd706fad082d925881a522e154bfe41",
+        "cost": {
+          "triangles": 5994,
+          "mesh_parts": 1,
+          "packet_bytes": 1644315,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1695282
+        },
+        "trials": [
+          {
+            "wall_ms": 288.25,
+            "peak_bytes": 58417152,
+            "reply_bytes": 2034
+          },
+          {
+            "wall_ms": 305.126,
+            "peak_bytes": 58335232,
+            "reply_bytes": 2034
+          },
+          {
+            "wall_ms": 282.78,
+            "peak_bytes": 58413056,
+            "reply_bytes": 2034
+          },
+          {
+            "wall_ms": 306.223,
+            "peak_bytes": 58413056,
+            "reply_bytes": 2034
+          }
+        ],
+        "wall_ms": 296.688,
+        "peak_bytes": 58413056.0
+      },
+      "before": {
+        "module_sha256": "125f142f997f3fb316ce8f3f3db849f70cd706fad082d925881a522e154bfe41",
+        "cost": {
+          "triangles": 5994,
+          "mesh_parts": 1,
+          "packet_bytes": 1644315,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1695282
+        },
+        "trials": [
+          {
+            "wall_ms": 284.044,
+            "peak_bytes": 58617856,
+            "reply_bytes": 1985
+          },
+          {
+            "wall_ms": 307.701,
+            "peak_bytes": 58576896,
+            "reply_bytes": 1985
+          },
+          {
+            "wall_ms": 292.689,
+            "peak_bytes": 58421248,
+            "reply_bytes": 1985
+          },
+          {
+            "wall_ms": 315.554,
+            "peak_bytes": 58335232,
+            "reply_bytes": 1985
+          }
+        ],
+        "wall_ms": 300.19500000000005,
+        "peak_bytes": 58499072.0
+      }
+    },
+    "ph-lion-head": {
+      "source_sha256": "1f912c9dc17dc39133b20e64e14f3b9a14ff97acb0f209e9f0368253dc506a63",
+      "before": {
+        "module_sha256": "5c7c66acb670f9ec88feda5b680903ef4279b51aee8fa2edbe40a2f73eeb13a3",
+        "cost": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1622845,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1673812
+        },
+        "trials": [
+          {
+            "wall_ms": 337.3,
+            "peak_bytes": 64831488,
+            "reply_bytes": 1965
+          },
+          {
+            "wall_ms": 354.074,
+            "peak_bytes": 64786432,
+            "reply_bytes": 1968
+          },
+          {
+            "wall_ms": 299.309,
+            "peak_bytes": 64901120,
+            "reply_bytes": 1968
+          },
+          {
+            "wall_ms": 301.049,
+            "peak_bytes": 64847872,
+            "reply_bytes": 1968
+          }
+        ],
+        "wall_ms": 319.17449999999997,
+        "peak_bytes": 64839680.0
+      },
+      "after": {
+        "module_sha256": "5c7c66acb670f9ec88feda5b680903ef4279b51aee8fa2edbe40a2f73eeb13a3",
+        "cost": {
+          "triangles": 6000,
+          "mesh_parts": 1,
+          "packet_bytes": 1622845,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1673812
+        },
+        "trials": [
+          {
+            "wall_ms": 309.402,
+            "peak_bytes": 64913408,
+            "reply_bytes": 2017
+          },
+          {
+            "wall_ms": 317.35,
+            "peak_bytes": 64819200,
+            "reply_bytes": 2017
+          },
+          {
+            "wall_ms": 345.513,
+            "peak_bytes": 64937984,
+            "reply_bytes": 2017
+          },
+          {
+            "wall_ms": 313.837,
+            "peak_bytes": 64704512,
+            "reply_bytes": 2017
+          }
+        ],
+        "wall_ms": 315.5935,
+        "peak_bytes": 64866304.0
+      }
+    },
+    "ph-book-encyclopedia-set-01": {
+      "source_sha256": "19e179d74f9da39ba2c1d6864a036f54b276c8ed5caacd8755c8cc0fcd56aba7",
+      "after": {
+        "module_sha256": "c05d1c0c59271625ffc269317020ddbe193c4f432e3f8f7bcbae24acb3c8f374",
+        "cost": {
+          "triangles": 5961,
+          "mesh_parts": 1,
+          "packet_bytes": 1699872,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1750839
+        },
+        "trials": [
+          {
+            "wall_ms": 634.685,
+            "peak_bytes": 98078720,
+            "reply_bytes": 2093
+          },
+          {
+            "wall_ms": 701.827,
+            "peak_bytes": 98070528,
+            "reply_bytes": 2093
+          },
+          {
+            "wall_ms": 617.287,
+            "peak_bytes": 98226176,
+            "reply_bytes": 2093
+          },
+          {
+            "wall_ms": 652.25,
+            "peak_bytes": 98050048,
+            "reply_bytes": 2093
+          }
+        ],
+        "wall_ms": 643.4675,
+        "peak_bytes": 98074624.0
+      },
+      "before": {
+        "module_sha256": "c05d1c0c59271625ffc269317020ddbe193c4f432e3f8f7bcbae24acb3c8f374",
+        "cost": {
+          "triangles": 5961,
+          "mesh_parts": 1,
+          "packet_bytes": 1699872,
+          "texture_rgba_bytes": 1048576,
+          "module_bytes": 1750839
+        },
+        "trials": [
+          {
+            "wall_ms": 598.131,
+            "peak_bytes": 98463744,
+            "reply_bytes": 2044
+          },
+          {
+            "wall_ms": 729.354,
+            "peak_bytes": 98328576,
+            "reply_bytes": 2044
+          },
+          {
+            "wall_ms": 663.627,
+            "peak_bytes": 97951744,
+            "reply_bytes": 2044
+          },
+          {
+            "wall_ms": 585.876,
+            "peak_bytes": 98246656,
+            "reply_bytes": 2041
+          }
+        ],
+        "wall_ms": 630.8789999999999,
+        "peak_bytes": 98287616.0
+      }
+    }
+  },
+  "mobile_controls": {
+    "manifest_sha256": "f326b746da401c1118205066dbeb1e77a251854a67e0a44b128622882351b529",
+    "views_sha256": "a4e46fdefd4daed723c16d301b1433e8f9e09bffdb1896a56dd1b0e1ca24ed9b",
+    "policies": {
+      "compact": {
+        "triangles": 1500,
+        "parts": 12,
+        "texture_bytes": 98304,
+        "packet_bytes": 800000
+      },
+      "tight": {
+        "triangles": 3000,
+        "parts": 12,
+        "texture_bytes": 524288,
+        "packet_bytes": 1600000
+      },
+      "standard": {
+        "triangles": 6000,
+        "parts": 24,
+        "texture_bytes": 1310720,
+        "packet_bytes": 3200000
+      }
+    },
+    "before": {
+      "passed": 600,
+      "module_set_sha256": "ddcc8ebb5d951ff4db262b30b80ec9e1f05d4e60fddb8847ca105418ccf06ebc"
+    },
+    "after": {
+      "passed": 600,
+      "module_set_sha256": "ddcc8ebb5d951ff4db262b30b80ec9e1f05d4e60fddb8847ca105418ccf06ebc"
+    }
+  }
+}
