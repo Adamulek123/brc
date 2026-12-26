@@ -80,6 +80,9 @@ struct Args {
     fit_search: bool,
     #[arg(skip)]
     #[serde(skip)]
+    fit_compact_uv: bool,
+    #[arg(skip)]
+    #[serde(skip)]
     fit_stage: Option<PathBuf>,
     /// Read one JSON request per line on stdin. All requests bypass artifact reuse.
     #[arg(long, exclusive = true)]

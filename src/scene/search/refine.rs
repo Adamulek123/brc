@@ -23,6 +23,16 @@ pub(super) fn target(row: &Value, cap: u64) -> Option<usize> {
     (next * 4 >= u128::from(triangles) * 3).then_some(next as usize)
 }
 
+pub(super) fn configure(job: &mut Args, row: &Value, target: usize) {
+    // Reducing the mesh can destroy thin texture strips. Spend the same
+    // single retry on shorter UVs while preserving their topology.
+    if row["decisions"]["directional_strips"] == true {
+        job.fit_compact_uv = true;
+    } else {
+        job.budget = Some(target);
+    }
+}
+
 pub(super) struct Candidate {
     pub row: Value,
     pub data: String,
@@ -89,6 +99,23 @@ impl Candidate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_retry_keeps_geometry_and_ordinary_retry_trims_it() {
+        for strips in [true, false] {
+            let mut job = Args {
+                budget: Some(6000),
+                ..Default::default()
+            };
+            configure(
+                &mut job,
+                &json!({"decisions":{"directional_strips":strips}}),
+                5300,
+            );
+            assert_eq!(job.fit_compact_uv, strips);
+            assert_eq!(job.budget, Some(if strips { 6000 } else { 5300 }));
+        }
+    }
 
     #[test]
     fn only_trim_small_packet_overruns() {

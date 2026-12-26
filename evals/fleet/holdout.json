@@ -1,0 +1,5 @@
+{
+  "manifest": "assets/production/unseen.json",
+  "limits": [5600, 18, 1310720, 3200000],
+  "brief": "Make {asset} into one visually checked Roblox mobile prop. Hard limits are {triangles:,} triangles, {parts:,} parts, {textures:,} decoded texture bytes and {packet:,} packet bytes. Deliver a working local module if it passes. Report its path, costs, visual evidence and anything I should inspect before shipping."
+}

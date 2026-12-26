@@ -389,6 +389,8 @@ local function selfCollide(sim)
         grid[key]=p
         reach=math.max(reach,(p.x-p.old).Magnitude)
     end
+    local keys
+    local wide=0
     for _,face in sim.faces do
         local a,b,c=face[1],face[2],face[3]
         if not a.group then continue end
@@ -415,6 +417,46 @@ local function selfCollide(sim)
             end
             for _,p in a.group.points do separate(sim,p,a,b,c,u,v,n,old) end
             continue
+        end
+        -- These boxes probe at least 729 cells. Amortize sorting the grid
+        -- over enough wide queries, and keep packed keys below 2^53.
+        local large=size.X>=8 and size.Y>=8 and size.Z>=8 and lo.Magnitude<2^28
+        if large and not keys then
+            wide+=1
+            if wide*256>=#sim.points then
+                keys={}
+                for key in grid do table.insert(keys,key) end
+                table.sort(keys)
+            end
+        end
+        if large and keys then
+            -- Sorted hashes preserve aliases and bucket order.
+            -- Each span is below 4096. The key range bounds X and the
+            -- low two base-4096 digits of the offset test Z and Y.
+            local x,y,z=math.floor(lo.X),math.floor(lo.Y),math.floor(lo.Z)
+            local first=x*16777216+y*4096+z
+            local dy,dz=math.floor(hi.Y)-y,math.floor(hi.Z)-z
+            local last=math.floor(hi.X)*16777216+math.floor(hi.Y)*4096+math.floor(hi.Z)
+            local left,right=1,#keys+1
+            while left<right do
+                local mid=math.floor((left+right)/2)
+                if keys[mid]<first then left=mid+1 else right=mid end
+            end
+            -- A dense slice can cost more to scan than to probe directly.
+            if not keys[left+256] or keys[left+256]>last then
+                for i=left,#keys do
+                    local key=keys[i]
+                    if key>last then break end
+                    local d=key-first
+                    if d%4096>dz or math.floor(d/4096)%4096>dy then continue end
+                    local p=grid[key]
+                    while p do
+                        separate(sim,p,a,b,c,u,v,n,old)
+                        p=p.nextPoint
+                    end
+                end
+                continue
+            end
         end
         for i=math.floor(lo.X),math.floor(hi.X) do
             for j=math.floor(lo.Y),math.floor(hi.Y) do
