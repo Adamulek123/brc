@@ -30,6 +30,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 struct Packet<'a> {
     version: u32,
     times: Vec<i32>,
+    fps: f64,
     #[serde(borrow)]
     parts: Vec<Object<Part<'a>>>,
     #[serde(borrow)]
@@ -151,6 +152,8 @@ fn scene_packet(data: &str) -> Result<Value> {
     let Object(packet): Object<Packet> = serde_json::from_str(data)?;
     ensure!(
         packet.version == 1
+            && packet.fps.is_finite()
+            && packet.fps > 0.
             && !packet.parts.is_empty()
             && (1..=600).contains(&packet.times.len())
             && packet.times.windows(2).all(|t| t[1] > t[0]),
@@ -160,6 +163,9 @@ fn scene_packet(data: &str) -> Result<Value> {
     ensure!((1..=5).contains(&lods), "invalid LOD count");
     let mut triangles = vec![0usize; lods];
     let mut pieces = vec![0usize; lods];
+    let mut changes = vec![false; packet.times.len() - 1];
+    let mut different_endpoints = 0;
+    let mut max_delta_squared = 0i64;
     for Object(part) in &packet.parts {
         let n = part.uv.len();
         ensure!(
@@ -171,11 +177,36 @@ fn scene_packet(data: &str) -> Result<Value> {
                 && part.keys.iter().all(|k| (1..=part.poses.len()).contains(k)),
             "invalid pose key"
         );
+        let mut pose_ids = Vec::with_capacity(part.poses.len());
         for pose in &part.poses {
             ensure!(
                 BASE64_STANDARD.decode(pose)?.len() == n * 12,
                 "invalid pose length"
             );
+            if !changes.is_empty() {
+                pose_ids.push(hash(pose.as_bytes()));
+            }
+        }
+        // Scene.luau stores three signed little-endian position components,
+        // followed by the normal. Count each changed sample interval once.
+        let first = part.keys[0];
+        let last = *part.keys.last().unwrap();
+        for (changed, keys) in changes.iter_mut().zip(part.keys.windows(2)) {
+            *changed |= keys[0] != keys[1] && pose_ids[keys[0] - 1] != pose_ids[keys[1] - 1];
+        }
+        if first != last {
+            let a = BASE64_STANDARD.decode(part.poses[first - 1])?;
+            let b = BASE64_STANDARD.decode(part.poses[last - 1])?;
+            different_endpoints += usize::from(a != b);
+            for (start, end) in a.chunks_exact(12).zip(b.chunks_exact(12)) {
+                let component = |bytes: &[u8], i: usize| {
+                    i64::from(i16::from_le_bytes([bytes[i], bytes[i + 1]]))
+                };
+                let squared = (0..3)
+                    .map(|k| (component(start, 2 * k) - component(end, 2 * k)).pow(2))
+                    .sum();
+                max_delta_squared = max_delta_squared.max(squared);
+            }
         }
         for (i, indices) in part.levels.iter().enumerate() {
             ensure!(
@@ -205,7 +236,12 @@ fn scene_packet(data: &str) -> Result<Value> {
     }
     Ok(
         json!({"kind":"scene","texture_rgba_bytes":rgba,"triangles":triangles,
-        "mesh_parts_by_lod":pieces,"frames":packet.times.len()}),
+        "mesh_parts_by_lod":pieces,"frames":packet.times.len(),
+        "sample_frames":packet.times,"fps":packet.fps,
+        "duration_seconds":(f64::from(*packet.times.last().unwrap())-f64::from(packet.times[0]))/packet.fps,
+        "sampled_poses":{"changed_intervals":changes.into_iter().filter(|v|*v).count(),
+            "parts_with_different_endpoints":different_endpoints,
+            "max_endpoint_delta_model_units":(max_delta_squared as f64).sqrt()/16383.}}),
     )
 }
 
@@ -218,6 +254,25 @@ fn scene_requires_named_records_and_typed_part_fields() {
         "maps":{"ColorMap":map,"MetalnessMap":map,"RoughnessMap":map,"NormalMap":map}});
     scene_packet(&scene.to_string()).unwrap();
 
+    let mut motion = scene.clone();
+    motion["fps"] = json!(23.976);
+    motion["times"] = json!([4, 7, 10]);
+    motion["parts"][0]["keys"] = json!([1, 2, 1]);
+    let mut moved = [0; 36];
+    moved[0..2].copy_from_slice(&16383i16.to_le_bytes());
+    motion["parts"][0]["poses"] = json!([
+        BASE64_STANDARD.encode([0; 36]),
+        BASE64_STANDARD.encode(moved)
+    ]);
+    let check = scene_packet(&motion.to_string()).unwrap();
+    assert_eq!(check["sampled_poses"]["changed_intervals"], 2);
+    assert_eq!(check["sampled_poses"]["parts_with_different_endpoints"], 0);
+    assert_eq!(check["duration_seconds"], json!(6. / 23.976));
+    motion["parts"][0]["keys"] = json!([1, 1, 2]);
+    let check = scene_packet(&motion.to_string()).unwrap();
+    assert_eq!(check["sampled_poses"]["max_endpoint_delta_model_units"], 1.);
+    motion["fps"] = json!(0);
+    assert!(scene_packet(&motion.to_string()).is_err());
     let positional = json!([1, [0], [part], scene["maps"]]);
     assert!(scene_packet(&positional.to_string()).is_err());
     let mut invalid = scene.clone();

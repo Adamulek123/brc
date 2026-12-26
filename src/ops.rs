@@ -65,25 +65,38 @@ pub(super) enum Tool {
     Doctor,
     /// Inspect a GLB before conversion without writing files.
     Inspect { input: PathBuf },
+    /// Read the timeline of a trusted .blend without exporting or running its scripts.
+    Timeline { input: PathBuf },
     /// Write a conservative repair to a new GLB next to the original.
     Repair {
         input: PathBuf,
         #[arg(long)]
         output: PathBuf,
     },
-    /// Verify a local Roblox module against the embedded runtime and optional hash.
+    /// Verify a Roblox module against the embedded runtime and optional hash.
+    /// For a manifest of approved files, use brc handoff instead.
     Verify {
         input: PathBuf,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         sha256: Option<String>,
     },
+    /// Audit a signed SKU manifest or recover verified modules from allowed directories.
+    Handoff(automation::handoff::Options),
     /// Compare a reference PNG and a candidate PNG.
     Compare { input: PathBuf, other: PathBuf },
     /// Diagnose an existing fit response or manifest.
     Explain { input: PathBuf },
     /// Build a mobile scene using a JSON pack specification.
-    Pack { input: PathBuf },
+    Pack {
+        input: PathBuf,
+        /// Preview resolved placements without building.
+        #[arg(long)]
+        plan: bool,
+        /// Compare the preview against an earlier pack specification.
+        #[arg(long, requires = "plan")]
+        against: Option<PathBuf>,
+    },
     /// Create an editable brc.json policy in this directory.
     Init,
     /// Fit a trusted GLB or saved Blender frame to a project profile or target.
@@ -134,14 +147,34 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 impl Tool {
     pub fn execute(self) -> Result<Value> {
         match self {
-            Self::Pack { input } => {
+            Self::Handoff(options) => options.run(),
+            Self::Pack {
+                input,
+                plan,
+                against,
+            } => {
                 let mut req = parse(&read(&input)?)?;
                 ensure!(
                     req.is_object() && req.get("op").is_none_or(|v| v == "pack"),
                     "expected a pack specification"
                 );
                 req["op"] = json!("pack");
-                pack::run(&req)
+                if plan {
+                    req["plan"] = json!(true);
+                }
+                let mut result = pack::run(&req)?;
+                if let Some(path) = against {
+                    let mut before = parse(&read(&path)?)?;
+                    ensure!(
+                        before.is_object() && before.get("op").is_none_or(|v| v == "pack"),
+                        "expected a pack specification"
+                    );
+                    before["op"] = json!("pack");
+                    before["plan"] = json!(true);
+                    let old = pack::run(&before)?;
+                    result["plan"]["diff"] = pack::diff(&old, &result);
+                }
+                Ok(result)
             }
             Self::Clean { days, apply } => clean(days, apply),
             _ => run(&serde_json::to_value(self)?),

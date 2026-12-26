@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -144,17 +145,44 @@ def profile_calls(items):
     return rows
 
 
+def friction(events, calls, items):
+    """Count observable work. Avoid double counting MCP text and structured content."""
+    brc = [i for i in items if i.get("server") == "brc"]
+    commands = [i["command"].lower() for i in calls]
+    output = [i.get("aggregated_output") or "" for i in calls]
+    messages = [str(e.get("message", "")).lower() for e in events if e["type"] == "error"]
+    texts = [sum(len(c.get("text", "")) for c in (i.get("result") or {}).get("content", []))
+             for i in brc]
+    plans = [n for i, n in zip(brc, texts) if (i.get("arguments") or {}).get("plan")]
+    return dict(
+        shell_chars=sum(map(len, output)), mcp_chars=sum(texts), plan_chars=sum(plans), plans=len(plans),
+        shell_errors=sum(i.get("exit_code") not in (0, None) for i in calls),
+        nonzero_envelopes=[v["exit"] for text in output for v in replies(text) if v.get("exit") in (1, 2)],
+        mcp_exits=[((i.get("result") or {}).get("structured_content") or {}).get("exit") for i in brc],
+        provider_capacity=sum("capacity" in m for m in messages),
+        provider_rate_limits=sum("429" in m or "rate limit" in m for m in messages),
+        missing_guides=sum(bool(re.search(r"docs[/\\]+[^\n]*\.md", text, re.I))
+                           and bool(re.search(r"cannot find path|does not exist|no such file", text, re.I))
+                           for text in output),
+        bpy_commands=sum("bpy" in cmd for cmd in commands),
+        hash_commands=sum("get-filehash" in cmd for cmd in commands),
+        timeline_calls=sum(" timeline " in cmd for cmd in commands) + sum(i["tool"] == "brc_timeline" for i in brc),
+        handoff_commands=sum(" handoff " in cmd for cmd in commands),
+        placement_diffs=sum(" pack " in cmd and "--against" in cmd for cmd in commands),
+    )
+
+
 def trace(case):
     summary = []
     for turn in (1, 2):
-        events = map(json.loads, (case / f"{turn}.jsonl").read_bytes().splitlines())
+        events = list(map(json.loads, (case / f"{turn}.jsonl").read_bytes().splitlines()))
         items = [e["item"] for e in events if e["type"] == "item.completed"]
         calls = [i for i in items if i["type"] == "command_execution"]
         # A shell batch can verify a module successfully and then fail on a later render.
         commands = "\n".join(i["command"].lower() for i in calls)
         mcp = [i["tool"] for i in items if i.get("server") == "brc"]
         summary.append(dict(
-            commands=len(calls), mcp=mcp, optimize=profile_calls(items),
+            commands=len(calls), mcp=mcp, optimize=profile_calls(items), friction=friction(events, calls, items),
             guidance={k: k in commands for k in ("claude.md", "skill.md", "agents.md")},
             images=sum(i.get("tool") == "view_image" for i in items),
             scratch_denials=sum(row.get("exit") == 2 and "WinError 5" in str(row.get("error"))

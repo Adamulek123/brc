@@ -2,6 +2,15 @@
 
 Use `pack` when an agent needs several trusted, static GLBs to share a single scene budget. Use `fit` for one model and `optimize` for a named project policy. For rigs, cloth, animated lights or authored Blender transforms, see [scene generation](generation.md). Pack uses the mobile fit's normalized coordinates for each prop. Check scale and pivots before arranging a production scene.
 
+## Preview a revision
+
+Run `brc pack new.json --plan --against old.json --json` from the asset directory.
+The earlier specification is optional. Groups and instances are one-based in the diff,
+compared in order. Each resolved placement uses studs and yaw in degrees.
+An insertion can shift all following instances. Check the collision part lower bound
+before fitting. Measured builds include remaining caps after the last assembled attempt.
+Negative values are overages. A plan never approves a build.
+
 ## Agent workflow
 
 1. Save a spec like this as `forest.json`. Paths resolve from the working directory. To use these exact inputs, run `python scripts/mobile_assets.py --fetch` in the checkout.

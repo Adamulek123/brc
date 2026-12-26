@@ -176,7 +176,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
     let mut caps = json!({
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
         "requests":["input","batch","fit","list","capabilities","op"],
-        "operations":["doctor","inspect","repair","verify","compare","explain","pack","init","optimize","estimate"],
+        "operations":["doctor","inspect","timeline","repair","verify","compare","explain","pack","init","optimize","estimate"],
         "project":{"file":"brc.json","version":1,"default_profile":"standard"},
         "pack":crate::pack::schema(),
         "fit":{"inputs":["glb","blend"],"schema":crate::fit::schema(false),
@@ -207,6 +207,9 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "focus":worker,
         "exits":{"0":"success","1":"quality or resource miss","2":"error"}
     });
+    caps["handoff_cli"] = json!("brc handoff MANIFEST [--search DIR ... --stage DIR] --json");
+    caps["pack_preview_cli"] = json!("brc pack SPEC --plan [--against PREVIOUS_SPEC] --json");
+
     caps["optimize"] = crate::ops::optimize_capabilities();
     caps
 }

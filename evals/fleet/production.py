@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -79,10 +80,29 @@ def config_args(settings):
     return flags
 
 
-def guidance_present(content):
-    lines = (ROOT / "AGENTS.md").read_text(encoding="utf-8").lower().splitlines()
-    markers = [line.strip() for line in lines if line.strip() and '"' not in line and "\\" not in line]
-    return len(markers) >= 2 and markers[0] in content and markers[-1] in content
+def check_guides(project):
+    guidance = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    guides = set(re.findall(r"\]\((docs/[^)#]+)", guidance))
+    missing = sorted(file for file in guides if not (project / file).is_file())
+    if missing:
+        raise ValueError(f"Missing project guides: {missing}")
+    return sorted(guides)
+
+
+def guidance_present(raw):
+    # Compare the complete instruction block. Matching the first and last
+    # lines alone also accepts a concatenation with another checkout.
+    expected = (ROOT / "AGENTS.md").read_text(encoding="utf-8").strip()
+    blocks = []
+
+    def collect(obj):
+        if isinstance(obj.get("text"), str):
+            for block in re.findall(r"<INSTRUCTIONS>(.*?)</INSTRUCTIONS>", obj["text"], re.S):
+                blocks.append(block.strip().replace("\r\n", "\n"))
+        return obj
+
+    json.loads(raw, object_hook=collect)
+    return blocks == [expected]
 
 
 def context_checks(raw, expected_skill=None):
@@ -92,10 +112,12 @@ def context_checks(raw, expected_skill=None):
     return dict(catalog_present=bool(catalog),
                 expected_skill=not expected_skill or expected_skill.lower() in catalog,
                 no_preflight="tool-preflight" not in content and "preflight.py" not in content,
-                project_guidance=guidance_present(content))
+                project_guidance=guidance_present(raw))
 
 
 def check_context(case, conn, config, expected_skill):
+    guides = check_guides(case / "project")
+    save(case / "guidance.json", dict(root=str(ROOT), agents=digest(ROOT / "AGENTS.md"), guides=guides))
     command, env, info = conn
     raw = subprocess.check_output(command + ["debug", "prompt-input", *config, "-c",
                                             "model=" + info["model"], "check"],
@@ -149,6 +171,10 @@ def main():
     root = args.root.resolve()
     if not root.is_relative_to(ROOT / "runs"):
         parser.error("Use folders within runs/")
+    if not (ROOT / "Cargo.lock").is_file() or any(
+        (folder / "Cargo.lock").exists() for folder in (root, *root.parents) if folder.is_relative_to(ROOT) and folder != ROOT
+    ):
+        parser.error("Expected the compiler checkout to be the nearest Cargo.lock")
     revision = read(root / "revision.json")
     conn = client(revision["client"]["model"])
     blender = Path(revision["blender_path"])
@@ -173,7 +199,7 @@ def main():
         p = case / "project"
         prepare(p, name, root)
         exe = install(p, root)
-        settings = dict(approval_policy="never", model_provider="openai", forced_login_method="chatgpt",
+        settings = dict(project_root_markers=["Cargo.lock"], approval_policy="never", model_provider="openai", forced_login_method="chatgpt",
                         model_reasoning_effort="low", developer_instructions=BOUNDARY)
         settings.update({"windows.sandbox": "unelevated", "sandbox_workspace_write.network_access": False,
                          "mcp_servers.brc.command": exe.as_posix(), "mcp_servers.brc.args": ["mcp", "--root", p.as_posix()]})

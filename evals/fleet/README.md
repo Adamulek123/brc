@@ -41,3 +41,15 @@ For a focused run, pass the same `--cases dispatch qa` to the runner and grader.
 The grader writes `checks.json` and `trace.json` and exits nonzero on any failed or missing case requested. Review the saved answers and tool calls for reasoning, warnings, image selection and claims about playback or visual quality. File checks and image-call counts alone cannot establish those judgments. The QA images show Blender reconstructions. There is no Roblox Studio sign-off.
 
 For a comparison, use fresh run folders and keep the model, client, assets, Blender, budgets and scorer fixed. Record changes to the repo and local configuration. Look at individual failures even when aggregate scores tie. The dispatch score requires MCP use and correct artifacts. Check the per-turn `optimize` entries for named profiles, plan flags and exit codes to distinguish direct success from a CLI recovery. Treat all generated files as private. Transcripts, local paths and session identifiers stay under the ignored `runs/` tree.
+
+The production runner sets the local Codex project root marker to `Cargo.lock`.
+This isolates source archives nested inside another checkout. It rejects missing guides
+and unexpected rendered instruction blocks before sending a task. Each case saves
+the guidance digest, root and guide inventory in `guidance.json`. The catalog remains
+the user's own. No rendered system prompt is saved.
+
+Per-turn `friction` counts shell commands with errors, nonzero single-line JSON
+envelopes, MCP exits, provider interruptions, output characters and command patterns.
+One shell command can contain multiple operations. Character counts use the captured
+shell output and a single MCP text representation. They are not token costs.
+Review the original commands for false positives, especially batched diagnostics.

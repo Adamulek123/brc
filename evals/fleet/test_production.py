@@ -5,20 +5,41 @@ import tempfile
 import unittest
 
 from agent_client import OUT, ROOT, digest, save
-from production import config_args, context_checks
-from production_grade import bound_review, modules, profile_calls, same_motion, trace, vendor_winner
+from production import check_guides, config_args, context_checks
+from production_grade import bound_review, friction, modules, profile_calls, same_motion, trace, vendor_winner
 
 
 class ProductionTests(unittest.TestCase):
     def test_context_retains_user_catalog_and_project_guidance(self):
-        guidance = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        content = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        guidance = {"text": "<INSTRUCTIONS>" + content + "</INSTRUCTIONS>"}
         catalog = "<skills_instructions>example-skill (file: r1/example)</skills_instructions>"
         self.assertTrue(all(context_checks(json.dumps([guidance, catalog]), "example-skill").values()))
-        for messages in ([guidance], [catalog], [guidance, catalog, "tool-preflight"],
+        for messages in ([guidance], [catalog], [guidance, guidance, catalog],
+                         [{"text": "<INSTRUCTIONS>other repo" + content + "</INSTRUCTIONS>"}, catalog], [guidance, catalog, "tool-preflight"],
                          [guidance, catalog, "python preflight.py"], [guidance, "example-skill"]):
             self.assertFalse(all(context_checks(json.dumps(messages), "example-skill").values()))
         self.assertFalse(all(context_checks(json.dumps([guidance, catalog]), "unavailable").values()))
         self.assertEqual(config_args({}), [])
+
+    def test_missing_guides_and_nested_errors_are_visible(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            with self.assertRaisesRegex(ValueError, "Missing project guides"):
+                check_guides(Path(tmp))
+        self.assertIn("docs/agents.md", check_guides(ROOT))
+        events = [dict(type="error", message="at capacity"), dict(type="error", message="HTTP 429")]
+        calls = [dict(command="brc verify", exit_code=0,
+                      aggregated_output='Cannot find path docs/README.md\n{"exit":2}')]
+        items = [dict(server="brc", tool="brc_fit", arguments=dict(plan=True),
+                      result=dict(content=[dict(text="abc")], structured_content=dict(exit=1)))]
+        result = friction(events, calls, items)
+        self.assertEqual(result["nonzero_envelopes"], [2])
+        self.assertEqual(result["mcp_exits"], [1])
+        self.assertEqual(result["plan_chars"], 3)
+        self.assertEqual(result["shell_errors"], 0)
+        for key in ("provider_capacity", "provider_rate_limits", "missing_guides"):
+            self.assertEqual(result[key], 1)
 
     def test_only_uniform_atlas_layout_can_vary(self):
         part = dict(uv=[[0, 0]], poses=["a", "b"], keys=[1, 2])

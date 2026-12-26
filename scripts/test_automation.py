@@ -226,7 +226,11 @@ def exercise(exe, root):
         (root / "missing.glb").write_bytes(
             source(external="missing.png", singular=True)
         )
-        issues = ask(op="inspect", input="missing.glb")["issues"]
+        missing = ask(op="inspect", input="missing.glb")
+        assert missing["textures"]["external_failures"] == [
+            {"index": 0, "uri": "missing.png", "code": "missing_image"}
+        ]
+        issues = missing["issues"]
         assert {"singular_transform", "missing_image"} <= {x["code"] for x in issues}
         job = {
             "name": "control",
@@ -244,6 +248,33 @@ def exercise(exe, root):
         assert actual["triangles"] == full["triangles"]
         verified = cli("verify", path)
         assert verified == dict(actual, expected_sha256=None)
+        assert actual["duration_seconds"] == 0 and actual["sampled_poses"]["changed_intervals"] == 0
+        pin = sha(path)
+        entry = dict(path=full["game_module"], sha256=pin.upper())
+        (root / "bad.rbxmx").write_bytes(b"broken")
+        manifest = root / "approved.json"
+        manifest.write_text(json.dumps(dict(
+            good=entry, missing=dict(entry, path="lost.rbxmx"),
+            invalid=dict(entry, path="bad.rbxmx"), wrong=dict(entry, sha256="0" * 64),
+        )))
+        audit = cli("handoff", manifest, code=1)
+        assert audit["verdicts"] == dict(good="ok", missing="missing", invalid="corrupt", wrong="swapped")
+        assert audit["items"]["good"]["packet_bytes"] == actual["packet_bytes"]
+        manifest.write_text(json.dumps(dict(good=entry, second=entry)))
+        options = ("handoff", manifest, "--search", "runs", "--stage", "shipment", "--deduplicate")
+        assert cli(*options, "--revoke", pin)["verdicts"] == dict(good="revoked", second="revoked")
+        assert not list((root / "shipment").iterdir())
+        limited = cli(*options, "--module-bytes", str(path.stat().st_size - 1), code=1)
+        assert limited["items"]["good"]["excess"] == {"module_bytes": 1}
+        assert cli(*options)["verdicts"] == dict(good="ok", second="duplicate")
+        assert cli(*options)["items"]["good"]["stage"] == "verified_existing"
+        dest = root / "shipment/good.rbxmx"
+        dest.write_bytes(b"stale")
+        assert cli(*options, "--exclude", "second", code=1)["verdicts"]["good"] == "stage_failed"
+        assert dest.read_bytes() == b"stale"
+        cli(*options, "--search", "../warehouse", code=2)
+        manifest.write_text('{"a":{},"a":{}}')
+        cli("handoff", manifest, code=2)
         mismatch = ask(1, op="verify", input=full["game_module"], sha256="0" * 64)
         assert not mismatch["gate_passed"]
         for invalid in [None, "", "z" * 64]:

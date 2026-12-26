@@ -532,6 +532,14 @@ if __name__ == "__main__" and sys.argv[sys.argv.index("--") + 1] == "--stream":
         print("\nBRC_BATCH_COMPLETE", flush=True)
 elif __name__ == "__main__" and sys.argv[sys.argv.index("--") + 1] == "--batch":
     export_batch(sys.argv[sys.argv.index("--") + 2])
+elif __name__ == "__main__" and sys.argv[sys.argv.index("--") + 1] == "--timeline":
+    bpy.ops.wm.open_mainfile(filepath=sys.argv[-1], load_ui=False, use_scripts=False)
+    scene = bpy.context.scene
+    print("\nBRC_TIMELINE " + json.dumps(dict(
+        op="timeline", frame_start=scene.frame_start, frame_end=scene.frame_end,
+        frame_step=scene.frame_step, saved_frame=scene.frame_current,
+        fps=scene.render.fps / scene.render.fps_base,
+    )), flush=True)
 elif __name__ == "__main__":
     source, directory, frames, side, clip, *mode = sys.argv[sys.argv.index("--") + 1 :]
     export(

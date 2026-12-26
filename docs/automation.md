@@ -42,3 +42,32 @@ Exit 0 means the operation completed and any requested gate passed. Exit 1 indic
 Inspection and repair currently accept binary glTF 2.0 with one embedded buffer, dense accessors and no trailing data. The file cap is 256 MiB with an 8 MiB JSON chunk, four million vertices and nine million triangle indices. External image files must stay under the GLB directory, up to 64 MiB apiece. The image scan checks up to 2,048 declarations and 512 MiB in total. Module verification accepts up to 128 MiB. Explanation reports are capped at 8 MiB.
 
 From a checkout, run `python -B scripts/test_automation.py target/release/brc` with a current release build. Append `.exe` on Windows. The offline checks exercise CLI, worker and MCP operations, including malformed inputs, XML chunk and digest mismatches, output protection, deterministic repair and recovery.
+
+## Verify a manifest
+
+For external image problems, inspect `textures.external_failures` for the zero-based image index, relative URI and failure code.
+
+Use `brc handoff approved.json --json` to audit listed modules without copying anything.
+The manifest is a trusted list of approved whole-file hashes, not a signature verifier.
+Use workspace-relative module paths and unique alphanumeric SKU names with hyphens or underscores.
+
+```json
+{"lamp":{"path":"warehouse/lamp.rbxmx","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
+```
+
+Read `result.verdicts` for each SKU and `result.items` for evidence. Missing, inaccessible, invalid
+(`corrupt`) and structurally valid but mismatched (`swapped`) files are distinct.
+Exit 1 reports incomplete delivery or an audit miss. Inspect each item even on exit 1.
+
+```sh
+brc handoff approved.json --search warehouse --search returns --json
+brc handoff approved.json --search warehouse --search returns --stage shipment --json
+```
+
+Search uses only the named directories recursively and matches .rbxmx files by digest.
+It skips redirected entries. Use a trusted workspace without concurrent writers.
+Only `--stage` writes. It copies verified modules to a top-level directory as SKU.rbxmx,
+rechecks each copy and refuses to replace mismatches. It leaves unrelated files intact.
+Use `--exclude SKU` or `--revoke SHA256` repeatedly as needed. `--deduplicate` keeps
+the first passing SKU per digest in lexical order. Set `--packet-bytes` and
+`--module-bytes` independently to limit encoded packets and complete files.

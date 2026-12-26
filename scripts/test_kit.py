@@ -347,6 +347,12 @@ def check(exe, work):
         plan = call("brc_optimize", **named, plan=True)["structuredContent"]["result"]
         assert set((work / "runs").iterdir()) == runs_before
         assert plan["decision"]["status"] == "planned"
+        assert "jobs" not in plan["plan"] and plan["plan"]["route"]
+        assert "import" in plan["plan"]["pending"]
+        detailed = call("brc_optimize", **named, plan=True, full_plan=True)["structuredContent"]["result"]
+        assert len(detailed["plan"]["jobs"]) == plan["plan"]["job_count"] > 0
+        expect_error("brc_optimize", "requires plan", **named, full_plan=True)
+        expect_error("brc_optimize", "boolean", **named, plan=True, full_plan=1)
         assert plan["policy"]["profile"] == "field" and plan["limits"]["triangles"] == 5200
         built = call("brc_optimize", **named)["structuredContent"]["result"]
         cli = run("optimize", spec["input"], "--profile", "field")

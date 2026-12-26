@@ -137,6 +137,9 @@ def check_worker(root, w):
     planned = ask(w, dict(req, plan=True))
     assert planned["resource_passed"] is None and planned["gate_passed"] is None
     assert planned["placements"] == 4 and planned["distinct_inputs"] == 2
+    assert sum(len(group["placements"]) for group in planned["plan"]["groups"]) == 4
+    blocked = ask(w, dict(req, parts=3, collision_boxes=True, plan=True))
+    assert blocked["part_blocker"]["minimum_excess"] == 1
     assert not (root / "runs").exists()
     result = ask(w, dict(req, name="station"))
     assert result["gate_passed"] and result["resource_passed"]
@@ -160,6 +163,7 @@ def check_worker(root, w):
             for value, target in zip(actual, expected, strict=True):
                 assert math.isclose(value, target, abs_tol=1e-6), (actual, expected)
     cost = selected["actual"]
+    assert result["remaining"]["parts"] == result["limits"]["parts"] - cost["parts"]
     assert cost == {
         "triangles": 4,
         "parts": 8,
@@ -284,6 +288,19 @@ def main():
         )
         selected = json.loads(cli.stdout)["result"]["selected"]
         assert selected["actual"]["parts"] == 8
+        changed = json.loads(json.dumps(req))
+        changed["assets"][0]["placements"][1][3] = 45
+        changed["parts"] = 3
+        (root / "next.json").write_text(json.dumps(changed), encoding="utf-8")
+        preview = subprocess.check_output(
+            [exe, "pack", "next.json", "--plan", "--against", "spec.json", "--json"], cwd=root
+        )
+        diff = json.loads(preview)["result"]["plan"]["diff"]
+        assert diff["limits"]["after"]["parts"] == 3
+        change, = diff["placements"]
+        assert (change["group"], change["instance"]) == (1, 2)
+        assert change["before"]["pose"] == [4, 0, 0, 90]
+        assert change["after"]["pose"] == [4, 0, 0, 45]
         check_mcp(exe, root, req, selected["studio_key"])
     print(
         "Scene pack planning, weighted fit, sharing, LODs, bounds, rejection and recovery passed"

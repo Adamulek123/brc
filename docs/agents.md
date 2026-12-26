@@ -2,6 +2,16 @@
 
 For “shrink this model for mobile”, use the [quick start](quickstart.md). Fit is a static or saved-frame workflow. Only deliver the selected module. No selection is a valid, actionable result.
 
+## Plan and deliver
+
+MCP fit and optimization plans return the route, job count, limits, and outstanding work.
+Set `full_plan: true` together with `plan: true` for the individual candidate jobs.
+A plan checks paths and options. Import, rendering and verification can still fail.
+
+- For animation, use `brc_timeline` or `brc timeline shot.blend --json` before [scene export](scenes.md).
+- To compare layouts, use `brc pack next.json --plan --against old.json --json`. See [pack](pack.md).
+- For a list of approved module hashes, use [manifest verification and recovery](automation.md#verify-a-manifest).
+
 ## Install the BRC skill
 
 The kit and source checkout include a self-contained [SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` directory to a skill search path supported by your agent. The resulting path should end in `brc/SKILL.md`. The skill provides instructions. Install the native executable separately, keep its `blender` folder beside it and put the executable directory on the agent's PATH.

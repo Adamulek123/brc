@@ -40,6 +40,11 @@ const TOOLS: &[(&str, &str, bool)] = &[
         false,
     ),
     (
+        "timeline",
+        "Read the saved frame, animation range, step and FPS of a trusted local .blend without exporting.",
+        true,
+    ),
+    (
         "inspect",
         "Read static GLB geometry, material and import diagnostics.",
         true,
@@ -88,7 +93,7 @@ pub(super) fn tool_names() -> impl Iterator<Item = String> {
 
 fn tools() -> Value {
     Value::Array(TOOLS.iter().zip(tool_names()).map(|(&(op,description,read_only),name)|{
-        let schema=match op{
+        let mut schema=match op{
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
@@ -113,6 +118,9 @@ fn tools() -> Value {
             }
             _=>automation::schema(op)
         };
+        if matches!(op,"fit"|"fit_blend"|"optimize") {
+            schema["properties"]["full_plan"]=json!({"type":"boolean","description":"With plan=true, include every candidate job instead of just the count."});
+        }
         json!({"name":name,"description":description,"inputSchema":schema,
           "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"idempotentHint":read_only,"openWorldHint":false}})
     }).collect())
@@ -123,6 +131,47 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
         args.get("op").is_none(),
         "tool name already specifies the operation"
     );
+    if matches!(op, "fit" | "fit_blend" | "optimize") && args.contains_key("full_plan") {
+        ensure!(
+            args.get("plan") == Some(&Value::Bool(true)),
+            "full_plan requires plan=true"
+        );
+        let mut request = args.clone();
+        let full = request
+            .remove("full_plan")
+            .and_then(|v| v.as_bool())
+            .context("full_plan must be boolean")?;
+        return build_plan(root, op, &request, full);
+    }
+    build_plan(root, op, args, false)
+}
+
+fn build_plan(
+    root: &Path,
+    op: &str,
+    args: &serde_json::Map<String, Value>,
+    full: bool,
+) -> Result<Value> {
+    let mut result = execute(root, op, args)?;
+    if let Some(plan) = result.get_mut("plan").and_then(Value::as_object_mut)
+        && let Some(jobs) = plan.get("jobs").and_then(Value::as_array)
+    {
+        let count = jobs.len();
+        let route = jobs.first().context("missing plan jobs")?["route"].clone();
+        plan.insert("route".into(), route);
+        plan.insert("job_count".into(), json!(count));
+        plan.insert(
+            "pending".into(),
+            json!(["import", "build", "resource_checks", "verification"]),
+        );
+        if !full {
+            plan.remove("jobs");
+        }
+    }
+    Ok(result)
+}
+
+fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<Value> {
     match op {
         "optimize" => {
             ensure!(
