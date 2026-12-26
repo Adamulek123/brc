@@ -1,6 +1,6 @@
 # Review small attachments and surface details
 
-A missing wire or a blurred label may occupy only a few dozen pixels. Run the [production color check](production-colors.md) with `--images review`. Choose the folder for one job by its zero-based position in the job array. For the first job, run the following from the checkout root with Python 3.11+, NumPy and Pillow.
+A missing wire or a blurred label may occupy only a few dozen pixels. Run the [production color check](production.md#independent-material-checks-on-production-scenes) with `--images review`. Choose the folder for one job by its zero-based position in the job array. For the first job, run the following from the checkout root with Python 3.11+, NumPy and Pillow.
 
 ```sh
 python scripts/local_detail.py review/0 details.json --json

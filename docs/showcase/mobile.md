@@ -31,7 +31,7 @@ The broader [production check](../release-readiness.md) verified 27 of 30 defaul
 
 ### Reproduce
 
-Use the release build, Python 3.11+, Blender 4.5.17 on PATH or in `BLENDER`, and Playwright with Chromium for the grid. The timing command uses the [Windows gltfpack 1.3 archive](../mobile-compare.md#reproduce-on-windows) already downloaded by the comparison harness. Choose fresh output directories.
+Use the release build, Python 3.11+, Blender 4.5.17 on PATH or in `BLENDER`, and Playwright with Chromium for the grid. The timing command uses the [Windows gltfpack 1.3 archive](../mobile-matrix.md#reproduce-on-windows) already downloaded by the comparison harness. Choose fresh output directories.
 
 ```sh
 python scripts/edge_assets.py --fetch

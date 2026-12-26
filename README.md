@@ -4,18 +4,13 @@
 
 [![Flight helmet, hydrants, strawberry cake and drill press. Original models above and BRC mobile modules below, rendered in Blender.](docs/showcase/mobile.png)](docs/showcase/mobile.md)
 
-*Originals above, mobile builds below. Together these four models went from 266,618 to 23,658 triangles.*
+*Blender renders of the originals above and reconstructed mobile modules below. Together these four models went from 266,618 to 23,658 triangles.*
 
 ## Get started
 
-Use the **prebuilt kit**. No Python, Rust or administrator rights required. The alpha is private for now. Save the installer beside its matching archive and run it from that folder.
+**Windows x64** · Get `brc-setup.ps1` from the private alpha kit. In PowerShell, run `.\brc-setup.ps1` from its folder. Static GLBs need no Python, Rust, npm or administrator rights.
 
-| Platform | Install |
-| --- | --- |
-| Windows x64 · PowerShell | `.\get.ps1` |
-| Linux x64 · test build | `sh get.sh` |
-
-[Download and setup instructions](docs/distribution.md) · [Build from source](docs/distribution.md#install-from-source)
+[Linux test build, portable installs and updates](docs/distribution.md)
 
 From your asset project, run
 
@@ -23,7 +18,7 @@ From your asset project, run
 brc optimize prop.glb --target roblox-mobile --json
 ```
 
-Import the `Scene.rbxmx` at `result.selected.module` into [Roblox Studio](docs/runtime.md). Static GLBs work offline. For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
+Import the `Scene.rbxmx` at `result.selected.module` into [Roblox Studio](docs/runtime.md). For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
 
 Add `--fast` for a draft. It keeps the same resource limits and skips visual checks. Use the default mode for review, especially for fine details and glass.
 
@@ -33,4 +28,4 @@ Add `--fast` for a draft. It keeps the same resource limits and skips visual che
 
 Each workflow produces four Roblox modules. Blender and gltfpack simplify the originals before BRC packages them. Peak RAM measures the build process on Windows.
 
-[Installed five-view comparison](docs/verify-asset.md#installed-kit) · [Agent guide](docs/agents.md) · [Documentation](docs/README.md) · [MIT license](LICENSE)
+[Installed five-view comparison](docs/verify-asset.md#installed-kit) · [Agent guide](docs/agents.md) · [Documentation](docs/README.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)

@@ -1,5 +1,7 @@
 # BRC · Blender to Roblox
 
+BRC turns trusted Blender scenes and GLBs into Roblox modules under explicit resource limits. Protect those limits and preserve evidence when a model fails. Keep this file as the single checkout guide. Put user instructions in the [documentation index](docs/README.md) and contributor setup in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Deliver a mobile asset
 
 If BRC MCP is connected, search its tool catalog for the task before opening a shell. Use `brc_handoff` for approved file hashes (`manifest`, optional `verdicts_out` or `search` and `stage`), `brc_pack_diff` for a revision (`input` and `against`) and `brc_timeline` for Blender frame timing (`input`). The CLI equivalents below also work offline.
