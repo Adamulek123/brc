@@ -37,9 +37,10 @@ local env = {
         weak.point=point
         return {points={point}}
     end,
-    task={defer=function(f) table.insert(queued,coroutine.create(f)) end,wait=coroutine.yield},
+    task={spawn=require("@lune/task").spawn,wait=coroutine.yield,
+        defer=function(f) table.insert(queued,coroutine.create(f)) end},
 }
-local source = fs.readFile("studio/Scene.luau"):split("local inspect=player()")[1]
+local source = fs.readFile("studio/Scene.luau"):split("local inspect,abandoned=player()")[1]
 local handle = luau.load(source.."return player()",{environment=env})()
 local function mount()
     handle("sheet",1,{live=true})

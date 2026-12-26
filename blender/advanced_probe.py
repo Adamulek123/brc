@@ -7,7 +7,7 @@ import bpy
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
-from contact_probe import BASIS, dest, material, sheet
+from contact_probe import BASIS, dest, make_mesh, material, sheet
 
 
 def start():
@@ -22,13 +22,8 @@ def save(name):
 
 
 def mesh(name, verts, faces):
-    data = bpy.data.meshes.new(name)
-    data.from_pydata(verts, [], faces)
-    data.update()
-    obj = bpy.data.objects.new(name, data)
-    bpy.context.collection.objects.link(obj)
-    obj.matrix_world = BASIS.inverted()
-    data.materials.append(material("Mint", (0.06, 0.68, 0.39)))
+    obj = make_mesh(name, verts, faces)
+    obj.data.materials.append(material("Mint", (0.06, 0.68, 0.39)))
     return obj
 
 

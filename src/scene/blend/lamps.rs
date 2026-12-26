@@ -19,9 +19,7 @@ fn pointers(d: &Dna<'_>, owner: u64, field: &str, ty: &str, limit: usize) -> Res
 }
 
 fn single(d: &Dna<'_>, owner: u64, field: &str, ty: &str) -> Result<u64> {
-    pointers(d, owner, field, ty, 1)?
-        .pop()
-        .context("missing action data")
+    Ok(pointers(d, owner, field, ty, 1)?[0])
 }
 
 // Both the object and its data may use the same action. Its compatibility
@@ -176,10 +174,7 @@ fn sample(keys: &[(f32, f32, bool)], frame: i32) -> Result<f32> {
     if f64::from(x1) == t {
         return Ok(y1);
     }
-    let &(x0, y0, linear) = keys
-        .get(..end)
-        .and_then(|k| k.last())
-        .context("lamp extrapolation")?;
+    let &(x0, y0, linear) = keys[..end].last().context("lamp extrapolation")?;
     ensure!(
         linear,
         "nonlinear lamp sample between keys at frame {frame}"
@@ -212,7 +207,7 @@ fn animated<const N: usize>(
         ensure!(!*used, "duplicate lamp channel");
         *used = true;
         for (&value, values) in curves.values(d, curve)?.iter().zip(&mut result) {
-            *values.get_mut(axis).context("invalid lamp channel")? = value;
+            values[axis] = value;
         }
     }
     Ok(result)
@@ -251,7 +246,6 @@ pub(super) fn read(
             && d.i(data, "use_nodes")? == 0,
         "unsupported lamp dependency"
     );
-    ensure!(scale.is_finite() && scale > 0., "invalid lamp scale");
     let (local, position) = super::local(d, obj)?;
     let rotation = super::orient(basis, local);
     // The local matrix includes positive per-axis scale. Light frames carry
@@ -268,7 +262,6 @@ pub(super) fn read(
         [d.f(data, "energy_new")?],
         curves,
     )?;
-    let hidden = d.i(obj, "restrictflag")? & (1 << 2) != 0;
     let mode = d.i(data, "mode")?;
     let shadows = mode & 1 != 0;
     let scalar = |field: &str| d.f(data, field).map(f64::from);
@@ -306,17 +299,13 @@ pub(super) fn read(
     let mut keys = Vec::with_capacity(curves.times.len());
     for (location, [energy]) in locations.into_iter().zip(energies) {
         let p = super::apply_basis(basis, Vec3::from_array(location));
-        let energy = if hidden {
-            0.
-        } else {
-            f64::from(energy).max(0.)
-        };
+        let energy = f64::from(energy).max(0.);
         let power = if sun {
             energy / (PI * 0.5)
         } else {
             energy * scale.powi(2) * gain / (PI.powi(2) * range.powi(2))
         };
-        ensure!(power.is_finite(), "invalid lamp brightness");
+        debug_assert!(power.is_finite());
         clipped |= power > 1000.;
         let key = LampKey {
             frame: [a.x, b.x, c.x, p.x, a.y, b.y, c.y, p.y, a.z, b.z, c.z, p.z],
