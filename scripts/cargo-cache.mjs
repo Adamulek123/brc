@@ -8,7 +8,9 @@ export function cacheEnvironment(args, env, lookup = configuredCache) {
     // wrapper or redirect an already configured cache.
     const flags = args.includes("--") ? args.slice(0, args.indexOf("--")) : args
     if (!flags.includes("--release") || !["build", "test", "run"].includes(args[0]) ||
-        flags.some(arg => arg === "--config" || arg.startsWith("--config=")) || env.CARGO_INCREMENTAL === "1" ||
+        flags.some(arg => arg === "--config" || arg.startsWith("--config=")) ||
+        env.CARGO_INCREMENTAL === "1" || env.CARGO_BUILD_INCREMENTAL === "true" ||
+        env.CARGO_PROFILE_RELEASE_INCREMENTAL === "true" ||
         Object.keys(env).some(k => /^(?:SCCACHE_|RUSTC_(?:WORKSPACE_)?WRAPPER$|CARGO_BUILD_RUSTC_(?:WORKSPACE_)?WRAPPER$)/i.test(k))) {
         return env
     }

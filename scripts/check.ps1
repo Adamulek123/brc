@@ -6,9 +6,14 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 }
 $driver = 'cargo'
 $prefix = @()
+function Get-BrcCacheDirectory {
+    # A missing optional key returns 1. Keep native error handling intact for Cargo.
+    $PSNativeCommandUseErrorActionPreference = $false
+    git config --local --get brc.sccache 2>$null
+}
 if ((Get-Command node -CommandType Application -ErrorAction SilentlyContinue) -and
     (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) -and
-    (git config --local --get brc.sccache 2>$null)) {
+    (Get-BrcCacheDirectory)) {
     $driver = 'node'
     $prefix = @("$PSScriptRoot/agent-cargo.mjs")
 }

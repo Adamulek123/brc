@@ -22,6 +22,28 @@ test("no opt-in, incomplete setup and explicit wrapper settings leave Cargo alon
         const custom = { [key]: "1" }
         assert.equal(cacheEnvironment(build, custom, unexpected), custom)
     }
+    for (const key of ["CARGO_BUILD_INCREMENTAL", "CARGO_PROFILE_RELEASE_INCREMENTAL"]) {
+        const custom = { [key]: "true" }
+        assert.equal(cacheEnvironment(build, custom, unexpected), custom)
+    }
+})
+
+test("check.ps1 still runs Cargo when Git has no cache key and native failures throw", t => {
+    mkdirSync("runs", { recursive: true })
+    const dir = mkdtempSync(resolve("runs", "no cache-"))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const env = { ...process.env, GIT_DIR: dir }
+    const git = spawnSync("git", ["init", "--bare", "--quiet", dir], { env, windowsHide: true })
+    if (git.error?.code === "ENOENT") return t.skip("Git unavailable")
+    assert.equal(git.status, 0)
+    const result = spawnSync("pwsh", ["-NoProfile", "-Command", `
+        $PSNativeCommandUseErrorActionPreference = $true
+        function cargo { $global:LASTEXITCODE = 0; Write-Output "cargo $($args[0])" }
+        & ./scripts/check.ps1 -Only burst -Quality
+    `], { encoding: "utf8", windowsHide: true, env })
+    if (result.error?.code === "ENOENT") return t.skip("PowerShell unavailable")
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), "cargo run")
 })
 
 test("builds share cache configuration without sharing target directories", t => {
@@ -34,6 +56,7 @@ test("builds share cache configuration without sharing target directories", t =>
     const incomplete = {}
     assert.equal(cacheEnvironment(build, incomplete, () => dir), incomplete)
     writeFileSync(join(dir, "config.toml"), "")
+    assert.equal(cacheEnvironment(build, { CARGO_PROFILE_RELEASE_INCREMENTAL: "false" }, () => dir).RUSTC_WRAPPER, executable)
     for (const command of ["build", "test", "run"]) {
         const env = { CARGO_TARGET_DIR: command }
         const result = cacheEnvironment([command, "--release"], env, () => dir)
