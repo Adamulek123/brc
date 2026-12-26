@@ -2663,6 +2663,14 @@ fn compile_profile(
             .is_some_and(|atlas| hollow::apply(&mut stage, &mut parts, atlas));
     drop(samples);
     prune_collapsed(&mut parts, &mut stage.issues)?;
+    if args.fit_compact_uv {
+        // Score the same coordinates we ship. At 256 px the maximum shift
+        // per axis is about 0.0013 texels.
+        for value in parts.iter_mut().flat_map(|p| p.uv.iter_mut().flatten()) {
+            *value = ((f64::from(*value) * 100_000.).round() / 100_000.) as f32;
+        }
+        stage.issues.push(json!({"code":"compact_uv","decimals":5}));
+    }
     let (atlas, lighting) = if let Some(atlas) = direct_atlas {
         (atlas, None)
     } else if stage.probes.is_empty() {
