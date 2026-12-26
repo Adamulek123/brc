@@ -2283,11 +2283,11 @@ pub(super) fn verdicts(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Resul
 }
 
 fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> {
-    compile_profile(args, input, prepared, &mut search::Scratch::default())
+    compile_profile(&args, input, prepared, &mut search::Scratch::default())
 }
 
 fn compile_profile(
-    args: Args,
+    args: &Args,
     input: &Path,
     prepared: Prepared,
     scratch: &mut search::Scratch,
@@ -2300,7 +2300,7 @@ fn compile_profile(
         size,
         budget,
         lods,
-    } = options(&args, input)?;
+    } = options(args, input)?;
     let mut native = None;
     let mut pattern = None;
     let mut source_digest = None;
@@ -2353,7 +2353,7 @@ fn compile_profile(
             source_digest = Some(digest);
         } else if !extracted {
             source_digest = extract(
-                &args,
+                args,
                 input,
                 d.as_deref().context("missing stage directory")?,
                 size,
@@ -2476,7 +2476,7 @@ fn compile_profile(
     } else {
         let existing_issues = stage.issues.len();
         let reduce = |stage: &mut Stage, target, mode| {
-            geometry(stage, root, samples.as_deref(), target, lods, &args, mode)
+            geometry(stage, root, samples.as_deref(), target, lods, args, mode)
         };
         let mode = if !static_fit {
             Reduction::Ordinary
@@ -2920,7 +2920,7 @@ fn compile_profile(
         "batch_extract_ms":batch_extract_ms,
         "extract_ms":extraction_ms,
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
-    include_import_flags(&args, &mut report);
+    include_import_flags(args, &mut report);
     if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
         if scratch.packed.is_none() {
             report["game_module"] = json!(dir.join("Scene.rbxmx"));

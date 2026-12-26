@@ -19,6 +19,8 @@ brc optimize prop.glb --target roblox-mobile --json
 
 On exit 0 from the build, run `brc verify PATH --json` with `result.selected.module` as PATH. Return the path, `result.selected.actual`, limits, warnings and which views you checked. Plans never produce modules. For an explicitly requested draft, add `--fast` and report visual quality as unmeasured.
 
+For a [packet-limited GLB](project.md#packet-limits), `plan.packet_refit` allows one conditional trial. Check `selected.decisions.packet_choice` and inspect other angles if it is present. A passing alternative in `candidates` has no module.
+
 On exit 1, report the failed checks and keep the requested limits. On exit 2, read the diagnostic and fix the input or command. Never pick up an old module by searching the output directory.
 
 For repeated drafts, keep one `brc --worker` process open in the asset project. Send one JSON object per line and read one reply before sending the next. This avoids launching the compiler for each model.

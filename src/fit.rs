@@ -241,8 +241,19 @@ impl Fit {
         if self.bake_normals {
             report["bake_normals"] = true.into();
         }
+        let packet_refit = (self.automatic
+            && self.adaptive
+            && self.coverage_control
+            && self.packet_bytes <= 3_200_000
+            && self.triangles >= 64
+            && self.texture_bytes >= 65_536)
+            .then_some(self.packet_bytes);
         if self.plan {
             report["plan"] = plan;
+            if packet_refit.is_some() {
+                report["plan"]["packet_refit"] =
+                    json!({"max_extra_trials":1,"min_triangle_fraction":0.75,"min_atlas_size":128});
+            }
             report["plan"]["source_evaluations"] = json!(1);
             report["plan"]["control"] = json!(control);
             if self.automatic && self.bake_normals {
@@ -261,7 +272,15 @@ impl Fit {
             }
             return Ok(report);
         }
-        scene::fit_profiles(jobs, &self.input, &mut report, brief, blender, group)?;
+        scene::fit_profiles(
+            jobs,
+            &self.input,
+            &mut report,
+            brief,
+            blender,
+            group,
+            packet_refit,
+        )?;
         report["ms"] = json!((start.elapsed() + group.take_preparation()).as_millis());
         Ok(report)
     }
