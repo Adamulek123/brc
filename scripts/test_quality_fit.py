@@ -2,6 +2,7 @@
 
 import io
 import json
+import runpy
 import struct
 import sys
 import tempfile
@@ -9,7 +10,7 @@ import unittest
 from contextlib import redirect_stdout
 from copy import deepcopy
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import check_visual_release as release
 import edge_suite
@@ -61,6 +62,87 @@ class QualitySearch(unittest.TestCase):
             struct.pack("<4sIII4s", b"glTF", 2, 20 + len(raw), len(raw), b"JSON") + raw
         )
 
+    def test_share_only_matching_renders(self):
+        bpy, gallery = MagicMock(), MagicMock()
+        scene = MagicMock()
+
+        def setup():
+            scene.world.color = [1, 1, 1]
+            return scene
+
+        gallery.setup.side_effect = setup
+
+        def render(**kwargs):
+            Path(scene.render.filepath).write_bytes(b"png")
+            return {"FINISHED"}
+
+        bpy.ops.render.render.side_effect = render
+        with (
+            patch.dict(
+                sys.modules,
+                bpy=bpy,
+                gallery_render=gallery,
+                mathutils=MagicMock(),
+                numpy=MagicMock(),
+            ),
+            patch.object(sys, "path", sys.path.copy()),
+        ):
+            compare = runpy.run_path(str(fit.ROOT / "scripts/verify_lighting.py"))[
+                "compare"
+            ]
+        measure = MagicMock(return_value=(0.99, 0.01))
+        shared = {}
+
+        def trial(key, data, **options):
+            work = self.base / key
+            work.mkdir()
+            path = work / "candidate.rbxmx"
+            path.write_bytes(data)
+            job = {
+                "id": key,
+                "source": self.src,
+                "source_sha256": fit.sha(self.src),
+                "module": path,
+                "module_sha256": fit.sha(path),
+            }
+            result = compare(job, work, shared=shared, **options)
+            self.assertEqual(len(list(work.glob("*.png"))), 12)
+            self.assertEqual(len(result["views"]), 6)
+            return result.get("renders_from", {})
+
+        with patch.dict(
+            compare.__globals__,
+            geometry=lambda *a, **k: [],
+            read_png=Path.read_bytes,
+            measure=measure,
+        ):
+            self.assertEqual(trial("standard", b"one"), {})
+            self.assertEqual(trial("adaptive", b"two"), {"source": "standard"})
+            self.assertEqual(
+                trial("baked", b"two"), {"source": "standard", "module": "adaptive"}
+            )
+            self.assertEqual(bpy.ops.render.render.call_count, 18)
+            self.assertEqual(measure.call_count, 18)
+            for key, options in (
+                ("noise", {"source_repeat_seed": 1}),
+                ("bounce", {"diagnostic_bounces": 2}),
+                ("custom", {"angles": [(0, 0), (10, 20), (30, 40)]}),
+            ):
+                before = bpy.ops.render.render.call_count
+                self.assertEqual(trial(key, b"two", **options), {})
+                self.assertEqual(bpy.ops.render.render.call_count - before, 12)
+            shared.clear()
+            measure.side_effect = ValueError("invalid render")
+            with self.assertRaisesRegex(ValueError, "invalid render"):
+                trial("invalid", b"one")
+            self.assertEqual(shared, {})
+            measure.side_effect = None
+            self.assertEqual(trial("retry", b"one"), {})
+            job = {"source": self.src, "source_sha256": fit.sha(self.src)}
+            self.src.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                compare(job, self.base, shared=shared)
+
     def invoke(self, code, *extra):
         out = io.StringIO()
         with redirect_stdout(out):
@@ -73,7 +155,7 @@ class QualitySearch(unittest.TestCase):
             self.assertIsNone(result["selected"])
         return result
 
-    def trial(self, code, scores, mutate=False):
+    def trial(self, code, scores, mutate=False, bad_reuse=False):
         def compile_fit(exe, model, folder, key, limits, row):
             folder.mkdir()
             self.assertEqual(limits["triangles"], 3000)
@@ -87,6 +169,7 @@ class QualitySearch(unittest.TestCase):
             )
             return {
                 "id": key, "source": model["path"], "module": str(path),
+                "source_sha256": model["sha256"],
                 "module_sha256": row["module_sha256"],
             }
 
@@ -99,6 +182,7 @@ class QualitySearch(unittest.TestCase):
 
         def render(args, **kwargs):
             self.assertIn("--straight-alpha", args)
+            self.assertIn("--share-quality-renders", args)
             workspace = Path(args[args.index("--") + 1])
             self.assertEqual(workspace, self.work)
             self.assertEqual(kwargs["cwd"], workspace)
@@ -108,8 +192,13 @@ class QualitySearch(unittest.TestCase):
                 key = job["id"]
                 self.assertEqual(Path(job["source"]), self.src)
                 self.assertEqual(Path(job["module"]), workspace / key / "candidate.rbxmx")
+                light = lighting(scores[key])
+                if key != "standard":
+                    light["renders_from"] = {"source": "standard"}
+                    if bad_reuse:
+                        light["renders_from"]["module"] = "standard"
                 (workspace / key / "lighting.json").write_text(
-                    json.dumps(lighting(scores[key])), encoding="utf-8"
+                    json.dumps(light), encoding="utf-8"
                 )
             if mutate:
                 (self.work / "standard" / "candidate.rbxmx").write_bytes(b"edited")
@@ -172,6 +261,10 @@ class QualitySearch(unittest.TestCase):
 
     def test_changed_module_invalidates_search(self):
         self.trial(2, {"standard": 0.01, "adaptive": 0.02}, mutate=True)
+
+    def test_reuse_of_distinct_module_invalidates_search(self):
+        result = self.trial(2, {"standard": 0.04, "adaptive": 0.01}, bad_reuse=True)
+        self.assertIn("render provenance", result["error"])
 
     def test_invalid_source_and_limits(self):
         self.invoke(2, "--sha256", "0" * 64)

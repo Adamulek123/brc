@@ -118,7 +118,9 @@ def render_job(key, source, path, row):
     }
 
 
-def render_lighting(blender, work, jobs, *, straight_alpha, **options):
+def render_lighting(
+    blender, work, jobs, *, straight_alpha, share_quality_renders=False, **options
+):
     if not jobs:
         return
     (work / "lights.json").write_text(json.dumps(jobs), encoding="utf-8")
@@ -136,6 +138,8 @@ def render_lighting(blender, work, jobs, *, straight_alpha, **options):
     ]
     if straight_alpha:
         command.append("--straight-alpha")
+    if share_quality_renders:
+        command.append("--share-quality-renders")
     subprocess.run(command, check=True, **options)
 
 
@@ -240,18 +244,30 @@ def search(exe, model, work, blender, report):
                 work,
                 jobs,
                 straight_alpha=True,
+                share_quality_renders=True,
                 cwd=work,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 timeout=2400,
             )
+        origins = {}
         for job in jobs:
             key = job["id"]
             require(
                 sha(Path(job["module"])) == job["module_sha256"],
                 "module changed during checks",
             )
-            score(rows[key], json.loads((work / key / "lighting.json").read_bytes()))
+            light = json.loads((work / key / "lighting.json").read_bytes())
+            expected = {}
+            for label in ("source", "module"):
+                origin = origins.setdefault((label, job[label + "_sha256"]), key)
+                if origin != key:
+                    expected[label] = origin
+            require(
+                light.get("renders_from", {}) == expected,
+                f"{key} lighting render provenance mismatch",
+            )
+            score(rows[key], light)
     require(
         sha(Path(model["path"])) == model["sha256"]
         and sha(exe) == report["binary_sha256"],
