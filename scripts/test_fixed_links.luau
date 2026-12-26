@@ -67,6 +67,48 @@ check({1,1,1,254/255},3,1)
 check({1,1,0,1},3,0)
 check({1,1,1,1},0,0)
 
+-- A moving, fully pinned cloth still integrates and reports penetration,
+-- but no constraint can move it. Keep history across both substeps.
+local pinned=make({colliders={{0,0,0,1}}},{fixed},1,{selfCollision=true})
+local sphere=pinned.colliders[1]
+local calls=0
+step(pinned,2/60,function()
+    assert(sphere.previous==sphere.frame)
+    calls+=1
+    local shift=V.yAxis*(calls/8)
+    sphere.frame=r.CFrame.new(shift)
+    for _,pin in fixed.pins do pin.point.target=quad[pin.offset]+shift end
+end)
+local report=stats(pinned)
+assert(calls==2 and report.steps==2 and report.links==6 and report.minFreeY==nil)
+assert(report.penetration==1 and report.pinDrift==0 and report.displacement==0.25)
+assert(report.contacts==0 and report.faceContacts==0 and report.meshContacts==0
+    and report.selfContacts==0 and report.edgeContacts==0)
+assert(sphere.previous==sphere.frame and next(pinned.grid)==nil and next(pinned.edgeGrid)==nil)
+for _,pin in fixed.pins do
+    assert(pin.point.old==quad[pin.offset]+V.yAxis*0.125)
+    assert(fixed.pieces[1].mesh.positions[pin.offset]==pin.point.target)
+end
+
+-- A malformed clip or seek can produce a NaN target. The original self-contact
+-- grid rejected it before any mesh writes, even when every pin was fixed.
+for _,fps in {0,60} do
+    local t=track(quad,{1,1,1,1},faces)
+    local broken=make({colliders={},fps=fps},{t},1,{selfCollision=true})
+    local success=pcall(step,broken,1/60,function()
+        t.pins[4].point.target=V.new(0,0,0/0)
+    end)
+    assert(not success and next(t.pieces[1].mesh.positions)==nil)
+end
+
+-- A fractional point on another track needs contacts even without active links.
+local loose=track({V.yAxis*0.5},{254/255},{0,0,0})
+loose.source.name="loose"
+local mixed=make({colliders={{0,0,0,1}}},{fixed,loose},1,{})
+assert(#mixed.links==0)
+step(mixed,1/60,noop)
+assert(stats(mixed).contacts>0 and loose.pieces[1].mesh.positions[1].Y>1)
+
 -- A fixed triangle must still repel both a nearby vertex and a crossing edge.
 local function contact(first)
     local t=track({V.new(1.2,0.01,-2),V.zero,V.xAxis,V.zAxis,first,V.new(0.015,0.01,1.2)},

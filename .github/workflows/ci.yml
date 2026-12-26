@@ -75,11 +75,12 @@ jobs:
       - name: Install Rust and run offline Python checks in parallel
         shell: bash
         run: |
-          # Only the detail review needs NumPy and Pillow. Allow the other
+          # Install NumPy and Pillow for the image checks. Allow the other
           # fixture checks to run while pip and rustup download their inputs.
           (
             set -e
             python -m pip install --disable-pip-version-check --no-compile numpy pillow
+            python scripts/test_generators.py
             python scripts/test_detail_review.py
           ) &
           details=$!
@@ -159,10 +160,25 @@ jobs:
         shell: bash
       - run: cargo test --release --locked
         shell: bash
-      - run: cargo build --release --locked --bin brc
+      - run: python scripts/test_bench.py
+      - run: python scripts/test_drivers.py
+      - run: python scripts/test_gallery.py
+      - run: python scripts/test_lighting.py
+      - run: python scripts/test_pages.py
+      - run: python scripts/test_capture_cache.py
+      - run: node scripts/test-managed.js
+      - name: Test Windows session ownership with simulated Studio processes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'session-test'
+          New-Item -ItemType File -Force "$env:LOCALAPPDATA/Roblox/Versions/stub/RobloxStudioBeta.exe" | Out-Null
+          ./scripts/test-session.ps1
+      - name: Test source install and keep its target/dist kit for installer and release checks
         shell: bash
-      - run: python scripts/package.py
-        shell: bash
+        run: python scripts/test_first_run.py
+      - name: Install prebuilt kit without developer tools and convert a GLB
+        run: python scripts/test_bootstrap.py target/dist
       - name: Install Windows ZIP
         if: runner.os == 'Windows'
         run: |
