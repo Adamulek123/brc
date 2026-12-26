@@ -33,6 +33,13 @@ test("tail marks clipped lines and search refuses oversized files", t => {
     assert.throws(() => findText("last", file), RangeError)
 })
 
+test("tail skips the fragment of a UTF-8 character at the start of the window", t => {
+    const file = fixture(t)
+    const rest = "é" + "x".repeat(65531)
+    writeFileSync(file, "🙂" + rest)
+    assert.equal(tail(file), "[earlier bytes omitted] " + rest)
+})
+
 test("literal search returns current line numbers in file order and marks omitted hits", t => {
     const a = fixture(t), b = fixture(t)
     writeFileSync(a, "ax\n.*\r\n")
@@ -42,4 +49,17 @@ test("literal search returns current line numbers in file order and marks omitte
     writeFileSync(a, "a\n".repeat(101))
     assert.match(findText("a", a), /:100:a\n\[more matches omitted\]$/)
     assert.throws(() => findText("", a))
+})
+
+test("search counts separators and keeps the omission marker within the output limit", t => {
+    const file = fixture(t)
+    const first = file + ":1:x"
+    const prefix = first + "\n" + file + ":2:"
+    const line = "x".repeat(32768 - prefix.length)
+    writeFileSync(file, "x\n" + line)
+    assert.equal(findText("x", file), prefix + line)
+    for (const extra of ["x", "\nx"]) {
+        writeFileSync(file, "x\n" + line + extra)
+        assert.equal(findText("x", file), first + "\n[more matches omitted]")
+    }
 })

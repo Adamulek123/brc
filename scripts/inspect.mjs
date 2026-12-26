@@ -16,9 +16,11 @@ function read(file, limit, fromEnd) {
             if (!n) throw new Error("File changed during read: " + file)
             used += n
         }
-        // The first line can start in the middle of a UTF-8 character.
-        const prefix = start ? "[earlier bytes omitted] " : ""
-        return prefix + bytes.toString("utf8")
+        if (!start) return bytes.toString("utf8")
+        // Skip continuation bytes if the tail starts inside a UTF-8 character.
+        let offset = 0
+        while (offset < used && (bytes[offset] & 0xc0) === 0x80) offset++
+        return "[earlier bytes omitted] " + bytes.toString("utf8", offset)
     } finally {
         closeSync(fd)
     }
@@ -34,6 +36,7 @@ export function tail(file, count = 10) {
 
 export function findText(needle, ...files) {
     if (!needle || typeof needle !== "string" || !files.length) throw new Error("Supply literal text and file paths")
+    const limit = 32768
     const hits = []
     let chars = 0
     for (const file of files) {
@@ -41,11 +44,15 @@ export function findText(needle, ...files) {
         for (const [index, line] of lines.entries()) {
             if (!line.includes(needle)) continue
             const hit = file + ":" + (index + 1) + ":" + line
-            chars += hit.length
-            if (hits.length >= 100 || chars > 32768) {
-                return [...hits, "[more matches omitted]"].join("\n")
+            const next = chars + (hits.length ? 1 : 0) + hit.length
+            if (hits.length >= 100 || next > limit) {
+                const marker = "[more matches omitted]"
+                let marked = chars + 1 + marker.length
+                while (marked > limit) marked -= hits.pop().length + 1
+                return [...hits, marker].join("\n")
             }
             hits.push(hit)
+            chars = next
         }
     }
     return hits.join("\n")
