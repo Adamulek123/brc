@@ -180,6 +180,11 @@ if (![IO.File]::Exists($tool)) { throw 'The active kit has no Studio preview. Up
     if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$bin;$env:Path" }
     Write-Output "Installed $version at $exe"
     Write-Output 'Run brc doctor --json to check your setup.'
+    if ([IO.File]::Exists((Join-Path (Split-Path -Parent $exe) 'brc-studio.ps1'))) {
+        Write-Output 'Build a prop with brc optimize prop.glb --target roblox-mobile --json'
+        Write-Output 'Use result.selected.module in brc-studio.ps1 path/to/Scene.rbxmx -Open and press F5.'
+        Write-Output 'Omit -Open to create the place without launching Studio.'
+    }
     if ($previous) {
         Write-Output 'Run brc-rollback.ps1 to switch back offline.'
     } else {

@@ -50,4 +50,4 @@ An MCP client can also launch `brc mcp --root /absolute/workspace` and call `brc
 
 ## Preview on Windows
 
-Run `brc-studio.ps1 path/to/Scene.rbxmx -Open` with the selected module, then press **F5**. See [preview controls and runtime integration](runtime.md).
+Run `brc-studio.ps1 path/to/Scene.rbxmx -Open` with the selected module, then press **F5**. Omit `-Open` to create the place without launching Studio. See [preview controls and runtime integration](runtime.md).

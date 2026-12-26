@@ -54,11 +54,14 @@ def check(dist, work):
         standalone.write_bytes(windows_setup(dist, digest, repo))
         single_home = work / "standalone"
         single_env = dict(env, BRC_HOME=str(single_home))
-        subprocess.run(
+        setup = subprocess.run(
             [*ps, "-File", standalone], cwd=work, env=single_env,
             check=True, capture_output=True, timeout=90,
         )
         assert (single_home / "archives" / f"{digest}.zip").read_bytes() == kit.read_bytes()
+        assert b"result.selected.module" in setup.stdout
+        assert b"brc-studio.ps1 path/to/Scene.rbxmx -Open" in setup.stdout
+        assert b"Omit -Open" in setup.stdout
         first_conversion(single_home, single_home / "bin/brc.cmd", single_env)
         module, = (single_home / "first asset/runs").glob("*/Scene.rbxmx")
         preview = single_home / "bin/brc-studio.ps1"
