@@ -14,6 +14,22 @@ brc explain fit.json --json
 
 Only deliver the path in **result.selected.module** from a successful build. Run `brc verify PATH --json` on that module and validate it in an isolated client. A successful plan has no module. Read the exit code before using redirected output. If a repair is indicated, use [repair on a separate copy](automation.md) and rerun inspection on the new GLB.
 
+## Choose detail
+
+For a static GLB with no fixed triangle target, try `brc optimize prop.glb --target roblox-auto --json`. This tries increasing triangle ceilings and stops at the first passing candidate. It checks the lit view and five additional opaque views. Inspect the module in Studio for lost lettering, reflections or thin parts. A passing score can miss those details.
+
+| Target | Project profile | Triangle ceiling | Typical use |
+| --- | --- | ---: | --- |
+| `roblox-compact` | compact | 1,500 | Repeated background props |
+| `roblox-mobile` | standard | 6,000 | General props |
+| `roblox-detailed` | detailed | 10,000 | Machinery or thin attachments |
+| `roblox-hero` | hero | 16,000 | A prop seen up close |
+| `roblox-auto` | standard | Up to 16,000 | Find the first passing tier |
+
+With no project file, auto uses the hero resource limits below. In a project it honors `standard`, so a new project stops at 6,000. For example, a standard limit of 8,500 gives steps of 1,500, 6,000 and 8,500. Only the triangle ceiling changes between steps. Auto keeps the same texture, part and packet limits and tries atlases from 256 down to 32 pixels at each step. An explicit reference or a Blender scene uses one view. Auto requires visual scoring and excludes `--fast`.
+
+Read `optimization.triangle_steps` for the auto search order, `selected.budget` for the winning ceiling and `selected.actual.triangles` for measured geometry. Use `--plan` to see the per-candidate limits without building. Fixed targets start at the requested cap and can retry smaller sizes. An existing project must define the corresponding profile within the target ceiling. Use `--profile NAME` for a custom limit up to 16,000. Existing files are never migrated automatically. Manual `fit`, scene packs and raw mobile exports retain their 6,000 limit.
+
 ## Fast drafts
 
 Use `brc optimize prop.glb --target roblox-mobile --fast --json` or send `{"op":"optimize","input":"prop.glb","target":"roblox-mobile","fast":true}`. A named profile works too. Add `--plan` to inspect the search without building.
@@ -26,7 +42,7 @@ Check `resource_passed` for budget compliance. A draft reports `visual: "disable
 
 For a one-off GLB or Blender scene, use `brc optimize prop.glb --target roblox-mobile --plan --json`. Remove `--plan` to build. This target reads the local `standard` profile when a project file exists. With no file it uses the standard limits shown below. An invalid policy or a missing standard profile in an existing file stops the build. Do not mix `--profile` with `--target`.
 
-`brc init` creates `brc.json` in the current directory and refuses to replace it. The version 1 defaults are examples. They match the three mobile benchmark budgets. Set project-specific limits by replacing numbers or adding a named object to `profiles`. All four fields are required for each profile. The default name is `standard`. There is no parent-directory lookup. Only `estimate` and `optimize` use this policy.
+`brc init` creates `brc.json` in the current directory and refuses to replace it. The version 1 defaults are examples. The compact, tight and standard profiles match the three mobile benchmark budgets. Set project-specific limits by replacing numbers or adding a named object to `profiles`. All four fields are required for each profile. The default name is `standard`. There is no parent-directory lookup. Only `estimate` and `optimize` use this policy.
 
 ```json
 {
@@ -34,12 +50,14 @@ For a one-off GLB or Blender scene, use `brc optimize prop.glb --target roblox-m
   "profiles": {
     "compact": {"triangles":1500, "texture_bytes":98304, "packet_bytes":800000, "parts":12},
     "tight": {"triangles":3000, "texture_bytes":524288, "packet_bytes":1600000, "parts":12},
-    "standard": {"triangles":6000, "texture_bytes":1310720, "packet_bytes":3200000, "parts":24}
+    "standard": {"triangles":6000, "texture_bytes":1310720, "packet_bytes":3200000, "parts":24},
+    "detailed": {"triangles":10000, "texture_bytes":1310720, "packet_bytes":4800000, "parts":24},
+    "hero": {"triangles":16000, "texture_bytes":1310720, "packet_bytes":6400000, "parts":24}
   }
 }
 ```
 
-The first limit is the total near triangles, from 16 to 6,000. Texture bytes count decoded RGBA maps. Packet bytes count the serialized payload inside the Roblox module. Parts count runtime mesh chunks. The estimate shows how many full maps would fit by themselves at each atlas size. Uniform channels can use one texel. The actual build measures every limit and reports the SHA-256 of the policy file. Device memory, frame time, peak build memory and the enclosing XML file have separate costs.
+The first limit is the total near triangles, from 16 to 16,000 for a named profile. Texture bytes count decoded RGBA maps. Packet bytes count the serialized payload inside the Roblox module. Parts count runtime mesh chunks. The estimate shows how many full maps would fit by themselves at each atlas size. Uniform channels can use one texel. The actual build measures every limit and reports the SHA-256 of the policy file. Device memory, frame time, peak build memory and the enclosing XML file have separate costs.
 
 `optimize` delegates to [fit](fit-glb.md). Use a static GLB or the saved frame of a trusted Blender scene. Pass `--reference ref.png` for an independent first lit comparison. Without a reference, `optimize` compares covered samples and lit color against a 512px compiler control. This keeps dark objects measurable. Brightness is an additional diagnostic that can be unavailable for an entirely dark control. Supplied references retain their own brightness and validity checks.
 
@@ -47,7 +65,7 @@ For GLBs, BRC tries adaptive texture allocation, attachment protection and norma
 
 ### Packet limits
 
-When only the packet is too large, automatic GLB optimization can make one retry at the same atlas size. This can preserve lettering that would blur when the atlas width halves. The retry needs a 128 or 256 pixel atlas, room for the materials at half that width, at least 64 triangles and 65,536 decoded texture bytes, and a packet cap of at most 3,200,000 bytes. It runs after any retry without normal transfer. Manual fits, supplied references, fast drafts, packs and Blender inputs keep their existing search.
+For fixed targets and named profiles, when only the packet is too large, GLB optimization can make one retry at the same atlas size. This can preserve lettering that would blur when the atlas width halves. The retry needs a 128 or 256 pixel atlas, room for the materials at half that width, at least 64 triangles and 65,536 decoded texture bytes, and a packet cap of at most 3,200,000 bytes. It runs after any retry without normal transfer. Manual fits, supplied references, fast drafts, packs and Blender inputs keep their existing search.
 
 `plan.packet_refit` describes this conditional trial. The optimizer estimates the fixed texture payload, reserves 3% of the remaining packet space and skips a target below 75% of the measured triangles. Usually the retry lowers the triangle target. For directional texture strips, it keeps the original mesh and rounds UVs to five decimal places before measuring and scoring the packet. This moves each coordinate by at most 0.0013 texels at 256 pixels. The trial reports `decisions.compact_uv`. The estimate changes no limits. Every candidate must pass the original resource and visual checks.
 

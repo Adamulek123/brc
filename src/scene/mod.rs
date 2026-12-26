@@ -2169,9 +2169,10 @@ fn options(args: &Args, input: &Path) -> Result<Options> {
         .budget
         .unwrap_or(if args.mobile { 6000 } else { 18000 });
     let lods = args.lods.unwrap_or(if args.mobile { 1 } else { 3 });
+    let mobile_max = if args.fit_search { 16000 } else { 6000 };
     ensure!(
-        !args.mobile || (size <= 256 && budget <= 6000 && lods == 1),
-        "mobile requires at most 256px, 6000 target triangles and one level"
+        !args.mobile || (size <= 256 && budget <= mobile_max && lods == 1),
+        "mobile requires at most 256px, {mobile_max} target triangles and one level"
     );
     ensure!(
         size.is_power_of_two()

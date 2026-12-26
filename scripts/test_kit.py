@@ -324,6 +324,10 @@ def check(exe, work):
             "brc_optimize", "fast conflicts with reference",
             input=spec["input"], fast=True, reference=white.name,
         )
+        detail = call("brc_optimize", input=spec["input"], target="roblox-hero", plan=True)
+        assert detail["structuredContent"]["result"]["limits"]["triangles"] == 16000
+        stepped = call("brc_optimize", input=spec["input"], target="roblox-auto")
+        assert stepped["structuredContent"]["result"]["selected"]["budget"] == 1500
         draft = call("brc_optimize", input=spec["input"], fast=True)
         draft = draft["structuredContent"]["result"]
         assert draft["resource_passed"] and draft["gate_passed"] is None

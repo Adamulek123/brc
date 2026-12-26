@@ -9,6 +9,7 @@ Run BRC from the asset project with trusted inputs. Honor the user's caps and lo
 | Request | Action |
 |---|---|
 | Fit a static GLB or saved Blender frame | `brc optimize prop.glb --target roblox-mobile --json` |
+| Select detail when no mobile cap was requested | `brc optimize prop.glb --target roblox-auto --json` checks increasing [triangle ceilings](docs/project.md#choose-detail) up to 16,000, bounded by the project standard |
 | Named project budget | Replace the target with `--profile NAME` |
 | Explicit limits | Use [fit](docs/fit-glb.md) with the actual triangle, part, decoded texture and packet caps |
 | Quick draft | Add `--fast` only when an unchecked draft is wanted. Keep every cap. |

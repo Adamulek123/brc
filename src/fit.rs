@@ -2,6 +2,8 @@
 use super::*;
 use serde_json::{Value, json};
 
+pub(super) const STEPS: [usize; 4] = [1500, 6000, 10000, 16000];
+
 #[derive(clap::Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Fit {
@@ -47,6 +49,9 @@ pub(super) struct Fit {
     #[arg(skip)]
     #[serde(skip)]
     automatic: bool,
+    #[arg(skip)]
+    #[serde(skip)]
+    ascending: bool,
     /// Check inputs and describe the search without loading Blender or writing files.
     #[arg(long)]
     #[serde(default)]
@@ -124,9 +129,10 @@ impl Fit {
             direct || self.has_extension("blend"),
             "fit expects .glb or .blend"
         );
+        let maximum = if self.automatic { 16000 } else { 6000 };
         ensure!(
-            (16..=6000).contains(&self.triangles),
-            "triangles must be in 16..6000"
+            (16..=maximum).contains(&self.triangles),
+            "triangles must be in 16..{maximum}"
         );
         ensure!(
             !self.budget_only || self.reference.is_none(),
@@ -139,8 +145,10 @@ impl Fit {
         Ok(direct)
     }
 
-    pub fn optimize(mut self, brief: bool, fast: bool) -> Result<Value> {
+    pub fn optimize(mut self, brief: bool, fast: bool, ascending: bool) -> Result<Value> {
         self.automatic = true;
+        self.ascending = ascending;
+        self.multi_angle |= ascending && self.has_extension("glb") && self.reference.is_none();
         self.budget_only = fast;
         self.coverage_control = !fast && self.reference.is_none();
         self.adaptive = !fast && self.has_extension("glb");
@@ -204,8 +212,22 @@ impl Fit {
             (self.triangles / 4).max(16),
         ]
         .to_vec();
+        if self.ascending {
+            budgets = STEPS.map(|step| step.min(self.triangles)).to_vec();
+        }
         budgets.dedup();
-        for budget in budgets {
+        for &budget in &budgets {
+            // Gate the measured geometry at each step, including indivisible pieces.
+            let step_limits = if self.ascending {
+                scene::resources::Limits::mobile(
+                    budget,
+                    self.texture_bytes,
+                    self.packet_bytes,
+                    self.parts,
+                )
+            } else {
+                limits.clone()
+            };
             for size in [256, 128, 64, 32] {
                 // Retry a rejected transfer at the same resolution before dropping detail.
                 for retry in 0..=usize::from(self.automatic && self.bake_normals) {
@@ -218,7 +240,7 @@ impl Fit {
                         budget: Some(budget),
                         mobile: true,
                         module_only: true,
-                        resource_limits: Some(limits.clone()),
+                        resource_limits: Some(step_limits.clone()),
                         fit_coverage: self.coverage_control,
                         fit_adaptive: self.adaptive,
                         fit_bake_normals: self.bake_normals && retry == 0,
@@ -243,6 +265,9 @@ impl Fit {
                 "retry_without_transfer": self.bake_normals,
                 "control": report["visual"],
             });
+            if self.ascending {
+                report["optimization"]["triangle_steps"] = json!(budgets);
+            }
             if self.budget_only {
                 report["optimization"]["fast"] = true.into();
             }
@@ -254,6 +279,7 @@ impl Fit {
             report["bake_normals"] = true.into();
         }
         let packet_refit = (self.automatic
+            && !self.ascending
             && self.adaptive
             && self.coverage_control
             && self.packet_bytes <= 3_200_000
