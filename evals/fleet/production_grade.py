@@ -242,6 +242,14 @@ def delivery_warning(case, turn):
     return None
 
 
+def optional_trace_field(path, key):
+    try:
+        data = read(path)
+    except (OSError, ValueError):
+        return None
+    return data.get(key) if isinstance(data, dict) else None
+
+
 def trace(case, sessions=None):
     summary = []
     try:
@@ -251,7 +259,7 @@ def trace(case, sessions=None):
         print(f"{case.name} has no usable timing evidence ({type(exc).__name__})")
         timing = []
     worker = case.parent / f"{case.name}.worker.json"
-    mode = read(worker)["mode"] if worker.exists() else None
+    mode = optional_trace_field(worker, "mode")
     for turn in (1, 2):
         events = list(map(json.loads, (case / f"{turn}.jsonl").read_bytes().splitlines()))
         items = [e["item"] for e in events if e["type"] == "item.completed"]
@@ -260,7 +268,7 @@ def trace(case, sessions=None):
         commands = "\n".join(i["command"].lower() for i in calls)
         mcp = [i["tool"] for i in items if i.get("server") == "brc"]
         stats = case / f"{turn}.stats.json"
-        after_output = read(stats).get("after_output_seconds") if stats.exists() else None
+        after_output = optional_trace_field(stats, "after_output_seconds")
         evidence = timing[turn - 1] if turn <= len(timing) else None
         if calls and evidence and not evidence["shell_cells"]:
             evidence = None  # Unknown rollout format. Do not claim zero waits.

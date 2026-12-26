@@ -90,6 +90,25 @@ with worker_slot(pool=sys.argv[1]) as slot:
             dict(kind="shell", start_ms=101, end_ms=505, has_output=True),
             dict(kind="brc_mcp", start_ms=101, end_ms=505, has_output=False)])
 
+    def test_unusable_trace_metadata_preserves_other_evidence(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            case = Path(tmp) / "qa"
+            case.mkdir()
+            for turn in (1, 2):
+                (case / f"{turn}.jsonl").write_text('{"type":"turn.completed"}')
+            worker = case.parent / "qa.worker.json"
+            stats = case / "1.stats.json"
+            save(case / "2.stats.json", {"after_output_seconds": 12})
+            for invalid in ("{", "null", "{}"):
+                with self.subTest(invalid=invalid):
+                    worker.write_text(invalid)
+                    stats.write_text(invalid)
+                    first, second = trace(case)
+                    self.assertIsNone(first["mode"])
+                    self.assertIsNone(first["after_output_seconds"])
+                    self.assertEqual(second["after_output_seconds"], 12)
+
     def test_rollout_missing_or_for_another_project_is_unknown(self):
         OUT.mkdir(exist_ok=True, parents=True)
         with tempfile.TemporaryDirectory(dir=OUT) as tmp:
