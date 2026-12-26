@@ -22,7 +22,7 @@
             await exec('return workspace.BrcLights.Change:Invoke("'+step+'",'+light.join(",")+')')
             await new Promise(resolve=>setTimeout(resolve,["dark","environment","return"].includes(step)?1000:450))
             const id=job.module+"-"+step
-            const res=await tools.mcp__Roblox_Studio__screen_capture({studio_id,capture_id:"brc_"+id})
+            const res=await tools.mcp__Roblox_Studio__screen_capture({studio_id,datamodel_type:"Edit",capture_id:"brc_"+id})
             const image=res.content.find(c=>c.type==="image"&&c.mimeType==="image/jpeg")
             if(!image)throw Error("missing "+id)
             const saved=await tools.apply_patch("*** Begin Patch\n*** Add File: "+dir+"/"+id+".b64\n+"+image.data+"\n*** End Patch")

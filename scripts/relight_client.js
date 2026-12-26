@@ -28,10 +28,25 @@
     const profiles={}
     for(const preset of presets){
         const path=dir+"/"+preset+".json"
-        const check=await tools.exec_command({cmd:"$ErrorActionPreference='Stop';Set-Location -LiteralPath '"+(root||".")+"';"+
-            "$s=& ./scripts/client-session.ps1 Status -RunId "+session+
-            "; if ($s.Source -ne (Resolve-Path 'runs/"+run+"/ClientProbe.rbxlx').Path -or !$s.ProcessIds.Count -or $s.BuildHash -ne (Get-FileHash $s.Source).Hash -or (Test-Path 'runs/"+run+"/"+preset+".json')){throw 'invalid or repeated client run'}"})
+        const check=await tools.exec_command({cmd:`
+            $ErrorActionPreference='Stop'
+            Set-Location -LiteralPath '${root||"."}'
+            $s=& ./scripts/client-session.ps1 Status -RunId ${session}
+            if ($s.Source -ne (Resolve-Path 'runs/${run}/ClientProbe.rbxlx').Path -or !$s.ProcessIds.Count -or
+                $s.BuildHash -ne (Get-FileHash $s.Source).Hash -or (Test-Path 'runs/${run}/${preset}.json')) {
+                throw 'invalid or repeated client run'
+            }
+            $manifest='runs/${run}/probe.json'
+            if (${phone ? "$false" : "$true"} -and (Test-Path -LiteralPath $manifest)) {
+                $probe=Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
+                if ($probe.capture_format -cin 'edge-v1','relight-v1' -and !$probe.phone -and !$probe.order) {
+                    if ($probe.place_sha256 -ne $s.BuildHash) { throw 'client probe hash mismatch' }
+                    $s.BuildHash.ToLowerInvariant()
+                }
+            }`})
         if(check.exit_code!==0)throw Error(check.output)
+        const place_sha256=check.output.trim()
+        if(place_sha256 && !/^[a-f0-9]{64}$/.test(place_sha256))throw Error("unexpected probe digest")
         if(await mode()!=="Edit" || await lua("Edit",'return game:GetService("StudioDeviceSimulatorService"):GetDeviceAsync()')!=="default")throw Error("expected idle default device")
         let started=false
         try {
@@ -57,8 +72,9 @@
                     return game.HttpService:JSONEncode(t)`)
                 if(record==="pending")continue
                 const data=JSON.parse(record)
+                const capture=place_sha256 ? {preset,place_sha256,trials:data} : data
                 const saved=await tools.apply_patch("*** Begin Patch\n*** Add File: "+path+"\n+"+
-                    JSON.stringify(data,null,2).split("\n").join("\n+")+"\n*** End Patch")
+                    JSON.stringify(capture,null,2).split("\n").join("\n+")+"\n*** End Patch")
                 if(saved?.error)throw Error("cannot save "+preset)
                 profiles[preset]=(phone ? data.trials : data).map(row=>row.ok ?
                     [row.scene,row.result.viewport,row.result.stepMs.p95,row.result.frameMs.p95,row.result.shadows] : row)

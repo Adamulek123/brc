@@ -6,7 +6,7 @@ import math
 import secrets
 from pathlib import Path
 
-from edge_client import assemble, require, run, sha, suite
+from edge_client import assemble, checked_probe, require, run, sha, suite
 
 
 def prepare(work, dest, place, samples):
@@ -25,20 +25,15 @@ def number(value):
 
 
 def score(work, dest, report, environment, device):
-    rows = suite(work)
-    manifest = json.loads((dest / "probe.json").read_bytes())
+    rows, manifest = checked_probe(
+        work, dest, require_frozen=True, message="place or module mismatch"
+    )
     config = manifest["phone"]
     studio = environment == "studio"
     require(
         environment in {"studio", "emulator", "phone"}
         and 0 < len(device.strip()) <= 96,
         "declare the test environment and device",
-    )
-    require(
-        manifest["place_sha256"] == sha(dest / "ClientProbe.rbxlx")
-        and manifest["modules"] == {k: v["module_sha256"] for k, v in rows.items()}
-        and manifest["freezeStatic"] is True,
-        "place or module mismatch",
     )
     require(
         report["studio"] is studio

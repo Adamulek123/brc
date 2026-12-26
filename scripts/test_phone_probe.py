@@ -44,6 +44,11 @@ class PhoneEvidence(unittest.TestCase):
             t["result"]["studio"] = False
         for kind in ["phone", "emulator"]:
             self.assertFalse(self.check(kind)["hardware_verified"])
+            for record in (self.report, self.trials[0]["result"]):
+                record["studio"] = True
+                with self.assertRaises(ValueError):
+                    self.check(kind)
+                record["studio"] = False
         self.report["place"] = 43
         with self.assertRaises(ValueError):
             self.check("phone")
@@ -60,10 +65,15 @@ class PhoneEvidence(unittest.TestCase):
 
     def test_malformed_timings_and_duplicate_rows(self):
         result = self.trials[0]["result"]
-        for value in (float("nan"), -2, True, 1100):
+        frame = result["frameMs"]
+        for field, value in (
+            ("p95", float("nan")), ("p95", -2), ("p95", True), ("p95", 1100),
+            ("p50", True), ("max", float("inf")),
+        ):
+            result["frameMs"] = {**frame, field: value}
             with self.assertRaises(ValueError):
-                result["frameMs"]["p95"] = value
                 self.check()
+        result["frameMs"] = frame
         self.trials[0] = self.trials[1]
         with self.assertRaises(ValueError):
             self.check()
