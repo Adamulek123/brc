@@ -30,7 +30,36 @@ Check the installation with `brc doctor --json`, then [convert your first model]
 
 **Updates and rollback.** Run the new release's installer to update. On Windows, run `brc-rollback.ps1` to switch back offline. Run it again to return to the newer build. The launcher tracks the last two managed kits. Each distinct kit and its ZIP stay under `~/.brc/kits` and `~/.brc/archives` for integrity checks. If an older install has no saved ZIP, or on Linux, rerun the installer for the desired version. Conversion never checks for updates. Set `BRC_HOME` to an absolute, private folder for a separate installation. With a custom folder Windows leaves the persistent PATH alone.
 
-**Manual install** if scripts are restricted or you prefer a portable copy. Verify the archive against an independently trusted SHA-256 with `Get-FileHash` or `sha256sum`, extract it into a new directory and run `.\brc.exe` or `./brc` there. Keep the whole directory together. The offline guide is `START.md`.
+## Portable install on restricted Windows machines
+
+If PowerShell blocks scripts, ask for the **separate Windows ZIP** and confirm its SHA-256 with the maintainer through a trusted channel. The single-file installer alone needs permission to run scripts. Leave the execution policy unchanged.
+
+Open PowerShell in the download folder. Replace the placeholder with the 64-digit hash and paste the entire block. It uses Windows `tar.exe` and creates a fresh folder only after the checksum matches.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $zip = 'brc-0.1.0-windows-x86_64.zip'
+    $expected = 'PASTE_TRUSTED_SHA256_HERE'
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+        throw 'Unexpected BRC archive'
+    }
+    New-Item -ItemType Directory -Path .\brc-portable | Out-Null
+    & "$env:SystemRoot\System32\tar.exe" -xf $zip -C .\brc-portable
+    if ($LASTEXITCODE) { throw 'BRC extraction failed' }
+    .\brc-portable\brc.exe --version
+}
+```
+
+Keep the extracted folder together. Open PowerShell in your **asset project** so BRC reads its `brc.json`. Replace the example executable path with the full path to your extracted kit and `prop.glb` with your model.
+
+```powershell
+& "C:\Tools\brc-portable\brc.exe" optimize prop.glb --target roblox-mobile --json
+```
+
+This leaves PATH unchanged. The optional PowerShell preview helper still requires permission to run scripts.
+
+For portable Linux use, verify the archive with `sha256sum`, extract it into a new folder and run `./brc` there. Both kits include `START.md`.
 
 ## Public release commands
 

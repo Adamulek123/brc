@@ -47,3 +47,13 @@ Keep brc --worker running and send one line at a time. Use trusted local files. 
 ```
 
 An MCP client can also launch `brc mcp --root /absolute/workspace` and call `brc_fit` with the inner object and relative GLB paths. Fits write under `runs`. The server never contacts Roblox and can coexist with a separate Studio connection. Use a trusted root because the server runs with your filesystem permissions.
+
+## Preview on Windows
+
+If PowerShell scripts are allowed, stay in the asset project and replace the example module path with `result.selected.module`. For an installed kit, run `brc-studio.ps1 path/to/Scene.rbxmx -Open`. For a portable kit, use the full path to the helper instead.
+
+```powershell
+& "C:\Tools\brc-portable\brc-studio.ps1" ".\runs\example\Scene.rbxmx" -Open
+```
+
+Press **F5** in Studio. Omit `-Open` to create the place without launching Studio. If scripts are restricted, [import the module directly](runtime.md#use-the-module-in-a-game).

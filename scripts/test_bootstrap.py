@@ -14,6 +14,30 @@ from release import windows_setup
 from test_first_run import ROOT, first_conversion
 
 
+def check_portable(ps, stage, env, digest):
+    guide = (ROOT / "docs/distribution.md").read_text(encoding="utf-8")
+    section = guide.split("## Portable install on restricted Windows machines\n", 1)[1]
+    command = section.split("```powershell\n", 1)[1].split("\n```", 1)[0]
+    folder = stage / "brc-portable"
+
+    def run(expected):
+        return subprocess.run(
+            [*ps, "-ExecutionPolicy", "Restricted", "-Command",
+             command.replace("PASTE_TRUSTED_SHA256_HERE", expected)],
+            cwd=stage, env=env, capture_output=True, timeout=60,
+        )
+
+    bad = run("0" * 64)
+    assert bad.returncode and b"Unexpected BRC archive" in bad.stderr and not folder.exists(), bad
+    ok = run(digest)
+    assert ok.returncode == 0 and f"brc {VERSION}".encode() in ok.stdout, ok
+    first_conversion(folder, folder / "brc.exe", env)
+    # A second paste must stop before tar can replace any existing file.
+    guide = folder / "START.md"
+    guide.write_bytes(b"keep")
+    assert run(digest).returncode and guide.read_bytes() == b"keep"
+
+
 def check(dist, work):
     win = os.name == "nt"
     label = "windows-x86_64.zip" if win else "linux-x86_64.tar.gz"
@@ -49,17 +73,28 @@ def check(dist, work):
             "-NoProfile",
             "-NonInteractive",
         ]
+        check_portable(ps, stage, env, digest)
         local = [*ps, "-File", script]
         standalone = work / "brc-setup.ps1"
         standalone.write_bytes(windows_setup(dist, digest, repo))
         single_home = work / "standalone"
         single_env = dict(env, BRC_HOME=str(single_home))
-        subprocess.run(
+        setup = subprocess.run(
             [*ps, "-File", standalone], cwd=work, env=single_env,
             check=True, capture_output=True, timeout=90,
         )
         assert (single_home / "archives" / f"{digest}.zip").read_bytes() == kit.read_bytes()
+        assert b"result.selected.module" in setup.stdout
+        assert b"brc-studio.ps1 path/to/Scene.rbxmx -Open" in setup.stdout
+        assert b"Omit -Open" in setup.stdout
         first_conversion(single_home, single_home / "bin/brc.cmd", single_env)
+        module, = (single_home / "first asset/runs").glob("*/Scene.rbxmx")
+        preview = single_home / "bin/brc-studio.ps1"
+        subprocess.run(
+            [*ps, "-File", preview, module, "-FreezeStatic"],
+            cwd=work, env=single_env, check=True, capture_output=True, timeout=90,
+        )
+        assert b"local freezeStatic = true" in module.with_suffix(".rbxlx").read_bytes()
 
         # A digest alone cannot ensure the ZIP can be extracted. Fail cleanly
         # and permit a retry with a valid kit at the same portable destination.

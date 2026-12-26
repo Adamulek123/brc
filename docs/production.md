@@ -1,6 +1,6 @@
 # Production mobile benchmark
 
-See the [current benchmark and Studio checks](production-results.md) for updated results with [independent color checks](production-colors.md). The measurements below are the original baseline. Add `--colors` to the suite commands to run the new checks.
+See the [current benchmark and Studio checks](production-results.md) for updated results with [independent color checks](production.md#independent-material-checks-on-production-scenes). The measurements below are the original baseline. Add `--colors` to the suite commands to run the new checks.
 
 The [earlier mobile set](mobile-matrix.md) has 200 palette-textured props with a median of 210 triangles. These 24 static scenes have a median of 49,618.5 triangles, about **236× more geometry per median model**. They exercise high-resolution scans, thin structures, glass, emissive materials, cloth surfaces, repeated meshes and large material sets. These are deliberately difficult public assets. Pass rates describe this selection only.
 
@@ -47,7 +47,7 @@ The [three existing policies](mobile-matrix.md#run-it) are unchanged. Read `rows
 1. `unsupported` means native import stopped before a trustworthy reference or candidate existed.
 2. `budget` means no candidate met all four limits. Inspect each candidate's actual counts and violations. A null byte count indicates the search stopped before measuring that resource.
 3. `visual` means a candidate met the budget but none passed both compiler checks. One lit CPU view must reach 0.95 intersection over union (IoU) with color error at most 0.06 against that route's higher-detail 512px control.
-4. For a selected module the runner reconstructs its packet, verifies costs, source and payload hashes, and checks for extra publications. The [independent Blender verifier](production-views.md) imports the original GLB and compares five 512px silhouettes to geometry decoded from the module. Each view must reach 0.95 IoU. A miss is `silhouette`. Only a fully verified selection is `passed`.
+4. For a selected module the runner reconstructs its packet, verifies costs, source and payload hashes, and checks for extra publications. The [independent Blender verifier](production.md#independent-checks-for-dense-static-meshes) imports the original GLB and compares five 512px silhouettes to geometry decoded from the module. Each view must reach 0.95 IoU. A miss is `silhouette`. Only a fully verified selection is `passed`.
 
 Glass counts as opaque in the independent check. Both the control and fitted module can share a material approximation. These tests establish geometric coverage and agreement with the compiler control. They cannot establish original shader fidelity, animation, Roblox appearance, allocation success or phone FPS.
 
@@ -124,3 +124,50 @@ The two native times cover one three-budget request. The last column covers one 
 | `khronos-mosquitoinamber` | 14,349 | Unsupported | Unsupported | Unsupported | 172 | 54 | Pass | 2,013 |
 | `khronos-glassvaseflowers` | 14,036 | Unsupported | Unsupported | Unsupported | 118 | 7 | Pass | 3,025 |
 | `khronos-glassbrokenwindow` | 987 | Unsupported | Unsupported | Unsupported | 120 | 5 | Pass | 2,310 |
+
+## Independent checks for dense static meshes
+
+Use the original, trusted, self-contained GLB even when the compiler went through a saved Blender file. Compare each selected module before removing temporary output. Group the policies for each source together. This keeps at most one source's five reference masks available for the next job.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/production_views.py -- jobs.json scores.json
+```
+
+Use a new destination. The input is a nonempty array of [mobile silhouette jobs](mobile-matrix.md#independent-mobile-silhouette-check), each with `id`, absolute `source` and absolute `module`. Supply `source_sha256` from the asset pin and `module_sha256` from the checked module. An optional `packet_sha256` checks the decoded packet against a separate expectation. The standalone script accepts the original three-field jobs for local controls. Unprovided digests identify the bytes observed and cannot establish their provenance.
+
+Each valid output row repeats the ID and reports all three hashes, `source_triangles`, `module_triangles`, `directions`, `ious` and `passed`. The source count includes each visible mesh instance. A hash mismatch, malformed packet or failed import gives an `error` and no scores. Inspect every result even after exit zero. The checker verifies the module's embedded packet digest independently of the optional external hash.
+
+### Scope
+
+The check uses Blender 4.5's glTF importer, its own world-space geometry and the [mobile suite's projections and rasterizer](mobile-matrix.md#what-is-measured). A mesh stays indexed until a block of at most 32,768 triangles enters the five-view rasterizer. Combining block masks by union preserves two-sided opaque coverage. Source bounds include only points referenced by triangles. Each 512 × 512 view must independently reach 0.95 intersection over union. The module uses its original placement and scale. The source alone determines any edge-on replacement view.
+
+All geometry counts as opaque, including glass, foliage cutouts and surfaces with translucent textures. This measures geometric coverage. It cannot verify materials, internal details, color, animation or actual device behavior. A visible change smaller than a pixel may escape detection. Asset imports and independent checks run outside compiler timings.
+
+### Regression controls
+
+On Blender 4.5.17 the WaterBottle module with 3,000 triangles matched the [five previous scores](mobile-matrix.md#local-control) exactly. Removing part of the bottle reduced the lowest IoU to 0.70008. Substituting the Lantern source produced 0.26902. A corrupted packet and individually substituted source, module and packet hashes yielded errors.
+
+For a separate memory stress test, duplicate the WaterBottle mesh node in a scratch GLB so 225 nodes reference the same mesh at the same transform. Include all 225 node indices in the default scene. The importer counted 1,014,750 source triangles and all five scores exactly equaled the single-instance result. This checks block boundaries and overlap. The duplicate instances are excluded from the production asset count.
+
+## Independent material checks on production scenes
+
+Use this check to catch color and UV errors shared by a compiler's control and its reduced module. It reads a trusted, self-contained, static GLB through Blender 4.5 and reads the selected module directly. It does not need a compiler executable, its reference images or a running Studio.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/production_colors.py -- jobs.json colors.json --images review
+```
+
+Pass the same nonempty job array as [the independent silhouette check](production.md#independent-checks-for-dense-static-meshes), with an `id`, absolute `source` and absolute `module` per job. Supply `source_sha256`, `module_sha256` and optionally `packet_sha256` to check against trusted expectations. The embedded packet hash is always checked. Group jobs by source so successive budgets can share one source rendering. Keep inputs immutable throughout a run. Use fresh destinations. Omit `--images review` for JSON alone.
+
+Read the output array in request order. Exit zero means the report was written. Every accepted row needs `passed: true`, five `colors` and five `ious`. A malformed module, unsupported input or digest mismatch yields `passed: false`, an `error` and empty score arrays. The optional images are numbered by zero-based job index and one-based view index. Each PNG shows the original, the module, and their absolute RGB difference amplified fourfold.
+
+### Measurements
+
+- Five orthographic views use [the mobile cameras](mobile-matrix.md#independent-mobile-silhouette-check), including the source-only replacement rule for an exactly edge-on surface. The source alone determines framing. The module retains its packed position, scale and UVs at its finest level.
+- The source reader follows Blender's imported Principled base color, including constant factors, repeating sRGB byte images, affine UV transforms and nearest or bilinear sampling. The module reader uses the packed RGBA `ColorMap` and clamped bilinear sampling. Both filters operate on linear-light texels. Unsupported node layouts are errors.
+- An independent CPU depth buffer selects the closest two-sided triangle at each pixel center on a 512 × 512 grid. Every view requires at least **0.95** silhouette intersection over union and at most **0.06** mean absolute error across the three normalized sRGB channels on pixels covered by both surfaces. A view with no overlap gets color error 1. Pixel-edge tie handling may differ from the separate scanline silhouette check. Keep both checks and the compiler's existing visual and resource gates.
+- `scope` is `opaque_base_color`. The check deliberately treats glass and cutouts as opaque. `flags` lists declared material extensions, occlusion, emission and alpha concerns. The source's raw base color is compared with the delivered color map, so darkening from baked AO or color changes from emission approximations can register as errors. No light transport, physical surface response, antialiasing, mip selection, transparency, animation or Roblox device behavior is measured. Thin details and occluded changes can escape detection.
+
+### Controls
+
+Run `python -B scripts/test_production_colors.py` with Blender on PATH or `BLENDER` set to its executable. The test synthesizes a tiny textured GLB and a matching packed module independently of the compiler. It verifies tint, a texture transform, vertical orientation, repeated results and optional review images. It also checks that color replacement and UV changes fail while coverage stays unchanged, that deleting a triangle fails coverage, and that mismatched hashes produce errors. No download is needed.

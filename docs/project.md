@@ -40,6 +40,8 @@ Check `resource_passed` for budget compliance. A draft reports `visual: "disable
 
 ## Limits
 
+The 6,000-triangle cap applies to a whole BRC mobile fit. A simple prop can use far fewer triangles. A complex prop that misses its visual check needs review. BRC never raises a project cap to rescue a failed fit. For a separate higher-detail build use [scene export](scenes.md) with an explicit budget and check its actual costs. [Roblox geometry specifications](https://create.roblox.com/docs/art/modeling/specifications) describe individual meshes separately.
+
 For a one-off GLB or Blender scene, use `brc optimize prop.glb --target roblox-mobile --plan --json`. Remove `--plan` to build. This target reads the local `standard` profile when a project file exists. With no file it uses the standard limits shown below. An invalid policy or a missing standard profile in an existing file stops the build. Do not mix `--profile` with `--target`.
 
 `brc init` creates `brc.json` in the current directory and refuses to replace it. The version 1 defaults are examples. The compact, tight and standard profiles match the three mobile benchmark budgets. Set project-specific limits by replacing numbers or adding a named object to `profiles`. All four fields are required for each profile. The default name is `standard`. There is no parent-directory lookup. Only `estimate` and `optimize` use this policy.

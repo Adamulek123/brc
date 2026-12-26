@@ -297,7 +297,7 @@ def verify_views(blender, workspace, jobs, *, script="mobile_views.py"):
     return scores
 
 
-# Independently check the ordered slots and edge-on substitutions in mobile-views.md.
+# Independently check the ordered slots and edge-on substitutions in mobile-matrix.md.
 VIEW_SLOTS = (
     ((1, 0, 0), (1, -2, 3)),
     ((0, 1, 0), (3, 1, -2)),

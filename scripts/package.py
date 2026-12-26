@@ -147,6 +147,7 @@ def kit_file(name, path, files):
 
 def windows_contents():
     files = contents()
+    files["brc-studio.ps1"] = (ROOT / "scripts/brc-studio.ps1").read_bytes()
     files["START.md"] = (
         f"> **BRC {VERSION} · Windows · unsigned alpha**  \n"
         "> Use trusted assets. Review glass, lettering and fine details before shipping. "

@@ -22,9 +22,9 @@ All three pipelines used the [same four pinned source GLBs](../../assets/library
 | Lantern | 5,394 → 2,997 | 64 MiB → 320 KiB | 149 ms | 0.99781 | 0.06734 | Miss |
 
 - The map comparison counts four bytes per texel for every distinct image used by a source material and every emitted RGBA map. The original images are 2,048 px square. This excludes mipmaps, GPU compression and runtime overhead.
-- The [geometry check](../mobile-views.md) passed for all twelve modules. The [independent base-color check](../production-colors.md) passed for six. Both checks use five views with silhouette IoU ≥ 0.95. Color error must stay ≤ 0.06 for every view. Each route missed on the same two assets. These fixed-size builds bypass automatic fit selection.
+- The [geometry check](../mobile-matrix.md#independent-mobile-silhouette-check) passed for all twelve modules. The [independent base-color check](../production.md#independent-material-checks-on-production-scenes) passed for six. Both checks use five views with silhouette IoU ≥ 0.95. Color error must stay ≤ 0.06 for every view. Each route missed on the same two assets. These fixed-size builds bypass automatic fit selection.
 - The heatmap uses four times the mean absolute display RGB difference between the illustrated original and direct BRC result. Dark pixels match. Yellow indicates an average difference of at least 25%. This lit image includes shading and sampling noise and does not determine the verdict.
-- Times cover three cold process launches per route including startup and writes. The HTML reports the median of each trial’s total along with separate stage timings and peak working sets. Background tasks and filesystem caches were uncontrolled. The [earlier geometry comparison](../mobile-compare.md) used a different binary and separate trials.
+- Times cover three cold process launches per route including startup and writes. The HTML reports the median of each trial’s total along with separate stage timings and peak working sets. Background tasks and filesystem caches were uncontrolled. The [earlier geometry comparison](../mobile-matrix.md#mobile-geometry-comparison) used a different binary and separate trials.
 
 ## How much texture does each model need?
 
