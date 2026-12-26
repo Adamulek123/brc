@@ -221,6 +221,10 @@ jobs:
         if: env.FULL == 'true'
         shell: bash
         run: '"$BLENDER" --background --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_production_views.py'
+      - name: Check Blender export and material regressions
+        if: env.FULL == 'true'
+        shell: bash
+        run: '"$BLENDER" -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_blender_export.py'
       - name: Check installed bridge and native import against Blender
         if: env.FULL == 'true'
         run: python scripts/test_blend.py ${{ matrix.exe }} --stress
