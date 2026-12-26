@@ -121,7 +121,7 @@ def module(path, orientation, *, transparency=False):
         obj.matrix_world = orientation
 
 
-def source(path, orientation):
+def source(path, orientation, *, fit_camera=True):
     if bpy.ops.import_scene.gltf(filepath=str(path)) != {"FINISHED"}:
         raise ValueError(f"Failed to import {path}")
     bpy.context.view_layer.update()
@@ -134,17 +134,20 @@ def source(path, orientation):
     lo, hi = (Vector([op(p[i] for p in xyz) for i in range(3)]) for op in (min, max))
     factor = 3.65 / max(hi - lo)
     normalize = Matrix.Scale(factor, 4) @ Matrix.Translation(-(lo + hi) / 2)
+    transform = orientation @ normalize
     for obj, matrix in world:
         obj.parent = None
-        obj.matrix_world = orientation @ normalize @ matrix
-    # Fit the shared camera using only the source.
-    projected = [(orientation @ normalize) @ p for p in xyz]
+        obj.matrix_world = transform @ matrix
+    if not fit_camera:
+        return None
+    projected = (transform @ p for p in xyz)
     return 2 * max(max(abs(p.x), abs(p.z)) for p in projected) / 0.90
 
 
 def main(folder):
     specs = json.loads((folder / "jobs.json").read_text())
     source_costs = {}
+    colors = {}
     for item in specs:
         model = item["model"]
         orientation = (
@@ -152,10 +155,9 @@ def main(folder):
             @ Matrix.Rotation(radians(model["yaw"]), 4, "Z")
             @ BASIS.inverted()
         )
-        for row in item["jobs"]:
-            row["scoring"] = compare(row, None)
         captures = [(model["name"] + "_original", item["jobs"][0]["source"])]
         for job in item["jobs"]:
+            colors[job["id"]] = compare(job, None)
             captures.append((job["id"], job["module"]))
             if "intermediate" in job:
                 captures.append((job["id"] + "_raw", job["intermediate"]))
@@ -175,7 +177,7 @@ def main(folder):
                     4 * im.size[0] * im.size[1] for im in images
                 )
             elif Path(path).suffix == ".glb":
-                source(path, orientation)
+                source(path, orientation, fit_camera=False)
             else:
                 module(path, orientation)
             scene.camera.data.ortho_scale = scale
@@ -183,7 +185,7 @@ def main(folder):
             if bpy.ops.render.render(write_still=True) != {"FINISHED"}:
                 raise RuntimeError(f"Render failed for {tag}")
     report = {
-        "colors": {r["id"]: r["scoring"] for item in specs for r in item["jobs"]},
+        "colors": colors,
         "blender": bpy.app.version_string,
         "source_rgba_bytes": source_costs,
     }
