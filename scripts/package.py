@@ -104,6 +104,7 @@ def contents():
     for name in BRIDGE_FILES:
         files[name] = root / name
     for doc in (
+        "README",
         "distribution",
         "quickstart",
         "fit-glb",

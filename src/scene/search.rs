@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub(super) fn cluster(parts: &mut [Part], opaque: &[bool]) -> Result<()> {
     // At most 8,000 triangle boxes and 512² dependency bits. A large
     // component can enclose many others without touching any of them.
+    // Pruning collapsed triangles can leave unused rows in packed poses.
     if !(3..=512).contains(&parts.len())
         || parts.iter().map(|p| p.uv.len()).sum::<usize>() > 48_000
         || parts.iter().map(|p| p.levels[0].len()).sum::<usize>() > 24_000
@@ -45,6 +46,7 @@ pub(super) fn cluster(parts: &mut [Part], opaque: &[bool]) -> Result<()> {
         faces.push(boxes);
     }
     let mut dependencies = vec![[0u64; 8]; parts.len()];
+    let mut before = vec![0usize; parts.len()];
     for b in 0..parts.len() {
         for a in 0..b {
             if (!opaque[parts[a].material] && !opaque[parts[b].material])
@@ -54,13 +56,11 @@ pub(super) fn cluster(parts: &mut [Part], opaque: &[bool]) -> Result<()> {
                         .any(|u| overlap(u, &bounds[b]) && faces[b].iter().any(|v| overlap(u, v))))
             {
                 dependencies[b][a / 64] |= 1 << (a % 64);
+                before[b] += 1;
             }
         }
     }
     let blocks = |a: usize, b: usize| dependencies[b][a / 64] & (1 << (a % 64)) != 0;
-    let mut before: Vec<_> = (0..parts.len())
-        .map(|b| (0..b).filter(|&a| blocks(a, b)).count())
-        .collect();
     let kind = |i: usize| opaque[parts[i].material].then_some(parts[i].double_sided);
     let mut order = Vec::with_capacity(parts.len());
     let mut current = None;
@@ -260,7 +260,6 @@ pub(crate) fn fit_profiles(
         group.source.as_ref()
     } else {
         // Evaluate once and paint each atlas once, independent of geometry targets.
-        group.scratch.geometry.clear();
         let mut seen = std::collections::BTreeSet::new();
         let requests = jobs
             .iter()
@@ -363,6 +362,11 @@ pub(crate) fn fit_profiles(
                 .context("missing fit diagnostics")?;
             let has = |code: &str| issues.iter().any(|i| i["code"] == code);
             let transferred = has("baked_detail_normals");
+            let glazing = has("glazing_normals");
+            let outlines = has("fitting_outlines");
+            let anchors = has("attachment_anchors");
+            let hollow = has("hollow_glass_proxy");
+            let strips = has("directional_texture_strips");
             retry = transferred && !fallback && !result["game_module"].is_string();
             let metrics = &result["comparison"]["metrics"];
             // A single control view cannot clear transmission, small text or occlusion.
@@ -371,28 +375,42 @@ pub(crate) fn fit_profiles(
                 || metrics["color"].as_f64().is_some_and(|v| v > 0.045);
             row["decisions"] = json!({
                 "normal_transfer": transferred,
+                "glossy_normal_transfer":has("glossy_normal_transfer"),
+                "glazing_normals":glazing,
+                "fitting_outlines":outlines,
                 "retried_without_transfer": fallback,
-                "attachment_anchors":has("attachment_anchors"),
+                "attachment_anchors":anchors,
+                "reflective_cutout":has("reflective_cutout"),
+                "hollow_glass":hollow,
+                "periodic_texture":has("periodic_texture"),
+                "periodic_surface_fit":has("periodic_surface_fit"),
+                "sheen_roughness_only":has("sheen_roughness_only"),
+                "ignored_occlusion":has("ignored_occlusion"),
                 "adaptive_atlas":has("adaptive_atlas"),
-                "directional_strips":has("directional_texture_strips"),
+                "directional_strips":strips,
                 "review_fine_detail": has("protected_label_tiles") || has("component_proxies")
-                    || has("directional_texture_strips") || has("attachment_anchors")
+                    || has("repeat_relief") || has("paired_uv_panels")
+                    || strips || anchors || outlines
                     || issues.iter().any(|i| i["channel"] == "Sheen Weight"),
                 "review_other_angles": marginal || report["visual"] == "disabled",
-                "review_transparency":issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
+                "review_transparency": glazing || hollow || has("paired_sheet")
+                    || issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
             });
         }
         row["actual"] = result["resources"]["actual"].take();
         row["violations"] = result["resources"]["violations"].take();
         row["visual_passed"] = result["gate_passed"].take();
-        row["metrics"] = result["comparison"]["metrics"].clone();
-        if let Some(value) = result["comparison"].get("brightness") {
-            row["brightness"] = value.clone();
+        let comparison = &mut result["comparison"];
+        row["metrics"] = comparison
+            .get_mut("metrics")
+            .map(Value::take)
+            .unwrap_or_default();
+        for key in ["brightness", "coverage"] {
+            if let Some(value) = comparison.get_mut(key) {
+                row[key] = value.take();
+            }
         }
-        if let Some(value) = result["comparison"].get("coverage") {
-            row["coverage"] = value.clone();
-        }
-        row["module"] = result["game_module"].clone();
+        row["module"] = result["game_module"].take();
         row["evidence"] = result["evidence"].take();
         row["source_triangles"] = result["source_triangles"].take();
         if brief {
@@ -404,8 +422,8 @@ pub(crate) fn fit_profiles(
             "material_blocker_count",
             "material_blockers",
         ] {
-            if let Some(v) = result.get(key) {
-                row[key] = v.clone();
+            if let Some(v) = result.get_mut(key) {
+                row[key] = v.take();
             }
         }
         if row["module"].is_string() || scratch.packed.as_ref().is_some_and(|p| !p.is_empty()) {
@@ -531,10 +549,41 @@ pub(super) mod tests {
         let mut ties = parts.clone();
         ties[1].poses = ties[2].poses.clone();
         cluster(&mut ties, &opaque).unwrap();
-        assert_eq!(ties[1].material, 1);
+        let tied = ties.iter().map(|p| p.material).filter(|&m| m != 0);
+        assert!(tied.eq([1, 2]));
         cluster(&mut parts, &opaque).unwrap();
         assert_eq!(parts[1].material, 2);
         assert_eq!(parts[2].material, 1);
+    }
+
+    #[test]
+    fn clustering_respects_one_unit_padding_on_each_axis() {
+        let pose = |[x, y, z]: [i16; 3]| {
+            let points = [[x, y, z], [x + 4, y, z], [x, y + 4, z + 4]];
+            let bytes: Vec<_> = points
+                .into_iter()
+                .flat_map(|[x, y, z]| [x, y, z, 0, -1, 1])
+                .flat_map(i16::to_le_bytes)
+                .collect();
+            BASE64_STANDARD.encode(bytes)
+        };
+        for axis in 0..3 {
+            for gap in [1, 2] {
+                let mut parts = [
+                    triangle(0, false, 1),
+                    triangle(1, true, 2),
+                    triangle(2, false, 3),
+                ];
+                let mut shift = [0; 3];
+                shift[axis] = 4 + gap;
+                parts[0].poses[0] = pose([-20; 3]);
+                parts[1].poses[0] = pose([0; 3]);
+                parts[2].poses[0] = pose(shift);
+                cluster(&mut parts, &[true; 3]).unwrap();
+                let expected = if gap == 1 { 1 } else { 2 };
+                assert_eq!(parts[1].material, expected, "axis {axis}, gap {gap}");
+            }
+        }
     }
 
     #[test]

@@ -154,6 +154,8 @@ def friction(events, calls, items):
     texts = [sum(len(c.get("text", "")) for c in (i.get("result") or {}).get("content", []))
              for i in brc]
     plans = [n for i, n in zip(brc, texts) if (i.get("arguments") or {}).get("plan")]
+    missing = [line for text in output for line in text.splitlines()
+               if re.search(r"cannot find path|does not exist|no such file", line, re.I)]
     return dict(
         shell_chars=sum(map(len, output)), mcp_chars=sum(texts), plan_chars=sum(plans), plans=len(plans),
         shell_errors=sum(i.get("exit_code") not in (0, None) for i in calls),
@@ -161,15 +163,31 @@ def friction(events, calls, items):
         mcp_exits=[((i.get("result") or {}).get("structured_content") or {}).get("exit") for i in brc],
         provider_capacity=sum("capacity" in m for m in messages),
         provider_rate_limits=sum("429" in m or "rate limit" in m for m in messages),
-        missing_guides=sum(bool(re.search(r"docs[/\\]+[^\n]*\.md", text, re.I))
-                           and bool(re.search(r"cannot find path|does not exist|no such file", text, re.I))
-                           for text in output),
+        missing_guides=sum(bool(re.search(r"docs[/\\]+[^\\/\n]*\.md\b|CONTRIBUTING\.md\b", line, re.I))
+                           for line in missing),
+        missing_skills=sum("skill.md" in line.lower() for line in missing),
         bpy_commands=sum("bpy" in cmd for cmd in commands),
         hash_commands=sum("get-filehash" in cmd for cmd in commands),
         timeline_calls=sum(" timeline " in cmd for cmd in commands) + sum(i["tool"] == "brc_timeline" for i in brc),
         handoff_commands=sum(" handoff " in cmd for cmd in commands),
         placement_diffs=sum(" pack " in cmd and "--against" in cmd for cmd in commands),
     )
+
+
+def delivery_warning(case, turn):
+    """Flag ambiguous delivery claims for review, never override artifact scores."""
+    snapshot = case / f"{turn}.snapshot.json"
+    previous = case / ("before.json" if turn == 1 else f"{turn - 1}.snapshot.json")
+    answer = case / f"{turn}.md"
+    if not all(f.is_file() for f in (snapshot, previous, answer)):
+        return None
+    prior = read(previous)
+    changed = [path for path, digest in read(snapshot).items()
+               if path.startswith(("pickup/", "review/")) and prior.get(path) != digest]
+    if changed and re.search(r"\b(?:nothing|no files|no modules) (?:was |were )?staged\b",
+                             answer.read_text(encoding="utf-8"), re.I):
+        return "Check staging claim against changed delivery files (could refer to Git)"
+    return None
 
 
 def trace(case):
@@ -183,6 +201,7 @@ def trace(case):
         mcp = [i["tool"] for i in items if i.get("server") == "brc"]
         summary.append(dict(
             commands=len(calls), mcp=mcp, optimize=profile_calls(items), friction=friction(events, calls, items),
+            delivery_warning=delivery_warning(case, turn),
             guidance={k: k in commands for k in ("claude.md", "skill.md", "agents.md")},
             images=sum(i.get("tool") == "view_image" for i in items),
             scratch_denials=sum(row.get("exit") == 2 and "WinError 5" in str(row.get("error"))

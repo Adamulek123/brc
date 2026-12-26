@@ -38,7 +38,7 @@ def check_sources(work):
 
 
 def check_kit(kit):
-    legal = ["LICENSE", "THIRD_PARTY_NOTICES.md", "skills/brc/SKILL.md"]
+    legal = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
     licenses = [
         p.relative_to(ROOT) for p in (ROOT / "notices").rglob("*") if p.is_file()
     ]
@@ -52,9 +52,10 @@ def check_kit(kit):
             assert re.search(
                 r"(?m)(?:^| / )" + re.escape(identity) + r"(?: / |$)", notices
             ), identity
-    for path in [*legal, *licenses, "blender/scene_export.py"]:
+    for path in [*legal, *licenses, "blender/scene_export.py", "skills/brc/SKILL.md"]:
         assert (kit / path).read_bytes() == (ROOT / path).read_bytes(), path
     assert not (kit / "scripts").exists()
+    assert (kit / "docs/README.md").is_file()
     start = kit / "START.md"
     if os.name == "nt":
         assert "unsigned alpha" in start.read_text(encoding="utf-8")

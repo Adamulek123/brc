@@ -6,6 +6,9 @@ from pathlib import Path
 
 import bpy
 
+if not __debug__:
+    raise RuntimeError("Run scene_probe without -O so regression checks are enabled")
+
 dest = Path(sys.argv[-1])
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -73,9 +76,13 @@ def check_reloaded_uvs():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.mesh.primitive_cube_add()
     layers = bpy.context.object.data.uv_layers
+    render = layers.active.name
+    for loop in layers.active.data:
+        loop.uv = (0.75, 0.5)
     layers.active = layers.new(name="Input")
-    layers["Input"].data[0].uv = (0.25, 0.75)
-    layers[0].active_render = True
+    for loop in layers.active.data:
+        loop.uv = (0.25, 0.5)
+    layers[render].active_render = True
     path = str(dest / "uv.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False, use_scripts=False)
@@ -83,11 +90,24 @@ def check_reloaded_uvs():
     layers = cube.data.uv_layers
     assert layers.active.name == "Input" and not layers.active.active_render
     original = [tuple(loop.uv) for loop in layers.active.data]
+    mat = bpy.data.materials.new("Implicit UV")
+    mat.use_nodes = True
+    cube.data.materials.append(mat)
+    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.new("Red and blue", width=2, height=1, float_buffer=True)
+    tex.image.pixels[:] = [1, 0, 0, 1, 0, 0, 1, 1]
+    tex.interpolation = "Closest"
+    color = mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"]
+    mat.node_tree.links.new(tex.outputs["Color"], color)
     exporter = runpy.run_path(str(Path(__file__).with_name("scene_export.py")))
     target = exporter["unwrap_static"]([cube], 512)
     layers = cube.data.uv_layers
-    assert layers.active.name == target and layers["Input"].active_render
+    assert layers.active.name == target and layers[render].active_render
     assert [tuple(loop.uv) for loop in layers["Input"].data] == original
+    from scene_materials import bake
+
+    pixels = bake(mat, [cube], color, 32, False, target)
+    assert pixels[..., 2].max() > 0.99 and pixels[..., 0].max() < 0.01
 
 
 check_reloaded_uvs()

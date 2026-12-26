@@ -1,6 +1,6 @@
-# Driving the compiler from an agent
+# Automate BRC
 
-For “shrink this model for mobile”, use the [quick start](quickstart.md). Fit is a static or saved-frame workflow. Only deliver the selected module. No selection is a valid, actionable result.
+Give your agent the path to the executable and the asset project. For example, ask it to “Fit `prop.glb` to our mobile budget, verify the module and report the triangle count and decoded texture bytes.” Keep the whole kit together. The same [commands](README.md) work in a terminal.
 
 ## Plan and deliver
 
@@ -14,23 +14,24 @@ A plan checks paths and options. Import, rendering and verification can still fa
 
 ## Install the BRC skill
 
-The kit and source checkout include a self-contained [SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` directory to a skill search path supported by your agent. The resulting path should end in `brc/SKILL.md`. The skill provides instructions. Install the native executable separately, keep its `blender` folder beside it and put the executable directory on the agent's PATH.
+The source checkout and offline kit both include [skills/brc/SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` folder into your agent's skill directory, then reload skills. For a host that reads `~/.agents/skills`, the installed path is `~/.agents/skills/brc/SKILL.md`. Review any existing copy before replacing it. The skill contains instructions. Keep the executable on PATH and its `blender` folder beside it.
 
-For example, from the kit or checkout root, install for one user in a host that reads `~/.agents/skills`. These examples leave an existing installation alone.
+Ask the agent to “Use $brc to plan a Roblox mobile fit for prop.glb and show the limits.” A plan reports the resolved budget without writing a module.
+
+## First conversion
+
+Run from the asset project so BRC reads the right `brc.json`.
 
 ```sh
-dest="$HOME/.agents/skills"
-mkdir -p "$dest" && mkdir "$dest/brc" && cp -R skills/brc/. "$dest/brc/"
+brc optimize prop.glb --target roblox-mobile --plan --json
+brc optimize prop.glb --target roblox-mobile --json
 ```
 
-```powershell
-$dest = Join-Path $HOME '.agents/skills/brc'
-if (Test-Path -LiteralPath $dest) { throw "Skill already present at $dest" }
-New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
-Copy-Item -Path 'skills/brc/*' -Destination $dest -Recurse
-```
+On exit 0 from the build, run `brc verify PATH --json` with `result.selected.module` as PATH. Return the path, `result.selected.actual`, limits, warnings and which views you checked. Plans never produce modules. For an explicitly requested draft, add `--fast` and report visual quality as unmeasured.
 
-For a project-only installation, choose the agent's project skill directory instead. Reload skills or start a fresh session. Try “Use $brc to plan a Roblox mobile fit for prop.glb and show the limits.” Confirm that the agent finds the executable and reports the plan without writing a module. Hosts without skill discovery can read the same file directly.
+On exit 1, report the failed checks and keep the requested limits. On exit 2, read the diagnostic and fix the input or command. Never pick up an old module by searching the output directory.
+
+For repeated drafts, keep one `brc --worker` process open in the asset project. Send one JSON object per line and read one reply before sending the next. This avoids launching the compiler for each model.
 
 ## Choose the shortest route
 
@@ -104,13 +105,13 @@ Register BRC alongside the [Roblox Studio MCP server](https://create.roblox.com/
 {"mcpServers":{"brc":{"command":"/path/to/brc","args":["mcp","--root","/path/to/asset-workspace"]}}}
 ```
 
-For a named budget, call `brc_optimize` with `{"input":"props/chair.glb","profile":"compact","plan":true}`. Check the resolved limits, then remove `plan` to build. An explicit profile must exist in the server root's `brc.json`. Omitting `profile` selects the standard mobile target, which uses built-in limits only when the file is absent. An optional `reference` is a relative PNG.
+For a named budget, call `brc_optimize` with `{"input":"props/chair.glb","profile":"compact","plan":true}`. Check the resolved limits, then remove `plan` to build. An explicit profile must exist in the server root's `brc.json`. Omitting `profile` selects the standard mobile target, which uses built-in limits only when the file is absent. For an explicit draft, pass `"fast":true` to skip visual checks and keep the caps. An optional `reference` is a relative PNG and conflicts with fast mode.
 
 On servers whose schema lacks `profile`, run `brc optimize props/chair.glb --profile compact --plan --json` in the project directory and remove `--plan` to build. This preserves the [automatic search](project.md). Use `brc_fit` for caller-defined limits.
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 
-Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_compare`, `brc_pack`, `brc_fit_batch` and `brc_fit_blend`. The last tool can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
+Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. The last two tools can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
 
 BRC writes builds under `runs` and repairs beside the source. It cannot upload, publish or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
 

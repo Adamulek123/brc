@@ -1,0 +1,1588 @@
+[
+  {
+    "builds": [
+      "768928b879bc6000a78b9fefba29ef225f69ca4b10021f929cea0e779b031a09",
+      "1892a6bcd5112c22914f8ce958ae5589869c7328b0221afa580af97edaed9adf"
+    ],
+    "outputs": {
+      "ph-hand-plane-no4": {
+        "module_sha256": "4ec8978005357220f27b27840b97792b329456e67cb3325d467b75b81e51a280",
+        "packet_sha256": "0543ebaa544ce6b048ba9194b34d15b4a882deb91ecf663557c0ea357fc83e8f",
+        "cost": {
+          "triangles": 5999,
+          "mesh_parts": 1,
+          "packet_bytes": 1650293,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-caged-hanging-light": {
+        "module_sha256": "9588405919b9ce045f344e2a6508cabc7b28cfbc75cccb1720a0d266665ae531",
+        "packet_sha256": "d33a8f6a874006b37532254c42d6f77ba2f92e0b3dffdec0e2824e78516341a3",
+        "cost": {
+          "triangles": 5979,
+          "mesh_parts": 1,
+          "packet_bytes": 1711893,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-exterior-aircon-unit": {
+        "module_sha256": "7cba1fd544fea77a3b2881b8435e81d9c80354a3a537d1a0e28b19c1f863cab3",
+        "packet_sha256": "47e1aed2e391d2fd557d55347c372432ccfce646e79306a3706dd531b54c6f3c",
+        "cost": {
+          "triangles": 5722,
+          "mesh_parts": 4,
+          "packet_bytes": 1683539,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-digital-wrist-watch": {
+        "module_sha256": "0638ee44a76af5c06be1b5de4b5db99792e2c66f782954b4c2c0066a2c3dbd67",
+        "packet_sha256": "32df643adace2a161209303f21cae694cfbbe70e3dbb1334b9ca28f694783353",
+        "cost": {
+          "triangles": 5851,
+          "mesh_parts": 3,
+          "packet_bytes": 1765454,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-industrial-microscope": {
+        "module_sha256": "e8fcd3b8f134b91181d59a6c580212362ed868a470197e9b1933d6987833ee64",
+        "packet_sha256": "df0811ea835094ca43245cbaa6305d5366e1d57f2f2a26fbd69dfe8f5b128651",
+        "cost": {
+          "triangles": 5996,
+          "mesh_parts": 1,
+          "packet_bytes": 1752257,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-gamepad": {
+        "module_sha256": "798824ad18ff98ec0272016e2045a7f1e2e2e017f8ba0a942e60ca710ca681ba",
+        "packet_sha256": "b717201938dfc7aca5b23225075a47ad23a94f9c66b7507149f720419990c557",
+        "cost": {
+          "triangles": 5999,
+          "mesh_parts": 1,
+          "packet_bytes": 1646736,
+          "texture_rgba_bytes": 1048576
+        }
+      }
+    },
+    "medians": [
+      {
+        "wall_ms": 1492.94,
+        "extract_ms": 109.5,
+        "compile_ms": 225.5,
+        "peak_bytes": 53403648.0
+      },
+      {
+        "wall_ms": 1540.0185000000001,
+        "extract_ms": 57.5,
+        "compile_ms": 176.5,
+        "peak_bytes": 53405696.0
+      }
+    ],
+    "trials": [
+      [
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 312.804,
+            "peak_bytes": 20873216,
+            "reply_bytes": 1419,
+            "extract_ms": 16,
+            "compile_ms": 30
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 416.757,
+            "peak_bytes": 29700096,
+            "reply_bytes": 1426,
+            "extract_ms": 26,
+            "compile_ms": 100
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 430.318,
+            "peak_bytes": 53198848,
+            "reply_bytes": 1425,
+            "extract_ms": 46,
+            "compile_ms": 82
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 287.802,
+            "peak_bytes": 25030656,
+            "reply_bytes": 1463,
+            "extract_ms": 25,
+            "compile_ms": 44
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 302.61,
+            "peak_bytes": 24580096,
+            "reply_bytes": 1450,
+            "extract_ms": 20,
+            "compile_ms": 53
+          },
+          "ph-gamepad": {
+            "wall_ms": 256.535,
+            "peak_bytes": 21094400,
+            "reply_bytes": 1412,
+            "extract_ms": 15,
+            "compile_ms": 30
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 219.957,
+            "peak_bytes": 20819968,
+            "reply_bytes": 1419,
+            "extract_ms": 14,
+            "compile_ms": 26
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 210.104,
+            "peak_bytes": 30146560,
+            "reply_bytes": 1425,
+            "extract_ms": 15,
+            "compile_ms": 37
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 240.937,
+            "peak_bytes": 53538816,
+            "reply_bytes": 1426,
+            "extract_ms": 23,
+            "compile_ms": 43
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 214.866,
+            "peak_bytes": 25190400,
+            "reply_bytes": 1463,
+            "extract_ms": 21,
+            "compile_ms": 34
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 229.699,
+            "peak_bytes": 24768512,
+            "reply_bytes": 1450,
+            "extract_ms": 16,
+            "compile_ms": 40
+          },
+          "ph-gamepad": {
+            "wall_ms": 240.712,
+            "peak_bytes": 21233664,
+            "reply_bytes": 1412,
+            "extract_ms": 15,
+            "compile_ms": 31
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 230.897,
+            "peak_bytes": 20856832,
+            "reply_bytes": 1419,
+            "extract_ms": 10,
+            "compile_ms": 21
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 232.246,
+            "peak_bytes": 30199808,
+            "reply_bytes": 1425,
+            "extract_ms": 19,
+            "compile_ms": 45
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 294.308,
+            "peak_bytes": 53321728,
+            "reply_bytes": 1426,
+            "extract_ms": 25,
+            "compile_ms": 52
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 297.601,
+            "peak_bytes": 25296896,
+            "reply_bytes": 1463,
+            "extract_ms": 32,
+            "compile_ms": 50
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 359.306,
+            "peak_bytes": 24711168,
+            "reply_bytes": 1450,
+            "extract_ms": 17,
+            "compile_ms": 50
+          },
+          "ph-gamepad": {
+            "wall_ms": 304.325,
+            "peak_bytes": 20783104,
+            "reply_bytes": 1412,
+            "extract_ms": 18,
+            "compile_ms": 34
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 212.216,
+            "peak_bytes": 20660224,
+            "reply_bytes": 1419,
+            "extract_ms": 12,
+            "compile_ms": 24
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 266.019,
+            "peak_bytes": 29999104,
+            "reply_bytes": 1425,
+            "extract_ms": 21,
+            "compile_ms": 55
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 301.033,
+            "peak_bytes": 53399552,
+            "reply_bytes": 1426,
+            "extract_ms": 24,
+            "compile_ms": 44
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 251.939,
+            "peak_bytes": 24801280,
+            "reply_bytes": 1463,
+            "extract_ms": 26,
+            "compile_ms": 43
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 259.584,
+            "peak_bytes": 24764416,
+            "reply_bytes": 1448,
+            "extract_ms": 15,
+            "compile_ms": 39
+          },
+          "ph-gamepad": {
+            "wall_ms": 211.701,
+            "peak_bytes": 20918272,
+            "reply_bytes": 1412,
+            "extract_ms": 14,
+            "compile_ms": 25
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 190.796,
+            "peak_bytes": 20922368,
+            "reply_bytes": 1419,
+            "extract_ms": 15,
+            "compile_ms": 25
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 242.334,
+            "peak_bytes": 30027776,
+            "reply_bytes": 1425,
+            "extract_ms": 20,
+            "compile_ms": 44
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 282.868,
+            "peak_bytes": 53551104,
+            "reply_bytes": 1426,
+            "extract_ms": 23,
+            "compile_ms": 41
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 244.574,
+            "peak_bytes": 25309184,
+            "reply_bytes": 1463,
+            "extract_ms": 28,
+            "compile_ms": 50
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 240.174,
+            "peak_bytes": 24846336,
+            "reply_bytes": 1448,
+            "extract_ms": 13,
+            "compile_ms": 35
+          },
+          "ph-gamepad": {
+            "wall_ms": 281.225,
+            "peak_bytes": 21004288,
+            "reply_bytes": 1412,
+            "extract_ms": 20,
+            "compile_ms": 39
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 252.052,
+            "peak_bytes": 20848640,
+            "reply_bytes": 1419,
+            "extract_ms": 16,
+            "compile_ms": 29
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 258.252,
+            "peak_bytes": 30040064,
+            "reply_bytes": 1425,
+            "extract_ms": 21,
+            "compile_ms": 45
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 324.804,
+            "peak_bytes": 53501952,
+            "reply_bytes": 1427,
+            "extract_ms": 23,
+            "compile_ms": 45
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 228.47,
+            "peak_bytes": 24371200,
+            "reply_bytes": 1463,
+            "extract_ms": 20,
+            "compile_ms": 36
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 235.173,
+            "peak_bytes": 24850432,
+            "reply_bytes": 1450,
+            "extract_ms": 13,
+            "compile_ms": 35
+          },
+          "ph-gamepad": {
+            "wall_ms": 230.132,
+            "peak_bytes": 20971520,
+            "reply_bytes": 1412,
+            "extract_ms": 14,
+            "compile_ms": 27
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 197.023,
+            "peak_bytes": 20897792,
+            "reply_bytes": 1417,
+            "extract_ms": 14,
+            "compile_ms": 28
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 240.571,
+            "peak_bytes": 30126080,
+            "reply_bytes": 1425,
+            "extract_ms": 15,
+            "compile_ms": 41
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 255.147,
+            "peak_bytes": 53202944,
+            "reply_bytes": 1426,
+            "extract_ms": 23,
+            "compile_ms": 42
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 246.286,
+            "peak_bytes": 25038848,
+            "reply_bytes": 1463,
+            "extract_ms": 27,
+            "compile_ms": 44
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 265.628,
+            "peak_bytes": 24805376,
+            "reply_bytes": 1450,
+            "extract_ms": 14,
+            "compile_ms": 38
+          },
+          "ph-gamepad": {
+            "wall_ms": 206.432,
+            "peak_bytes": 21209088,
+            "reply_bytes": 1412,
+            "extract_ms": 13,
+            "compile_ms": 28
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 234.638,
+            "peak_bytes": 20815872,
+            "reply_bytes": 1419,
+            "extract_ms": 15,
+            "compile_ms": 28
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 266.702,
+            "peak_bytes": 30208000,
+            "reply_bytes": 1425,
+            "extract_ms": 18,
+            "compile_ms": 47
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 299.391,
+            "peak_bytes": 53407744,
+            "reply_bytes": 1426,
+            "extract_ms": 23,
+            "compile_ms": 45
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 241.617,
+            "peak_bytes": 24879104,
+            "reply_bytes": 1463,
+            "extract_ms": 26,
+            "compile_ms": 39
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 219.339,
+            "peak_bytes": 24956928,
+            "reply_bytes": 1450,
+            "extract_ms": 12,
+            "compile_ms": 32
+          },
+          "ph-gamepad": {
+            "wall_ms": 221.701,
+            "peak_bytes": 21073920,
+            "reply_bytes": 1412,
+            "extract_ms": 13,
+            "compile_ms": 23
+          }
+        }
+      ],
+      [
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 257.445,
+            "peak_bytes": 20828160,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 20
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 283.616,
+            "peak_bytes": 30089216,
+            "reply_bytes": 1425,
+            "extract_ms": 9,
+            "compile_ms": 40
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 470.836,
+            "peak_bytes": 53514240,
+            "reply_bytes": 1427,
+            "extract_ms": 34,
+            "compile_ms": 61
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 255.979,
+            "peak_bytes": 24543232,
+            "reply_bytes": 1463,
+            "extract_ms": 12,
+            "compile_ms": 30
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 327.936,
+            "peak_bytes": 24834048,
+            "reply_bytes": 1448,
+            "extract_ms": 11,
+            "compile_ms": 35
+          },
+          "ph-gamepad": {
+            "wall_ms": 340.719,
+            "peak_bytes": 20951040,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 21
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 259.87,
+            "peak_bytes": 20926464,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 18
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 264.072,
+            "peak_bytes": 29941760,
+            "reply_bytes": 1423,
+            "extract_ms": 11,
+            "compile_ms": 45
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 407.301,
+            "peak_bytes": 53604352,
+            "reply_bytes": 1426,
+            "extract_ms": 10,
+            "compile_ms": 32
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 231.586,
+            "peak_bytes": 25010176,
+            "reply_bytes": 1463,
+            "extract_ms": 10,
+            "compile_ms": 26
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 209.049,
+            "peak_bytes": 24698880,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 30
+          },
+          "ph-gamepad": {
+            "wall_ms": 213.14,
+            "peak_bytes": 21069824,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 20
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 303.858,
+            "peak_bytes": 20733952,
+            "reply_bytes": 1419,
+            "extract_ms": 11,
+            "compile_ms": 28
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 282.12,
+            "peak_bytes": 30068736,
+            "reply_bytes": 1425,
+            "extract_ms": 10,
+            "compile_ms": 42
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 324.498,
+            "peak_bytes": 53198848,
+            "reply_bytes": 1426,
+            "extract_ms": 12,
+            "compile_ms": 36
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 421.206,
+            "peak_bytes": 25092096,
+            "reply_bytes": 1463,
+            "extract_ms": 20,
+            "compile_ms": 43
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 280.723,
+            "peak_bytes": 24698880,
+            "reply_bytes": 1450,
+            "extract_ms": 8,
+            "compile_ms": 34
+          },
+          "ph-gamepad": {
+            "wall_ms": 387.314,
+            "peak_bytes": 21184512,
+            "reply_bytes": 1412,
+            "extract_ms": 9,
+            "compile_ms": 26
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 315.735,
+            "peak_bytes": 20557824,
+            "reply_bytes": 1419,
+            "extract_ms": 12,
+            "compile_ms": 27
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 242.025,
+            "peak_bytes": 30027776,
+            "reply_bytes": 1425,
+            "extract_ms": 9,
+            "compile_ms": 37
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 240.55,
+            "peak_bytes": 53424128,
+            "reply_bytes": 1426,
+            "extract_ms": 11,
+            "compile_ms": 35
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 217.069,
+            "peak_bytes": 24674304,
+            "reply_bytes": 1463,
+            "extract_ms": 10,
+            "compile_ms": 24
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 225.735,
+            "peak_bytes": 24842240,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 25
+          },
+          "ph-gamepad": {
+            "wall_ms": 210.072,
+            "peak_bytes": 21073920,
+            "reply_bytes": 1412,
+            "extract_ms": 6,
+            "compile_ms": 19
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 265.553,
+            "peak_bytes": 20549632,
+            "reply_bytes": 1419,
+            "extract_ms": 8,
+            "compile_ms": 21
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 269.846,
+            "peak_bytes": 30154752,
+            "reply_bytes": 1425,
+            "extract_ms": 11,
+            "compile_ms": 38
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 356.28,
+            "peak_bytes": 53346304,
+            "reply_bytes": 1426,
+            "extract_ms": 11,
+            "compile_ms": 33
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 282.043,
+            "peak_bytes": 24731648,
+            "reply_bytes": 1463,
+            "extract_ms": 15,
+            "compile_ms": 36
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 291.154,
+            "peak_bytes": 24580096,
+            "reply_bytes": 1450,
+            "extract_ms": 8,
+            "compile_ms": 31
+          },
+          "ph-gamepad": {
+            "wall_ms": 221.392,
+            "peak_bytes": 21012480,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 21
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 238.016,
+            "peak_bytes": 20656128,
+            "reply_bytes": 1415,
+            "extract_ms": 7,
+            "compile_ms": 19
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 266.958,
+            "peak_bytes": 30048256,
+            "reply_bytes": 1425,
+            "extract_ms": 9,
+            "compile_ms": 46
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 279.816,
+            "peak_bytes": 53325824,
+            "reply_bytes": 1426,
+            "extract_ms": 19,
+            "compile_ms": 43
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 228.988,
+            "peak_bytes": 24780800,
+            "reply_bytes": 1463,
+            "extract_ms": 11,
+            "compile_ms": 29
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 251.114,
+            "peak_bytes": 24973312,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 33
+          },
+          "ph-gamepad": {
+            "wall_ms": 230.127,
+            "peak_bytes": 20955136,
+            "reply_bytes": 1412,
+            "extract_ms": 8,
+            "compile_ms": 24
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 237.143,
+            "peak_bytes": 20570112,
+            "reply_bytes": 1417,
+            "extract_ms": 8,
+            "compile_ms": 23
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 259.427,
+            "peak_bytes": 30007296,
+            "reply_bytes": 1421,
+            "extract_ms": 10,
+            "compile_ms": 45
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 241.584,
+            "peak_bytes": 53403648,
+            "reply_bytes": 1426,
+            "extract_ms": 10,
+            "compile_ms": 31
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 191.268,
+            "peak_bytes": 24981504,
+            "reply_bytes": 1463,
+            "extract_ms": 9,
+            "compile_ms": 22
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 230.374,
+            "peak_bytes": 24829952,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 28
+          },
+          "ph-gamepad": {
+            "wall_ms": 196.71,
+            "peak_bytes": 21041152,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 18
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 205.864,
+            "peak_bytes": 20717568,
+            "reply_bytes": 1419,
+            "extract_ms": 6,
+            "compile_ms": 18
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 219.401,
+            "peak_bytes": 30093312,
+            "reply_bytes": 1425,
+            "extract_ms": 8,
+            "compile_ms": 36
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 240.702,
+            "peak_bytes": 53407744,
+            "reply_bytes": 1424,
+            "extract_ms": 10,
+            "compile_ms": 34
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 233.881,
+            "peak_bytes": 24686592,
+            "reply_bytes": 1463,
+            "extract_ms": 14,
+            "compile_ms": 33
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 227.226,
+            "peak_bytes": 24805376,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 31
+          },
+          "ph-gamepad": {
+            "wall_ms": 219.442,
+            "peak_bytes": 21139456,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 21
+          }
+        }
+      ]
+    ],
+    "mode": "cold"
+  },
+  {
+    "mode": "ready",
+    "builds": [
+      "768928b879bc6000a78b9fefba29ef225f69ca4b10021f929cea0e779b031a09",
+      "1892a6bcd5112c22914f8ce958ae5589869c7328b0221afa580af97edaed9adf"
+    ],
+    "outputs": {
+      "ph-hand-plane-no4": {
+        "module_sha256": "4ec8978005357220f27b27840b97792b329456e67cb3325d467b75b81e51a280",
+        "packet_sha256": "0543ebaa544ce6b048ba9194b34d15b4a882deb91ecf663557c0ea357fc83e8f",
+        "cost": {
+          "triangles": 5999,
+          "mesh_parts": 1,
+          "packet_bytes": 1650293,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-caged-hanging-light": {
+        "module_sha256": "9588405919b9ce045f344e2a6508cabc7b28cfbc75cccb1720a0d266665ae531",
+        "packet_sha256": "d33a8f6a874006b37532254c42d6f77ba2f92e0b3dffdec0e2824e78516341a3",
+        "cost": {
+          "triangles": 5979,
+          "mesh_parts": 1,
+          "packet_bytes": 1711893,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-exterior-aircon-unit": {
+        "module_sha256": "7cba1fd544fea77a3b2881b8435e81d9c80354a3a537d1a0e28b19c1f863cab3",
+        "packet_sha256": "47e1aed2e391d2fd557d55347c372432ccfce646e79306a3706dd531b54c6f3c",
+        "cost": {
+          "triangles": 5722,
+          "mesh_parts": 4,
+          "packet_bytes": 1683539,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-digital-wrist-watch": {
+        "module_sha256": "0638ee44a76af5c06be1b5de4b5db99792e2c66f782954b4c2c0066a2c3dbd67",
+        "packet_sha256": "32df643adace2a161209303f21cae694cfbbe70e3dbb1334b9ca28f694783353",
+        "cost": {
+          "triangles": 5851,
+          "mesh_parts": 3,
+          "packet_bytes": 1765454,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-industrial-microscope": {
+        "module_sha256": "e8fcd3b8f134b91181d59a6c580212362ed868a470197e9b1933d6987833ee64",
+        "packet_sha256": "df0811ea835094ca43245cbaa6305d5366e1d57f2f2a26fbd69dfe8f5b128651",
+        "cost": {
+          "triangles": 5996,
+          "mesh_parts": 1,
+          "packet_bytes": 1752257,
+          "texture_rgba_bytes": 1048576
+        }
+      },
+      "ph-gamepad": {
+        "module_sha256": "798824ad18ff98ec0272016e2045a7f1e2e2e017f8ba0a942e60ca710ca681ba",
+        "packet_sha256": "b717201938dfc7aca5b23225075a47ad23a94f9c66b7507149f720419990c557",
+        "cost": {
+          "triangles": 5999,
+          "mesh_parts": 1,
+          "packet_bytes": 1646736,
+          "texture_rgba_bytes": 1048576
+        }
+      }
+    },
+    "medians": [
+      {
+        "wall_ms": 358.24850000000004,
+        "extract_ms": 113.0,
+        "compile_ms": 226.5,
+        "peak_bytes": 54093824.0
+      },
+      {
+        "wall_ms": 299.4975,
+        "extract_ms": 51.5,
+        "compile_ms": 170.5,
+        "peak_bytes": 53970944.0
+      }
+    ],
+    "trials": [
+      [
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 44.104,
+            "peak_bytes": 20914176,
+            "reply_bytes": 1419,
+            "extract_ms": 12,
+            "compile_ms": 25
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 73.013,
+            "peak_bytes": 30674944,
+            "reply_bytes": 1425,
+            "extract_ms": 21,
+            "compile_ms": 51
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 88.175,
+            "peak_bytes": 54026240,
+            "reply_bytes": 1424,
+            "extract_ms": 24,
+            "compile_ms": 46
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 55.964,
+            "peak_bytes": 25493504,
+            "reply_bytes": 1461,
+            "extract_ms": 23,
+            "compile_ms": 39
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 53.933,
+            "peak_bytes": 25456640,
+            "reply_bytes": 1450,
+            "extract_ms": 16,
+            "compile_ms": 36
+          },
+          "ph-gamepad": {
+            "wall_ms": 39.107,
+            "peak_bytes": 21561344,
+            "reply_bytes": 1412,
+            "extract_ms": 13,
+            "compile_ms": 25
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 46.004,
+            "peak_bytes": 21127168,
+            "reply_bytes": 1419,
+            "extract_ms": 16,
+            "compile_ms": 28
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 72.497,
+            "peak_bytes": 30449664,
+            "reply_bytes": 1425,
+            "extract_ms": 22,
+            "compile_ms": 52
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 108.88,
+            "peak_bytes": 53772288,
+            "reply_bytes": 1427,
+            "extract_ms": 27,
+            "compile_ms": 55
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 73.455,
+            "peak_bytes": 25452544,
+            "reply_bytes": 1463,
+            "extract_ms": 31,
+            "compile_ms": 52
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 61.092,
+            "peak_bytes": 25321472,
+            "reply_bytes": 1450,
+            "extract_ms": 16,
+            "compile_ms": 44
+          },
+          "ph-gamepad": {
+            "wall_ms": 38.754,
+            "peak_bytes": 21508096,
+            "reply_bytes": 1410,
+            "extract_ms": 12,
+            "compile_ms": 24
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 41.774,
+            "peak_bytes": 21204992,
+            "reply_bytes": 1419,
+            "extract_ms": 14,
+            "compile_ms": 24
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 58.745,
+            "peak_bytes": 30760960,
+            "reply_bytes": 1425,
+            "extract_ms": 20,
+            "compile_ms": 41
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 86.779,
+            "peak_bytes": 53968896,
+            "reply_bytes": 1424,
+            "extract_ms": 24,
+            "compile_ms": 47
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 53.91,
+            "peak_bytes": 25346048,
+            "reply_bytes": 1463,
+            "extract_ms": 25,
+            "compile_ms": 38
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 54.1,
+            "peak_bytes": 25288704,
+            "reply_bytes": 1450,
+            "extract_ms": 15,
+            "compile_ms": 37
+          },
+          "ph-gamepad": {
+            "wall_ms": 57.331,
+            "peak_bytes": 21475328,
+            "reply_bytes": 1410,
+            "extract_ms": 20,
+            "compile_ms": 41
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 41.033,
+            "peak_bytes": 21368832,
+            "reply_bytes": 1419,
+            "extract_ms": 15,
+            "compile_ms": 24
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 67.046,
+            "peak_bytes": 30584832,
+            "reply_bytes": 1423,
+            "extract_ms": 21,
+            "compile_ms": 47
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 81.677,
+            "peak_bytes": 54075392,
+            "reply_bytes": 1426,
+            "extract_ms": 24,
+            "compile_ms": 45
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 54.743,
+            "peak_bytes": 25358336,
+            "reply_bytes": 1463,
+            "extract_ms": 25,
+            "compile_ms": 39
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 49.215,
+            "peak_bytes": 25374720,
+            "reply_bytes": 1450,
+            "extract_ms": 14,
+            "compile_ms": 33
+          },
+          "ph-gamepad": {
+            "wall_ms": 32.404,
+            "peak_bytes": 21762048,
+            "reply_bytes": 1412,
+            "extract_ms": 10,
+            "compile_ms": 20
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 48.778,
+            "peak_bytes": 21172224,
+            "reply_bytes": 1417,
+            "extract_ms": 15,
+            "compile_ms": 28
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 66.402,
+            "peak_bytes": 30842880,
+            "reply_bytes": 1425,
+            "extract_ms": 20,
+            "compile_ms": 46
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 90.15,
+            "peak_bytes": 54198272,
+            "reply_bytes": 1426,
+            "extract_ms": 24,
+            "compile_ms": 48
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 48.674,
+            "peak_bytes": 25370624,
+            "reply_bytes": 1463,
+            "extract_ms": 18,
+            "compile_ms": 32
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 54.372,
+            "peak_bytes": 25227264,
+            "reply_bytes": 1450,
+            "extract_ms": 15,
+            "compile_ms": 36
+          },
+          "ph-gamepad": {
+            "wall_ms": 43.52,
+            "peak_bytes": 21577728,
+            "reply_bytes": 1412,
+            "extract_ms": 15,
+            "compile_ms": 28
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 47.706,
+            "peak_bytes": 21331968,
+            "reply_bytes": 1419,
+            "extract_ms": 15,
+            "compile_ms": 29
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 72.63,
+            "peak_bytes": 30629888,
+            "reply_bytes": 1425,
+            "extract_ms": 22,
+            "compile_ms": 52
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 86.039,
+            "peak_bytes": 54194176,
+            "reply_bytes": 1426,
+            "extract_ms": 22,
+            "compile_ms": 43
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 58.502,
+            "peak_bytes": 25649152,
+            "reply_bytes": 1463,
+            "extract_ms": 25,
+            "compile_ms": 41
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 55.62,
+            "peak_bytes": 25419776,
+            "reply_bytes": 1450,
+            "extract_ms": 14,
+            "compile_ms": 37
+          },
+          "ph-gamepad": {
+            "wall_ms": 43.406,
+            "peak_bytes": 21606400,
+            "reply_bytes": 1412,
+            "extract_ms": 15,
+            "compile_ms": 29
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 46.977,
+            "peak_bytes": 21336064,
+            "reply_bytes": 1417,
+            "extract_ms": 15,
+            "compile_ms": 28
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 65.823,
+            "peak_bytes": 30474240,
+            "reply_bytes": 1425,
+            "extract_ms": 21,
+            "compile_ms": 45
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 103.068,
+            "peak_bytes": 54140928,
+            "reply_bytes": 1426,
+            "extract_ms": 28,
+            "compile_ms": 53
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 54.77,
+            "peak_bytes": 25317376,
+            "reply_bytes": 1463,
+            "extract_ms": 20,
+            "compile_ms": 37
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 52.747,
+            "peak_bytes": 25296896,
+            "reply_bytes": 1450,
+            "extract_ms": 13,
+            "compile_ms": 34
+          },
+          "ph-gamepad": {
+            "wall_ms": 42.574,
+            "peak_bytes": 21618688,
+            "reply_bytes": 1412,
+            "extract_ms": 16,
+            "compile_ms": 28
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 43.699,
+            "peak_bytes": 21209088,
+            "reply_bytes": 1419,
+            "extract_ms": 15,
+            "compile_ms": 25
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 67.818,
+            "peak_bytes": 30539776,
+            "reply_bytes": 1425,
+            "extract_ms": 17,
+            "compile_ms": 47
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 88.596,
+            "peak_bytes": 54112256,
+            "reply_bytes": 1426,
+            "extract_ms": 24,
+            "compile_ms": 47
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 60.795,
+            "peak_bytes": 25350144,
+            "reply_bytes": 1463,
+            "extract_ms": 28,
+            "compile_ms": 43
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 57.15,
+            "peak_bytes": 25268224,
+            "reply_bytes": 1450,
+            "extract_ms": 15,
+            "compile_ms": 38
+          },
+          "ph-gamepad": {
+            "wall_ms": 44.143,
+            "peak_bytes": 21684224,
+            "reply_bytes": 1412,
+            "extract_ms": 16,
+            "compile_ms": 30
+          }
+        }
+      ],
+      [
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 38.089,
+            "peak_bytes": 21168128,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 20
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 63.408,
+            "peak_bytes": 30666752,
+            "reply_bytes": 1425,
+            "extract_ms": 10,
+            "compile_ms": 40
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 80.372,
+            "peak_bytes": 53968896,
+            "reply_bytes": 1426,
+            "extract_ms": 12,
+            "compile_ms": 36
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 73.812,
+            "peak_bytes": 25317376,
+            "reply_bytes": 1463,
+            "extract_ms": 27,
+            "compile_ms": 49
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 56.416,
+            "peak_bytes": 25284608,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 38
+          },
+          "ph-gamepad": {
+            "wall_ms": 43.154,
+            "peak_bytes": 21479424,
+            "reply_bytes": 1412,
+            "extract_ms": 11,
+            "compile_ms": 26
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 38.373,
+            "peak_bytes": 21106688,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 20
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 56.137,
+            "peak_bytes": 30588928,
+            "reply_bytes": 1423,
+            "extract_ms": 8,
+            "compile_ms": 35
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 124.543,
+            "peak_bytes": 53571584,
+            "reply_bytes": 1427,
+            "extract_ms": 29,
+            "compile_ms": 56
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 44.056,
+            "peak_bytes": 25321472,
+            "reply_bytes": 1463,
+            "extract_ms": 10,
+            "compile_ms": 26
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 50.292,
+            "peak_bytes": 25346048,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 32
+          },
+          "ph-gamepad": {
+            "wall_ms": 36.873,
+            "peak_bytes": 21495808,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 21
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 38.898,
+            "peak_bytes": 21037056,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 20
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 62.611,
+            "peak_bytes": 30576640,
+            "reply_bytes": 1425,
+            "extract_ms": 10,
+            "compile_ms": 43
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 74.232,
+            "peak_bytes": 53981184,
+            "reply_bytes": 1426,
+            "extract_ms": 11,
+            "compile_ms": 33
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 41.425,
+            "peak_bytes": 25575424,
+            "reply_bytes": 1463,
+            "extract_ms": 10,
+            "compile_ms": 26
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 47.812,
+            "peak_bytes": 25415680,
+            "reply_bytes": 1450,
+            "extract_ms": 8,
+            "compile_ms": 30
+          },
+          "ph-gamepad": {
+            "wall_ms": 34.694,
+            "peak_bytes": 21663744,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 20
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 34.746,
+            "peak_bytes": 21241856,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 18
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 56.738,
+            "peak_bytes": 30588928,
+            "reply_bytes": 1425,
+            "extract_ms": 9,
+            "compile_ms": 37
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 71.191,
+            "peak_bytes": 53972992,
+            "reply_bytes": 1426,
+            "extract_ms": 10,
+            "compile_ms": 31
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 40.945,
+            "peak_bytes": 25464832,
+            "reply_bytes": 1463,
+            "extract_ms": 9,
+            "compile_ms": 25
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 43.149,
+            "peak_bytes": 25309184,
+            "reply_bytes": 1450,
+            "extract_ms": 6,
+            "compile_ms": 26
+          },
+          "ph-gamepad": {
+            "wall_ms": 31.905,
+            "peak_bytes": 21753856,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 19
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 38.484,
+            "peak_bytes": 21397504,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 20
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 53.762,
+            "peak_bytes": 30724096,
+            "reply_bytes": 1425,
+            "extract_ms": 8,
+            "compile_ms": 34
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 74.863,
+            "peak_bytes": 53960704,
+            "reply_bytes": 1426,
+            "extract_ms": 10,
+            "compile_ms": 33
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 42.909,
+            "peak_bytes": 25145344,
+            "reply_bytes": 1463,
+            "extract_ms": 10,
+            "compile_ms": 26
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 46.126,
+            "peak_bytes": 25350144,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 29
+          },
+          "ph-gamepad": {
+            "wall_ms": 33.942,
+            "peak_bytes": 21647360,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 20
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 36.561,
+            "peak_bytes": 21463040,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 18
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 60.814,
+            "peak_bytes": 30515200,
+            "reply_bytes": 1425,
+            "extract_ms": 9,
+            "compile_ms": 40
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 72.953,
+            "peak_bytes": 54079488,
+            "reply_bytes": 1424,
+            "extract_ms": 10,
+            "compile_ms": 31
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 38.694,
+            "peak_bytes": 25497600,
+            "reply_bytes": 1463,
+            "extract_ms": 9,
+            "compile_ms": 23
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 47.465,
+            "peak_bytes": 25505792,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 29
+          },
+          "ph-gamepad": {
+            "wall_ms": 34.273,
+            "peak_bytes": 21671936,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 20
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 39.224,
+            "peak_bytes": 21233664,
+            "reply_bytes": 1419,
+            "extract_ms": 7,
+            "compile_ms": 22
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 54.638,
+            "peak_bytes": 30507008,
+            "reply_bytes": 1425,
+            "extract_ms": 8,
+            "compile_ms": 35
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 82.954,
+            "peak_bytes": 54059008,
+            "reply_bytes": 1426,
+            "extract_ms": 11,
+            "compile_ms": 37
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 39.152,
+            "peak_bytes": 25407488,
+            "reply_bytes": 1463,
+            "extract_ms": 10,
+            "compile_ms": 23
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 48.023,
+            "peak_bytes": 25313280,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 31
+          },
+          "ph-gamepad": {
+            "wall_ms": 35.332,
+            "peak_bytes": 21598208,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 21
+          }
+        },
+        {
+          "ph-hand-plane-no4": {
+            "wall_ms": 42.643,
+            "peak_bytes": 21340160,
+            "reply_bytes": 1417,
+            "extract_ms": 8,
+            "compile_ms": 24
+          },
+          "ph-caged-hanging-light": {
+            "wall_ms": 58.788,
+            "peak_bytes": 30633984,
+            "reply_bytes": 1425,
+            "extract_ms": 9,
+            "compile_ms": 39
+          },
+          "ph-exterior-aircon-unit": {
+            "wall_ms": 76.454,
+            "peak_bytes": 53932032,
+            "reply_bytes": 1426,
+            "extract_ms": 11,
+            "compile_ms": 35
+          },
+          "ph-digital-wrist-watch": {
+            "wall_ms": 46.889,
+            "peak_bytes": 25350144,
+            "reply_bytes": 1463,
+            "extract_ms": 11,
+            "compile_ms": 28
+          },
+          "ph-industrial-microscope": {
+            "wall_ms": 45.498,
+            "peak_bytes": 25423872,
+            "reply_bytes": 1450,
+            "extract_ms": 7,
+            "compile_ms": 28
+          },
+          "ph-gamepad": {
+            "wall_ms": 34.924,
+            "peak_bytes": 21667840,
+            "reply_bytes": 1412,
+            "extract_ms": 7,
+            "compile_ms": 20
+          }
+        }
+      ]
+    ]
+  }
+]

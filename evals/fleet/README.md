@@ -53,3 +53,5 @@ envelopes, MCP exits, provider interruptions, output characters and command patt
 One shell command can contain multiple operations. Character counts use the captured
 shell output and a single MCP text representation. They are not token costs.
 Review the original commands for false positives, especially batched diagnostics.
+A `delivery_warning` flags a possible conflict between the answer and changed pickup
+or review files. Check whether the answer was referring to Git staging.

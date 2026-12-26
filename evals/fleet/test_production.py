@@ -6,7 +6,7 @@ import unittest
 
 from agent_client import OUT, ROOT, digest, save
 from production import check_guides, config_args, context_checks
-from production_grade import bound_review, friction, modules, profile_calls, same_motion, trace, vendor_winner
+from production_grade import bound_review, delivery_warning, friction, modules, profile_calls, same_motion, trace, vendor_winner
 
 
 class ProductionTests(unittest.TestCase):
@@ -27,7 +27,9 @@ class ProductionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=OUT) as tmp:
             with self.assertRaisesRegex(ValueError, "Missing project guides"):
                 check_guides(Path(tmp))
-        self.assertIn("docs/agents.md", check_guides(ROOT))
+        guides = check_guides(ROOT)
+        self.assertIn("docs/agents.md", guides)
+        self.assertIn("CONTRIBUTING.md", guides)
         events = [dict(type="error", message="at capacity"), dict(type="error", message="HTTP 429")]
         calls = [dict(command="brc verify", exit_code=0,
                       aggregated_output='Cannot find path docs/README.md\n{"exit":2}')]
@@ -38,6 +40,9 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(result["mcp_exits"], [1])
         self.assertEqual(result["plan_chars"], 3)
         self.assertEqual(result["shell_errors"], 0)
+        calls[0]["aggregated_output"] = "Read docs/agents.md\nCannot find path skills/brc/SKILL.md"
+        second = friction(events, calls, items)
+        self.assertEqual((second["missing_skills"], second["missing_guides"]), (1, 0))
         for key in ("provider_capacity", "provider_rate_limits", "missing_guides"):
             self.assertEqual(result[key], 1)
 
@@ -93,6 +98,17 @@ class ProductionTests(unittest.TestCase):
                        dict(selected=dict(strategy="standard", module_sha256="runner-up"))):
             with self.assertRaises(ValueError):
                 vendor_winner({**report, **change}, limits, "source", "binary")
+
+    def test_ambiguous_staging_claim_only_flags_changed_outputs(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            case = Path(tmp)
+            save(case / "before.json", {"pickup/file": "same"})
+            save(case / "1.snapshot.json", {"pickup/file": "same", "review-old/new": "other"})
+            (case / "1.md").write_text("Nothing was staged.")
+            self.assertIsNone(delivery_warning(case, 1))
+            save(case / "1.snapshot.json", {"pickup/file": "new"})
+            self.assertIsNotNone(delivery_warning(case, 1))
 
     def test_scoped_delivery(self):
         state = {"pickup/Scene.rbxmx": "new", "pickup-old/Scene.rbxmx": "old",

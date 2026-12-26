@@ -65,7 +65,8 @@ def install(p, root):
     (p / "docs").mkdir()
     for file in (ROOT / "docs").glob("*.md"):
         shutil.copyfile(file, p / "docs" / file.name)
-    shutil.copyfile(ROOT / "Cargo.toml", p / "Cargo.toml")
+    for file in ("Cargo.toml", "CONTRIBUTING.md"):
+        shutil.copyfile(ROOT / file, p / file)
     exe = p / "target/release/brc.exe"
     exe.parent.mkdir(parents=True)
     shutil.copyfile(root / "target/release/brc.exe", exe)
@@ -82,7 +83,8 @@ def config_args(settings):
 
 def check_guides(project):
     guidance = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    guides = set(re.findall(r"\]\((docs/[^)#]+)", guidance))
+    guides = {file for file in re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", guidance)
+              if "://" not in file}
     missing = sorted(file for file in guides if not (project / file).is_file())
     if missing:
         raise ValueError(f"Missing project guides: {missing}")

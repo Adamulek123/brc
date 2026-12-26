@@ -63,29 +63,30 @@ def measure(a, b, regions=None, *, edges=False):
     side = min(height, width) // 8
     stride = side // 2
 
-    def metrics(x, y, w, h, exact=False):
+    def metrics(x, y, w, h, *, exact=False, area=None):
         r = np.s_[y : y + h, x : x + w]
-        area = union[r].sum()
-        if exact:
-            if left[r].sum() < 1:
-                raise ValueError("Region misses the source")
-            return {
-                "iou": float(overlap[r].sum() / area),
-                "color": float(error[r].sum() / area),
-            }
+        if exact and left[r].sum() < 1:
+            raise ValueError("Region misses the source")
+        if area is None:
+            area = union[r].sum()
+        iou = float(overlap[r].sum() / area)
+        color = float(error[r].sum() / area)
         return {
-            "iou": round(float(overlap[r].sum() / area), 6),
-            "color": round(float(error[r].sum() / area), 6),
+            "iou": iou if exact else round(iou, 6),
+            "color": color if exact else round(color, 6),
         }
 
     def starts(n):
         return sorted(set(range(0, n - side + 1, stride)) | {n - side})
 
     windows = []
+    columns = starts(width)
     for y in starts(height):
-        for x in starts(width):
-            if union[y : y + side, x : x + side].sum() >= side * side / 4:
-                windows.append(dict(x=x, y=y, size=side, **metrics(x, y, side, side)))
+        for x in columns:
+            area = union[y : y + side, x : x + side].sum()
+            if area >= side * side / 4:
+                values = metrics(x, y, side, side, area=area)
+                windows.append(dict(x=x, y=y, size=side, **values))
     result = {
         "frame": metrics(0, 0, width, height),
         "worst_color": max(windows, key=lambda r: r["color"], default=None),
@@ -137,9 +138,9 @@ def measure(a, b, regions=None, *, edges=False):
                 failures.append("color")
             if "min_edge_f1" in spec and values["edge_f1"] < spec["min_edge_f1"]:
                 failures.append("edge_f1")
-            if "edge_f1" in values:
-                values["failed_checks"] = failures
-            scores[name] = dict(**spec, **values, passed=not failures)
+            scores[name] = dict(
+                **spec, **values, failed_checks=failures, passed=not failures
+            )
         result.update(
             regions=scores, regions_passed=all(s["passed"] for s in scores.values())
         )
@@ -167,26 +168,29 @@ def review(work, policy=None, reference_dir=None, *, edges=False):
         if key in rows:
             raise ValueError("Duplicate case")
 
-        def load(label, case=case, name=key):
-            row = case[label]
-            image = work / row["image"]
-            if label == "source" and reference_dir is not None and name in policy:
-                # PNG metadata contains render time. Compare against the actual
-                # pinned pixels when a fresh render cannot match the file hash.
-                if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
-                    raise ValueError("Invalid reference name")
-                image = reference_dir / f"{name}-source.png"
+        def load(label, image, row=None):
             raw = image.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
-            if "png_sha256" in row and row["png_sha256"] != digest:
-                raise ValueError(f"Stale {label} PNG for {name}")
+            if row is not None and row.get("png_sha256", digest) != digest:
+                raise ValueError(f"Stale {label} PNG for {key}")
             try:
                 return read(io.BytesIO(raw)), digest
             except (OSError, ValueError, Image.DecompressionBombError) as exc:
-                raise ValueError(f"Invalid {label} PNG for {name}") from exc
+                raise ValueError(f"Invalid {label} PNG for {key}") from exc
 
-        a, source = load("source")
-        b, module = load("module")
+        src, mod = case["source"], case["module"]
+        a, source = load("source", work / src["image"], src)
+        if reference_dir is not None and key in policy:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", key):
+                raise ValueError("Invalid reference name")
+            if a[:, :, 3].sum() < 1:
+                raise ValueError(f"Empty source render for {key}")
+            # Use pinned pixels for scoring only after validating the fresh render.
+            pinned, source = load("pinned source", reference_dir / f"{key}-source.png")
+            if a.shape != pinned.shape:
+                raise ValueError(f"Source render size mismatch for {key}")
+            a = pinned
+        b, module = load("module", work / mod["image"], mod)
         regions = None
         if policy is not None and key in policy:
             entry = policy[key]
