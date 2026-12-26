@@ -31,6 +31,20 @@ Keep generated runs, downloaded models and local build artifacts out of commits.
 
 Explain the measured improvement and remaining failures in the pull request. Label preview, Blender and Studio results separately. Contributions to the original project code use the [MIT license](LICENSE).
 
+### Run a long command without polling
+
+From a persistent Node 20+ REPL at the checkout root, use `brc.run` if the agent tools are loaded, or import the runner directly. Use a trusted executable and a separate argument list. Close any running compiler worker before rebuilding it.
+
+```js
+const { run } = await import((await import("node:url")).pathToFileURL("scripts/agent-jobs.mjs").href)
+const tests = run("cargo", ["test", "--release", "--locked"])
+console.log(tests.log)
+```
+
+Review the diff or do independent work while the command runs. Keep its inputs stable. Read `tests.status()` for current progress and `await tests.done` when you need the outcome. Only `status: "passed"` indicates a successful command. The rest of the local checks still apply.
+
+Each job writes combined output to its own `runs/job-*/output.log` and publishes `result.json` on completion. Missing results are inconclusive. Keep the session open and check for a surviving process after an interruption. This runner has no interactive stdin, shell expansion or background notification after a session reset.
+
 ### Inspect recent diagnostics
 
 To check a saved UTF-8 log repeatedly in a persistent Node 20+ REPL, load the helper once from the checkout root. Substitute your actual log path.
