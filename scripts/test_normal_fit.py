@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 
-def relief(root):
+def relief(root, *, transmission=False):
     # Four smooth ridges on a 32 by 32 quad grid, with an initially flat map.
     verts = []
     uv = []
@@ -76,9 +76,13 @@ def relief(root):
         "bufferViews": views,
         "buffers": [{"byteLength": len(binary)}],
     }
+    if transmission:
+        ext = "KHR_materials_transmission"
+        glb["extensionsUsed"] = [ext]
+        glb["materials"][0]["extensions"] = {ext: {"transmissionFactor": 0.55}}
     d = json.dumps(glb).encode()
     d += (-len(d) % 4) * b" "
-    (root / "fan.glb").write_bytes(
+    (root / ("glass.glb" if transmission else "fan.glb")).write_bytes(
         b"glTF"
         + struct.pack("<III", 2, 28 + len(d) + len(binary), len(d))
         + b"JSON"
@@ -125,6 +129,27 @@ def check(exe, root):
     assert data(invoke({"fit": baked}, 0)["selected"]) == data(b)
     limited = invoke({"fit": {**baked, "texture_bytes": 16}}, 1)
     assert limited["selected"] is None
+
+    # An explicit reference forces serial execution even on this small GLB.
+    # Check both directions across a budget change and a failed row.
+    ref = batch[0]["result"]["control"]["reference"]
+    external = dict(job, coverage_control=False, reference=ref)
+    missing = dict(external, reference="missing.png")
+    for first, second, before, after in [(job, baked, a, b), (baked, job, b, a)]:
+        other = dict(external, bake_normals=second.get("bake_normals", False))
+        jobs = [first, dict(other, texture_bytes=0), other, missing, second]
+        rows = invoke(jobs, 2)["fits"]
+        assert [row["exit"] for row in rows] == [0, 1, 0, 2, 0]
+        assert data(rows[0]["result"]["selected"]) == data(before)
+        assert data(rows[2]["result"]["selected"]) == data(after)
+        assert data(rows[4]["result"]["selected"]) == data(after)
+
+    # Coalescing before scheduling could pair the third file with the fan
+    # and send its translucent pixels to the opaque-only renderer.
+    relief(root, transmission=True)
+    glass = dict(job, input="glass.glb")
+    tail = invoke([job, baked, glass], 0)["fits"][2]["result"]["selected"]
+    assert data(tail) == data(invoke({"fit": glass}, 0)["selected"])
 
     def automatic(texture_bytes):
         profile = {
