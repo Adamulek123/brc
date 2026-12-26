@@ -24,7 +24,7 @@ Cargo and Python must be on the REPL's PATH, or pass their absolute executable p
 
 Only `status: "passed"` means all checks passed. The first failure stops the sequence and reports its step, log and exit code, signal or startup error. Each run keeps its logs and final `result.json` in a fresh directory under `runs/`. If saving the result fails, `checks.done` reports failure even when the last command exited with code 0. Ignore any leftover `result.json.tmp`.
 
-Keep the REPL alive. If it resets, a child command may still be running. A missing or unreadable result is inconclusive. Confirm the old command has exited before retrying.
+Keep the REPL alive and save `checks.directory`. After a reset, import `readRun` from the same module and call `readRun(directory)`. It reads the final result or uses `pending.json` to identify the last step and log. A missing owner process means `interrupted`. If ownership or the result cannot be verified, it returns `incomplete`. A child may still be running in either case. Confirm it has exited before starting a fresh run.
 
 ## Read source ranges during an investigation
 

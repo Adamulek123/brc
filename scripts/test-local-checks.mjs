@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
@@ -12,6 +13,7 @@ function fixture(t) {
     const root = mkdtempSync(join(runs, "check test "))
     t.after(() => rmSync(root, { recursive: true }))
     mkdirSync(join(root, "scripts"))
+    copyFileSync(new URL("./run-state.mjs", import.meta.url), join(root, "scripts", "run-state.mjs"))
     const module = join(root, "scripts", "local-checks.mjs")
     copyFileSync(new URL("./local-checks.mjs", import.meta.url), module)
     for (const file of ["fmt", "clippy", "test", "build", "run",
@@ -26,13 +28,14 @@ const read = path => JSON.parse(readFileSync(path, "utf8"))
 
 test("reports live progress and preserves both preview gates", async t => {
     const { module } = fixture(t)
-    const { startChecks } = await import(module)
+    const { startChecks, readRun } = await import(module)
     const job = startChecks(commands)
     assert.equal(job.status().status, "running")
     const result = await job.done
     assert.equal(result.status, "passed")
     assert.equal(result.code, 0)
     assert.deepEqual(read(join(job.directory, "result.json")), result)
+    assert.deepEqual(readRun(job.directory), result)
     assert.deepEqual(job.status(), result)
     for (const step of ["focus", "full"]) {
         const flags = read(join(job.directory, step + ".log"))
@@ -81,6 +84,34 @@ test("an interrupted child stops the sequence", async t => {
     else assert.equal(result.signal, "SIGTERM")
     assert.equal(existsSync(join(job.directory, "clippy.log")), false)
     assert.deepEqual(read(join(job.directory, "result.json")), result)
+})
+
+test("a lost session leaves a recoverable, non-passing record", async t => {
+    const { module } = fixture(t)
+    const { readRun } = await import(module)
+    // End the owner before it can handle the child's close event.
+    const parent = spawnSync(process.execPath, ["--input-type=module", "-e", `
+        import { startChecks } from ${JSON.stringify(module.href)}
+        import { writeSync } from "node:fs"
+        const job = startChecks({ cargo: process.execPath, python: process.execPath })
+        writeSync(1, job.directory)
+        process.exit(0)
+    `], { encoding: "utf8", timeout: 10000 })
+    assert.equal(parent.status, 0, parent.stderr)
+    const directory = parent.stdout
+    assert.equal(existsSync(join(directory, "clippy.log")), false)
+    const state = readRun(directory)
+    assert.equal(state.status, "interrupted")
+    assert.equal(state.log, join(directory, "format.log"))
+    assert.equal(state.step, "format")
+    writeFileSync(join(directory, "result.json.tmp"), '{"status":"passed","code":0}')
+    assert.equal(readRun(directory).status, "interrupted")
+    writeFileSync(join(directory, "result.json"), "{")
+    assert.equal(readRun(directory).status, "incomplete")
+    const retry = (await import(module)).startChecks(commands)
+    assert.notEqual(retry.directory, directory)
+    assert.equal((await retry.done).status, "passed")
+    assert.equal(readRun(directory).status, "incomplete")
 })
 
 test("result publication failures fail the run and preserve startup errors", async t => {

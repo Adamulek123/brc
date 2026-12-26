@@ -3,6 +3,8 @@ import { spawn } from "node:child_process"
 import { closeSync, mkdirSync, mkdtempSync, openSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { recordStart } from "./run-state.mjs"
+export { readRun } from "./run-state.mjs"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 
@@ -28,6 +30,7 @@ export function startChecks({ cargo = "cargo", python = "python" } = {}) {
         for (const [step, file, ...args] of checks) {
             const log = join(directory, step + ".log")
             state = { step, log, status: "running" }
+            recordStart(directory, log, step)
             const result = await runStep(file, args, log)
             if (result.code !== 0) return { ...state, ...result, status: "failed" }
         }
