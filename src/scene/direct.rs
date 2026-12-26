@@ -24,18 +24,23 @@ pub(super) struct Import {
 impl Import {
     pub fn save(&self, dir: &Path) -> Result<()> {
         fs::create_dir(dir)?;
-        for (index, vertices) in self.samples.iter().enumerate() {
-            let bytes: Vec<u8> = vertices
-                .as_flattened()
-                .iter()
-                .flat_map(|x| x.to_le_bytes())
-                .collect();
-            fs::write(dir.join(format!("{index}-0.bin")), bytes)?;
-        }
+        write_samples(dir, &self.samples)?;
         fs::write(dir.join("atlas.bin"), &self.atlas)?;
         fs::write(dir.join("scene.brcstage"), serde_json::to_vec(&self.stage)?)?;
         Ok(())
     }
+}
+
+pub(super) fn write_samples(dir: &Path, samples: &[Vec<[f32; 6]>]) -> Result<()> {
+    for (index, vertices) in samples.iter().enumerate() {
+        let bytes: Vec<u8> = vertices
+            .as_flattened()
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        fs::write(dir.join(format!("{index}-0.bin")), bytes)?;
+    }
+    Ok(())
 }
 
 struct Pixels {
