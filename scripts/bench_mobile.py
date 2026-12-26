@@ -3,14 +3,18 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
+import signal
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Timer
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = {
@@ -42,35 +46,73 @@ def source(row, revision, fetch):
     return path
 
 
-def _finish(proc, timeout=120):
-    if sys.platform == "win32":
-        return proc.wait(timeout=timeout), None
-    import os
+def _launch(cmd, **kwargs):
+    # On POSIX the benchmark owns a fresh process group, even after its
+    # leader exits while a descendant still holds the worker pipes open.
+    return subprocess.Popen(cmd, start_new_session=os.name == "posix", **kwargs)
 
+
+def _kill(proc):
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    else:
+        proc.kill()
+
+
+@contextmanager
+def _deadline(proc, timeout):
+    """Cover blocking pipe I/O and the final wait with one deadline."""
+    expired = False
+
+    def abort():
+        nonlocal expired
+        expired = True
+        _kill(proc)
+
+    timer = Timer(timeout, abort)
+    timer.start()
+    try:
+        yield
+    except BaseException:
+        if not expired:
+            _kill(proc)
+        raise
+    finally:
+        timer.cancel()
+        timer.join()
+        if expired:
+            proc.wait()
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+
+
+def _reap(proc):
+    if sys.platform == "win32":
+        return proc.wait(), None
     _, status, usage = os.wait4(proc.pid, 0)
     proc.returncode = os.waitstatus_to_exitcode(status)
     return proc.returncode, usage
 
 
+def _finish(proc, timeout=120):
+    if sys.platform == "win32":
+        try:
+            return proc.wait(timeout=timeout), None
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
+    with _deadline(proc, timeout):
+        return _reap(proc)
+
+
 def _sample(proc, usage, raw, wall):
     if sys.platform == "win32":
-        import ctypes as c
+        from bench import process_memory
 
-        class Counters(c.Structure):
-            _fields_ = [
-                ("size", c.c_uint32),
-                ("faults", c.c_uint32),
-                ("peak", c.c_size_t),
-                ("other", c.c_size_t * 7),
-            ]
-
-        memory = Counters()
-        memory.size = c.sizeof(memory)
-        if not c.windll.psapi.GetProcessMemoryInfo(
-            c.c_void_p(int(proc._handle)), c.byref(memory), memory.size
-        ):
-            raise c.WinError()
-        peak = memory.peak
+        peak = process_memory(proc).peak_ws
     else:
         peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
     return {"wall_ms": round(wall, 3), "peak_bytes": peak, "reply_bytes": len(raw)}
@@ -78,9 +120,7 @@ def _sample(proc, usage, raw, wall):
 
 def invoke_ready(exe, work, request, *, allow_fit_errors=False, timeout=120):
     """Time one JSON Lines request after a capabilities handshake."""
-    from threading import Timer
-
-    with subprocess.Popen(
+    with _launch(
         [exe, "--worker"], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as proc:
 
@@ -89,9 +129,7 @@ def invoke_ready(exe, work, request, *, allow_fit_errors=False, timeout=120):
             proc.stdin.flush()
             return proc.stdout.readline()
 
-        timer = Timer(timeout, proc.kill)
-        timer.start()
-        try:
+        with _deadline(proc, timeout):
             handshake = json.loads(ask({"capabilities": True}))
             if handshake["exit"] != 0:
                 raise ValueError(handshake)
@@ -102,13 +140,7 @@ def invoke_ready(exe, work, request, *, allow_fit_errors=False, timeout=120):
             proc.stdin.close()
             if proc.stdout.read(1):
                 raise ValueError("unexpected worker output")
-        except BaseException:
-            proc.kill()
-            raise
-        finally:
-            timer.cancel()
-            timer.join()
-        code, usage = _finish(proc, timeout)
+            code, usage = _reap(proc)
         if code or not accepted(reply, allow_fit_errors):
             raise ValueError(reply)
         return reply["exit"], reply["result"], _sample(proc, usage, raw, wall)
@@ -133,7 +165,7 @@ def invoke(exe, work, request, *, allow_fit_errors=False, timeout=120):
         start = time.perf_counter_ns()
         inp.write(json.dumps(request).encode())
         inp.seek(0)
-        with subprocess.Popen(
+        with _launch(
             [exe, "--json", "-"], cwd=work, stdin=inp, stdout=out
         ) as proc:
             code, usage = _finish(proc, timeout)
@@ -148,41 +180,26 @@ def invoke(exe, work, request, *, allow_fit_errors=False, timeout=120):
 
 
 def trial(exe, path, measure=invoke):
+    # mobile_suite imports our transports. Load the verifier only for this harness.
+    from mobile_suite import require, sha, verify_fit
+
     with tempfile.TemporaryDirectory(dir=ROOT / ".local") as tmp:
         work = Path(tmp)
         spec = dict(POLICY, input=str(path))
         code, r, sample = measure(exe, work, {"fit": spec, "brief": True})
         selected = r["selected"]
-        assert bool(selected) == (code == 0)
+        require(r["visual"] == "compiler_control", "wrong visual strategy")
         modules = list(work.rglob("Scene.rbxmx"))
-        assert len(modules) == int(code == 0)
-        if selected:
-            assert selected["visual_passed"] and not selected["violations"]
-            p = work / selected["module"]
-            manifest = json.loads((p.parent / "manifest.json").read_bytes())
-            assert (
-                manifest["resources"]["actual"] == selected["actual"]
-                and manifest["gate_passed"]
+        require(len(modules) == int(code == 0), "unexpected module count")
+        module = modules[0] if modules else None
+        if module is not None:
+            require(
+                selected is not None
+                and (work / selected["module"]).resolve(strict=True) == module.resolve(),
+                "selected path differs from created module",
             )
-            assert (
-                manifest["source_sha256"]
-                == hashlib.sha256(path.read_bytes()).hexdigest()
-            )
-            for field, key in [
-                ("triangles", "triangles"),
-                ("texture_rgba_bytes", "texture_bytes"),
-                ("packet_bytes", "packet_bytes"),
-                ("mesh_parts", "parts"),
-            ]:
-                assert selected["actual"][field] <= spec[key]
-            assert (
-                selected["metrics"]["iou"] >= 0.95
-                and selected["metrics"]["color"] <= 0.06
-            )
-            digest = hashlib.sha256(p.read_bytes()).hexdigest()
-        else:
-            assert r["gate_passed"] is False or r["resource_passed"] is False
-            digest = None
+        model = {"path": path, "sha256": sha(path)}
+        verified = verify_fit(model, "tight", work, module, code, r, limits=POLICY)
 
         def costs(row):
             return {
@@ -203,7 +220,7 @@ def trial(exe, path, measure=invoke):
             "exit": code,
             "control": {k: v for k, v in control.items() if k != "reference"},
             "selected": costs(selected) if selected else None,
-            "module_sha256": digest,
+            "module_sha256": verified.get("module_sha256"),
             "misses": list(map(costs, r["candidates"])),
         }, sample
 
@@ -217,6 +234,7 @@ def main():
     args = parser.parse_args()
     measure = invoke_ready if args.ready_worker else invoke
     exe = args.exe.resolve(strict=True)
+    binary_digest = hashlib.sha256(exe.read_bytes()).hexdigest()
     pins = json.loads((ROOT / "assets/library/sources.json").read_bytes())
     files = [
         source(row, pins["revision"], args.fetch) for row in pins["models"].values()
@@ -228,6 +246,8 @@ def main():
             item = results.setdefault(path.stem, {"evidence": evidence, "samples": []})
             assert item["evidence"] == evidence, f"unstable output {path.stem}"
             item["samples"].append(sample)
+    if hashlib.sha256(exe.read_bytes()).hexdigest() != binary_digest:
+        raise ValueError("compiler changed during benchmark")
     for row in results.values():
         samples = row["samples"]
         row["median_ms"] = statistics.median(s["wall_ms"] for s in samples)
@@ -244,7 +264,7 @@ def main():
                 "system": platform.platform(),
                 "transport": "ready-worker" if args.ready_worker else "fresh-process",
                 "cpu": platform.machine(),
-                "binary_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
+                "binary_sha256": binary_digest,
                 "revision": pins["revision"],
                 "policy": POLICY,
                 "results": results,
@@ -255,4 +275,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("bench_mobile requires assertions. Run without -O.")
     main()

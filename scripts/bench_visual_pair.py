@@ -8,11 +8,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from bench_mobile import ROOT, _finish, _sample
+from bench_mobile import ROOT, _deadline, _launch, _reap, _sample
 from mobile_suite import packet_cost, require, sha
 
 
-def convert(exe, job, scratch):
+def convert(exe, job, scratch, *, timeout=600):
     with tempfile.TemporaryDirectory(dir=scratch) as cwd:
         cmd = [
             exe,
@@ -24,9 +24,10 @@ def convert(exe, job, scratch):
             "--json",
         ]
         start = time.perf_counter_ns()
-        with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE) as proc:
-            raw = proc.stdout.read()
-            code, usage = _finish(proc, 600)
+        with _launch(cmd, cwd=cwd, stdout=subprocess.PIPE) as proc:
+            with _deadline(proc, timeout):
+                raw = proc.stdout.read()
+                code, usage = _reap(proc)
             reply = json.loads(raw)
             elapsed = (time.perf_counter_ns() - start) / 1e6
             sample = _sample(proc, usage, raw, elapsed)
@@ -71,7 +72,6 @@ def compare(paths, rounds, scratch):
                     label,
                     {"module_sha256": job["module_sha256"], "cost": size, "trials": []},
                 )
-                require(group["cost"] == size, "costs changed")
                 group["trials"].append(sample)
             print(
                 i + 1,
@@ -81,11 +81,12 @@ def compare(paths, rounds, scratch):
             )
     for label, (exe, _) in paths.items():
         require(sha(exe) == report["binaries"][label], "compiler changed")
-        for key, row in report["rows"].items():
-            require(
-                sha(Path(jobs[label][key]["source"])) == row["source_sha256"],
-                "source changed",
-            )
+    for key, row in report["rows"].items():
+        require(
+            sha(Path(jobs["before"][key]["source"])) == row["source_sha256"],
+            "source changed",
+        )
+        for label in paths:
             group = row[label]
             for field in ("wall_ms", "peak_bytes"):
                 group[field] = statistics.median(t[field] for t in group["trials"])

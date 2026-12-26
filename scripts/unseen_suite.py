@@ -7,26 +7,30 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
-from check_visual_release import validate
-from edge_suite import compare_models
-from mobile_suite import ROOT, packet_cost, require, sha, verify_fit
+from check_visual_release import CAPS, check_views, validate
+from edge_suite import check_strategy, compare_models, run_fit
+from mobile_suite import ROOT, packet_cost, require, sha, valid_fraction, verify_fit
 from production_polyhaven import verify
+from production_suite import check_miss
+from quality_fit import render_job
 
 PINS = ROOT / "assets/production/unseen.json"
 
 
 def models(fetch):
     source = json.loads(PINS.read_bytes())["models"]
-    known = {
-        m["sha256"]
+    previous = {
+        file: json.loads((ROOT / "assets" / (file + ".json")).read_bytes())["models"]
         for file in (
             "edge/sources",
             "production/khronos",
             "production/polyhaven",
             "mobile/sources",
         )
-        for m in json.loads((ROOT / "assets" / (file + ".json")).read_bytes())["models"]
     }
+    known = {m["sha256"] for group in previous.values() for m in group}
+    assets = {m["asset"] for m in previous["production/polyhaven"]}
+    assets.update(m["id"] for m in previous["edge/sources"])
     require(
         len(source) == 30
         and all(len({m[k] for m in source}) == 30 for k in ("asset", "sha256", "id")),
@@ -35,11 +39,57 @@ def models(fetch):
     for m in source:
         require(
             m["sha256"] not in known
+            and m["asset"] not in assets
             and m["id"] == "ph-" + m["asset"].replace("_", "-"),
             "overlap or unexpected ID",
         )
+    for m in source:
         verify(m, fetch)
     return source
+
+
+def check_refusal(row):
+    misses = row.get("misses")
+    require(
+        isinstance(misses, list) and misses and row["attempts"] == len(misses),
+        "missing refusal evidence",
+    )
+    attempts = Counter()
+    for miss in misses:
+        require(
+            isinstance(miss, dict)
+            and {"budget", "atlas_size", "violations", "actual", "metrics", "coverage"}
+            <= miss.keys()
+            and type(miss["budget"]) is int
+            and type(miss["atlas_size"]) is int,
+            "incomplete refusal",
+        )
+        attempts[miss["budget"], miss["atlas_size"]] += 1
+        check_miss(miss, CAPS)
+        metrics, coverage = miss["metrics"], miss["coverage"]
+        if metrics is None:
+            require(coverage is None, "unexpected score on budget refusal")
+            continue
+        require(
+            isinstance(metrics, dict)
+            and isinstance(coverage, dict)
+            and all(
+                valid_fraction(metrics.get(k)) and coverage.get(k) == metrics[k]
+                for k in ("iou", "color")
+            )
+            and type(coverage.get("union_samples")) is int
+            and 0 < coverage["union_samples"] <= 4 * 256**2
+            and (metrics["iou"] < 0.95 or metrics["color"] > 0.06),
+            "unexplained visual refusal",
+        )
+    # Each transfer may get one additional attempt without normal transfer.
+    expected = {
+        (CAPS["triangles"] // d, n) for d in (1, 2, 4) for n in (256, 128, 64, 32)
+    }
+    require(
+        attempts.keys() == expected and max(attempts.values()) <= 2,
+        "incomplete fit search",
+    )
 
 
 def check_regressions(rows, inputs, pin):
@@ -51,17 +101,15 @@ def check_regressions(rows, inputs, pin):
     )
     for key, row in rows.items():
         require(row["source_sha256"] == expected[key], "source identity mismatch")
+        previous = pin["rows"][key]
         if row["status"] == "refused":
-            require(
-                row.get("misses") and row["attempts"] == len(row["misses"]),
-                "missing refusal evidence",
-            )
+            check_refusal(row)
         else:
-            validate(row)
+            validate(row, previous.get("directions"))
+            if previous["status"] != "refused":
+                check_views(key, row, previous)
         if row["status"] != "passed":
-            require(
-                row["status"] == pin["rows"][key]["status"], f"new failure on {key}"
-            )
+            require(row["status"] == previous["status"], f"new failure on {key}")
             print(f"::warning::{key} remains unapproved ({row['status']}).")
 
 
@@ -78,32 +126,19 @@ def run(exe, work, blender, fetch, regression):
         folder = work / key
         folder.mkdir()
         src = ROOT / model["path"]
-        proc = subprocess.run(
-            [exe, "optimize", src, *opts],
-            cwd=folder,
-            check=False,
-            stdout=subprocess.PIPE,
-            timeout=300,
-        )
-        (folder / "reply.json").write_bytes(proc.stdout)
-        reply = json.loads(proc.stdout)
-        require(proc.returncode == reply["exit"], "bad exit code")
-        if proc.returncode == 2:
+        code, reply = run_fit(folder, [exe, "optimize", src, *opts], timeout=300)
+        require(sha(src) == model["sha256"], "source changed during fit")
+        if code == 2:
             rows[key] = {"source_sha256": model["sha256"], "status": "error"}
             print(key, reply.get("error"), flush=True)
             continue
         r = reply["result"]
-        require(
-            r["visual"] == "coverage_control" and r["policy"]["source"] == "builtin",
-            "wrong mode",
-        )
+        check_strategy(r, automatic=True)
         path = folder / "selected.rbxmx"
-        row = rows[key] = verify_fit(
-            model, "standard", folder, path, proc.returncode, r
-        )
+        row = rows[key] = verify_fit(model, "standard", folder, path, code, r)
         row["source_sha256"] = model["sha256"]
         print(key, row["status"], flush=True)
-        if proc.returncode:
+        if code:
             continue
         row["packet_sha256"] = packet_cost(path)[1]
         verified = json.loads(
@@ -116,18 +151,8 @@ def run(exe, work, blender, fetch, regression):
             and verified["packet_sha256"] == row["packet_sha256"],
             "invalid verified module",
         )
-        jobs.append(
-            {
-                "id": key,
-                "source": str(src),
-                "module": str(path),
-                "source_sha256": model["sha256"],
-                "module_sha256": sha(path),
-                "packet_sha256": row["packet_sha256"],
-            }
-        )
-    if jobs:
-        compare_models(blender, work, jobs, rows)
+        jobs.append(render_job(key, src, path, row))
+    compare_models(blender, work, jobs, rows)
     require(
         sha(exe) == binary and sha(PINS) == manifest,
         "compiler or source manifest changed",

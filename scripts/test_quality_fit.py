@@ -7,10 +7,12 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
 import check_visual_release as release
+import edge_suite
 import quality_fit as fit
 
 
@@ -28,7 +30,8 @@ def lighting(color=0.01):
                 "color": color,
                 "passed": color <= 0.06,
             }
-            for pitch, yaw, scale in sorted(fit.VIEWS)
+            for pitch, yaw in ((-15, 20), (35, 115), (60, 230))
+            for scale in (0.25, 1.0)
         ],
     }
 
@@ -42,25 +45,6 @@ def geometry(row):
 
 
 class QualitySearch(unittest.TestCase):
-    def test_details_are_bound_to_the_actual_module(self):
-        key = "ph-drill-press-01"
-        hashes = {"source_sha256": "a" * 64, "module_sha256": "b" * 64}
-        report = {"rows": {key: hashes}}
-        policy = {key: {"regions": {"side-plate": {}}}}
-        region = {"passed": True, "failed_checks": []}
-        case = dict(hashes, regions={"side-plate": region})
-        details = {"cases": {key: case}}
-        self.assertTrue(release.check_details(report, details, policy))
-        region["passed"] = False
-        region["failed_checks"] = ["edge_f1"]
-        with self.assertRaisesRegex(ValueError, "close-up regression"):
-            release.check_details(report, details, policy)
-        region["passed"] = True
-        region["failed_checks"] = []
-        case["module_sha256"] = "c" * 64
-        with self.assertRaisesRegex(ValueError, "stale"):
-            release.check_details(report, details, policy)
-
     def setUp(self):
         scratch = fit.ROOT / ".local" / "quality-tests"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -101,19 +85,31 @@ class QualitySearch(unittest.TestCase):
                 module_sha256=fit.sha(path),
                 packet_sha256="b" * 64,
             )
-            return {"id": key, "module": str(path), "module_sha256": fit.sha(path)}
+            return {
+                "id": key, "source": model["path"], "module": str(path),
+                "module_sha256": row["module_sha256"],
+            }
 
         def views(blender, workspace, jobs, rows, colors):
             self.assertTrue(colors)
-            self.assertEqual(len(jobs), len(scores))
-            for row in rows.values():
-                geometry(row)
+            self.assertEqual(workspace, self.work)
+            self.assertCountEqual([job["id"] for job in jobs], scores)
+            for job in jobs:
+                geometry(rows[job["id"]])
 
         def render(args, **kwargs):
             self.assertIn("--straight-alpha", args)
-            for key, score in scores.items():
-                (self.work / key / "lighting.json").write_text(
-                    json.dumps(lighting(score)), encoding="utf-8"
+            workspace = Path(args[args.index("--") + 1])
+            self.assertEqual(workspace, self.work)
+            self.assertEqual(kwargs["cwd"], workspace)
+            jobs = json.loads((workspace / "lights.json").read_bytes())
+            self.assertCountEqual([job["id"] for job in jobs], scores)
+            for job in jobs:
+                key = job["id"]
+                self.assertEqual(Path(job["source"]), self.src)
+                self.assertEqual(Path(job["module"]), workspace / key / "candidate.rbxmx")
+                (workspace / key / "lighting.json").write_text(
+                    json.dumps(lighting(scores[key])), encoding="utf-8"
                 )
             if mutate:
                 (self.work / "standard" / "candidate.rbxmx").write_bytes(b"edited")
@@ -138,6 +134,10 @@ class QualitySearch(unittest.TestCase):
         with self.assertRaises(ValueError):
             fit.choose({"standard": {}, "adaptive": {}}, True)
 
+    def test_adaptive_beats_passing_bake(self):
+        result = self.trial(0, {"standard": 0.06, "adaptive": 0.03, "baked": 0.05})
+        self.assertEqual(result["selected"]["strategy"], "adaptive")
+
     def test_select_lowest_error_and_stable_tie(self):
         result = self.trial(0, {"standard": 0.06, "adaptive": 0.03})
         self.assertEqual(result["selected"]["strategy"], "adaptive")
@@ -145,19 +145,30 @@ class QualitySearch(unittest.TestCase):
             fit.sha(Path(result["selected"]["module"])),
             result["selected"]["module_sha256"],
         )
-        rows = json.loads((self.work / "report.json").read_bytes())["rows"]
-        rows["standard"] = rows["adaptive"]
+        report = self.work / "report.json"
+        original = report.read_bytes()
+        adaptive = json.loads(original)["rows"]["adaptive"]
+        rows = {"adaptive": adaptive, "standard": deepcopy(adaptive)}
         self.assertEqual(fit.choose(rows), "standard")
-        self.invoke(2)  # Existing evidence cannot be replaced
+        adaptive["actual"]["packet_bytes"] -= 1
+        self.assertEqual(fit.choose(rows), "adaptive")
+        with patch.object(fit, "search") as search:
+            refused = self.invoke(2)
+            search.assert_not_called()
+        self.assertNotIn("evidence", refused)
+        self.assertEqual(report.read_bytes(), original)
 
     def test_no_pass_preserves_every_miss(self):
-        result = self.trial(1, {"standard": 0.061, "adaptive": 0.2})
-        self.assertEqual(
-            [r["status"] for r in result["rows"].values()], ["lighting"] * 2
-        )
-        rows = json.loads((self.work / "report.json").read_bytes())["rows"]
-        for row in rows.values():
-            self.assertEqual(len(row["cycles"]["views"]), 6)
+        scores = {"standard": 0.061, "adaptive": 0.2}
+        result = self.trial(1, scores)
+        saved = json.loads((self.work / "report.json").read_bytes())
+        for report in (result, saved):
+            self.assertEqual(report["rows"].keys(), scores.keys())
+            for row in report["rows"].values():
+                self.assertEqual(row["status"], "lighting")
+        for key, color in scores.items():
+            views = saved["rows"][key]["cycles"]["views"]
+            self.assertEqual([v["color"] for v in views], [color] * 6)
 
     def test_changed_module_invalidates_search(self):
         self.trial(2, {"standard": 0.01, "adaptive": 0.02}, mutate=True)
@@ -196,6 +207,25 @@ class QualitySearch(unittest.TestCase):
 
 
 class ReleaseGate(unittest.TestCase):
+    def test_details_are_bound_to_the_actual_module(self):
+        key = "ph-drill-press-01"
+        hashes = {"source_sha256": "a" * 64, "module_sha256": "b" * 64}
+        report = {"rows": {key: hashes}}
+        policy = {key: {"regions": {"side-plate": {}}}}
+        region = {"passed": True, "failed_checks": []}
+        case = dict(hashes, regions={"side-plate": region})
+        details = {"cases": {key: case}}
+        self.assertTrue(release.check_details(report, details, policy))
+        region["passed"] = False
+        region["failed_checks"] = ["edge_f1"]
+        with self.assertRaisesRegex(ValueError, "close-up regression"):
+            release.check_details(report, details, policy)
+        region["passed"] = True
+        region["failed_checks"] = []
+        case["module_sha256"] = "c" * 64
+        with self.assertRaisesRegex(ValueError, "stale"):
+            release.check_details(report, details, policy)
+
     def test_existing_lamp_miss_does_not_hide_new_failures(self):
         baseline = release.PIN.with_name("visual-details-windows.json")
         details = json.loads(baseline.read_bytes())
@@ -355,6 +385,57 @@ class ReleaseGate(unittest.TestCase):
                 mutate(report)
                 with self.assertRaises(ValueError):
                     release.check(report, require_repairs=False)
+
+
+class ReleaseEvidence(unittest.TestCase):
+    def setUp(self):
+        path = release.PIN.with_name("visual-fittings-windows.json")
+        self.report = json.loads(path.read_bytes())
+
+    def test_require_camera_scope_output_hashes_and_derived_scores(self):
+        key = "khronos-carconcept"
+        for branch in ("rows", "standard_retry"):
+            for change in (
+                lambda r: r["directions"].reverse(),
+                lambda r: r.update(directions=[[1, 0, 0]] * 5),
+                lambda r: r["base_color"].update(scope="other"),
+                lambda r: r.pop("module_sha256"),
+                lambda r: r.update(packet_sha256="g" * 64),
+                lambda r: r.update(worst_fraction=-1),
+                lambda r: r.update(independent_only="unknown"),
+            ):
+                report = deepcopy(self.report)
+                change(report[branch][key])
+                with self.subTest(branch=branch, change=change), self.assertRaises(ValueError):
+                    with redirect_stdout(io.StringIO()):
+                        release.check(report)
+
+    def test_retry_cannot_lose_a_passing_light(self):
+        row = self.report["standard_retry"]["khronos-carconcept"]
+        dim = next(
+            v for v in row["cycles"]["views"]
+            if v["pitch"] == -15 and v["light_scale"] == 0.25
+        )
+        self.assertTrue(dim["passed"])
+        dim.update(color=0.061, passed=False)
+        with (
+            redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(ValueError, "lost lighting color"),
+        ):
+            release.check(self.report)
+
+    def test_wrong_automatic_mode(self):
+        result = dict(
+            adaptive=True, bake_normals=True, visual="coverage_control",
+            policy=dict(source="builtin", target="roblox-mobile", profile="standard"),
+        )
+        edge_suite.check_strategy(result, automatic=True)
+        for key in ("profile", "target", "source"):
+            bad = dict(result, policy={**result["policy"], key: "wrong"})
+            with self.assertRaisesRegex(ValueError, "policy"):
+                edge_suite.check_strategy(bad, automatic=True)
+        with self.assertRaisesRegex(ValueError, "strategy"):
+            edge_suite.check_strategy(dict(result, visual="disabled"), automatic=True)
 
 
 if __name__ == "__main__":

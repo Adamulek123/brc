@@ -2,9 +2,12 @@
 
 import argparse
 import json
+import math
+import re
 from pathlib import Path
 
 from mobile_suite import ROOT, require, sha
+from production_suite import resource_limits
 from quality_fit import STANDARD, score
 
 PIN = ROOT / "docs/measurements/automatic-production-windows.json"
@@ -20,20 +23,34 @@ REPAIRED = {
 REPAIRED_DETAILS = {
     "khronos-stainedglasslamp": {"foot-engraving", "lattice", "glass-pattern"}
 }
-CAPS = {
-    "triangles": STANDARD["triangles"],
-    "mesh_parts": STANDARD["parts"],
-    "texture_rgba_bytes": STANDARD["texture_bytes"],
-    "packet_bytes": STANDARD["packet_bytes"],
-}
+CAPS = resource_limits(STANDARD)
 
 
-def validate(row):
+def validate(row, expected_directions=None):
     base = row["base_color"]
+    directions = row.get("directions", [])
     require(
-        len(row["views"]) == len(base["ious"]) == len(base["colors"]) == 5,
+        len(row["views"]) == len(base["ious"]) == len(base["colors"]) == 5
+        and isinstance(directions, list)
+        and len(directions) == 5
+        and all(
+            isinstance(d, list)
+            and len(d) == 3
+            and all(type(x) in (float, int) and math.isfinite(x) for x in d)
+            and any(d)
+            for d in directions
+        )
+        and len({tuple(d) for d in directions}) == 5
+        and (expected_directions is None or directions == expected_directions)
+        and base.get("scope") == "opaque_base_color",
         "incomplete independent views",
     )
+    for field in ("module_sha256", "packet_sha256"):
+        digest = row.get(field)
+        require(
+            isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest),
+            f"invalid {field}",
+        )
     status = "passed"
     if min(row["views"]) < 0.95:
         status = "silhouette"
@@ -46,7 +63,10 @@ def validate(row):
     require(checked["status"] == row["status"], "inconsistent visual result")
     require(
         base["passed"] is (min(base["ious"]) >= 0.95 and max(base["colors"]) <= 0.06)
-        and all(row[k] == checked[k] for k in ("worst_color", "worst_iou")),
+        and all(
+            row.get(k) == checked[k]
+            for k in ("worst_color", "worst_iou", "independent_only", "worst_fraction")
+        ),
         "inconsistent view summary",
     )
     require(
@@ -91,17 +111,16 @@ def check(report, *, require_repairs=True):
     )
     for key, row in rows.items():
         method = "automatic"
-        validate(row)
+        validate(row, pin["rows"][key]["directions"])
         require(row["source_sha256"] == expected[key] and "decisions" in row, key)
         if row["status"] != "passed":
             require(
-                row["status"] in {"lighting", "color", "silhouette", "color_coverage"}
-                and row["status"] == pin["rows"][key]["status"],
+                row["status"] == pin["rows"][key]["status"],
                 f"new automatic miss on {key}",
             )
             method = "standard"
             row = report["standard_retry"][key]
-            validate(row)
+            validate(row, pin["standard_retry"][key]["directions"])
             require(row["source_sha256"] == expected[key], key)
         if row["status"] != "passed":
             method = None
@@ -127,6 +146,7 @@ def check(report, *, require_repairs=True):
         if pin["verified"][k] is not None or pin["standard_retry"][k]["status"] != v
     }
     require(not unexpected, f"production regressions: {unexpected}")
+    retry_pins = [pin]
     if require_repairs:
         regressions = sorted(
             k for k in REPAIRED if report["verified"][k] != "automatic"
@@ -161,11 +181,24 @@ def check(report, *, require_repairs=True):
         )
         for key, row in rows.items():
             check_views(key, row, recovered["rows"][key])
+        retry_pins.extend((previous, recovered))
+    for key, row in report["standard_retry"].items():
+        for earlier in retry_pins:
+            if key in earlier["standard_retry"]:
+                check_views(key, row, earlier["standard_retry"][key])
     return not failures
 
 
 def check_views(key, row, previous):
-    """Keep passing angles even on assets that still miss another light."""
+    """Keep each passing metric even when the asset still fails another view."""
+    for label, before, after, limit in (
+        ("silhouette", previous["views"], row["views"], 0.95),
+        ("coverage", previous["base_color"]["ious"], row["base_color"]["ious"], 0.95),
+        ("color", previous["base_color"]["colors"], row["base_color"]["colors"], 0.06),
+    ):
+        for direction, old, new in zip(row["directions"], before, after, strict=True):
+            lost = old <= limit < new if label == "color" else old >= limit > new
+            require(not lost, f"lost {label} on {key} {direction}")
 
     def angles(result):
         return {
@@ -276,10 +309,12 @@ if __name__ == "__main__":
     report = json.loads(args.report.read_bytes())
     passed = check(report)
     if args.details:
-        from detail_review import review
+        from detail_review import review, unique_fields
 
         refs = ROOT / "docs/edge"
-        policy = json.loads((refs / "detail-regions.json").read_bytes())
+        policy = json.loads(
+            (refs / "detail-regions.json").read_bytes(), object_pairs_hook=unique_fields
+        )
         details = review(args.details, policy, refs, edges=True)
         path = args.details / "regions.json"
         encoded = json.dumps(details, indent=2, allow_nan=False)

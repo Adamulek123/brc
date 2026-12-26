@@ -7,8 +7,9 @@ import tempfile
 from pathlib import Path
 
 from bench_mobile import invoke, invoke_ready
-from mobile_suite import ROOT, packet_cost, require, sha
+from mobile_suite import POLICIES, ROOT, packet_cost, require, sha
 from production_polyhaven import verify
+from production_suite import resource_limits
 
 
 def measure(exe, model, identity, request):
@@ -34,6 +35,8 @@ def measure(exe, model, identity, request):
         module = folder / selection["module"]
         manifest = json.loads(module.with_name("manifest.json").read_bytes())
         cost, packet = packet_cost(module)
+        for field, limit in resource_limits(POLICIES["standard"]).items():
+            require(0 < cost[field] <= limit, f"draft over {field} limit")
         require(
             manifest["source_sha256"] == model["sha256"]
             and selection["actual"] == cost,

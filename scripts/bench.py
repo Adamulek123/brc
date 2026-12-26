@@ -1,5 +1,8 @@
-"""Measure a Windows release executable, including process startup and all evidence writes."""
-from ctypes import Structure, POINTER, byref, c_size_t, sizeof, windll
+"""Time Windows release binaries including startup and evidence writes.
+
+Comparisons run uncached. A single executable uses its default cache policy.
+"""
+from ctypes import Structure, POINTER, WinError, byref, c_size_t, sizeof, windll
 from ctypes.wintypes import BOOL, DWORD, HANDLE
 from pathlib import Path
 import argparse
@@ -16,9 +19,23 @@ class Memory(Structure):
                                     'peak_nonpaged', 'nonpaged', 'commit', 'peak_commit')]
 
 
-stats = windll.psapi.GetProcessMemoryInfo
+# Keep the signature local to this Memory type, even if loaded as __main__ too.
+stats = windll.psapi['GetProcessMemoryInfo']
 stats.argtypes = [HANDLE, POINTER(Memory), DWORD]
 stats.restype = BOOL
+
+
+def process_memory(proc):
+    mem = Memory(size=sizeof(Memory))
+    if not stats(int(proc._handle), byref(mem), mem.size):
+        raise WinError()
+    return mem
+
+
+def control_flags(exe):
+    # The original cfbd5cd CLI predates caching and rejects --no-cache.
+    help_text = subprocess.check_output([exe, '--help'])
+    return ['--no-cache'] if b'--no-cache' in help_text.split() else []
 
 
 def measure(exe, name, extra):
@@ -29,20 +46,26 @@ def measure(exe, name, extra):
         elapsed = (time.perf_counter() - start) * 1000
         if child.returncode:
             raise RuntimeError(log)
-        mem = Memory(size=sizeof(Memory))
-        if not stats(int(child._handle), byref(mem), mem.size):
-            raise OSError("GetProcessMemoryInfo failed")
+        mem = process_memory(child)
     root = Path('runs') / name
     report = json.loads((root / 'report.json').read_bytes())
     if not report['gate_passed'] or report['completed'] != report['selected']:
         raise RuntimeError(log)
     frames = len(json.loads((root / 'scores.json').read_bytes())['frames'])
-    result = dict(name=name, wall_ms=round(elapsed, 2), engine_ms=report['ms'], frames=frames,
-                  reused=report.get('reused', 0),
-                  peak_ws=mem.peak_ws, peak_commit=mem.peak_commit)
+    return record(name, elapsed, report['ms'], frames, report.get('reused', 0), mem)
+
+
+def record(name, wall_ms, engine_ms, frames, reused, mem):
+    result = dict(name=name, wall_ms=round(wall_ms, 2), engine_ms=engine_ms, frames=frames,
+                  reused=reused, peak_ws=mem.peak_ws, peak_commit=mem.peak_commit)
     print(result, flush=True)
-    (root/'timing.json').write_text(json.dumps(result, indent=2))
+    (Path('runs') / name / 'timing.json').write_text(json.dumps(result, indent=2))
     return result
+
+
+def medians(results):
+    return {k: statistics.median(r[k] for r in results)
+            for k in ('wall_ms', 'engine_ms', 'peak_ws', 'peak_commit')}
 
 
 def outputs(name):
@@ -56,20 +79,38 @@ def outputs(name):
     return files
 
 
-if __name__ == '__main__':
+def verify_outputs(groups):
+    names = (row['name'] for group in groups for row in group)
+    reference = outputs(next(names))
+    compared = False
+    for name in names:
+        files = outputs(name)
+        diff = [str(p) for p in files.keys() | reference.keys() if files.get(p) != reference.get(p)]
+        if diff:
+            raise RuntimeError(f"{name} differs in {len(diff)} files, including {diff[:5]}")
+        compared = True
+    if compared:
+        print(f'{len(reference)} identical outputs per run')
+    else:
+        print('Only one run, no cross-run comparison')
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('executables', type=Path, nargs='+')
     parser.add_argument('--repeat', type=int, default=3)
     parser.add_argument('--label', default='perf')
-    parser.add_argument('--cold', action='store_true', help='disable cache for candidate executables')
+    parser.add_argument('--cold', action='store_true', help='also disable cache for a single executable')
     parser.add_argument('--both', action='store_true', help='time both uncached and warmed candidate')
     parser.add_argument('--verify', action='store_true', help='compare all output bytes after timing')
     args = parser.parse_args()
     if args.repeat < 1 or (args.both and (args.cold or len(args.executables) != 2)):
         parser.error('use positive repeats and exactly two executables with --both (without --cold)')
-    modes = [(exe, ['--no-cache'] if (j or len(args.executables) == 1) and (args.cold or args.both) else [])
-             for j, exe in enumerate(args.executables)]
+    uncached = args.cold or len(args.executables) > 1
+    modes = [(exe, control_flags(exe) if uncached else []) for exe in args.executables]
     if args.both:
+        if not modes[1][1]:
+            parser.error('--both requires a cache-capable candidate')
         modes.append((args.executables[1], []))
         measure(args.executables[1], f'{args.label}-prime', [])
     times = [[] for _ in modes]
@@ -77,18 +118,15 @@ if __name__ == '__main__':
         for j in (range(len(times)) if i % 2 == 0 else reversed(range(len(times)))):
             exe, extra = modes[j]
             result = measure(exe, f'{args.label}-{j}-{i}', extra)
-            if args.both and result['reused'] != (result['frames'] if j == 2 else 0):
+            warmed = args.both and j == 2
+            if uncached and result['reused'] != (result['frames'] if warmed else 0):
                 raise RuntimeError(f"Unexpected reuse in {result['name']}")
             times[j].append(result)
     for (exe, extra), results in zip(modes, times):
-        print(exe, extra, {k: statistics.median(r[k] for r in results)
-                    for k in ('wall_ms','engine_ms','peak_ws','peak_commit')})
+        print(exe, extra, medians(results))
     if args.verify:
-        reference = outputs(times[0][0]['name'])
-        for results in times:
-            for result in results:
-                files = outputs(result['name'])
-                diff = [str(p) for p in files.keys() | reference.keys() if files.get(p) != reference.get(p)]
-                if diff:
-                    raise RuntimeError(f"{result['name']} differs in {len(diff)} files, including {diff[:5]}")
-        print(f'{len(reference)} identical outputs per run')
+        verify_outputs(times)
+
+
+if __name__ == '__main__':
+    main()

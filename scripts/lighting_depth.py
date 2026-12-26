@@ -5,30 +5,30 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lighting_noise import digest
+from lighting_noise import verify
 from verify_lighting import compare, measure, read_png
 
 
-def verify(job, hashes):
-    for name in ("source", "module"):
-        field = name + "_sha256"
-        if job[field] != hashes[field] or digest(job[name]) != hashes[field]:
-            raise ValueError(f"{job['id']} {name} differs from screened artifact")
+def selected_jobs(folder, keys):
+    if not keys or len(set(keys)) != len(keys):
+        raise ValueError("specify distinct model IDs")
+    rows = json.loads((folder / "report.json").read_bytes())["rows"]
+    jobs = json.loads((folder / "lights.json").read_bytes())
+    selected = {}
+    for key in keys:
+        if Path(key).name != key or key in ("", ".", ".."):
+            raise ValueError("invalid model ID")
+        (job,) = [j for j in jobs if j["id"] == key]
+        hashes = {k: rows[key][k] for k in ("source_sha256", "module_sha256")}
+        selected[key] = job, hashes
+    return selected
 
 
 def main(folder, dest, keys):
-    report = json.loads((folder / "report.json").read_bytes())
-    jobs = json.loads((folder / "lights.json").read_bytes())
-    if not keys or len(set(keys)) != len(keys):
-        raise ValueError("specify one or more distinct production model IDs")
+    selected = selected_jobs(folder, keys)
     data = {"diagnostic": True, "samples": 256, "max_bounces": [2, 12], "rows": {}}
     dest.mkdir(parents=True)
-    for key in keys:
-        (job,) = [j for j in jobs if j["id"] == key]
-        if Path(key).name != key or key in ("", ".", ".."):
-            raise ValueError("invalid model ID")
-        hashes = {k: report["rows"][key][k] for k in ("source_sha256", "module_sha256")}
-
+    for key, (job, hashes) in selected.items():
         verify(job, hashes)
         runs = []
         for depth in data["max_bounces"]:

@@ -1,6 +1,7 @@
 """Generate the README graphic from the Windows four-workflow measurements."""
 
 import json
+import math
 import statistics
 from pathlib import Path
 
@@ -17,16 +18,23 @@ def summarize(rows):
     groups = {}
     for key, row in rows.items():
         name, method = key.rsplit("-", 1)
-        if method not in METHODS or len(row["ms"]) != 4 or len(row["peak_bytes"]) != 4:
-            raise ValueError(f"Incomplete trial set for {key}")
+        if method not in METHODS:
+            raise ValueError(f"Unknown workflow for {key}")
+        for field in ("ms", "peak_bytes"):
+            trials = row[field]
+            if not isinstance(trials, list) or len(trials) != 4 or not all(
+                type(t) in (int, float) and math.isfinite(t) and t > 0 for t in trials
+            ):
+                raise ValueError(f"Invalid {field} trials for {key}")
         groups.setdefault(method, {})[name] = row
-    if len(groups["direct"]) != 4:
+    sources = {k: r["source_sha256"] for k, r in groups.get("direct", {}).items()}
+    if len(sources) != 4:
         raise ValueError("Expected four models")
     for method, label in METHODS.items():
-        samples = groups[method]
-        if {k: r["source_sha256"] for k, r in samples.items()} != {
-            k: r["source_sha256"] for k, r in groups["direct"].items()
-        }:
+        samples = groups.get(method, {})
+        if method != "direct" and {
+            k: r["source_sha256"] for k, r in samples.items()
+        } != sources:
             raise ValueError("Workflows used different models")
         seconds = sum(statistics.median(r["ms"]) for r in samples.values()) / 1000
         mib = max(max(r["peak_bytes"]) for r in samples.values()) / (1024**2)

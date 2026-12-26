@@ -1,7 +1,6 @@
 """Windows comparison of direct optimization and two preprocessing workflows."""
 
 import argparse
-import ctypes
 import json
 import statistics
 import subprocess
@@ -9,10 +8,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from bench import Memory, stats
-from mobile_compare import BLENDER, PACK, ROOT, install_pack
+from bench import process_memory
+from mobile_compare import BLENDER, PACK, ROOT, install_pack, reducer_command
 from mobile_suite import packet_cost, require, sha
 from production_suite import verify_geometry
+from quality_fit import render_job
 
 
 def launch(cmd, cwd, out, err=None):
@@ -25,10 +25,7 @@ def launch(cmd, cwd, out, err=None):
             raise
         if proc.returncode:
             raise subprocess.CalledProcessError(proc.returncode, cmd, output=raw)
-        mem = Memory(size=ctypes.sizeof(Memory))
-        if not stats(int(proc._handle), ctypes.byref(mem), mem.size):
-            raise ctypes.WinError()
-        return raw, mem.peak_ws
+        return raw, process_memory(proc).peak_ws
 
 
 def build(exe, work, case, method):
@@ -36,35 +33,8 @@ def build(exe, work, case, method):
     count = case["source_triangles"]
     direct = method in ("direct", "fast")
     path = source if direct else work / "reduced.glb"
-    if method == "blender":
-        prep = [
-            BLENDER,
-            "-b",
-            "--factory-startup",
-            "--disable-autoexec",
-            "--python-exit-code",
-            "1",
-            "--python",
-            ROOT / "blender/mobile_decimate.py",
-            "--",
-            source,
-            path,
-            str(count),
-            "6000",
-        ]
-    elif method == "gltfpack":
-        prep = [
-            PACK,
-            "-i",
-            source,
-            "-o",
-            path,
-            "-noq",
-            "-si",
-            str(6000 / count),
-            "-se",
-            "0.02",
-        ]
+    if not direct:
+        prep = reducer_command(method, source, path, count, target=6000)
     cmd = [exe, "optimize", path, "--target", "roblox-mobile", "--brief", "--json"]
     if method == "fast":
         cmd.append("--fast")
@@ -125,18 +95,7 @@ def run(exe, grid, output):
                     if trial == 0:
                         saved = output / (key + ".rbxmx")
                         saved.write_bytes(module.read_bytes())
-                        jobs.append(
-                            {
-                                "id": key,
-                                "source": str(source),
-                                "module": str(saved),
-                                **{
-                                    k: v
-                                    for k, v in result.items()
-                                    if k.endswith("sha256")
-                                },
-                            }
-                        )
+                        jobs.append(render_job(key, source, saved, result))
                         rows[key] = {
                             **result,
                             "source_triangles": case["source_triangles"],
