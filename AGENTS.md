@@ -42,6 +42,22 @@ Stay inside this repository and keep all scratch files in the workspace. Leave a
 - Fix simulation inputs and camera while tuning. Sampled poses cannot establish solver behavior, continuous motion, native effects or runtime performance.
 - Record asset provenance, redistribution permission, digest and extraction recipe. Keep downloads out of Git by default. Disable Blender auto-execution. Stage and inspect rebuilt references. For Cycles call `configure(scene)` from `blender/cycles_device.py` after reset or load. Keep HIP enabled on the Radeon RX 6700 XT.
 
+## Agent tools
+
+In a trusted checkout with a persistent Node 20+ REPL, initialize once at the repository root on the first inspection. Use the resulting tools by default for repeated calls. Skip this setup when the REPL is unavailable.
+
+```js
+var brc = (await import((await import("node:url")).pathToFileURL("scripts/agent.mjs").href)).default
+console.log(Object.keys(brc))
+```
+
+- Read UTF-8 source up to 2 MiB with `brc.lines(file, first, last)` (one-based, inclusive). Use `brc.files(folder, suffix)`, `brc.fingerprint(file)` and `brc.statusChanges(before, after)` for repeated evidence checks.
+- Use available helpers for the current checkout. Prefer `await brc.searchSource("src", /pattern/)`, `await brc.logMatches(file, /error/i)` and `await brc.at(fullCommit, file, first, last)`. Use the usual commands for missing helpers or unsupported scopes.
+- For repeated JSON requests to the default release binary use `await brc.request(job)` when available. Send one at a time and inspect every exit. Keep standalone verification separate.
+- Run `await brc.close()` after a worker or Git reader failure and before rebuilding, switching checkouts or ending the session. The next request or revision read starts a fresh process. Use a fresh REPL after switching checkouts.
+- For other long commands, prefer `var job = brc.run(file, args)` when available. Do independent work, use `job.status()` for progress, then check `await job.done` and the log. Avoid repeated blocking polls.
+- If available, start local validation with `var checks = await brc.checks()`. Review the diff while it runs, keeping inputs stable. Read `checks.status()` as needed and inspect `await checks.done` before sign-off. Only a passed result counts.
+
 ## Parallel work
 
 Use one owner per file, one Studio operator and the [queue](docs/workflow.md). Delegate only when authorized. For durable T3 tasks check capabilities and placement before `delegate_task`. Use the same committed local base. Require an orchestrator-guaranteed workspace path for worktrees. Otherwise assign disjoint shared edits if safe or report the limitation. Never create child checkouts by shell or prompt. Keep `target/` and `runs/` per checkout. No nested delegation.
