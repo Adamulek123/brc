@@ -39,20 +39,25 @@ python -B -m unittest discover -s evals/fleet -p test_first_use.py
 
 For a separate five-task smoke run, see [the smaller briefs](first_use.json) and `python -B evals/fleet/first_use.py --help`. They also cover a deliberate packet refusal, a damaged handoff and scene placements. Their pass rules differ from the uniform delivery task above.
 
+The grader credits a direct successful `brc verify` command for the delivered path with a matching module digest and valid packet in the JSON reply. It cannot attribute output from pipelines or compound commands, even when they appear to save valid evidence. Run verification separately.
+
 ## Measured Windows run
 
 Thirty distinct props, one fresh session per arm per prop, with the same executable, model, input digests, limits and prompts. Five sessions could run concurrently. Codex CLI 0.179.0 used gpt-6.1-terra at low effort and Blender 4.5.17 LTS. The common release executable SHA-256 was `12a70e64bf28a0ef2339a46730179f85f42764d829e2924d536a517167d9b6e8`. The two frozen local archives differed in four review scripts, four guides and the quick-start copy. The benchmark did not activate a specialist skill. The packaging changes were separately tested against the upstream source tree.
 
 | Metric | Original kit | Revised kit |
 |---|---:|---:|
-| Verified deliveries | 26/30 | 27/30 |
+| Deliveries under the original grading rule | 26/30 | 27/30 |
+| Deliveries with direct verification evidence | 22/30 | 16/30 |
 | Reproduced five-view reports | 0/30 | 28/30 |
 | Sessions with at least five image tool calls | 0/30 | 27/30 |
 | Measured fit candidates | 136 | 53 |
 | Shell commands | 298 | 228 |
 | Total session seconds | 2,523.83 | 2,521.28 |
 
-The hand plane was the only delivery gain. Its brightness score reached 0.9461 against a 0.95 threshold. The revised agent selected coverage before building and the delivered module reached a minimum independent silhouette IoU of 0.9994. No delivery was lost. This one discordant pair gives an exact two-sided p-value of 1.0, so a general delivery-rate improvement remains uncertain. The review comparison had 28 gains and zero losses (p ≈ 7.45 × 10⁻⁹). This measures the ability to produce reproducible evidence with the installed kit.
+Rechecking the 60 saved transcripts with the stricter rule removed verification credit for four original and thirteen revised sessions. The revised sessions often piped verification through PowerShell. A missing direct command means the grader could not attribute the result. It does not establish that the module was broken. All 28 reproduced reports still matched. The stricter counts use the archived results for the other checks.
+
+Under the original rule the hand plane was the only delivery gain. Its brightness score reached 0.9461 against a 0.95 threshold. The revised agent selected coverage before building and the delivered module reached a minimum independent silhouette IoU of 0.9994. No delivery was lost. This one discordant pair gives an exact two-sided p-value of 1.0, so a general delivery-rate improvement remains uncertain. The review comparison had 28 gains and zero losses (p ≈ 7.45 × 10⁻⁹). This measures the ability to produce reproducible evidence with the installed kit.
 
 Both arms missed the same three other assets. The gothic statue failed the compiler gate. The outdoor air conditioner failed independent color scoring (0.1291 against 0.06). The revised agent skipped the five-view review on that prop. Both arms built the same hand truck module. The revised agent caught its second-view silhouette miss (0.9367 against 0.95) and withheld a shipping recommendation. A reproduced rejection counts as a review and a delivery miss.
 

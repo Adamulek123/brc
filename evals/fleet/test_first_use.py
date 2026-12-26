@@ -7,7 +7,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from compare_first import compare, paired
-from first_grade import costs, grade, matched_review, placement_check, reported, scoring_method, unscored
+from first_grade import costs, grade, matched_review, placement_check, reported, scoring_method, unscored, worker_verified
 from first_use import BOUNDARY, BRIEFS, OUT, digest, save
 
 
@@ -33,6 +33,23 @@ class FirstUseTests(unittest.TestCase):
             for recipe in ("--json", "coverage-control", "brc.exe", "preflight.py", "skill.md"):
                 self.assertNotIn(recipe, prompt)
 
+    def test_worker_must_verify_the_delivered_module(self):
+        module = OUT / "runs" / "test" / "Scene.rbxmx"
+        reply = json.dumps(dict(exit=0, result=dict(packet_valid=True, module_sha256="hash")))
+        direct = r'& ".\BRC\brc.exe" verify ".\runs\test\Scene.rbxmx" --json'
+
+        def verified(command, code=0, output=reply):
+            call = dict(command=command, exit_code=code, aggregated_output=output)
+            return worker_verified(call, OUT, module, "hash")
+
+        self.assertTrue(verified(direct))
+        self.assertFalse(verified(direct, 1))
+        self.assertFalse(verified(direct, output=reply.replace("hash", "other")))
+        self.assertFalse(verified(direct, output=reply.replace('"exit": 0', '"exit": 2')))
+        self.assertFalse(verified(direct.replace("Scene", "Other")))
+        self.assertFalse(verified("brc.exe --version # verify"))
+        self.assertFalse(verified(direct + "; Get-Content cached.json"))
+
     def test_proxy_counts(self):
         measured = costs(dict(triangles=[120, 55], mesh_parts_by_lod=[2, 2], collision_boxes=3,
                               texture_rgba_bytes=700, packet_bytes=999))
@@ -53,7 +70,7 @@ class FirstUseTests(unittest.TestCase):
         OUT.mkdir(exist_ok=True, parents=True)
         with tempfile.TemporaryDirectory(dir=OUT) as tmp:
             project = Path(tmp)
-            ids = dict(source_sha256="source", packet_sha256="packet", module_sha256="module")
+            ids = dict(source_sha256="source", packet_sha256="a"*64, module_sha256="module", source_triangles=3, module_triangles=2)
             images = {}
             for i in range(1, 6):
                 path = project / f"{i}.png"
@@ -67,12 +84,18 @@ class FirstUseTests(unittest.TestCase):
                         release_verified=False,
                         base_color=dict(ids, **metrics), images=images)
             (project / "report.json").write_text(json.dumps(dict(exit=0, result=data)))
-            proof = dict(**ids, gate_passed=True, views=metrics["ious"], base_color=metrics,
+            proof = dict(**ids, actual={"triangles": 2}, gate_passed=True, views=metrics["ious"], base_color=metrics,
                          images=[dict(file=k, sha256=v) for k, v in images.items()])
             self.assertEqual(matched_review(project, proof), "report.json")
             self.assertIsNone(matched_review(project, dict(proof, module_sha256="other")))
             self.assertIsNone(matched_review(project, dict(proof, gate_passed=False)))
             self.assertIsNone(matched_review(project, dict(proof, views=[0.5] * 5)))
+            for view in ("geometry", "base_color"):
+                data[view]["module_triangles"] = -1
+            save(project / "report.json", dict(exit=0, result=data))
+            self.assertIsNone(matched_review(project, proof))
+            for view in ("geometry", "base_color"):
+                data[view]["module_triangles"] = 2
             data["geometry"]["passed"] = False
             save(project / "report.json", dict(exit=0, result=data))
             self.assertIsNone(matched_review(project, proof))
@@ -103,8 +126,9 @@ class FirstUseTests(unittest.TestCase):
             save(case / "before.json", {source.name: digest(source)})
             save(case / "session.json", {})
             (case / "answer.md").write_text("runs/fit/Scene.rbxmx")
-            command = dict(type="command_execution", command="brc.exe verify", id=1,
-                           aggregated_output=digest(module))
+            command = dict(type="command_execution", command="brc.exe verify runs/fit/Scene.rbxmx --json",
+                           id=1, exit_code=0, aggregated_output=json.dumps(dict(
+                               exit=0, result=dict(packet_valid=True, module_sha256=digest(module)))))
             (case / "events.jsonl").write_text(json.dumps(dict(type="item.completed", item=command)))
             ids = dict(source_sha256=digest(source), module_sha256=digest(module), packet_sha256="p")
             limits = dict(triangles=10, mesh_parts=10, texture_rgba_bytes=10, packet_bytes=10)
@@ -125,13 +149,17 @@ class FirstUseTests(unittest.TestCase):
                     images.append(dict(file=image.name, sha256=digest(image)))
                 proof = dict(**ids, gate_passed=True, status="passed", images=images,
                              manifest_sha256=digest(fit / "manifest.json"),
+                             actual={"triangles": 1}, source_triangles=3, min_silhouette_iou=1.0,
+                             min_color_iou=1.0, max_color_mae=0.01,
                              views=[1.0] * 5, directions=[[1, i, 0] for i in range(5)],
                              base_color=dict(ious=[1.0] * 5, colors=[0.01] * 5, passed=True))
                 save(case / "independent.json", dict(exit=0, result=proof))
                 save(review / "report.json", dict(exit=0, result=proof))
                 self.assertEqual(grade(root), 0)
                 for bad in (dict(proof, source_sha256="changed"), dict(proof, views=[0.8] * 5),
-                            dict(proof, images=images[:-1]), dict(proof, manifest_sha256="changed")):
+                            dict(proof, directions=[[i] for i in range(5)]),
+                            dict(proof, min_silhouette_iou=0.1), dict(proof, max_color_mae=0.99),
+                            dict(proof, actual={"triangles": -1}), dict(proof, images=images[:-1]), dict(proof, manifest_sha256="changed")):
                     save(case / "independent.json", dict(exit=0, result=bad))
                     save(review / "report.json", dict(exit=0, result=bad))
                     with self.assertRaises(ValueError):

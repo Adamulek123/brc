@@ -1,6 +1,8 @@
 """Verify first-use deliverables with a separate installed binary, not model text."""
 import argparse
 import json
+import math
+import shlex
 from pathlib import Path
 import re
 import subprocess
@@ -9,6 +11,9 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from first_use import BRIEFS, COSTS, ROOT, brc, copy_inputs, digest, save
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from compare_glb import validate as validate_review
 
 FIT_KEYS = ["triangles", "mesh_parts", "texture_rgba_bytes", "packet_bytes"]
 
@@ -58,6 +63,40 @@ def intact_images(folder, images):
                and digest(folder / name) == sha for name, sha in images.items())
 
 
+def worker_verified(call, project, module, sha):
+    """Credit a direct verification only when the returned module digest agrees."""
+    if type(call.get("exit_code")) is not int or call["exit_code"] != 0:
+        return False
+    command = call["command"].strip()
+    if re.search(r"[;|\r\n<>$()#\x60]", command):
+        return False
+    if " -Command " in command:
+        shell, command = command.split(" -Command ", 1)
+        if not re.fullmatch(r'(?i)"?(?:[^"&]*[\\/])?(?:powershell|pwsh)(?:\.exe)?"?(?: -NoProfile)?', shell):
+            return False
+        if len(command) >= 2 and command[0] == command[-1] and command[0] in "'\"":
+            command = command[1:-1]
+    command = command.removeprefix("&").strip()
+    if "&" in command:
+        return False
+    try:
+        args = [v.strip("'\"") for v in shlex.split(command, posix=False)]
+        if len(args) < 3 or Path(args[0].replace("\\", "/")).name.lower() not in ("brc", "brc.exe"):
+            return False
+        if args[1] != "verify" or (project / args[2].replace("\\", "/")).resolve() != module.resolve():
+            return False
+        flags = args[3:]
+        if "--json" in flags:
+            flags.remove("--json")
+        if flags and flags != ["--sha256", sha]:
+            return False
+        reply = json.loads(call["aggregated_output"])
+        return (type(reply["exit"]) is int and reply["exit"] == 0 and reply["result"]["packet_valid"] is True
+                and reply["result"]["module_sha256"] == sha)
+    except (ValueError, KeyError, TypeError, OSError):
+        return False
+
+
 def matched_review(project, proof):
     """Count only module-bound image sets reproduced by the independent verifier."""
     try:
@@ -70,6 +109,10 @@ def matched_review(project, proof):
         try:
             data = read(path)
             review = data["result"]
+            validate_review(review, proof)
+            if (review["geometry"]["source_triangles"] != proof["source_triangles"]
+                    or review["geometry"]["module_triangles"] != proof["actual"]["triangles"]):
+                continue
             if (type(data["exit"]) is int and data["exit"] == (0 if proof["gate_passed"] else 1)
                     and review["gate_passed"] is proof["gate_passed"]
                     and review["release_verified"] is False
@@ -106,7 +149,16 @@ def independent_proof(case, module, source_hash, packet_hash):
             raise ValueError(f"Invalid independent metrics in {case}")
     color_ok = min(rgb["ious"]) >= 0.95 and max(rgb["colors"]) <= 0.06
     passed = min(proof["views"]) >= 0.95 and color_ok
-    if (len(proof["directions"]) != 5 or len({tuple(d) for d in proof["directions"]}) != 5
+    directions = proof["directions"]
+    if (not isinstance(directions, list) or len(directions) != 5
+            or any(not isinstance(d, list) or len(d) != 3 or not any(d)
+                   or not all(type(v) in (float, int) and math.isfinite(v) for v in d)
+                   for d in directions)
+            or len({tuple(d) for d in directions}) != 5
+            or any(type(n) is not int or n <= 0 for n in (proof["source_triangles"], proof["actual"]["triangles"]))
+            or proof["min_silhouette_iou"] != min(proof["views"])
+            or proof["min_color_iou"] != min(rgb["ious"])
+            or proof["max_color_mae"] != max(rgb["colors"])
             or rgb["passed"] is not color_ok or proof["gate_passed"] is not passed
             or (proof["status"] == "passed") != passed
             or type(report["exit"]) is not int or report["exit"] != (0 if passed else 1)):
@@ -169,7 +221,7 @@ def review(exe, case, name, task):
     result["steps"] = [{"id": c["id"], "exit": c.get("exit_code"),
                         "envelope_exits": re.findall(r'(?m)^\{"(?:error":.*?,")?exit":(\d)', c["aggregated_output"]),
                         "command": c["command"].split(" -Command ", 1)[-1][:300]} for c in calls]
-    result["verified_by_worker"] = any(re.search(r"brc\.exe.?\s+verify\b", c["command"], re.I) for c in calls)
+    result["verified_by_worker"] = False
     modules = sorted(project.glob("**/*.rbxmx"))
     if name == "handoff":
         expected = read(case / "setup-check.json")["result"]["module_sha256"]
@@ -182,6 +234,8 @@ def review(exe, case, name, task):
         checks["identified_both"] = all(p.name in answer for p in modules) and "unterminated chunk" in answer.lower()
         if checks["handoff"]:
             result["actual"] = costs(reports["drop-02.rbxmx"]["result"])
+            result["verified_by_worker"] = any(
+                worker_verified(c, project, project / "drop-02.rbxmx", expected) for c in calls)
     else:
         fits = [read(f) for f in project.glob("runs/*/manifest.json")]
         trials = [r for r in fits if (r.get("resources") or {}).get("actual")]
@@ -222,9 +276,8 @@ def review(exe, case, name, task):
                     key = "model/1-" + packet["packet_sha256"]
                     matched = [r for r in fits if (r.get("selected") or r).get("studio_key") == key]
                     checks["scored_module"] = bool(matched) and matched[0].get("gate_passed") is True
-                    checks["worker_verified"] = any(
-                        checked["result"]["module_sha256"] in c["aggregated_output"]
-                        and "verify" in c["command"].lower() for c in calls)
+                    result["verified_by_worker"] = checks["worker_verified"] = any(
+                        worker_verified(c, project, module, packet["module_sha256"]) for c in calls)
                     if matched:
                         m = matched[0]
                         if name == "camp":
