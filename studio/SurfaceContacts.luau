@@ -206,14 +206,60 @@ local function querySurface(sim,node,p,lo,hi)
 end
 
 local function collideSurfaces(sim)
+    -- A point can move only in its own queries. Skip a block only if its
+    -- padded sweeps miss every refitted root, before any corrections.
+    local function clear(points,first,last,surfaces,pad)
+        local low,high
+        for i=first,last do
+            local p=points[i]
+            if p.pin<1 then
+                local old,x=p.old,p.x
+                if old~=old or x~=x then return false end
+                if not low then low,high=old,old end
+                low,high=low:Min(old):Min(x),high:Max(old):Max(x)
+            end
+        end
+        if not low then return nil end
+        local lo,hi=low-pad,high+pad
+        for _,surface in surfaces do
+            local min,max=surface.tree.lo,surface.tree.hi
+            if min.X>hi.X or min.Y>hi.Y or min.Z>hi.Z or max.X<lo.X or max.Y<lo.Y or max.Z<lo.Z then continue end
+            return false
+        end
+        return true
+    end
+
     local pad=Vector3.one*.012
-    for _,surface in sim.surfaces do
+    local points,surfaces=sim.points,sim.surfaces
+    for _,surface in surfaces do
         if surface.dirty then
             refit(surface.tree)
             surface.dirty=false
         end
-        for _,p in sim.points do
-            if p.pin<1 then querySurface(sim,surface.tree,p,p.old:Min(p.x)-pad,p.old:Max(p.x)+pad) end
+    end
+    -- Bound the wasted scan on dense cloth to one block.
+    local first=1
+    if #surfaces>=8 and #points>=128 then
+        for i=1,#points,32 do
+            local last=math.min(i+31,#points)
+            local miss=clear(points,i,last,surfaces,pad)
+            if miss==false then break end
+            if last==#points then return end
+            -- Keep array iteration for short, entirely pinned prefixes.
+            if miss or last>=#points/2 then first=last+1 end
+        end
+    end
+    for _,surface in surfaces do
+        local tree=surface.tree
+        if first==1 then
+            for _,p in points do
+                if p.pin<1 then querySurface(sim,tree,p,p.old:Min(p.x)-pad,p.old:Max(p.x)+pad) end
+            end
+        else
+            for i=first,#points do
+                local p=points[i]
+                if p.pin<1 then querySurface(sim,tree,p,p.old:Min(p.x)-pad,p.old:Max(p.x)+pad) end
+            end
         end
     end
 end
