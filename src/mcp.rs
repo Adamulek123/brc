@@ -107,7 +107,8 @@ fn tools() -> Value {
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
-                    "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Omit for the standard mobile target."},
+                    "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
+                    "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
                     "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference and multi_angle."},
                     "multi_angle":{"type":"boolean","description":"Require five extra opaque source views. Conflicts with fast and reference."},
                     "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
@@ -191,11 +192,18 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
     match op {
         "optimize" => {
             ensure!(
-                args.keys().all(|k| matches!(
-                    k.as_str(),
-                    "input" | "profile" | "plan" | "reference" | "fast" | "multi_angle"
-                )),
-                "expected input, optional profile, plan, fast, multi_angle and reference"
+                !(args.contains_key("profile") && args.contains_key("target"))
+                    && args.keys().all(|k| matches!(
+                        k.as_str(),
+                        "input"
+                            | "target"
+                            | "profile"
+                            | "plan"
+                            | "reference"
+                            | "fast"
+                            | "multi_angle"
+                    )),
+                "expected input, optional profile or target, plan, fast, multi_angle and reference"
             );
             local(
                 root,
@@ -221,7 +229,7 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
             }
             let mut request = Value::Object(args.clone());
             request["op"] = json!("optimize");
-            if !args.contains_key("profile") {
+            if !args.contains_key("profile") && !args.contains_key("target") {
                 request["target"] = json!("roblox-mobile");
             }
             request["brief"] = json!(true);

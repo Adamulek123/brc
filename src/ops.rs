@@ -109,8 +109,8 @@ pub(super) enum Tool {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         profile: Option<String>,
-        /// Use the project's standard profile, or built-in limits if brc.json is absent.
-        #[arg(long, conflicts_with = "profile", value_parser = [MOBILE_TARGET])]
+        /// Choose a budget. Auto tries increasing triangle ceilings until the visual checks pass.
+        #[arg(long, conflicts_with = "profile", value_parser = TARGETS)]
         #[serde(skip_serializing_if = "Option::is_none")]
         target: Option<String>,
         #[arg(long)]
@@ -199,7 +199,40 @@ impl Tool {
     }
 }
 
-const MOBILE_TARGET: &str = "roblox-mobile";
+pub(super) const TARGETS: [&str; 5] = [
+    "roblox-compact",
+    "roblox-mobile",
+    "roblox-detailed",
+    "roblox-hero",
+    "roblox-auto",
+];
+const COMPACT: Budget = Budget {
+    triangles: 1500,
+    texture_bytes: 98304,
+    parts: 12,
+    packet_bytes: 800000,
+};
+const DETAILED: Budget = Budget {
+    triangles: 10000,
+    packet_bytes: 4800000,
+    ..STANDARD
+};
+const HERO: Budget = Budget {
+    triangles: 16000,
+    packet_bytes: 6400000,
+    ..STANDARD
+};
+fn target_policy(target: &str) -> Result<(&'static str, Budget)> {
+    Ok(match target {
+        "roblox-compact" => ("compact", COMPACT),
+        "roblox-mobile" => ("standard", STANDARD),
+        "roblox-detailed" => ("detailed", DETAILED),
+        "roblox-hero" => ("hero", HERO),
+        // An existing project's standard limits always bound the automatic search.
+        "roblox-auto" => ("standard", HERO),
+        _ => anyhow::bail!("unknown optimize target"),
+    })
+}
 const STANDARD: Budget = Budget {
     triangles: 6000,
     texture_bytes: 1310720,
@@ -208,7 +241,14 @@ const STANDARD: Budget = Budget {
 };
 
 pub(super) fn optimize_capabilities() -> Value {
-    json!({"targets":{(MOBILE_TARGET):{"profile":"standard","fallback":STANDARD}},
+    let targets: BTreeMap<_, _> = TARGETS
+        .into_iter()
+        .map(|name| {
+            let (profile, fallback) = target_policy(name).expect("known target");
+            (name, json!({"profile":profile,"fallback":fallback}))
+        })
+        .collect();
+    json!({"targets":targets,"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
         "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference","multi_angle"]},
         "multi_angle":crate::scene::angles::policy(),
@@ -218,7 +258,7 @@ pub(super) fn optimize_capabilities() -> Value {
 fn init() -> Result<Value> {
     let path = Path::new("brc.json");
     let config = json!({"version":1,"profiles":{
-        "compact":{"triangles":1500,"texture_bytes":98304,"parts":12,"packet_bytes":800000},
+        "compact":COMPACT,"detailed":DETAILED,"hero":HERO,
         "tight":{"triangles":3000,"texture_bytes":524288,"parts":12,"packet_bytes":1600000},
         "standard":STANDARD
     }});
@@ -236,7 +276,7 @@ struct Policy {
     version: u32,
     profiles: BTreeMap<String, Budget>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Budget {
     triangles: u32,
@@ -264,18 +304,23 @@ struct Job {
 
 fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
     let path = Path::new("brc.json");
-    let profile = job.profile.as_deref().unwrap_or("standard");
+    let preset = job.target.as_deref().map(target_policy).transpose()?;
+    let profile = preset
+        .as_ref()
+        .map(|(name, _)| *name)
+        .or(job.profile.as_deref())
+        .unwrap_or("standard");
     let mut policy = json!({"profile":profile});
     if let Some(target) = &job.target {
         ensure!(job.op == "optimize", "target requires optimize");
         ensure!(job.profile.is_none(), "target conflicts with profile");
-        ensure!(target == MOBILE_TARGET, "unknown optimize target");
+        let (_, fallback) = preset.as_ref().context("missing target")?;
         policy["target"] = json!(target);
         // A broken link or unreadable project must not bypass the user's limits.
         match path.symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 policy["source"] = json!("builtin");
-                return Ok((STANDARD, policy));
+                return Ok((*fallback, policy));
             }
             Err(e) => return Err(e).context("check brc.json"),
             Ok(_) => policy["source"] = json!("brc.json"),
@@ -297,6 +342,13 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
         .remove(profile)
         .context("unknown profile in brc.json")?;
     policy["sha256"] = json!(hash(&bytes));
+    if let Some((_, ceiling)) = preset {
+        ensure!(
+            limits.triangles <= ceiling.triangles,
+            "profile {profile} exceeds this target's {} triangle ceiling, use --profile {profile} explicitly or lower its limit",
+            ceiling.triangles
+        );
+    }
     Ok((limits, policy))
 }
 
@@ -307,7 +359,7 @@ fn policy(request: &Value) -> Result<Value> {
     );
     let job: Job = serde_json::from_value(request.clone())?;
     let (limits, policy) = resolve_policy(&job)?;
-    let mut spec = serde_json::to_value(&limits)?;
+    let mut spec = serde_json::to_value(limits)?;
     spec["input"] = json!(job.input);
     let estimate = job.op == "estimate";
     ensure!(
@@ -327,7 +379,13 @@ fn policy(request: &Value) -> Result<Value> {
     if let Some(path) = job.reference {
         spec["reference"] = json!(path)
     }
-    let mut result = serde_json::from_value::<fit::Fit>(spec)?.optimize(job.brief, job.fast)?;
+    let auto = job.target.as_deref() == Some("roblox-auto");
+    ensure!(
+        !auto || !job.fast,
+        "roblox-auto requires visual checks, omit fast or choose a fixed target"
+    );
+    let mut result =
+        serde_json::from_value::<fit::Fit>(spec)?.optimize(job.brief, job.fast, auto)?;
     if estimate {
         result["estimates"]=json!([256u64,128,64,32].map(|size|{
             let bytes=4*size*size;

@@ -61,6 +61,7 @@ Report the smallest observed packet, its overrun and any other violations. A nul
 
 | Request | Command or request | What to verify |
 |---|---|---|
+| Find the first passing detail tier | `brc optimize prop.glb --target roblox-auto --json` | Use MCP `brc_optimize` with `target="roblox-auto"` or the same JSON field. Read [project ceilings](project.md#choose-detail) first. Without a project this can exceed 6,000 triangles. |
 | General mobile fit | `brc optimize prop.glb --target roblox-mobile --json` | Read `result.policy.source` and `result.limits`. The current directory's standard profile takes precedence. Only a missing `brc.json` allows the built-in defaults. |
 | Static GLB or saved Blender frame under hard limits | `brc fit INPUT --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --json` | Substitute project limits. Check `result.selected`, warnings and visual status. |
 | Known settings, skip the search | `brc --input prop.glb --direct-glb --mobile --module-only --atlas-size 128 --budget 3000 --json` | A budget alone is a target. Add `resource_limits` for hard caps. |

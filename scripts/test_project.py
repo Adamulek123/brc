@@ -10,6 +10,52 @@ from pathlib import Path
 from test_kit import fixture, runner
 
 
+def check_detail_targets(exe, work):
+    run = runner(exe, work)
+    fixture(work / "prop.glb")
+    args = ("optimize", "prop.glb", "--target")
+    targets = run("--capabilities")["optimize"]["targets"]
+    for name, limit in zip(("compact", "mobile", "detailed", "hero"), (1500, 6000, 10000, 16000)):
+        target = "roblox-" + name
+        plan = run(*args, target, "--plan")
+        assert targets[target]["fallback"]["triangles"] == limit
+        assert plan["limits"]["triangles"] == limit
+        assert plan["plan"]["jobs"][1]["budget"] == limit
+    auto = (*args, "roblox-auto")
+    run(*auto, "--fast", code=2)
+    assert not (work / "runs").exists()
+    trial = run(*auto)
+    assert trial["optimization"]["triangle_steps"] == [1500, 6000, 10000, 16000]
+    assert trial["selected"]["budget"] == 1500 and len(trial["candidates"]) == 1
+    assert len(trial["selected"]["multi_angle"]["views"]) == 5
+    run("verify", trial["selected"]["module"])
+    config = work / "brc.json"
+    policy = run("init")["policy"]
+    for name in ("compact", "detailed", "hero"):
+        assert policy["profiles"][name] == targets["roblox-" + name]["fallback"]
+    standard = policy["profiles"]["standard"]
+    for maximum, steps in [(16, [16]), (6000, [1500, 6000]), (8500, [1500, 6000, 8500])]:
+        standard["triangles"] = maximum
+        config.write_text(json.dumps(policy))
+        plan = run(*auto, "--plan")
+        assert plan["optimization"]["triangle_steps"] == steps
+        jobs = plan["plan"]["jobs"][1:]
+        assert all(j["resource_limits"]["triangles"] == j["budget"] <= maximum for j in jobs)
+    run(*args, "roblox-mobile", "--plan", code=2)
+    assert run("optimize", "prop.glb", "--profile", "standard", "--plan")["limits"]["triangles"] == 8500
+    standard["triangles"] = 16001
+    config.write_text(json.dumps(policy))
+    run(*auto, "--plan", code=2)
+    standard.update(triangles=4200, texture_bytes=0)
+    config.write_text(json.dumps(policy))
+    rejected = run(*auto, code=1)
+    assert rejected["selected"] is None
+    assert {row["budget"] for row in rejected["candidates"]} == {1500, 4200}
+    del policy["profiles"]["hero"]
+    config.write_text(json.dumps(policy))
+    run(*args, "roblox-hero", "--plan", code=2)
+
+
 def check_mobile_target(exe, work):
     run = runner(exe, work)
     fixture(work / "prop.glb")
@@ -210,4 +256,6 @@ if __name__ == "__main__":
     for test in (check, check_mobile_target):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+        check_detail_targets(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")
