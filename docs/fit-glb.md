@@ -1,5 +1,15 @@
 # Fit a GLB or Blender scene to a mobile budget
 
+For explicit limits on a static GLB, start with the example below when the scoring method is open. Choose coverage before testing to avoid treating dark surfaces as background. Preserve a specified method, external reference and every cap throughout a comparison. Static GLB fitting and packet verification need only the kit.
+
+**For a visual review**, inspect the compiled module. The control image alone cannot show lost detail. After a successful fit and `brc verify`, run the [five-view comparison](verify-asset.md) on a self-contained GLB with the actual module path. Inspect the five strips and report visible defects, including on a pass.
+
+```sh
+python -B BRC/review/compare_glb.py prop.glb runs/fit-example/Scene.rbxmx review-01
+```
+
+The kit's `blender/` directory contains bridge scripts only. The comparison finds a local Blender 4.5 executable through `BLENDER` or PATH. Leave an existing installation setting intact. If unavailable, report the single-view scope and which checks remain.
+
 For static GLBs with rounded trim, shallow ridges or stamped details, try `--adaptive --bake-normals` with the original budget. JSON and MCP fit requests use `"adaptive": true, "bake_normals": true`. The top-level flag records the request. Look for `baked_detail_normals` in the selected issue counts to confirm that pixels actually changed.
 
 The compiler transfers shading from the original mesh to eligible opaque texels of the reduced surface. It skips ambiguous UV overlaps, distant samples and unsupported layouts. The existing normal texture is rotated into the corrected orientation. A uniform map may grow to a full tile and hit a byte limit. A normal map cannot restore a silhouette, fill holes or recover unreadable text. Use [quality search](quality-search.md) to compare all three strategies and [local detail checks](detail-scoring.md) for individual features.
@@ -21,8 +31,8 @@ Static GLBs also support [adaptive fitting and independent quality search](quali
 Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The deliverable is an insertable Roblox module. Use a glTF optimizer if you need a smaller GLB. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.
 
 ```sh
-brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json
-brc fit prop.glb --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --brief --json
+brc fit prop.glb --adaptive --coverage-control --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json
+brc fit prop.glb --adaptive --coverage-control --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --brief --json
 ```
 
 These example limits apply to the emitted module. Get the policy from the game. Keep source files and adjacent images stable during a request. Use a writable work directory. There is no publishing step.

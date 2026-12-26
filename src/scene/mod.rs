@@ -9,6 +9,7 @@ mod fittings;
 mod glazing;
 mod hollow;
 mod panels;
+mod recess;
 mod relief;
 
 pub(crate) use blend::check_blend_size;
@@ -829,8 +830,23 @@ fn optimize(
             return vec![meshopt::optimize_vertex_cache(&reduced, verts.len())];
         }
     }
-    let locks = vec![false; verts.len()];
+    let mut locks = vec![false; verts.len()];
     let mut seams = None;
+    if matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
+        && lods == 1
+        && budget >= 256
+        && idx.len() <= 3 * 128_000
+    {
+        let pocket = recess::anchors(idx, &pos);
+        if !pocket.is_empty() {
+            let mut flags = seam_flags(&pos, uv);
+            for &id in &pocket {
+                locks[id] = true;
+                flags[id] = meshopt::SimplifyVertex::Lock;
+            }
+            seams = Some(flags);
+        }
+    }
     let mut last = idx.to_vec();
     for level in 0..lods {
         let target = (budget >> level).max(1) * 3;
