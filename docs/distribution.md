@@ -51,7 +51,13 @@ Open PowerShell in the download folder. Replace the placeholder with the 64-digi
 }
 ```
 
-Keep the folder together. Run `.\brc-portable\brc.exe optimize prop.glb --target roblox-mobile --json` with your own model path. This leaves PATH unchanged. The optional PowerShell preview helper still requires permission to run scripts.
+Keep the extracted folder together. Open PowerShell in your **asset project** so BRC reads its `brc.json`. Replace the example executable path with the full path to your extracted kit and `prop.glb` with your model.
+
+```powershell
+& "C:\Tools\brc-portable\brc.exe" optimize prop.glb --target roblox-mobile --json
+```
+
+This leaves PATH unchanged. The optional PowerShell preview helper still requires permission to run scripts.
 
 For portable Linux use, verify the archive with `sha256sum`, extract it into a new folder and run `./brc` there. Both kits include `START.md`.
 
