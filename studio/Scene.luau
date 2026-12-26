@@ -109,6 +109,13 @@ local function player()
         end
         local pixels=buffer.create(buffer.len(base))
         local canAllocate=buffer.len(lobes)>0 and buffer.len(base)<=1024*1024
+        -- The module's decode function is a key no JSON packet can supply.
+        -- Borrow only the last uploaded atlas while its owner holds it.
+        local shared=fit[decode]
+        if not shared then
+            shared=setmetatable({}, {__mode="v"})
+            fit[decode]=shared
+        end
         local last,previous,spare
         local function refresh()
             local camera=workspace.CurrentCamera
@@ -129,8 +136,18 @@ local function player()
             local old=last
             last,previous=nil,nil -- A failed reconstruction or write must retry.
             local target=spare or pixels
-            if not hit then reconstruct(target,phase) end
+            if not hit then
+                local source=shared.pixels
+                if source and source~=target and shared.phase==phase then
+                    buffer.copy(target,0,source)
+                else
+                    -- Invalidate before overwriting, even if reconstruction fails.
+                    if source==target then shared.pixels=nil end
+                    reconstruct(target,phase)
+                end
+            end
             image:WritePixelsBuffer(Vector2.zero,size,target)
+            shared.phase,shared.pixels=phase,target
             if spare then pixels,spare=spare,pixels end
             last,previous=phase,old
         end
