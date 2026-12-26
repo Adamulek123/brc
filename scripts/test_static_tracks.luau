@@ -53,7 +53,7 @@ local services = {
     end,
 }
 local env = {
-    game={GetService=function() return services end}, task={defer=noop}, workspace={},
+    game={GetService=function() return services end}, task=require("@lune/task"), workspace={},
     Instance={new=instance}, Content={fromObject=function(v) return v end},
     Vector3=V, Vector2=rb.Vector2, Color3=rb.Color3, CFrame=C, Enum=rb.Enum,
     script={FindFirstChildWhichIsA=function() return {Name="clip"} end,

@@ -2,19 +2,13 @@
 //! sampled image, never on a previous score or the last requested frame.
 use super::{Case, Scores};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Dependency {
     pub fixture: String,
     pub packet: String,
-}
-
-// Missing focus means normal selection. Reject explicit null to avoid
-// accidentally dispatching the smoke suite after a client-side error.
-pub(super) fn targets<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    Vec::deserialize(d).map(Some)
 }
 
 pub(super) fn select(cases: Vec<Case>, targets: &[String]) -> Result<Vec<Case>> {

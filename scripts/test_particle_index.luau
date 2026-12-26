@@ -6,7 +6,7 @@ local rb = require("@lune/roblox")
 -- Use the real player and vector math with a held pose and no geometry.
 local factory = luau.load([[
 local game,script,Instance,CFrame,Vector3,Color3,Enum,mountLamps,seekLamps = ...
-]] .. fs.readFile("studio/Scene.luau"))
+]] .. fs.readFile("studio/Scene.luau"), {environment = {task = require("@lune/task")}})
 local function noop() end
 local function player(frames)
     local scene = {version=1,times={},fps=1,maps={},particles=frames,

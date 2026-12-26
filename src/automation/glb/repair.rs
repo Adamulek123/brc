@@ -13,7 +13,7 @@ pub(super) fn vertex(g: &Geometry, i: usize, normal: [f32; 3]) -> [u32; 12] {
 }
 
 pub(super) struct Builder {
-    doc: Value,
+    pub(super) doc: Value,
     bin: Vec<u8>,
 }
 impl Builder {
@@ -82,7 +82,7 @@ impl Builder {
         }
         drop(ids);
         let n = v.len();
-        ensure!(n > 0, "all triangles are degenerate");
+        debug_assert!(n > 0, "classification rejects all-degenerate primitives");
         let pos=self.stream(json!({"type":"VEC3","componentType":5126,"count":n,"min":lo.to_array(),"max":hi.to_array()}),v.iter().flat_map(|x|x[..3].iter().copied()))?;
         let normals = self.stream(
             json!({"type":"VEC3","componentType":5126,"count":n}),

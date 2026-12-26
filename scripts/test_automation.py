@@ -6,26 +6,15 @@ import struct
 import subprocess
 import sys
 import tempfile
-import zlib
 from pathlib import Path
+
+from test_source import encode_glb, rgb_png
+from test_worker import ask as worker_ask, mcp_server, text_worker
 
 
 def png(color):
-    def chunk(name, body):
-        return (
-            struct.pack(">I", len(body))
-            + name
-            + body
-            + struct.pack(">I", zlib.crc32(name + body))
-        )
-
-    header = struct.pack(">2I5B", 256, 256, 8, 2, 0, 0, 0)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", header)
-        + chunk(b"IDAT", zlib.compress((b"\0" + color * (768 // len(color))) * 256))
-        + chunk(b"IEND", b"")
-    )
+    row = color * (768 // len(color))
+    return rgb_png(256, 256, [row] * 256)
 
 
 def source(
@@ -104,23 +93,14 @@ def source(
             materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
         )
         primitive["material"] = 0
-    header = json.dumps(scene).encode()
-    header += b" " * (-len(header) % 4)
-    return (
-        struct.pack(
-            "<4sIII4s", b"glTF", 2, 28 + len(header) + len(data), len(header), b"JSON"
-        )
-        + header
-        + struct.pack("<I4s", len(data), b"BIN\0")
-        + data
-    )
+    return encode_glb(scene, data)
 
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def assert_repaired(path, vertices, tangent=False):
+def assert_repaired(path, vertices, *, seam=False, tangent=False):
     raw = path.read_bytes()
     size = struct.unpack_from("<I", raw, 12)[0]
     doc = json.loads(raw[20 : 20 + size])
@@ -139,8 +119,9 @@ def assert_repaired(path, vertices, tangent=False):
 
     p = doc["meshes"][0]["primitives"][0]
     assert attr(p["attributes"]["NORMAL"], "<3f") == [(0.0, 0.0, 1.0)] * vertices
-    assert len(attr(p["attributes"]["POSITION"], "<3f")) == vertices
-    assert len(attr(p["attributes"]["TEXCOORD_0"], "<2f")) == vertices
+    positions = attr(p["attributes"]["POSITION"], "<3f")
+    uv = attr(p["attributes"]["TEXCOORD_0"], "<2f")
+    assert len(positions) == len(uv) == vertices
     if tangent:
         assert [x[-1] for x in attr(p["attributes"]["TANGENT"], "<4f")] == [
             1,
@@ -149,7 +130,8 @@ def assert_repaired(path, vertices, tangent=False):
             -1,
             1,
         ]
-    assert [i for (i,) in attr(p["indices"], "<I")] == [
+    indices = [i for (i,) in attr(p["indices"], "<I")]
+    assert indices == [
         0,
         1,
         2,
@@ -157,6 +139,11 @@ def assert_repaired(path, vertices, tangent=False):
         2,
         vertices - 1,
     ]
+    corners = [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]
+    assert [positions[i] for i in indices] == [(x, y, 0) for x, y in corners]
+    if seam:
+        corners[3] = (1, 1)
+    assert [uv[i] for i in indices] == corners
 
 
 def exercise(exe, root):
@@ -177,7 +164,8 @@ def exercise(exe, root):
     (root / "black.png").write_bytes(png(b"\0" * 3))
     (root / "input.glb").write_bytes(source(external="white.png"))
     before = sha(root / "input.glb")
-    assert cli("doctor")["native_glb"]
+    doctor = cli("doctor")
+    assert doctor["native_glb"]
     inspected = cli("inspect", "input.glb")
     assert inspected["triangles"] == 6 and inspected["stored_triangles"] == 3
     assert inspected["textures"]["rgba_bytes"] == 256**2 * 4
@@ -194,25 +182,19 @@ def exercise(exe, root):
     cli("repair", "input.glb", "--output", "clean.glb", code=2)
     assert sha(root / "input.glb") == before
     assert sha(root / "clean.glb") == repaired["after"]["source_sha256"]
-    assert cli("compare", "white.png", "white.png")["metrics"]["iou"] == 1
-    assert not cli("compare", "white.png", "black.png", code=1)["gate_passed"]
+    same = cli("compare", "white.png", "white.png")
+    assert same["metrics"]["iou"] == 1
+    mismatch = cli("compare", "white.png", "black.png", code=1)
+    assert not mismatch["gate_passed"]
     cli("compare", "black.png", "white.png", code=2)
     assert not (root / "runs").exists()
-    with subprocess.Popen(
-        [exe, "--worker"],
-        cwd=root,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    ) as worker:
+    with text_worker(exe, cwd=root) as worker:
 
-        def ask(code=0, **data):
-            print(json.dumps(data), file=worker.stdin, flush=True)
-            row = json.loads(worker.stdout.readline())
-            assert row["exit"] == code, row
-            return row.get("result")
+        def ask(code=0, *, error=None, **data):
+            return worker_ask(worker, data, code, error=error)
 
-        assert ask(op="inspect", input="input.glb") == inspected
+        inspection = ask(op="inspect", input="input.glb")
+        assert inspection == inspected
         for opts, count in [
             ({"seam": True}, 5),
             ({"normals": (0, 0, 0)}, 4),
@@ -221,7 +203,10 @@ def exercise(exe, root):
         ]:
             (root / "source.glb").write_bytes(source(**opts))
             ask(op="repair", input="source.glb", output="good.glb")
-            assert_repaired(root / "good.glb", count, opts.get("tangent", False))
+            assert_repaired(
+                root / "good.glb", count,
+                seam=opts.get("seam", False), tangent=opts.get("tangent", False),
+            )
             (root / "good.glb").unlink()
         for raw in [
             source(bad=True),
@@ -257,22 +242,32 @@ def exercise(exe, root):
         assert actual["packet_bytes"] == full["packet_bytes"]
         assert actual["texture_rgba_bytes"] == full["texture_rgba_bytes"]
         assert actual["triangles"] == full["triangles"]
-        assert cli("verify", path) == dict(actual, expected_sha256=None)
-        assert not ask(1, op="verify", input=full["game_module"], sha256="0" * 64)[
-            "gate_passed"
-        ]
+        verified = cli("verify", path)
+        assert verified == dict(actual, expected_sha256=None)
+        mismatch = ask(1, op="verify", input=full["game_module"], sha256="0" * 64)
+        assert not mismatch["gate_passed"]
         for invalid in [None, "", "z" * 64]:
             ask(2, op="verify", input=full["game_module"], sha256=invalid)
+        raw = path.read_bytes()
         for old, new in [
             (b"runtimeOnly=true", b"runtimeOnly=false"),
-            (b'"version":1', b'"version":2'),
             (b"</roblox>", b"</roblox>!"),
             (b"model/1-", b"model/1-0"),
         ]:
-            raw = path.read_bytes()
             assert old in raw
             (root / "broken.rbxmx").write_bytes(raw.replace(old, new, 1))
             ask(2, op="verify", input="broken.rbxmx")
+        # Exercise integrity and semantic validation separately.
+        old, new = b'"version":1', b'"version":2'
+        packet = (root / full["evidence"] / "model/1.json").read_bytes()
+        assert old in packet
+        changed = raw.replace(old, new, 1)
+        broken = root / "broken.rbxmx"
+        broken.write_bytes(changed)
+        ask(2, op="verify", input=broken.name, error="packet SHA-256 mismatch")
+        digest = hashlib.sha256(packet.replace(old, new, 1)).hexdigest()
+        broken.write_bytes(changed.replace(actual["packet_sha256"].encode(), digest.encode(), 1))
+        ask(2, op="verify", input=broken.name, error="invalid scene packet")
         # A nonuniform map must cross the 180k XML property boundary.
         (root / "gradient.png").write_bytes(png(bytes(range(256))))
         (root / "large.glb").write_bytes(source((0, 0, 1), external="gradient.png"))
@@ -303,9 +298,8 @@ def exercise(exe, root):
             },
         )
         (root / "miss.json").write_text(json.dumps({"result": fit, "exit": 1}))
-        assert "texture_rgba_bytes" in {
-            x["code"] for x in ask(op="explain", input="miss.json")["actions"]
-        }
+        miss = ask(op="explain", input="miss.json")
+        assert "texture_rgba_bytes" in {x["code"] for x in miss["actions"]}
         for budget_only in (True, False):
             passing = ask(
                 brief=True,
@@ -325,7 +319,8 @@ def exercise(exe, root):
             assert explained["actions"][0]["code"] == (
                 "unscored" if budget_only else "verified_fit"
             )
-            assert ask(op="verify", input=selected["module"])["packet_valid"]
+            verified = ask(op="verify", input=selected["module"])
+            assert verified["packet_valid"]
         diagnostic = {
             "fit": True,
             "gate_passed": False,
@@ -346,52 +341,32 @@ def exercise(exe, root):
             "coverage_loss": 1,
             "lit_mask_difference": 1,
         }
-        assert (
-            cli("explain", "runs/control/manifest.json")["actions"][0]["code"]
-            == "unscored"
-        )
-        assert ask(op="doctor")["blender_executed"] is False
-        worker.stdin.close()
-    assert worker.returncode == 0
-    with subprocess.Popen(
-        [exe, "mcp", "--root", root],
-        cwd=root.parent,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    ) as server:
-
-        def rpc(method, params=None, notify=False):
-            req = {"jsonrpc": "2.0", "method": method, "params": params or {}}
-            if not notify:
-                req["id"] = 7
-            print(json.dumps(req), file=server.stdin, flush=True)
-            if not notify:
-                return json.loads(server.stdout.readline())["result"]
-
-        rpc("initialize", {"protocolVersion": "2025-11-25"})
-        rpc("notifications/initialized", notify=True)
+        manifest = cli("explain", "runs/control/manifest.json")
+        assert manifest["actions"][0]["code"] == "unscored"
+        doctor = ask(op="doctor")
+        assert doctor["blender_executed"] is False
+    with mcp_server(exe, root) as rpc:
         tools = {t["name"]: t for t in rpc("tools/list")["tools"]}
         for name in ("doctor", "inspect", "compare", "explain", "repair", "verify"):
             assert f"brc_{name}" in tools
 
-        def call(name, **args):
-            return rpc("tools/call", {"name": "brc_" + name, "arguments": args})[
+        def call(name, code=0, **args):
+            reply = rpc("tools/call", {"name": "brc_" + name, "arguments": args})[
                 "structuredContent"
             ]
+            assert reply["exit"] == code, reply
+            return reply.get("result")
 
-        assert call("inspect", input="input.glb")["result"] == inspected
-        assert (
-            call("repair", input="input.glb", output="mcp.glb")["result"]["after"]
-            == repaired["after"]
-        )
-        assert call("repair", input="input.glb", output="../escape.glb")["exit"] == 2
-        assert call("inspect", input=str(root / "input.glb"))["exit"] == 2
-        assert call("verify", input=full["game_module"])["result"]["packet_valid"]
-        assert call("compare", input="white.png", other="black.png")["exit"] == 1
-        assert call("explain", input="miss.json")["exit"] == 0
-        server.stdin.close()
-    assert server.returncode == 0
+        inspection = call("inspect", input="input.glb")
+        assert inspection == inspected
+        result = call("repair", input="input.glb", output="mcp.glb")
+        assert result["after"] == repaired["after"]
+        call("repair", 2, input="input.glb", output="../escape.glb")
+        call("inspect", 2, input=str(root / "input.glb"))
+        verified = call("verify", input=full["game_module"])
+        assert verified["packet_valid"]
+        call("compare", 1, input="white.png", other="black.png")
+        call("explain", input="miss.json")
 
 
 if __name__ == "__main__":

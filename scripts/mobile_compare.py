@@ -1,11 +1,11 @@
 """Cold Windows GLB comparison. Run with python -B scripts/mobile_compare.py."""
 
 import argparse
-import ctypes
 import hashlib
 import json
 import os
 import platform
+import shutil
 import statistics
 import struct
 import subprocess
@@ -16,17 +16,28 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from bench import Memory, stats
+from bench import process_memory
 from bench_mobile import ROOT, source
-from mobile_suite import verify_views
+from mobile_suite import sha as digest
+from mobile_suite import silhouette_passed, verify_views, work_env
+from production_khronos import scene_triangles
 
 OUT = ROOT / ".local/mobile/compare"
 BRC = ROOT / "target/release/brc.exe"
-BLENDER = Path(
-    os.environ.get("BLENDER")
-    or Path(os.environ["LOCALAPPDATA"])
-    / "Programs/Blender Foundation/blender-4.5.17-windows-x64/blender.exe"
-).resolve()
+
+
+def resolve_blender():
+    override = os.getenv("BLENDER")
+    found = shutil.which(override or "blender")
+    if found or override:
+        return Path(found or override).resolve()
+    return (
+        Path(os.environ["LOCALAPPDATA"])
+        / "Programs/Blender Foundation/blender-4.5.17-windows-x64/blender.exe"
+    ).resolve()
+
+
+BLENDER = resolve_blender()
 PACK = OUT / "gltfpack.exe"
 URL = (
     "https://github.com/zeux/meshoptimizer/releases/download/v1.3/gltfpack-windows.zip"
@@ -34,11 +45,7 @@ URL = (
 SHA = "f6e9c09d66af23da3da71b86f0652d2413e81c734e0aecd1cd3d0e6e6e8645c0"
 TARGET = 3000
 METHODS = ["brc", "blender", "gltfpack"]
-
-
-def digest(path):
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+ORIGINALS = {"WaterBottle", "BoomBox", "Lantern", "BarramundiFish"}
 
 
 def install_pack(fetch):
@@ -64,35 +71,14 @@ def triangles(path):
         if (magic, version, size, kind) != (b"glTF", 2, path.stat().st_size, b"JSON"):
             raise ValueError("Invalid GLB")
         doc = json.loads(f.read(n))
-    count = 0
-    pending = list(doc["scenes"][doc.get("scene", 0)]["nodes"])
-    while pending:
-        node = doc["nodes"][pending.pop()]
-        pending.extend(node.get("children", []))
-        if "EXT_mesh_gpu_instancing" in node.get("extensions", {}):
-            raise ValueError("Unsupported instancing")
-        if "mesh" not in node:
-            continue
-        for prim in doc["meshes"][node["mesh"]]["primitives"]:
-            index = prim.get("indices", prim["attributes"]["POSITION"])
-            length = doc["accessors"][index]["count"]
-            if prim.get("mode", 4) != 4 or length % 3:
-                raise ValueError("Expected triangle lists")
-            count += length // 3
+    count = scene_triangles(doc, reject_instancing=True)
     if not count:
         raise ValueError("No triangles")
     return count
 
 
 def invoke(work, stage, command, sample):
-    env = dict(
-        os.environ,
-        TEMP=str(work),
-        TMP=str(work),
-        TMPDIR=str(work),
-        BLENDER_USER_RESOURCES=str(work / "user"),
-        PYTHONDONTWRITEBYTECODE="1",
-    )
+    env = work_env(work)
     log = work / (stage + ".log")
     with log.open("wb") as stream:
         start = time.perf_counter_ns()
@@ -106,9 +92,7 @@ def invoke(work, stage, command, sample):
                 proc.wait()
                 code = -1
             wall = (time.perf_counter_ns() - start) / 1e6
-            memory = Memory(size=ctypes.sizeof(Memory))
-            if not stats(int(proc._handle), ctypes.byref(memory), memory.size):
-                raise ctypes.WinError()
+            memory = process_memory(proc)
     sample[stage] = {
         "wall_ms": round(wall, 3),
         "peak_bytes": memory.peak_ws,
@@ -119,39 +103,44 @@ def invoke(work, stage, command, sample):
     return log.read_bytes()
 
 
+def reducer_command(method, source, path, count, target):
+    if method == "blender":
+        return [
+            BLENDER,
+            "-b",
+            "--factory-startup",
+            "--disable-autoexec",
+            "--python-exit-code",
+            "1",
+            "--python",
+            ROOT / "blender/mobile_decimate.py",
+            "--",
+            source,
+            path,
+            str(count),
+            str(target),
+        ]
+    if method == "gltfpack":
+        return [
+            PACK,
+            "-i",
+            source,
+            "-o",
+            path,
+            "-noq",
+            "-si",
+            str(target / count),
+            "-se",
+            "0.02",
+        ]
+    raise ValueError(f"Unknown reducer: {method}")
+
+
 def trial(work, name, method, original, count, sample, evidence):
     path = original
     if method != "brc":
         path = work / "reduced.glb"
-        if method == "blender":
-            cmd = [
-                BLENDER,
-                "-b",
-                "--factory-startup",
-                "--disable-autoexec",
-                "--python-exit-code",
-                "1",
-                "--python",
-                ROOT / "blender/mobile_decimate.py",
-                "--",
-                original,
-                path,
-                str(count),
-                str(TARGET),
-            ]
-        else:
-            cmd = [
-                PACK,
-                "-i",
-                original,
-                "-o",
-                path,
-                "-noq",
-                "-si",
-                str(TARGET / count),
-                "-se",
-                "0.02",
-            ]
+        cmd = reducer_command(method, original, path, count, TARGET)
         log = invoke(work, "reduce", cmd, sample)
         reduced = triangles(path)
         evidence.update(
@@ -225,19 +214,26 @@ def main():
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("--trials must be positive")
+    lock = json.loads((ROOT / "assets/library/sources.json").read_bytes())
+    names = [row["name"] for row in lock["models"].values()]
+    if len(names) != len(ORIGINALS) or set(names) != ORIGINALS:
+        raise ValueError("Expected the four distinct mobile comparison originals")
     OUT.mkdir(parents=True, exist_ok=True)
     install_pack(args.fetch)
-    lock = json.loads((ROOT / "assets/library/sources.json").read_bytes())
     inputs = [
         source(row, lock["revision"], args.fetch) for row in lock["models"].values()
     ]
-    binaries = {p.stem: digest(p) for p in (BRC, BLENDER, PACK)}
+    binaries = tool_hashes()
     if args.keep:
         return compare(
             Path(tempfile.mkdtemp(dir=OUT, prefix="run-")), args, lock, inputs, binaries
         )
     with tempfile.TemporaryDirectory(dir=OUT, prefix="run-") as tmp:
         return compare(Path(tmp), args, lock, inputs, binaries)
+
+
+def tool_hashes():
+    return {"brc": digest(BRC), "blender": digest(BLENDER), "gltfpack": digest(PACK)}
 
 
 def compare(run, args, lock, inputs, binaries):
@@ -253,10 +249,11 @@ def compare(run, args, lock, inputs, binaries):
         "trials": args.trials,
         "results": rows,
     }
+    indexed = list(enumerate(inputs))
     for i in range(args.trials):
-        for path in inputs if i % 2 == 0 else reversed(inputs):
+        for index, path in indexed if i % 2 == 0 else reversed(indexed):
             count = triangles(path)
-            offset = (i + inputs.index(path)) % len(METHODS)
+            offset = (i + index) % len(METHODS)
             for method in METHODS[offset:] + METHODS[:offset]:
                 name = f"{path.stem}_{method}"
                 row = rows.setdefault(name, {"source_triangles": count, "samples": []})
@@ -297,8 +294,6 @@ def compare(run, args, lock, inputs, binaries):
                     evidence.get("module_triangles"),
                     flush=True,
                 )
-    if binaries != {p.stem: digest(p) for p in (BRC, BLENDER, PACK)}:
-        raise RuntimeError("Tool changed during comparison")
     for spec in lock["models"].values():
         source(spec, lock["revision"], False)
     for name, row in rows.items():
@@ -312,26 +307,28 @@ def compare(run, args, lock, inputs, binaries):
                 "max_peak_bytes": max(s["peak_bytes"] for s in measurements),
             }
     scores = verify_views(BLENDER, run, list(views.values())) if views else []
+    if binaries != tool_hashes() or summary["views_sha256"] != digest(
+        ROOT / "scripts/mobile_views.py"
+    ):
+        raise RuntimeError("Tool or view script changed during comparison")
     for score in scores:
         row = rows[score["id"]]
         row["silhouettes"] = score
         evidence = row["evidence"]
         row["geometry_passed"] = (
-            not evidence["over_target"]
+            silhouette_passed(score)
+            and not evidence["over_target"]
             and not evidence.get("glb_over_target")
             and evidence.get("residual_delta", 0) == 0
-            and len(score["ious"]) == 5
-            and min(score["ious"]) >= 0.95
-            and score["passed"]
         )
     for filename, data in [
         *([("views.json", list(views.values()))] if args.keep else []),
         ("quality.json", scores),
         ("summary.json", summary),
     ]:
-        artifact = run / filename
-        artifact.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        (OUT / filename).write_bytes(artifact.read_bytes())
+        report = json.dumps(data, indent=2) + "\n"
+        for folder in (run, OUT):
+            (folder / filename).write_text(report, encoding="utf-8")
     print(run if args.keep else OUT / "summary.json")
     return int(
         len(views) != len(inputs) * len(METHODS)

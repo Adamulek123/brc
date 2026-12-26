@@ -99,6 +99,9 @@ pub(super) enum Tool {
         target: Option<String>,
         #[arg(long)]
         plan: bool,
+        /// Draft the first budget-compliant module without visual scoring or normal transfer.
+        #[arg(long)]
+        fast: bool,
         #[arg(long)]
         brief: bool,
         #[arg(long)]
@@ -157,6 +160,7 @@ const STANDARD: Budget = Budget {
 pub(super) fn optimize_capabilities() -> Value {
     json!({"targets":{(MOBILE_TARGET):{"profile":"standard","fallback":STANDARD}},
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
+        "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference"]},
         "conflicts":["target","profile"]})
 }
 
@@ -200,6 +204,8 @@ struct Job {
     plan: bool,
     #[serde(default)]
     brief: bool,
+    #[serde(default)]
+    fast: bool,
     reference: Option<PathBuf>,
 }
 
@@ -251,11 +257,19 @@ fn policy(request: &Value) -> Result<Value> {
     let mut spec = serde_json::to_value(&limits)?;
     spec["input"] = json!(job.input);
     let estimate = job.op == "estimate";
+    ensure!(
+        !estimate || !request.as_object().unwrap().contains_key("fast"),
+        "fast requires optimize"
+    );
+    ensure!(
+        !job.fast || job.reference.is_none(),
+        "fast conflicts with reference"
+    );
     spec["plan"] = json!(estimate || job.plan);
     if let Some(path) = job.reference {
         spec["reference"] = json!(path)
     }
-    let mut result = serde_json::from_value::<fit::Fit>(spec)?.optimize(job.brief)?;
+    let mut result = serde_json::from_value::<fit::Fit>(spec)?.optimize(job.brief, job.fast)?;
     if estimate {
         result["estimates"]=json!([256u64,128,64,32].map(|size|{
             let bytes=4*size*size;

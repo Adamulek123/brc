@@ -1,12 +1,14 @@
 """Original opaque two-object lighting challenge and independent camera render."""
 
 import json
-import runpy
 import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Matrix, Vector
+
+sys.path.insert(0, str(Path(__file__).parent))
+from cycles_device import configure
+from fixture_setup import stage_camera
 
 
 def build(dest):
@@ -65,9 +67,7 @@ def render(dest, stage):
     )
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
-    runpy.run_path(str(Path(__file__).with_name("cycles_device.py")))["configure"](
-        scene
-    )
+    configure(scene)
     scene.cycles.samples = 64
     scene.cycles.use_denoising = False
     scene.view_settings.view_transform = "Standard"
@@ -76,13 +76,7 @@ def render(dest, stage):
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
     scene.render.dither_intensity = 0
-    camera = bpy.data.cameras.new("Original materials")
-    camera.angle = 0.6283185307179586
-    scene.camera = bpy.data.objects.new("Camera", camera)
-    scene.collection.objects.link(scene.camera)
-    scene.camera.matrix_world = Matrix(stage["basis"]).inverted() @ Matrix.Translation(
-        Vector(stage["center"]) + Vector((0, 0, 8 / stage["scale"]))
-    )
+    stage_camera(scene, stage, "Original materials")
     scene.render.filepath = str(dest / "lit-reference.png")
     bpy.ops.render.render(write_still=True)
 

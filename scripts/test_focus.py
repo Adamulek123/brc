@@ -8,6 +8,8 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+from test_worker import ask as worker_ask, text_worker
+
 
 def read(path):
     return json.loads(path.read_bytes())
@@ -44,11 +46,12 @@ def verify(out, baseline, keys, *, scores_only=False, stopped=False):
 
 
 def check(worker, root, baseline):
-    def ask(code=0, **request):
-        print(json.dumps(request), file=worker.stdin, flush=True)
-        reply = json.loads(worker.stdout.readline())
-        assert reply["exit"] == code, (request, reply)
-        return reply.get("result")
+    def ask(code=0, *, error=None, **request):
+        try:
+            return worker_ask(worker, request, code, error=error)
+        except AssertionError as exc:
+            exc.add_note(f"Focus request {request!r}")
+            raise
 
     for bad in (None, "burst", [], [""], ["particles"], ["unknown"], ["burst/"], ["/2"], ["burst/3"],
                 ["burst/02"], ["burst/+2"], ["../2"],
@@ -135,7 +138,8 @@ def check(worker, root, baseline):
     captures = root / "caps/burst"
     captures.mkdir(parents=True)
     shutil.copyfile(root / "fixtures/burst/6.png", captures / f"6-{baseline['burst/6']['packet']}.png")
-    ask(2, name="no-prev", focus=["burst/6"], scores_only=True, captures="caps")
+    missing = f"burst/2-{baseline['burst/2']['packet']}.png"
+    ask(2, name="no-prev", focus=["burst/6"], scores_only=True, captures="caps", error=missing)
     assert not (runs / "no-prev/report.json").exists()
     ask(name="again", focus=["burst/18"], against="strict.json", scores_only=True)
     verify(runs / "again", baseline, {"burst/18"}, scores_only=True)
@@ -171,16 +175,13 @@ def main(exe, root):
     for extra in (["--all"], ["--only", "burst"], ["--focus", "burst/6"]):
         invalid = subprocess.run([exe, "--focus", "burst/6", *extra], cwd=root, capture_output=True)
         assert invalid.returncode == 2, (extra, invalid)
-    with subprocess.Popen([exe, "--worker"], cwd=root, text=True,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
-        try:
-            check(worker, root, baseline)
-        finally:
-            worker.stdin.close()
-    assert worker.returncode == 0
+    with text_worker(exe, cwd=root) as worker:
+        check(worker, root, baseline)
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for focus checks")
     Path(".local").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
         main(Path(sys.argv[1]).resolve(), Path(temp))

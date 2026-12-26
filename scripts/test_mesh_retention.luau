@@ -3,7 +3,8 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local rb = require("@lune/roblox")
 local player = luau.load("local game,script,Instance,Vector3,Vector2,CFrame,Color3,Content,Enum,workspace,mountLamps,seekLamps = ...\n"
-    ..fs.readFile("studio/Dynamics.luau").."\n"..fs.readFile("studio/Scene.luau"))
+    ..fs.readFile("studio/Dynamics.luau").."\n"..fs.readFile("studio/Scene.luau"),
+    {environment={task=require("@lune/task")}})
 
 -- Wait for weak values to expire without relying on a particular heap size.
 local function collect()
