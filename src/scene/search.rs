@@ -180,6 +180,8 @@ pub(super) struct Scratch {
     pub control_image: Option<Image>,
     pub control_mask: Vec<u8>,
     pub automatic: bool,
+    pub multi_angle: bool,
+    pub angles: Option<angles::Controls>,
     // At most one successful comparison for each of the four fit sizes.
     pub passes: std::collections::BTreeMap<usize, (String, Value)>,
     pub geometry: std::collections::BTreeMap<usize, Geometry>,
@@ -294,6 +296,21 @@ pub(crate) fn fit_profiles(
     let scratch = &mut group.scratch;
     scratch.automatic = jobs[0].fit_baseline;
     let auto = report.get("optimization").is_some();
+    let multi_angle = report.get("multi_angle").is_some();
+    if multi_angle && scratch.angles.is_none() {
+        scratch.angles = Some(
+            source
+                .context("missing GLB source")?
+                .scene
+                .angle_controls()?,
+        );
+    }
+    if multi_angle != scratch.multi_angle {
+        // A dark coverage control must pass ordinary blank-image validation
+        // again when a batch switches back to a single-view fit.
+        scratch.control_image = None;
+        scratch.multi_angle = multi_angle;
+    }
     let mut retry = false;
     for mut job in jobs {
         let size = job.atlas_size.unwrap();
@@ -339,17 +356,19 @@ pub(crate) fn fit_profiles(
         if baseline {
             let path = PathBuf::from(result["reference"].as_str().context("missing control")?);
             if scratch.control_image.is_none() {
-                scratch.control_image = Some(if auto && report["visual"] == "coverage_control" {
-                    ensure!(
-                        scratch.control_mask.iter().any(|&v| v != 0),
-                        "empty control geometry"
-                    );
-                    Image::reference(&path)?
-                } else {
-                    crate::agent::reference(&path).context(
+                scratch.control_image = Some(
+                    if (auto || multi_angle) && report["visual"] == "coverage_control" {
+                        ensure!(
+                            scratch.control_mask.iter().any(|&v| v != 0),
+                            "empty control geometry"
+                        );
+                        Image::reference(&path)?
+                    } else {
+                        crate::agent::reference(&path).context(
                     "control view is blank, supply a reference or explicitly choose budget_only",
                 )?
-                });
+                    },
+                );
             }
             reference = Some(path);
             report["control"] = result;
@@ -405,7 +424,7 @@ pub(crate) fn fit_profiles(
             .get_mut("metrics")
             .map(Value::take)
             .unwrap_or_default();
-        for key in ["brightness", "coverage"] {
+        for key in ["brightness", "coverage", "multi_angle"] {
             if let Some(value) = comparison.get_mut(key) {
                 row[key] = value.take();
             }

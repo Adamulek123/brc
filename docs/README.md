@@ -13,6 +13,7 @@ For a single static prop, start with `brc optimize prop.glb --target roblox-mobi
 | Give an agent a task and verify what it delivers | [Install the skill](agents.md#install-the-brc-skill) · [Agent workflow and JSON examples](agents.md) |
 | Keep the same limits across builds | [Project profiles](project.md) |
 | Fit one large model under explicit caps | [Triangle, part and texture limits](fit-glb.md) |
+| Catch detail hidden from the first camera | [Optional five-view GLB check](fit-glb.md#check-five-source-views) |
 | Fit several props into one scene | [Shared budgets and textures](pack.md) |
 | Bring in animation or lights | [Scenes](scenes.md) · [Relighting](relighting.md) |
 | Compare moving cloth, feathers or particles | [Fabrics](fabrics.md) · [Effects](effects.md) |

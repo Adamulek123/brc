@@ -326,6 +326,8 @@ def check(exe, work):
         auto = call("brc_optimize", input=spec["input"])["structuredContent"]["result"]
         assert auto["selected"]["decisions"]["normal_transfer"] is False
         assert auto["visual"] == "coverage_control"
+        checked = call("brc_optimize", input=spec["input"], multi_angle=True)
+        assert checked["structuredContent"]["result"]["selected"]["multi_angle"]["passed"]
         doctor = rpc("tools/call", {"name": "brc_doctor"})["result"]
         assert not doctor["isError"]
         for ref in ["../other.png", str(white)]:

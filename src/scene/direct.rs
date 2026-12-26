@@ -7,6 +7,7 @@ mod mip;
 #[cfg(test)]
 mod optics_tests;
 pub(super) mod pattern;
+mod source_angles;
 pub(super) mod strips;
 mod texture_png;
 mod tint;
@@ -260,7 +261,7 @@ fn linear(x: f32) -> f32 {
     }
 }
 
-fn decode_table() -> &'static [f32; 256] {
+pub(super) fn decode_table() -> &'static [f32; 256] {
     static TABLE: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| std::array::from_fn(|i| linear(i as f32 / 255.)))
 }

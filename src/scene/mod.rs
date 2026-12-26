@@ -1,4 +1,5 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
+pub(crate) mod angles;
 mod attachments;
 mod blend;
 mod charts;
@@ -2796,7 +2797,11 @@ fn compile_profile(
         // Supplied references always run their own render and comparison.
         let mut packet_digest = None;
         if let Some(path) = &args.fit_reference {
-            let reuse = static_fit && args.direct_glb && scratch.automatic && !args.fit_coverage;
+            let reuse = static_fit
+                && args.direct_glb
+                && scratch.automatic
+                && !args.fit_coverage
+                && !scratch.multi_angle;
             let prior = if reuse && let Some((previous, score)) = scratch.passes.get(&size) {
                 let key = hash(data.as_bytes());
                 let matched = previous == &key;
@@ -2829,6 +2834,19 @@ fn compile_profile(
                 fit_score = results["1"].take();
                 if !pass {
                     return Ok(None);
+                }
+                if scratch.multi_angle {
+                    let checks = scratch
+                        .angles
+                        .as_ref()
+                        .context("missing GLB angle controls")?
+                        .check(&parts, &atlas, size)?;
+                    let passed = checks["passed"] == true;
+                    fit_score["multi_angle"] = checks;
+                    if !passed {
+                        fit_score["passed"] = false.into();
+                        return Ok(None);
+                    }
                 }
                 if reuse {
                     let key = packet_digest.get_or_insert_with(|| hash(data.as_bytes()));
