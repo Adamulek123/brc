@@ -52,9 +52,9 @@ def check_kit(kit):
             assert re.search(
                 r"(?m)(?:^| / )" + re.escape(identity) + r"(?: / |$)", notices
             ), identity
-    for path in [*legal, *licenses, "blender/scene_export.py"]:
+    for path in [*legal, *licenses, "blender/scene_export.py", "skills/brc/SKILL.md"]:
         assert (kit / path).read_bytes() == (ROOT / path).read_bytes(), path
-    assert not (kit / "scripts").exists() and not (kit / "skills").exists()
+    assert not (kit / "scripts").exists()
     assert (kit / "docs/README.md").is_file()
     start = kit / "START.md"
     if os.name == "nt":
@@ -63,6 +63,7 @@ def check_kit(kit):
     for doc in (
         start,
         kit / "THIRD_PARTY_NOTICES.md",
+        kit / "skills/brc/SKILL.md",
         *kit.glob("docs/*.md"),
     ):
         for url in re.findall(r"\]\(([^)\n]+)\)", doc.read_text(encoding="utf-8")):

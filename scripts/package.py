@@ -88,7 +88,7 @@ def windows_arch(binary):
 def contents():
     root = ROOT
     files = {}
-    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "skills/brc/SKILL.md"):
         files[name] = root / name
     notices = sorted((root / "notices").rglob("*"))
     if not any(path.is_file() for path in notices):

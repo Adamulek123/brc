@@ -10,7 +10,7 @@ For a single static prop, start with `brc optimize prop.glb --target roblox-mobi
 
 | I want to… | Guide |
 | --- | --- |
-| Give an agent a task and verify what it delivers | [Agent workflow and JSON examples](agents.md) |
+| Give an agent a task and verify what it delivers | [Install the skill](agents.md#install-the-brc-skill) · [Agent workflow and JSON examples](agents.md) |
 | Keep the same limits across builds | [Project profiles](project.md) |
 | Fit one large model under explicit caps | [Triangle, part and texture limits](fit-glb.md) |
 | Fit several props into one scene | [Shared budgets and textures](pack.md) |
@@ -20,7 +20,7 @@ For a single static prop, start with `brc optimize prop.glb --target roblox-mobi
 
 ## When a model looks wrong
 
-Check the source and build from the same camera. Look at the underside, lettering, chain links and transparent surfaces. If you used `--fast`, rerun without it first. A normal fit checks one view. For static GLBs use the [independent verifier](verify-asset.md) or [compare several fits](quality-search.md) before approving a difficult model.
+Check the source and build from the same camera. Look at the underside, lettering, chain links and transparent surfaces. If you used `--fast`, rerun without it first. The default optimizer checks one lit view against a compiler-generated control. For static GLBs use the [independent verifier](verify-asset.md) or [compare several fits](quality-search.md) before approving a difficult model.
 
 ## Development
 

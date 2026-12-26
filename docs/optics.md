@@ -1,8 +1,8 @@
 # Backlit glass at the mobile budget
 
-**The stained-glass lamp still fails independent lighting.** Its shade keeps more color under changing light, but the underside still loses detail and the hanging beads change shape. The base engraving passes its close-up check. The [quality search](quality-search.md) returned exit 1 and selected no module. The model stays in the test set.
+**The [archived stained-glass lamp](measurements/visual-fittings-windows.json) failed independent lighting.** Its shade keeps more color under changing light, but the underside still loses detail and the hanging beads change shape. The base engraving passes its close-up check. The [quality search](quality-search.md) returned exit 1 and selected no module. The model stays in the test set.
 
-## Current adaptive fit
+## Adaptive fit in the archived screen
 
 The [mobile release check](release-readiness.md#mobile-visual-reliability-on-windows) evaluates both the whole asset and named close-ups. The adaptive reducer keeps several points per cross-section of thin circular rails in backlit assemblies. It checks winding across welded edges so a slot in an open ring stays a slot. The [pendant close-up](measurements/visual-fittings-details-windows.json) still shows gaps in the support hardware and angular beads. Both upper views pass in bright light. The bright underside still exceeds the 0.06 color limit.
 

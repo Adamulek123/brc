@@ -2,6 +2,12 @@
 
 Give your agent the path to the executable and the asset project. For example, ask it to “Fit `prop.glb` to our mobile budget, verify the module and report the triangle count and decoded texture bytes.” Keep the whole kit together. The same [commands](README.md) work in a terminal.
 
+## Install the BRC skill
+
+The source checkout and offline kit both include [skills/brc/SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` folder into your agent's skill directory, then reload skills. For a host that reads `~/.agents/skills`, the installed path is `~/.agents/skills/brc/SKILL.md`. Review any existing copy before replacing it. The skill contains instructions. Keep the executable on PATH and its `blender` folder beside it.
+
+Ask the agent to “Use $brc to plan a Roblox mobile fit for prop.glb and show the limits.” A plan reports the resolved budget without writing a module.
+
 ## First conversion
 
 Run from the asset project so BRC reads the right `brc.json`.

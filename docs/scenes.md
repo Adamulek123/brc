@@ -23,6 +23,8 @@ All names must be fresh. The worker accepts the same options in snake_case. A si
 - A soft finest-level budget from 16 to 2,000,000 triangles is shared proportionally. Small components keep a minimum allocation. Levels 1 through 5 halve the target each step. Simplification considers normals and UVs, retries split normals with seam protection and reorders indices for locality. Hard boundaries can keep a level over budget. Check `budget_limited` and the actual counts. Studio chunks parts at 16,000 faces.
 - `stage/blender.log` records extraction failures. `stage/scene.brcstage` and its sibling binary files form an internal snapshot. Recompile it with `--input` for fast Rust iterations. Regenerate the entire stage after importer, frame, material or atlas changes. This intermediate format can change between revisions.
 
+For animated cloth, inspect seams across the full frame range. Compare packet bytes and retained pins at each level, then test wind response and pin drift in Studio. A matching first frame cannot establish motion parity.
+
 ## Visual diagnostics
 
 Pass `--reference expected.png` for a 256×256 opaque RGB(A) unlit image in the same camera. The compiler finishes the packet before opening the reference. The gate requires silhouette IoU of at least 0.95 and normalized foreground color error at most 0.06. A failed gate returns 1. Invalid evidence returns 2. Without a reference, `gate_passed` is null. A successful import alone makes no quality claim.
