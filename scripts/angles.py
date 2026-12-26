@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 from runtime_probe import assemble_modules, run
 from test_scene import verify
-from test_worker import ask
+from test_worker import ask, text_worker
 
 
 def build(name, models, fit=True):
@@ -22,32 +22,21 @@ def build(name, models, fit=True):
     if folder.exists() or not models or len(set(models)) != len(models):
         raise ValueError("Use a fresh run and distinct models")
     jobs = []
-    with subprocess.Popen(
-        [str(Path("target/release/brc").resolve()), "--worker"],
-        text=True,
-        encoding="utf-8",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as w:
-        try:
-            for model in models:
-                src = source / (model + ".glb")
-                if hashlib.sha256(src.read_bytes()).hexdigest() != hashes[model]:
-                    raise ValueError(f"Changed input {model}")
-                r = ask(
-                    w,
-                    {
-                        "input": str(src),
-                        "name": name + "-" + model,
-                        "atlas_size": 512 if fit else 256,
-                        "fit_studio_lighting": fit,
-                    },
-                )
-                jobs.append(verify(r)[0])
-        finally:
-            w.stdin.close()
-    if w.returncode:
-        raise RuntimeError(f"worker exited with {w.returncode}")
+    with text_worker("target/release/brc") as w:
+        for model in models:
+            src = source / (model + ".glb")
+            if hashlib.sha256(src.read_bytes()).hexdigest() != hashes[model]:
+                raise ValueError(f"Changed input {model}")
+            r = ask(
+                w,
+                {
+                    "input": str(src),
+                    "name": name + "-" + model,
+                    "atlas_size": 512 if fit else 256,
+                    "fit_studio_lighting": fit,
+                },
+            )
+            jobs.append(verify(r)[0])
     assemble_modules(
         jobs[0], folder, [(f, "Angle" + str(i)) for i, f in enumerate(jobs)]
     )

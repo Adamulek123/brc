@@ -1,13 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { test } from "node:test"
-import { searchSource } from "./search-source.mjs"
+import { searchSource } from "../scripts/search-source.mjs"
+import { scratch } from "./scratch.mjs"
 
 function checkout(t) {
-    mkdirSync("runs", { recursive: true })
-    const root = mkdtempSync(join("runs", "search-test-"))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const root = scratch(t, "search-test-")
     mkdirSync(join(root, "src", "sub"), { recursive: true })
     return root
 }

@@ -9,10 +9,11 @@ const tools = {exec_command: async ({cmd})=>{
     const output = cmd.includes(" Status ") ? JSON.stringify({StudioVersion:"1.0",Owner:owner,RunId:"a".repeat(32)}) : '["case/1"]'
     return {exit_code:0,output}
 }}
-const managed = eval(fs.readFileSync(__dirname+"/managed-capture.js","utf8"))
+const script = name => fs.readFileSync(require("node:path").join(__dirname, "../scripts", name + ".js"), "utf8")
+const managed = eval(script("managed-capture"))
 function adapter(name, tools) {
     const setTimeout = callback => callback()
-    return eval(fs.readFileSync(__dirname+"/"+name+".js","utf8"))
+    return eval(script(name))
 }
 async function testAdapters(args) {
     const digest = "a".repeat(64)

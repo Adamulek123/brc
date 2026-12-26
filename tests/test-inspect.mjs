@@ -1,16 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
-import { fileURLToPath } from "node:url"
-import { findText, tail } from "./inspect.mjs"
+import { findText, tail } from "../scripts/inspect.mjs"
+import { scratch } from "./scratch.mjs"
 
 function fixture(t) {
-    const runs = fileURLToPath(new URL("../runs/", import.meta.url))
-    mkdirSync(runs, { recursive: true })
-    const dir = mkdtempSync(join(runs, "inspect-"))
-    t.after(() => rmSync(dir, { recursive: true }))
-    return join(dir, "test log.txt")
+    return join(scratch(t, "inspect-"), "test log.txt")
 }
 
 test("tail sees changes, empty files, CRLF and incomplete lines", t => {

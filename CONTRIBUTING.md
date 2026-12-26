@@ -33,6 +33,12 @@ Keep generated runs, downloaded models and local build artifacts out of commits.
 
 Explain the measured improvement and remaining failures in the pull request. Label preview, Blender and Studio results separately. Contributions to the original project code use the [MIT license](LICENSE).
 
+### Tool and runtime tests
+
+From the repository root, run `node --test "tests/test-*.mjs" tests/test-managed.js` for the Node helpers and capture adapters. On Windows, `pwsh -File tests/test-session.ps1` checks session ownership with simulated processes.
+
+Run individual Luau tests with Lune 0.10.4, for example `lune run tests/test_pack_lod.luau`. The [contact](docs/contacts.md), [advanced](docs/advanced.md) and [runtime](docs/runtime.md) probes require Studio. Python checks stay alongside the drivers they import in `scripts/`.
+
 ### Run a long command without polling
 
 From a persistent Node 20+ REPL at the checkout root, use `brc.run` if the agent tools are loaded, or import the runner directly. Use a trusted executable and a separate argument list. Close any running compiler worker before rebuilding it.

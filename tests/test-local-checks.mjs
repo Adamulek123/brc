@@ -1,21 +1,19 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { pathToFileURL } from "node:url"
+import { scratch } from "./scratch.mjs"
 
 // Use Node as both tools in a disposable checkout. Each subcommand names a
 // script, so the tests exercise real process and file handling without Cargo.
 function fixture(t) {
-    const runs = fileURLToPath(new URL("../runs/", import.meta.url))
-    mkdirSync(runs, { recursive: true })
-    const root = mkdtempSync(join(runs, "check test "))
-    t.after(() => rmSync(root, { recursive: true }))
+    const root = scratch(t, "check test ")
     mkdirSync(join(root, "scripts"))
-    copyFileSync(new URL("./run-state.mjs", import.meta.url), join(root, "scripts", "run-state.mjs"))
+    copyFileSync(new URL("../scripts/run-state.mjs", import.meta.url), join(root, "scripts", "run-state.mjs"))
     const module = join(root, "scripts", "local-checks.mjs")
-    copyFileSync(new URL("./local-checks.mjs", import.meta.url), module)
+    copyFileSync(new URL("../scripts/local-checks.mjs", import.meta.url), module)
     for (const file of ["fmt", "clippy", "test", "build", "run",
                         "scripts/test_mobile_suite.py", "scripts/test_production.py"]) {
         writeFileSync(join(root, file), 'console.log(JSON.stringify(process.argv.slice(2)))')

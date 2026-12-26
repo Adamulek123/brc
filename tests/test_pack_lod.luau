@@ -1,50 +1,16 @@
--- From the checkout root with Lune 0.10.4:
--- lune run scripts/test_pack_lod.luau [path/to/previous/Pack.luau]
+-- lune run tests/test_pack_lod.luau [path/to/previous/Pack.luau]
 -- Use the module before stationary caching (7441a77^) for paired timings. No Roblox services are contacted.
 local R = require("@lune/roblox")
 local C, V = R.CFrame, R.Vector3
 local far = C.new(0, 0, 500)
-local function noop() end
-local function connect(signal, callback)
-    signal.fire = callback
-    return {Disconnect = function() signal.fire = nil end}
-end
+local loadPack = require("./pack_fixture")
 
 local function fixture(path, count)
-    local world = {Heartbeat = {Connect = connect}, clones = 0, swaps = 0}
     local placements = {}
     for i = 0, count - 1 do
         placements[i + 1] = {5 * math.floor(i / 3), 0, 5 * (i % 3), 0}
     end
-    local source = {
-        kind = "pack", version = 1, lod_distance = 30, maps = {},
-        assets = {{maps = {}, parts = {{mesh = 1}}}},
-        groups = {{asset = 1, placements = placements}},
-        meshes = {{pose = "", indices = {}, far = {}}},
-    }
-    local function clone()
-        world.clones += 1
-        assert(world.clones ~= world.failAt, "clone failed")
-        return {Destroy = function() world.swaps += 1 end}
-    end
-    local services = {
-        RunService = world,
-        HttpService = {JSONDecode = function() return source end},
-        EncodingService = {Base64Decode = function(_, data) return data end},
-        AssetService = {
-            CreateEditableMesh = function() return {Destroy = noop} end,
-            CreateMeshPartAsync = function() return {Destroy = noop, Clone = clone} end,
-            CreateSurfaceAppearanceAsync = function() return {Destroy = noop, Clone = function() return {} end} end,
-        },
-    }
-    local env = {
-        workspace = world, CFrame = C, Vector3 = V, Vector2 = R.Vector2, Color3 = R.Color3, Enum = R.Enum,
-        Content = {fromObject = function(mesh) return mesh end},
-        Instance = {new = function() return {Destroying = {Connect = connect}, Destroy = noop} end},
-        game = {GetService = function(_, key) return services[key] end},
-        script = {FindFirstChildWhichIsA = function() return {Value = "", GetChildren = function() return {} end} end},
-    }
-    return require("@lune/luau").load(require("@lune/fs").readFile(path), {environment = env})(), world
+    return loadPack(path, placements, 30)
 end
 
 local candidate = "studio/Pack.luau"

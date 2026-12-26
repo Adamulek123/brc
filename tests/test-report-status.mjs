@@ -1,13 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { statusChanges } from "./report-status.mjs"
+import { statusChanges } from "../scripts/report-status.mjs"
+import { scratch } from "./scratch.mjs"
 
 function reports(t) {
-    mkdirSync("runs", { recursive: true })
-    const dir = mkdtempSync(join("runs", "status-test-"))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = scratch(t, "status-test-")
     return [join(dir, "before.json"), join(dir, "after.json")]
 }
 

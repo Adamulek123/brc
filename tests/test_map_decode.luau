@@ -1,4 +1,3 @@
--- From the checkout root with Lune 0.10.4: lune run scripts/test_map_decode.luau
 -- Exercise the whole player with raw map strings and a held pose, no geometry.
 local fs,luau,rb=require("@lune/fs"),require("@lune/luau"),require("@lune/roblox")
 local task=require("@lune/task")
