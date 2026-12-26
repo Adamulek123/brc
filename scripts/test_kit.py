@@ -326,9 +326,14 @@ def check(exe, work):
         draft = draft["structuredContent"]["result"]
         assert draft["resource_passed"] and draft["gate_passed"] is None
         assert draft["selected"]["visual_passed"] is None
+        assert draft["decision"]["status"] == "unscored"
+        assert not draft["decision"]["blockers"]
         auto = call("brc_optimize", input=spec["input"])["structuredContent"]["result"]
         assert auto["selected"]["decisions"]["normal_transfer"] is False
         assert auto["visual"] == "coverage_control"
+        assert auto["decision"]["status"] == "passed"
+        assert auto["decision"]["active_visual"] == auto["visual"]
+        assert not auto["decision"]["blockers"]
 
         named = dict(input=spec["input"], profile="field")
         expect_error("brc_optimize", "brc init", **named, plan=True)
@@ -341,6 +346,7 @@ def check(exe, work):
         runs_before = set((work / "runs").iterdir())
         plan = call("brc_optimize", **named, plan=True)["structuredContent"]["result"]
         assert set((work / "runs").iterdir()) == runs_before
+        assert plan["decision"]["status"] == "planned"
         assert plan["policy"]["profile"] == "field" and plan["limits"]["triangles"] == 5200
         built = call("brc_optimize", **named)["structuredContent"]["result"]
         cli = run("optimize", spec["input"], "--profile", "field")
@@ -378,6 +384,16 @@ def check(exe, work):
             not batch["isError"]
             and len(batch["structuredContent"]["result"]["fits"]) == 2
         )
+        mixed = call("brc_fit_batch", jobs=[
+            spec, dict(spec, reference=white.name), dict(spec, packet_bytes=1)
+        ])
+        assert mixed["isError"]
+        assert json.loads(mixed["content"][0]["text"]) == mixed["structuredContent"]
+        rows = mixed["structuredContent"]["result"]["fits"]
+        assert [row["exit"] for row in rows] == [0, 1, 1]
+        decisions = [row["result"]["decision"] for row in rows]
+        assert [d["status"] for d in decisions] == ["passed", "blocked", "blocked"]
+        assert [d["blockers"] for d in decisions] == [[], ["visual"], ["resources"]]
         result = call("brc_fit", **spec)
         assert (
             not result["isError"]

@@ -36,7 +36,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "optimize",
-        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first.",
+        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first. Read decision.status for the active gate. Report advisories separately. Verify selected.module before handoff.",
         false,
     ),
     (
@@ -216,6 +216,66 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
     }
 }
 
+/// Summarize the existing verdict, never rescore a candidate or infer approval from exit 0.
+fn build_decision(report: &Value) -> Value {
+    let selected = &report["selected"];
+    let mut blockers = Vec::new();
+    if report["resource_passed"] == false {
+        blockers.push("resources");
+    }
+    if report["gate_passed"] == false {
+        blockers.push("visual");
+    }
+    let status = if !blockers.is_empty() {
+        "blocked"
+    } else if report["plan"].is_object() {
+        "planned"
+    } else if report["gate_passed"] == true
+        && report["resource_passed"] == true
+        && selected["module"].is_string()
+    {
+        "passed"
+    } else {
+        "unscored"
+    };
+
+    let mut advisories = Vec::new();
+    if report["visual"] == "coverage_control" && selected["brightness"]["passed"] == false {
+        advisories.push("brightness_failed");
+    }
+    for flag in [
+        "review_fine_detail",
+        "review_other_angles",
+        "review_transparency",
+    ] {
+        if selected["decisions"][flag] == true {
+            advisories.push(flag);
+        }
+    }
+    json!({"status": status, "active_visual": report["visual"],
+           "blockers": blockers, "advisories": advisories})
+}
+
+fn summarize_build(op: &str, reply: &mut Value) {
+    // Invalid requests keep the original exit-2 error without a fabricated result.
+    let Some(report) = reply.get_mut("result") else {
+        return;
+    };
+    match op {
+        "fit" | "fit_blend" | "optimize" | "pack" => {
+            report["decision"] = build_decision(report);
+        }
+        "fit_batch" => {
+            if let Some(rows) = report["fits"].as_array_mut() {
+                for row in rows {
+                    summarize_build("fit", row);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Reply {
@@ -298,7 +358,8 @@ fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Reply> {
             let Some(args) = args.as_object() else {
                 return Some(error(id, -32602, "Expected named arguments"));
             };
-            let reply = envelope(call(root, op, args));
+            let mut reply = envelope(call(root, op, args));
+            summarize_build(op, &mut reply);
             json!({"isError":reply["exit"]!=0,"structuredContent":reply,
                 "content":[{"type":"text","text":reply.to_string()}]})
         }
@@ -343,4 +404,53 @@ pub(super) fn serve(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coverage_pass_keeps_brightness_and_review_flags_advisory() {
+        let mut report = json!({
+            "visual": "coverage_control", "resource_passed": true, "gate_passed": true,
+            "selected": {"module": "Scene.rbxmx", "brightness": {"passed": false},
+                "decisions": {"review_fine_detail": true, "review_other_angles": false,
+                              "review_transparency": true, "normal_transfer": true}},
+            "candidates": [{"violations": ["triangles"], "visual_passed": false}]
+        });
+        assert_eq!(
+            build_decision(&report),
+            json!({
+                "status":"passed", "active_visual":"coverage_control", "blockers":[],
+                "advisories":["brightness_failed","review_fine_detail","review_transparency"]
+            })
+        );
+        report["selected"]["brightness"]["passed"] = Value::Null;
+        assert_eq!(
+            build_decision(&report)["advisories"],
+            json!(["review_fine_detail", "review_transparency"])
+        );
+    }
+
+    #[test]
+    fn failed_candidates_do_not_override_the_active_gate() {
+        let mut report = json!({
+            "visual":"compiler_control","resource_passed":true,"gate_passed":false,
+            "selected":null, "candidates":[{"brightness":{"passed":false}}]
+        });
+        assert_eq!(
+            build_decision(&report),
+            json!({
+                "status":"blocked","active_visual":"compiler_control","blockers":["visual"],"advisories":[]
+            })
+        );
+        report["resource_passed"] = json!(false);
+        assert_eq!(
+            build_decision(&report)["blockers"],
+            json!(["resources", "visual"])
+        );
+        report["gate_passed"] = Value::Null;
+        assert_eq!(build_decision(&report)["blockers"], json!(["resources"]));
+    }
 }

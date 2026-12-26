@@ -106,6 +106,25 @@ BRC writes builds under `runs` and repairs beside the source. It cannot upload, 
 
 Use one release binary per checkout. A worker runs locally with the caller's filesystem permissions. Only send it trusted local input. Start a new worker after updating the binary.
 
+### Read a build decision
+
+For `brc_optimize`, `brc_fit`, `brc_fit_blend` and `brc_pack`, read `result.decision` in the MCP response. For `brc_fit_batch`, read each job's `result.decision` inside `result.fits`. Invalid requests keep their exit-2 error. Read the error before looking for a result.
+
+| Status | Meaning |
+| --- | --- |
+| `planned` | Preflight only. Import, resource usage and visual quality remain unmeasured. |
+| `unscored` | No measured visual verdict. A budget-only draft still needs its quality checks. |
+| `blocked` | The active resource or visual check failed. Read `blockers` and the attempt details. Do not deliver a rejected fit. |
+| `passed` | The selected module passed the requested resource and visual checks. Verify the module before handoff. |
+
+For example, a dark asset can pass coverage control while a brightness threshold misses its silhouette.
+
+```json
+{"status":"passed","active_visual":"coverage_control","blockers":[],"advisories":["brightness_failed","review_fine_detail"]}
+```
+
+For a request to hand off every passing build, include this verified module and disclose both advisories. The brightness diagnostic is secondary only under coverage control. Read `selected.brightness` for its measurement and `selected.decisions` for review flags. A missing brightness measurement is unknown. A fit pass does not establish independent visual review or Studio sign-off. For packs, inspect individual assets for additional review notes.
+
 ## Plan a build and limit the reply
 
 For visual iteration on evaluated JSON or BRCMESH, use [preview only](generation.md#preview-evaluated-snapshots) to get the same PNG and a manifest without writing a packet or Studio place. Check for `snapshot_preview_only` and `snapshot_reference` before using this path. Supply a separate reference for each snapshot you want to score.

@@ -250,11 +250,14 @@ def check_mcp(exe, root, spec, expected):
         traversal = call(assets=[{"input": "A/../A/tile.glb"}], plan=True)
         assert traversal["exit"] == 2 and "parent traversal" in traversal["error"]
         planned = call(plan=True, name="mcp")
+        assert planned["result"]["decision"]["status"] == "planned"
         assert planned["result"]["placements"] == 4
         assert not (root / "runs" / "mcp").exists()
         rejected = call(parts=7, name="mcp-miss")
         assert rejected["exit"] == 1 and rejected["result"]["selected"] is None
+        assert rejected["result"]["decision"]["blockers"] == ["resources"]
         emitted = call(name="mcp")
+        assert emitted["result"]["decision"]["status"] == "passed"
         assert (
             emitted["exit"] == 0
             and emitted["result"]["selected"]["studio_key"] == expected
