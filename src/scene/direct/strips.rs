@@ -23,12 +23,16 @@ fn printed(tex: &Pixels, lo: Vec2, hi: Vec2) -> bool {
     let [w, h] = span.as_usizevec2().to_array();
     let mut brightness = 0;
     let mut chroma = 0;
+    let mut white = 0;
+    let mut black = 0;
     let mut edges = [0; 2];
     for row in y + 3..y + h - 3 {
         for col in x + 3..x + w - 3 {
             let i = (row * tex.width + col) * 3;
             let (r, g, b) = (tex.data[i], tex.data[i + 1], tex.data[i + 2]);
             brightness += g as usize;
+            white += usize::from(g >= 192);
+            black += usize::from(g <= 64);
             chroma += (r.max(g).max(b) - r.min(g).min(b)) as usize;
             for (counter, stride) in edges.iter_mut().zip([3, 3 * tex.width]) {
                 *counter += usize::from(g.abs_diff(tex.data[i + 1 + stride]) > 24);
@@ -36,7 +40,10 @@ fn printed(tex: &Pixels, lo: Vec2, hi: Vec2) -> bool {
         }
     }
     let n = (w - 6) * (h - 6);
-    brightness > n * 120 && chroma < n * 15 && edges.into_iter().all(|e| e * 32 > n)
+    // Reverse print needs a bright ink population and a genuinely dark
+    // background. Avoid allocating a label tile for mottled grey metal.
+    let reverse = black * 2 > n && white * 20 > n;
+    (brightness > n * 120 || reverse) && chroma < n * 15 && edges.into_iter().all(|e| e * 32 > n)
 }
 
 struct Strip {
@@ -77,6 +84,7 @@ impl Plan {
                 || map.nearest
                 || m.occlusion_strength > 0.
                 || m.layers.composite()
+                || m.layers.transmissive_solid()
                 || m.emission != super::Vec3::ZERO
                 || m.layers.sheen != super::Vec3::ZERO
                 || m.min.min_element() < 0.
@@ -277,13 +285,7 @@ impl Plan {
 }
 fn islands(indices: &[u32], len: usize) -> impl Iterator<Item = Vec<usize>> {
     let mut links: Vec<usize> = (0..len).collect();
-    fn root(l: &mut [usize], mut i: usize) -> usize {
-        while l[i] != i {
-            l[i] = l[l[i]];
-            i = l[i];
-        }
-        i
-    }
+    use crate::scene::root;
     for t in indices.chunks_exact(3) {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| root(&mut links, i as usize));
         links[b] = a;
@@ -303,6 +305,42 @@ fn islands(indices: &[u32], len: usize) -> impl Iterator<Item = Vec<usize>> {
         }
     }
     groups.into_values()
+}
+
+#[test]
+fn grooves_cannot_bypass_solid_tint() {
+    use serde_json::json;
+    let object: Object = serde_json::from_value(json!({
+        "name":"groove","groups":[{"material":0,"indices":[0,1,2,2,3,4,4,5,6,6,7,0]}],
+        "uv":[[0,0.25],[0.5,0.25],[0,0.3125],[0.5,0.3125],
+              [0,0.375],[0.5,0.375],[0,0.4375],[0.5,0.4375]],
+        "samples":[[0,0]]
+    }))
+    .unwrap();
+    let images = [Some(Pixels {
+        width: 32,
+        height: 512,
+        alpha: vec![],
+        data: (0..512)
+            .flat_map(|y| [255, if y % 2 == 0 { 255 } else { 0 }, 0].repeat(32))
+            .collect(),
+    })];
+    let width = |thickness| {
+        let m = super::tinted_material(
+            json!({
+                "pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":{"index":0}},
+                "extensions":{
+                    "KHR_materials_transmission":{"transmissionFactor":1},
+                    "KHR_materials_volume":{"thicknessFactor":thickness}
+                }
+            }),
+            glam::Vec4::ONE,
+        )
+        .unwrap();
+        Plan::detect(std::slice::from_ref(&object), &[m], &images).width()
+    };
+    assert_eq!(width(0), WIDTH);
+    assert_eq!(width(1), 0);
 }
 
 #[test]
@@ -349,12 +387,37 @@ fn neutral_print_requires_two_stroke_directions_and_retains_gutters() {
     };
     assert!(!printed(&panel(false), Vec2::ZERO, Vec2::ONE));
     assert!(printed(&panel(true), Vec2::ZERO, Vec2::ONE));
+    let mut reverse = panel(true);
+    for c in &mut reverse.data {
+        *c = 255 - *c;
+    }
+    assert!(printed(&reverse, Vec2::ZERO, Vec2::ONE));
+    for c in &mut reverse.data {
+        *c = (*c).min(160);
+    }
+    assert!(!printed(&reverse, Vec2::ZERO, Vec2::ONE));
+    let m = super::tinted_material(
+        serde_json::json!({
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}
+        }),
+        glam::Vec4::ONE,
+    )
+    .unwrap();
+    // At 1:1 scale each source pixel encodes its coordinates.
+    let images = [Some(Pixels {
+        width: 64,
+        height: 124,
+        alpha: vec![],
+        data: (1..=124u8)
+            .flat_map(|y| (1..=64u8).flat_map(move |x| [x, y, 255]))
+            .collect(),
+    })];
     for slot in 0..2 {
         let plan = Plan(vec![Strip {
             lo: Vec2::ZERO,
             hi: Vec2::ONE,
             start: 0,
-            height: 64,
+            height: 124,
             object: 0,
             material: 0,
             vertices: vec![0, 1, 2],
@@ -362,6 +425,8 @@ fn neutral_print_requires_two_stroke_directions_and_retains_gutters() {
         }]);
         let mut uv = [[0., 0.], [1., 1.], [0.5, 0.5]];
         plan.remap(0, &mut uv, &[0, 1, 2], &[0, 1, 2]);
+        let mut atlas = vec![[0; 10]; 256 * 256];
+        plan.fill(&mut atlas, std::slice::from_ref(&m), &images);
         for (i, p) in uv[..2].iter().enumerate() {
             assert!(
                 (p[0] * (252 - plan.width()) as f32 + 2.
@@ -370,6 +435,22 @@ fn neutral_print_requires_two_stroke_directions_and_retains_gutters() {
                     < 1e-4
             );
             assert!((p[1] * 252. + 2. - (slot * SLOT + 2 + i * (SLOT - 4)) as f32).abs() < 1e-4);
+            let x = (p[0] * (252 - plan.width()) as f32 + 2.).round() as usize - i;
+            let y = (p[1] * 252. + 2.).round() as usize - i;
+            let expected = if i == 0 { [1, 1, 255] } else { [64, 124, 255] };
+            for dx in 0..=2 {
+                for dy in 0..=2 {
+                    let offset = dy * 256 + dx;
+                    let corner = y * 256 + x;
+                    let pos = if i == 0 {
+                        corner - offset
+                    } else {
+                        corner + offset
+                    };
+                    assert_eq!(atlas[pos][..3], expected);
+                }
+            }
         }
+        assert_eq!(atlas[((1 - slot) * SLOT) * 256 + 255], [0; 10]);
     }
 }

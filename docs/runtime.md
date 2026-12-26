@@ -15,7 +15,7 @@ instance("play", 1)
 -- instance("clear")
 ```
 
-Construction yields during asset creation. Wrap it in pcall and have a lower-detail asset ready for allocation failures. Each handle owns its model, writable resources and Heartbeat connection. Concurrent instances can share decoded input data. [Relightable profiles](relighting.md) also share immutable textures and static meshes until the last instance unloads. The client API leaves the camera and Lighting alone. Parts are anchored visuals with collision, touch and ray queries disabled. Use separate gameplay proxies. The pivot transforms the normalized geometry, lights, particles and returned joint frames. The original Blender units and object hierarchy are not preserved.
+Construction yields during asset creation. Wrap it in pcall and have a lower-detail asset ready for allocation failures. Each handle owns its model, writable resources and Heartbeat connection. Concurrent instances can share decoded input data. The client API leaves the camera and Lighting alone. Parts are anchored visuals with collision, touch and ray queries disabled. Use separate gameplay proxies. The pivot transforms the normalized geometry, lights, particles and returned joint frames. The original Blender units and object hierarchy are not preserved.
 
 - `handle("model")` returns the Model. The player controls particle visibility. Leave particle parts’ `Transparency` unchanged because seeks skip parts the player already hid.
 - `handle("clear")` disconnects and destroys the model and owned resources. Destroying the model also releases resources. Use clear when removing it from the hierarchy.
@@ -23,6 +23,10 @@ Construction yields during asset creation. Wrap it in pcall and have a lower-det
 - The package has been exercised in Studio Edit mode and a standalone local Studio client. Before shipping, check [EditableMesh](https://create.roblox.com/docs/reference/engine/classes/EditableMesh) and [EditableImage](https://create.roblox.com/docs/reference/engine/classes/EditableImage) permissions, device memory limits and actual client performance. A simulated phone viewport still runs on desktop hardware. Server state, multiplayer replication and published games are outside these tests.
 
 ## Reducing editable memory
+
+For repeated static props, use `create("new", {shareStatic = true})` when you can treat mesh and map content as read-only. Overlapping handles reuse image maps across detail levels and mesh content within each level. Each gets its own Model, parts, pivot and SurfaceAppearance clones. **Do not edit or destroy shared content**, including editable objects reached through `MeshContent.Object`. Clear each handle normally. The last release frees the pool, so a later mount builds fresh content.
+
+Without a light rig, sharing is opt-in even if other handles already share the same prop. It requires a single pose per part, no skinning, bones, cloth, colliders, obstacles or particles, and no live simulation. Repeated samples of the same pose qualify. [Relightable profiles](relighting.md) continue to share maps and static meshes by default while keeping lights and deforming meshes private. Fitted camera-dependent lighting always uses private resources.
 
 For static scenery, try `local handle = create("new", {freezeStatic = true})` in a protected call. The default remains editable. This option converts each finished static mesh to [session-scoped content](https://devforum.roblox.com/t/4541898) and immediately destroys its editable copy. It keeps one temporary editable mesh per sequential mount. Existing rigged, sampled, cloth and collider meshes keep their editable storage, as do the image maps required by `CreateSurfaceAppearanceAsync`. The two modes have separate sharing pools. Use the same mode for repeated instances.
 
@@ -111,7 +115,7 @@ python scripts/runtime_probe.py light-demo cloth-demo rig-demo runtime-demo
 pwsh -File scripts/studio-session.ps1 Start -Run runtime-demo -Owner compiler
 ```
 
-Follow [managed Studio validation](studio.md). Only in the matching local Edit session, run [the Luau probe](../scripts/test_runtime.luau) through the Studio adapter before managed capture. It exercises two independent live cloth instances, opposite winds over 90 steps, obstacle contact, pin stability, a second-level native rig, camera isolation and cleanup. Record returned JSON separately. Managed capture checks the lighting preview. The two inserted modules keep their own data and run without the inspection API.
+Follow [managed Studio validation](studio.md). Only in the matching local Edit session, run [the Luau probe](../tests/test_runtime.luau) through the Studio adapter before managed capture. It exercises two independent live cloth instances, opposite winds over 90 steps, obstacle contact, pin stability, a second-level native rig, camera isolation and cleanup. Record returned JSON separately. Managed capture checks the lighting preview. The two inserted modules keep their own data and run without the inspection API.
 
 ## Additional model pool
 

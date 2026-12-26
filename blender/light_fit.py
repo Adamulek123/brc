@@ -50,6 +50,7 @@ def probes(scene, materials, meshes, layer, side, out, basis, origin, scale):
         nodes.active = node
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
+    scene.render.image_settings.color_depth = "8"
     scene.render.dither_intensity = 0
     count = 32
     locations = []

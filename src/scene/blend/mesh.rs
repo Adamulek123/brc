@@ -2,14 +2,14 @@
 //! until vertex splitting, just like scene_export.extract.
 use super::*;
 
-struct Layer {
-    name: String,
+struct Layer<'a> {
+    name: &'a str,
     kind: i32,
     active: i32,
     data: u64,
 }
 
-fn layers(d: &Dna<'_>, mesh: u64, domain: &str) -> Result<Vec<Layer>> {
+fn layers<'a>(d: &Dna<'a>, mesh: u64, domain: &str) -> Result<Vec<Layer<'a>>> {
     let n = usize::try_from(d.i(mesh, &format!("{domain}.totlayer"))?)?;
     ensure!(
         n <= 256 && d.ptr(mesh, &format!("{domain}.external"))? == 0,
@@ -61,16 +61,16 @@ fn ids(d: &Dna<'_>, layers: &[Layer], name: &str, n: usize) -> Result<Vec<u32>> 
         .collect())
 }
 
-fn sharp(d: &Dna<'_>, layers: &[Layer], name: &str, n: usize) -> Result<Vec<u8>> {
+fn sharp<'a>(d: &Dna<'a>, layers: &[Layer], name: &str, n: usize) -> Result<Option<&'a [u8]>> {
     let Some(p) = attribute(layers, name, 50)? else {
-        return Ok(vec![0; n]);
+        return Ok(None);
     };
     let flags = d.bytes(p, "")?;
     ensure!(
         flags.len() == n && flags.iter().all(|&b| b <= 1),
         "invalid {name} flags"
     );
-    Ok(flags.to_vec())
+    Ok(Some(flags))
 }
 
 fn uv_map(d: &Dna<'_>, mesh: u64, layers: &[Layer], n: usize) -> Result<Vec<[f32; 2]>> {
@@ -145,7 +145,7 @@ fn polygon(points: &[Vec3], base: u32, indices: &mut Vec<u32>) -> Result<Vec3> {
         _ => bail!("expected a triangle or quad"),
     }
     // Newell sum, beginning with the closing edge as in Blender's normal cache.
-    let mut prev = *points.last().context("empty polygon")?;
+    let mut prev = points[points.len() - 1];
     let mut sum = Vec3::ZERO;
     for &p in points {
         let diff = prev - p;
@@ -161,15 +161,10 @@ fn polygon(points: &[Vec3], base: u32, indices: &mut Vec<u32>) -> Result<Vec3> {
 fn smooth(corners: &mut [Corner], vertices: usize) -> Result<()> {
     let mut sums = vec![Vec3::ZERO; vertices];
     for c in corners.iter() {
-        *sums
-            .get_mut(c.vertex as usize)
-            .context("invalid vertex index")? += c.normal * c.weight;
+        sums[c.vertex as usize] += c.normal * c.weight;
     }
     for c in corners {
-        let sum = *sums
-            .get(c.vertex as usize)
-            .context("invalid vertex index")?;
-        c.normal = unit(sum)?;
+        c.normal = unit(sums[c.vertex as usize])?;
     }
     Ok(())
 }
@@ -209,21 +204,15 @@ fn split_normals(corners: &mut [Corner], sides: &mut [Side]) -> Result<()> {
             continue;
         }
         for (from, to) in [(a.end, b.start), (b.end, a.start)] {
-            links
-                .get_mut(from as usize)
-                .context("invalid fan start")?
-                .next = Some(to);
-            links
-                .get_mut(to as usize)
-                .context("invalid fan end")?
-                .incoming = true;
+            links[from as usize].next = Some(to);
+            links[to as usize].incoming = true;
         }
     }
 
     let mut fan = Vec::new();
     for closed in [false, true] {
         for start in 0..corners.len() {
-            let first = links.get(start).context("missing corner")?;
+            let first = &links[start];
             if first.visited || first.incoming != closed {
                 continue;
             }
@@ -237,17 +226,14 @@ fn split_normals(corners: &mut [Corner], sides: &mut [Side]) -> Result<()> {
                 }
                 link.visited = true;
                 next = link.next;
-                let corner = corners.get(i as usize).context("missing corner")?;
+                let corner = &corners[i as usize];
                 sum += corner.normal * corner.weight;
                 fan.push(i);
             }
             if fan.len() > 1 {
                 let normal = unit(sum)?;
                 for &i in &fan {
-                    corners
-                        .get_mut(i as usize)
-                        .context("missing corner")?
-                        .normal = normal;
+                    corners[i as usize].normal = normal;
                 }
             }
         }
@@ -261,17 +247,18 @@ fn geometry(
     edges: &[u32],
     endpoints: &[[[u8; 4]; 2]],
     offsets: &[[[u8; 4]; 1]],
-    sharp_faces: &[u8],
-    sharp_edges: &[u8],
+    sharp_faces: Option<&[u8]>,
+    sharp_edges: Option<&[u8]>,
 ) -> Result<(Vec<Corner>, Vec<u32>)> {
-    let flat = !sharp_faces.contains(&0) || !sharp_edges.contains(&0);
-    let split = !flat && (sharp_faces.contains(&1) || sharp_edges.contains(&1));
+    let mut flags = [sharp_faces, sharp_edges].into_iter().flatten();
+    let flat = flags.clone().any(|layer| !layer.contains(&0));
+    let split = !flat && flags.any(|layer| layer.contains(&1));
     let mut sides = Vec::with_capacity(if split { verts.len() } else { 0 });
     let mut corners = Vec::with_capacity(verts.len());
     let mut indices = Vec::with_capacity(verts.len() * 2);
     let mut offsets = offsets.iter().map(|&[v]| u32::from_le_bytes(v) as usize);
     ensure!(offsets.next() == Some(0), "invalid start of face data");
-    for (end, &sharp_face) in offsets.zip(sharp_faces) {
+    for (face_index, end) in offsets.enumerate() {
         let start = corners.len();
         let face = verts.get(start..end).context("bad face offsets")?;
         ensure!(
@@ -284,14 +271,14 @@ fn geometry(
                 .get(id as usize)
                 .context("vertex index out of bounds")?;
         }
-        let points = points.get(..face.len()).context("invalid face length")?;
+        let points = &points[..face.len()];
         let normal = polygon(points, start as u32, &mut indices)?;
-        let mut prev = *points.last().context("missing last corner")?;
+        let mut prev = points[points.len() - 1];
         for (i, (&vertex, &p)) in face.iter().zip(points).enumerate() {
             let next = (i + 1) % face.len();
-            let q = *points.get(next).context("missing next corner")?;
-            let edge = *edges.get(start + i).context("missing corner edge")?;
-            let to = *face.get(next).context("missing next vertex")?;
+            let q = points[next];
+            let edge = edges[start + i];
+            let to = face[next];
             let [a, b] = endpoints
                 .get(edge as usize)
                 .context("missing edge endpoints")?
@@ -300,15 +287,13 @@ fn geometry(
                 a != b && ((a, b) == (vertex, to) || (a, b) == (to, vertex)),
                 "inconsistent mesh edge"
             );
-            let sharp_edge = *sharp_edges
-                .get(edge as usize)
-                .context("invalid edge index")?;
             if split {
                 sides.push(Side {
                     edge,
                     start: (start + i) as u32,
                     end: (start + next) as u32,
-                    sharp: sharp_face != 0 || sharp_edge != 0,
+                    sharp: sharp_faces.is_some_and(|f| f[face_index] != 0)
+                        || sharp_edges.is_some_and(|e| e[edge as usize] != 0),
                 });
             }
             let weight = if flat {
@@ -352,7 +337,6 @@ struct Mesh {
 }
 
 fn decode(d: &Dna<'_>, mesh: u64) -> Result<Mesh> {
-    d.require(mesh, "Mesh")?;
     ensure!(
         d.i(mesh, "attribute_storage.dna_attributes_num")? == 0,
         "unsupported mesh attribute storage"
@@ -397,8 +381,8 @@ fn decode(d: &Dna<'_>, mesh: u64) -> Result<Mesh> {
         &ids(d, &ldata, ".corner_edge", nc)?,
         words::<2>(d.bytes(edges, "")?, ne)?,
         offsets,
-        &sharp(d, &pdata, "sharp_face", nf)?,
-        &sharp(d, &edata, "sharp_edge", ne)?,
+        sharp(d, &pdata, "sharp_face", nf)?,
+        sharp(d, &edata, "sharp_edge", ne)?,
     )?;
     Ok(Mesh {
         positions,
@@ -411,6 +395,7 @@ fn decode(d: &Dna<'_>, mesh: u64) -> Result<Mesh> {
 pub(super) fn read(
     d: &Dna<'_>,
     obj: u64,
+    mesh: u64,
     transform: Mat3,
     translation: Vec3,
     material: usize,
@@ -420,7 +405,7 @@ pub(super) fn read(
         corners,
         mut indices,
         texcoords,
-    } = decode(d, d.ptr(obj, "data")?)?;
+    } = decode(d, mesh)?;
     // np.unique(axis=0) sorts signed integer views of unrounded UVs and
     // object-space normals. Signed zero, UV seams and split normals matter.
     let bits = |v: f32| v.to_bits() as i32;
@@ -436,32 +421,26 @@ pub(super) fn read(
     let [x, y, z] = [transform.x_axis, transform.y_axis, transform.z_axis];
     let cofactor = y.cross(z);
     let det = x.dot(cofactor);
-    ensure!(det.is_finite() && det != 0., "singular mesh transform");
+    ensure!(det.is_finite() && det > 0., "invalid mesh transform");
     let normal_matrix = Mat3::from_cols(cofactor / det, z.cross(x) / det, x.cross(y) / det);
     let mut remap = vec![0u32; keys.len()];
     let mut sample = Vec::new();
     let mut uv = Vec::new();
     let float = |v: i32| f32::from_bits(v as u32);
     for group in keys.chunk_by(|a, b| a.0 == b.0) {
-        let &((vertex, tex, normal), _) = group.first().context("missing vertex")?;
+        let ((vertex, tex, normal), _) = group[0];
         for &(_, i) in group {
-            *remap.get_mut(i).context("invalid remap")? = sample.len() as u32;
+            remap[i] = sample.len() as u32;
         }
-        let p =
-            transform * *positions.get(vertex as usize).context("invalid vertex")? + translation;
+        let p = transform * positions[vertex as usize] + translation;
         let n = normal_matrix * Vec3::from_array(normal.map(float));
         let n = n / n.length().max(1e-10);
         ensure!(p.is_finite() && n.is_finite(), "nonfinite mesh transform");
         sample.push([p.x, p.y, p.z, n.x, n.y, n.z]);
         uv.push(tex.map(|v| (float(v).clamp(0., 1.) * 1e7).round_ties_even() / 1e7));
     }
-    for tri in indices.chunks_exact_mut(3) {
-        if det < 0. {
-            tri.reverse()
-        }
-        for i in tri {
-            *i = *remap.get(*i as usize).context("invalid triangle corner")?;
-        }
+    for i in &mut indices {
+        *i = remap[*i as usize];
     }
     let object = Object {
         name: d

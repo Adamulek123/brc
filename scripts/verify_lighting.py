@@ -59,13 +59,15 @@ def geometry(scene, job, original, *, transparency=False):
     return [(obj, normalize @ m) for obj, m in world]
 
 
-def read_png(path):
+def read_png(path, side=256):
     img = bpy.data.images.load(str(path), check_existing=False)
     try:
+        if tuple(img.size) != (side, side):
+            raise ValueError(f"unexpected render dimensions for {path}")
         # Read stored AgX code values without a second color transform.
         img.colorspace_settings.name = "Non-Color"
         img.alpha_mode = "CHANNEL_PACKED"
-        pixels = np.empty((256, 256, 4), dtype=np.float32)
+        pixels = np.empty((side, side, 4), dtype=np.float32)
         img.pixels.foreach_get(pixels.ravel())
         if not np.isfinite(pixels).all():
             raise ValueError("invalid render")
@@ -85,56 +87,77 @@ def measure(a, b):
     return float(overlap / union), float(err.sum(dtype=np.float64) / (3 * union))
 
 
-def compare(job, work, *, transparency=False, samples=16, source_repeat_seed=None):
+def orientation(pitch, yaw):
+    return (
+        Matrix.Rotation(radians(pitch), 4, "X")
+        @ Matrix.Rotation(radians(yaw), 4, "Z")
+        @ BASIS.inverted()
+    )
+
+
+def setup_trial(samples, *, seed=None, bounces=None):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = setup()
+    scene.render.resolution_x = scene.render.resolution_y = 256
+    scene.cycles.samples = samples
+    if bounces is not None:
+        scene.cycles.max_bounces = bounces
+    if seed is not None:
+        scene.cycles.seed = seed
+    scene.camera.data.ortho_scale = 7.2
+    # Capture the studio lights before the GLB import adds any objects.
+    lights = [(o.data, o.data.energy) for o in scene.objects if o.type == "LIGHT"]
+    return scene, lights, scene.world.color.copy()
+
+
+def render_views(scene, lights, fill, models, work, label, angles):
+    for i, (pitch, yaw) in enumerate(angles, 1):
+        orient = orientation(pitch, yaw)
+        for obj, local in models:
+            obj.matrix_world = orient @ local
+        for j, power in enumerate(POWERS, 1):
+            for light, energy in lights:
+                light.energy = energy * power
+            scene.world.color = tuple(v * power for v in fill)
+            path = work / f"{label}-{i}-{j}.png"
+            scene.render.filepath = str(path)
+            if bpy.ops.render.render(write_still=True) != {"FINISHED"}:
+                raise RuntimeError("render failed")
+            view = {"pitch": pitch, "yaw": yaw, "light_scale": power}
+            yield path, f"source-{i}-{j}.png", view
+
+
+def compare(
+    job,
+    work,
+    *,
+    transparency=False,
+    samples=16,
+    source_repeat_seed=None,
+    diagnostic_bounces=None,
+    angles=ANGLES,
+):
     rows = []
     for label in ("source", "module"):
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-        scene = setup()
-        scene.render.resolution_x = scene.render.resolution_y = 256
-        scene.cycles.samples = samples
         repeat = label == "module" and source_repeat_seed is not None
-        if repeat:
-            scene.cycles.seed = source_repeat_seed
-        scene.camera.data.ortho_scale = 7.2
-        lights = [(o.data, o.data.energy) for o in scene.objects if o.type == "LIGHT"]
-        fill = scene.world.color.copy()
+        scene, lights, fill = setup_trial(
+            samples, seed=source_repeat_seed if repeat else None, bounces=diagnostic_bounces
+        )
         models = geometry(
             scene, job, label == "source" or repeat, transparency=transparency
         )
-        for angle, (pitch, yaw) in enumerate(ANGLES):
-            orient = (
-                Matrix.Rotation(radians(pitch), 4, "X")
-                @ Matrix.Rotation(radians(yaw), 4, "Z")
-                @ BASIS.inverted()
-            )
-            for obj, local in models:
-                obj.matrix_world = orient @ local
-            for index, power in enumerate(POWERS):
-                for light, energy in lights:
-                    light.energy = energy * power
-                scene.world.color = tuple(v * power for v in fill)
-                suffix = f"{angle + 1}-{index + 1}.png"
-                path = work / f"{label}-{suffix}"
-                scene.render.filepath = str(path)
-                if bpy.ops.render.render(write_still=True) != {"FINISHED"}:
-                    raise RuntimeError("render failed")
-                if label == "module":
-                    iou, mae = measure(
-                        read_png(work / f"source-{suffix}"), read_png(path)
-                    )
-                    rows.append(
-                        {
-                            "pitch": pitch,
-                            "yaw": yaw,
-                            "light_scale": power,
-                            "iou": iou,
-                            "color": mae,
-                            "passed": iou >= 0.95 and mae <= 0.06,
-                        }
-                    )
+        for path, source, view in render_views(
+            scene, lights, fill, models, work, label, angles
+        ):
+            if label == "module":
+                iou, mae = measure(read_png(work / source), read_png(path))
+                view.update(iou=iou, color=mae, passed=iou >= 0.95 and mae <= 0.06)
+                rows.append(view)
     return {
         "scope": (
-            "source_repeat"
+            "bounce_diagnostic"
+            if diagnostic_bounces is not None
+            else "source_repeat"
             if source_repeat_seed is not None
             else "cycles_agx_straight_alpha"
             if transparency

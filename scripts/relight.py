@@ -1,7 +1,6 @@
 """Fresh native PBR relighting of a single mounted scene in Studio."""
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -9,11 +8,10 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-from angles import image
-from PIL import Image
+from angles import capture, check_sources, matte, reference_image
 from runtime_probe import assemble_modules, run
 from test_scene import verify
-from test_worker import ask
+from test_worker import ask, text_worker
 
 SUN = {
     "soft": [12, 72, 0.5],
@@ -48,20 +46,6 @@ def steps_for(rig):
     return ["dark", "light", "day", "east", "west", "environment", "return"]
 
 
-def matte(shots, label, prefix=""):
-    diff = (shots[prefix + "light"] - shots[prefix + "dark"]).mean(axis=2)
-    contrast = np.median(diff[:8])
-    mask = diff < contrast * 0.5
-    if (
-        contrast < 0.4
-        or mask.sum() < 100
-        or mask[[0, -1]].any()
-        or mask[:, [0, -1]].any()
-    ):
-        raise ValueError("bad matte " + label)
-    return mask
-
-
 # Explicitly select modern shadow maps in the disposable place only.
 LIGHTING = (
     b'<Item class="Lighting" referent="Relight"><Properties>'
@@ -70,13 +54,8 @@ LIGHTING = (
 )
 
 
-def build(name, models, direct=False, direct_blend=False):
-    out = run(name)
-    src = run(name + "-source")
-    if out.exists() or len(set(models)) != len(models):
-        raise ValueError("use a fresh name and distinct assets")
-    src.mkdir()
-    with (src / "cycles.log").open("wb") as log:
+def relight_probe(folder, *, models=False):
+    with (folder / "cycles.log").open("wb") as log:
         subprocess.run(
             [
                 os.environ.get("BLENDER", "blender"),
@@ -88,99 +67,101 @@ def build(name, models, direct=False, direct_blend=False):
                 "--python",
                 "blender/relight_probe.py",
                 "--",
-                str(src.resolve()),
+                *(["models"] if models else []),
+                str(folder.resolve()),
                 json.dumps(SUN),
             ],
             check=True,
             stdout=log,
             stderr=subprocess.STDOUT,
         )
+
+
+def build(name, models, direct=False, direct_blend=False):
+    out = run(name)
+    src = run(name + "-source")
+    if out.exists() or len(set(models)) != len(models):
+        raise ValueError("use a fresh name and distinct assets")
+    src.mkdir(parents=True)
+    relight_probe(src)
     sources = [src / "rig.blend"]
     pins = json.loads(Path("assets/surfaces.json").read_bytes())["models"]
     for model in models:
         path = Path(".local/surfaces") / (model + ".glb")
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == pins[model]
+        if hashlib.sha256(path.read_bytes()).hexdigest() != pins[model]:
+            raise ValueError(f"Changed input {model}")
         sources.append(path)
     modules = []
     jobs = []
-    with subprocess.Popen(
-        [str(Path("target/release/brc").resolve()), "--worker"],
-        text=True,
-        encoding="utf-8",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as w:
-        try:
-            requests = []
-            for i, path in enumerate(sources):
-                for tier in TIERS:
-                    label = f"R{i}{tier}"
-                    req = {
-                        "input": str(path),
-                        "name": name + "-" + label,
-                        "relightable": True,
-                        "mobile": tier == "mobile",
-                    }
-                    if i == 0:
-                        req["frames"] = "1:25:24"
-                        if direct_blend:
-                            req["direct_blend"] = True
-                    elif direct:
-                        req["direct_glb"] = True
-                    requests.append(req)
-            if direct:
-                compiled = []
-                for start in range(0, len(requests), 64):
-                    group = requests[start : start + 64]
-                    batch = src / f"R{start // 2}-batch.json"
-                    payload = (
-                        {"profiles": group[:2], "direct_glbs": group[2:]}
-                        if start == 0
-                        else group
-                    )
-                    batch.write_text(json.dumps(payload))
-                    response = ask(w, {"batch": str(batch)})
-                    assert response["shared_evaluation"] == (start == 0)
-                    assert len(response["jobs"]) == len(group)
-                    compiled.extend(response["jobs"])
-            for i, path in enumerate(sources):
-                pair = slice(2 * i, 2 * i + 2)
-                results = (
-                    compiled[pair]
-                    if direct
-                    else [ask(w, req) for req in requests[pair]]
+    with text_worker("target/release/brc") as w:
+        requests = []
+        for i, path in enumerate(sources):
+            for tier in TIERS:
+                label = f"R{i}{tier}"
+                req = {
+                    "input": str(path),
+                    "name": name + "-" + label,
+                    "relightable": True,
+                    "mobile": tier == "mobile",
+                }
+                if i == 0:
+                    req["frames"] = "1:25:24"
+                    if direct_blend:
+                        req["direct_blend"] = True
+                elif direct:
+                    req["direct_glb"] = True
+                requests.append(req)
+        if direct:
+            compiled = []
+            for start in range(0, len(requests), 64):
+                group = requests[start : start + 64]
+                batch = src / f"R{start // 2}-batch.json"
+                payload = (
+                    {"profiles": group[:2], "direct_glbs": group[2:]}
+                    if start == 0
+                    else group
                 )
-                for tier, result in zip(TIERS, results, strict=True):
-                    label = f"R{i}{tier}"
-                    folder, packet = verify(result)
-                    assert (
-                        "lighting" not in packet
-                        and result["light_probes"] == 0
-                        and result["lamps"] == (4 if i == 0 else 0)
-                    )
-                    assert result["profile"] == (
-                        "mobile" if tier == "mobile" else "relightable"
-                    )
-                    stage = json.loads((folder / "stage/scene.brcstage").read_bytes())
-                    pivot = (
-                        np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
-                        @ np.array(stage["basis"])[:3, :3].T
-                    )
-                    modules.append((folder, label))
-                    jobs.append(
-                        {
-                            "module": label,
-                            "key": result["studio_key"],
-                            "pivot": pivot.flatten().tolist(),
-                            "tier": tier,
-                            "model": path.stem,
-                            "rig": i == 0,
-                            "scale": stage["scale"] if i == 0 else 1,
-                            "steps": steps_for(i == 0),
-                        }
-                    )
-        finally:
-            w.stdin.close()
+                batch.write_text(json.dumps(payload))
+                response = ask(w, {"batch": str(batch)})
+                assert response["shared_evaluation"] == (start == 0)
+                assert len(response["jobs"]) == len(group)
+                compiled.extend(response["jobs"])
+        for i, path in enumerate(sources):
+            pair = slice(2 * i, 2 * i + 2)
+            results = (
+                compiled[pair]
+                if direct
+                else [ask(w, req) for req in requests[pair]]
+            )
+            for tier, result in zip(TIERS, results, strict=True):
+                label = f"R{i}{tier}"
+                folder, packet = verify(result)
+                assert (
+                    "lighting" not in packet
+                    and result["light_probes"] == 0
+                    and result["lamps"] == (4 if i == 0 else 0)
+                )
+                assert result["profile"] == (
+                    "mobile" if tier == "mobile" else "relightable"
+                )
+                stage = json.loads((folder / "stage/scene.brcstage").read_bytes())
+                pivot = (
+                    np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
+                    @ np.array(stage["basis"])[:3, :3].T
+                )
+                modules.append((folder, label))
+                jobs.append(
+                    {
+                        "module": label,
+                        "key": result["studio_key"],
+                        "pivot": pivot.flatten().tolist(),
+                        "tier": tier,
+                        "model": path.stem,
+                        "rig": i == 0,
+                        "scale": stage["scale"] if i == 0 else 1,
+                        "steps": steps_for(i == 0),
+                    }
+                )
     assemble_modules(modules[0][0], out, modules)
     place = out / "Benchmark.rbxlx"
     place.write_bytes(
@@ -188,26 +169,7 @@ def build(name, models, direct=False, direct_blend=False):
     )
     (out / "relight.json").write_text(json.dumps({"jobs": jobs, "sun": SUN}, indent=2))
     if models:
-        with (out / "cycles.log").open("wb") as stream:
-            subprocess.run(
-                [
-                    os.environ.get("BLENDER", "blender"),
-                    "-b",
-                    "--factory-startup",
-                    "--disable-autoexec",
-                    "--python-exit-code",
-                    "1",
-                    "--python",
-                    "blender/relight_probe.py",
-                    "--",
-                    "models",
-                    str(out.resolve()),
-                    json.dumps(SUN),
-                ],
-                check=True,
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-            )
+        relight_probe(out, models=True)
 
 
 def score(name):
@@ -216,6 +178,7 @@ def score(name):
     jobs = plan["jobs"]
     if plan["sun"] != SUN or not jobs or len(jobs) % 2:
         raise ValueError("incomplete plan")
+    check_sources(folder, (job["module"] for job in jobs))
     report = {
         "backend": "Studio Edit",
         "limits": {"min_iou": 0.95, "max_mae": 0.06},
@@ -271,27 +234,23 @@ def score(name):
         shots = {}
         for step in steps:
             path = folder / f"{label}-{step}.jpg"
-            raw = base64.b64decode(
-                path.with_suffix(".b64").read_bytes().strip(), validate=True
-            )
-            if path.exists() and path.read_bytes() != raw:
-                raise ValueError(f"changed evidence {path}")
-            path.write_bytes(raw)
-            shots[step], size = image(path)
+            shots[step], size = capture(path, extract=True)
             viewport = viewport or size
             if size != viewport:
                 raise ValueError("mixed viewports")
-        mask = matte(shots, label)
+        mask = matte(shots["light"], shots["dark"], label)
         masks = {k: mask for k in steps}
         if rig:
-            masks["oblique"] = masks["cross"] = matte(shots, label, "tilt")
+            masks["oblique"] = masks["cross"] = matte(
+                shots["tiltlight"], shots["tiltdark"], label
+            )
         for step in DIRECT if rig else ("day", "east", "west"):
             reference = (
                 run(name + "-source") / (step + ".png")
                 if rig
                 else folder / (job["model"] + "-" + step + ".png")
             )
-            ref = np.asarray(Image.open(reference).convert("RGBA"), float) / 255
+            ref = reference_image(reference)
             if rig and step not in ("oblique", "cross"):
                 if front_alpha is None:
                     front_alpha = ref[:, :, 3]
@@ -374,6 +333,8 @@ def score(name):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run without -O to enable verification assertions")
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["build", "score"])
     p.add_argument("name")

@@ -10,9 +10,7 @@ local function packet()
     for i = 1, #root:GetChildren() do
         chunks[i + 1] = root[tostring(i)].Value
     end
-    local source = Http:JSONDecode(table.concat(chunks))
-    assert(source.kind == "pack" and source.version == 1, "Unsupported pack")
-    return source
+    return table.concat(chunks)
 end
 
 local function decode(str)
@@ -68,27 +66,81 @@ local function display(model, piece, far)
     piece.far = far
 end
 
+local function pivotBounds(switches)
+    local lo, hi
+    for _, piece in switches do
+        local p = piece.pivot.Position
+        if not (p.Magnitude < math.huge) then return false end
+        lo = if lo then lo:Min(p) else p
+        hi = if hi then hi:Max(p) else p
+    end
+    return {lo = lo, hi = hi}
+end
+
 local function update(state, position)
     if position == state.lastPosition then return end
+    -- Only a completed update certifies that the switches are all far or all near.
+    -- Build bounds once, off the mount path, and keep small packs on the simple loop.
+    local eligible = state.lastPosition and #state.switches >= 8
+    if eligible and state.stats.farParts == #state.switches then
+        if state.bounds == nil then state.bounds = pivotBounds(state.switches) end
+        if state.bounds and position.Magnitude < math.huge then
+            local gap = (position - state.bounds.hi):Max(state.bounds.lo - position)
+            -- The outer limit leaves hysteresis slack. Tiny gaps can square to zero in float32.
+            if math.max(gap.X, gap.Y, gap.Z) > math.max(state.distance, 1e-18) then
+                state.lastPosition = position
+                return
+            end
+        end
+    elseif eligible and state.stats.farParts == 0 then
+        if state.bounds == nil then state.bounds = pivotBounds(state.switches) end
+        local bounds = state.bounds
+        if bounds and position.Magnitude < math.huge then
+            -- The larger signed offset on each axis gives the farthest corner.
+            -- Use the scan's Vector3 magnitude so float32 overflow also falls through.
+            local corner = (bounds.hi - position):Max(position - bounds.lo)
+            if corner.Magnitude < state.distance then
+                state.lastPosition = position
+                return
+            end
+        end
+    end
     -- A failed swap can leave only some pieces updated. Retry even at the old position.
     state.lastPosition = nil
+    local scan = (state.scan or 0) + 1
+    state.scan = scan
     local distant = 0
     for _, piece in state.switches do
         -- Retain the current detail across a ten percent hysteresis band.
         local limit = state.distance * (piece.far and 0.9 or 1)
         local far = (piece.pivot.Position - position).Magnitude > limit
-        if piece.far ~= far then display(state.model, piece, far) end
+        if piece.far ~= far then
+            display(state.model, piece, far)
+            -- A synchronous callback may have cached a position before this swap finished.
+            state.lastPosition = nil
+        end
         if far then distant += 1 end
     end
+    if state.scan == scan then
+        state.lastPosition = position
+    else
+        -- A nested update could have changed earlier pieces. Neither position is current.
+        distant = 0
+        for _, piece in state.switches do
+            if piece.far then distant += 1 end
+        end
+    end
     state.stats.farParts = distant
-    state.lastPosition = position
 end
 
-local function build(state, options)
-    local source = packet()
+local function decodeSource(bytes)
+    local source = Http:JSONDecode(bytes)
+    assert(source.kind == "pack" and source.version == 1, "Unsupported pack")
+    return source
+end
+
+local function prepare(state, source)
     local images, templates, surfaces = {}, {}, {}
-    local count, parts, proxies = 0, 0, 0
-    state.distance = source.lod_distance
     for i, map in source.maps do
         local size = Vector2.new(map.size, map.size)
         local image = own(state, Assets:CreateEditableImage({Size = size}), "EditableImage")
@@ -113,7 +165,55 @@ local function build(state, options)
         end
         templates[i] = pair
     end
+    -- Drop the decoded mesh and image payloads after constructing the templates.
+    return {assets = source.assets, groups = source.groups, distance = source.lod_distance,
+        templates = templates, surfaces = surfaces, meshCount = meshCount, imageCount = #images}
+end
+
+local function dispose(resources)
+    for i = #resources, 1, -1 do resources[i]:Destroy() end
+    table.clear(resources)
+end
+
+-- Exact packet bytes distinguish even same-size edits during an asynchronous mount.
+local active = {}
+
+local function acquire(state, bytes)
+    local entry = active[bytes]
+    if not entry then
+        local prepared = prepare(state, decodeSource(bytes))
+        -- Either async constructor may have yielded to another successful mount.
+        entry = active[bytes]
+        if not entry then return prepared end
+    end
+    entry.refs += 1
+    state.shared = entry
+    dispose(state.resources)
+    return entry
+end
+
+local function release(state)
+    local entry = state.shared
+    if not entry then
+        dispose(state.resources)
+        return
+    end
+    state.shared = nil
+    entry.refs -= 1
+    if entry.refs == 0 then
+        active[entry.bytes] = nil
+        dispose(entry.resources)
+    end
+end
+
+local function build(state, options)
+    local bytes = if options.shareStatic == true then packet() else nil
+    local source = if bytes then acquire(state, bytes) else prepare(state, decodeSource(packet()))
+    local templates, surfaces = source.templates, source.surfaces
+    local count, parts, proxies = 0, 0, 0
+    state.distance = source.distance
     local origin = options.pivot or CFrame.identity
+    local distant = 0
     for _, group in source.groups do
         local asset = source.assets[group.asset]
         for _, xyz in group.placements do
@@ -126,8 +226,20 @@ local function build(state, options)
                     pivot = pivot, doubleSided = part.double_sided,
                     name = "Prop" .. count .. "_" .. i,
                 }
-                display(state.model, piece, false)
-                if piece.template.far then table.insert(state.switches, piece) end
+                local far = false
+                if piece.template.far then
+                    if #state.switches == 0 then
+                        -- Sample once after the yielding template constructors have finished.
+                        local camera = workspace.CurrentCamera
+                        if camera then state.lastPosition = camera.CFrame.Position end
+                    end
+                    table.insert(state.switches, piece)
+                    if state.lastPosition then
+                        far = (pivot.Position - state.lastPosition).Magnitude > state.distance
+                        if far then distant += 1 end
+                    end
+                end
+                display(state.model, piece, far)
                 parts += 1
             end
             if asset.bounds then
@@ -144,13 +256,13 @@ local function build(state, options)
         end
     end
     state.stats = {placements = count, meshParts = parts, proxies = proxies,
-        editableMeshes = meshCount, editableImages = #images, farParts = 0}
+        editableMeshes = source.meshCount, editableImages = source.imageCount, farParts = 0}
     if #state.switches > 0 then
+        state.stats.farParts = distant
         local function refresh()
             local camera = workspace.CurrentCamera
             if camera then update(state, camera.CFrame.Position) end
         end
-        refresh()
         if options.autoLOD ~= false then
             local elapsed = 0
             state.ticker = Run.Heartbeat:Connect(function(dt)
@@ -163,28 +275,39 @@ local function build(state, options)
         end
     end
     state.model.Parent = options.parent or workspace
+    -- Placement and parenting can fail or re-enter this module. Only publish
+    -- a successful, still-live mount. A late duplicate stays privately owned.
+    if bytes and not state.closed and not state.shared and not active[bytes] then
+        source.bytes, source.refs, source.resources = bytes, 1, state.resources
+        state.resources = nil
+        state.shared = source
+        active[bytes] = source
+    end
 end
 
 return function(command, options)
     assert(command == "new", "Use new to create a scene pack")
-    local state = {model = Instance.new("Model"), resources = {}, switches = {}}
-    state.model.Name = "CompiledPack"
+    local live = {model = Instance.new("Model"), resources = {}, switches = {}}
+    live.model.Name = "CompiledPack"
     local function clear(external)
-        if state.closed then return end
+        local state = live
+        if not state then return end
+        -- Detach before cleanup can re-enter or throw. Queued ticks still see closed.
+        live = nil
         state.closed = true
         if state.ticker then state.ticker:Disconnect() end
         state.cleanup:Disconnect()
         if not external then state.model:Destroy() end
-        for i = #state.resources, 1, -1 do state.resources[i]:Destroy() end
-        table.clear(state.resources)
+        release(state)
         table.clear(state.switches)
     end
-    state.cleanup = state.model.Destroying:Connect(function() clear(true) end)
-    local ok, err = pcall(build, state, options or {})
+    live.cleanup = live.model.Destroying:Connect(function() clear(true) end)
+    local ok, err = pcall(build, live, options or {})
     if not ok then clear(false) error(err) end
     return function(action, value)
         if action == "clear" then clear(false) return end
-        assert(not state.closed, "Pack already cleared")
+        -- A display callback can clear the handle during this update.
+        local state = assert(live, "Pack already cleared")
         if action == "stats" then return table.clone(state.stats) end
         if action == "model" then return state.model end
         if action == "update" then

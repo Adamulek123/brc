@@ -98,9 +98,7 @@ pub(super) fn repair(
             let j = tri[(k + 1) % 3] as usize;
             let a = root(&mut parent, i as u32);
             let b = root(&mut parent, j as u32);
-            if a != b {
-                parent[b as usize] = a;
-            }
+            parent[b as usize] = a;
             let delta = coord(i) - coord(j);
             let s = delta.length_squared() / (pos(i) - pos(j)).length_squared().max(1e-14);
             scale[i] = scale[i].max(s);
@@ -169,9 +167,8 @@ pub(super) fn repair(
                 best = (error, c, projected);
             }
         }
-        if !best.0.is_finite() {
-            continue;
-        }
+        // Positive density requires at least one incident source face.
+        debug_assert!(best.0.is_finite());
         let mut changed = false;
         for k in 0..3 {
             if charts[k] != best.1 && best.2[k] != uv[face[k] as usize] {

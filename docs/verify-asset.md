@@ -54,6 +54,20 @@ Read one JSON object from stdout. Its `exit` matches the process status.
 
 Use `min_silhouette_iou`, `min_color_iou` and `max_color_mae` to compare attempts. Low coverage can reveal missing geometry. High coverage with a color miss points toward UVs, the atlas or material conversion. `source_triangles` counts faces after Blender import, which may discard duplicates. `actual` reports the packed finest-level triangle count, decoded RGBA map bytes and serialized packet size. These counts exclude client overhead.
 
+## Inspect a local evidence directory
+
+For repeated reads from a persistent Node REPL (Node 20+), load the helper once from the checkout root. Use your actual output directory and keep it stable during inspection.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { files, fingerprint } = await import(pathToFileURL("scripts/artifacts.mjs").href)
+const folder = "review-01"
+console.log(files(folder, ".png"))
+console.log(fingerprint(folder + "/1.png"))
+```
+
+`files` lists regular files directly inside the directory, sorted by name. Its optional suffix is case-sensitive. Each call to `fingerprint` reads the current bytes in chunks and returns the byte count and lowercase SHA-256. Compare the digest with the corresponding image record in a trusted report. A listing alone cannot establish completeness or success. Keep the module verification and all visual checks.
+
 ## File identity and limits
 
 - Both checks verify source, whole module and embedded packet SHA-256. The wrapper checks the original files again after measurement. Keep inputs stable throughout the command. Use `--source-sha256` and `--module-sha256` with independently trusted 64-digit hex digests to pin the input bytes.

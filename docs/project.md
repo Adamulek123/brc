@@ -14,6 +14,14 @@ brc explain fit.json --json
 
 Only deliver the path in **result.selected.module** from a successful build. Run `brc verify PATH --json` on that module and validate it in an isolated client. A successful plan has no module. Read the exit code before using redirected output. If a repair is indicated, use [repair on a separate copy](automation.md) and rerun inspection on the new GLB.
 
+## Fast drafts
+
+Use `brc optimize prop.glb --target roblox-mobile --fast --json` or send `{"op":"optimize","input":"prop.glb","target":"roblox-mobile","fast":true}`. A named profile works too. Add `--plan` to inspect the search without building.
+
+The draft skips the control render, comparison, adaptive GLB layout and normal transfer. It stops at the first standard candidate that fits every resource limit. It can still try smaller atlases or lower triangle targets. A saved Blender frame still needs extraction. Supplying a reference conflicts with fast mode.
+
+Check `resource_passed` for budget compliance. A draft reports `visual: "disabled"`, `optimization.fast: true`, null `gate_passed` and null `selected.visual_passed` on success. A rejected draft exits 1 with no selection. Use the default mode to evaluate appearance.
+
 ## Limits
 
 For a one-off GLB or Blender scene, use `brc optimize prop.glb --target roblox-mobile --plan --json`. Remove `--plan` to build. This target reads the local `standard` profile when a project file exists. With no file it uses the standard limits shown below. An invalid policy or a missing standard profile in an existing file stops the build. Do not mix `--profile` with `--target`.
@@ -35,7 +43,7 @@ The first limit is the total near triangles, from 16 to 6,000. Texture bytes cou
 
 `optimize` delegates to [fit](fit-glb.md). Use a static GLB or the saved frame of a trusted Blender scene. Pass `--reference ref.png` for an independent first lit comparison. Without a reference, `optimize` compares covered samples and lit color against a 512px compiler control. This keeps dark objects measurable. Brightness is an additional diagnostic that can be unavailable for an entirely dark control. Supplied references retain their own brightness and validity checks.
 
-For GLBs, BRC tries adaptive texture allocation, attachment protection and normal transfer where eligible. A failed transfer candidate gets one retry with source normals at the same size and triangle limit before the search moves on. Plans label these conditional jobs. The `optimization` object records the strategy. Read `selected.decisions` for operations actually used and review flags for fine detail, transparency or borderline first views. These flags are prompts for inspection. A clear flag cannot guarantee fidelity. Run the [independent search](quality-search.md) before approving a prop. The manual `fit` defaults are unchanged.
+For GLBs, BRC tries adaptive texture allocation, attachment protection and normal transfer where eligible. If a candidate with baked normal maps fails, the search retries once without baking at the same size and triangle limit. The `normal_transfer` and `retried_without_transfer` fields refer to this texture step. The separate `glossy_normal_transfer` field reports a vertex normal correction that can also run on the retry. Plans label these conditional jobs. The `optimization` object records the strategy. Read `selected.decisions` for operations actually used and review flags for fine detail, transparency or borderline first views. These flags are prompts for inspection. A clear flag cannot guarantee fidelity. Run the [independent search](quality-search.md) before approving a prop. The manual `fit` defaults are unchanged.
 
 Exit 1 means measured rejection. Exit 2 means invalid input or an execution error. An absent score or null gate is unmeasured.
 

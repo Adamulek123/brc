@@ -55,7 +55,7 @@
             if(pass==="light") await exec('workspace.BrcOrbit.Matte.Color=Color3.new(1,1,1);return "ok"')
             await new Promise(resolve=>setTimeout(resolve,pass==="dark"?650:350))
             const id=v.name+"-"+pass
-            const r=await tools.mcp__Roblox_Studio__screen_capture({studio_id,capture_id:"brc_"+id})
+            const r=await tools.mcp__Roblox_Studio__screen_capture({studio_id,datamodel_type:"Edit",capture_id:"brc_"+id})
             const image=r.content.find(c=>c.type==="image" && c.mimeType==="image/jpeg")
             if(!image) throw Error("missing JPEG for "+id)
             const file=dir+"/"+id
