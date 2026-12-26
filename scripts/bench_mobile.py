@@ -3,7 +3,9 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
+import signal
 import statistics
 import subprocess
 import sys
@@ -44,6 +46,22 @@ def source(row, revision, fetch):
     return path
 
 
+def _launch(cmd, **kwargs):
+    # On POSIX the benchmark owns a fresh process group, even after its
+    # leader exits while a descendant still holds the worker pipes open.
+    return subprocess.Popen(cmd, start_new_session=os.name == "posix", **kwargs)
+
+
+def _kill(proc):
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    else:
+        proc.kill()
+
+
 @contextmanager
 def _deadline(proc, timeout):
     """Cover blocking pipe I/O and the final wait with one deadline."""
@@ -52,14 +70,15 @@ def _deadline(proc, timeout):
     def abort():
         nonlocal expired
         expired = True
-        proc.kill()
+        _kill(proc)
 
     timer = Timer(timeout, abort)
     timer.start()
     try:
         yield
     except BaseException:
-        proc.kill()
+        if not expired:
+            _kill(proc)
         raise
     finally:
         timer.cancel()
@@ -72,8 +91,6 @@ def _deadline(proc, timeout):
 def _reap(proc):
     if sys.platform == "win32":
         return proc.wait(), None
-    import os
-
     _, status, usage = os.wait4(proc.pid, 0)
     proc.returncode = os.waitstatus_to_exitcode(status)
     return proc.returncode, usage
@@ -103,7 +120,7 @@ def _sample(proc, usage, raw, wall):
 
 def invoke_ready(exe, work, request, *, allow_fit_errors=False, timeout=120):
     """Time one JSON Lines request after a capabilities handshake."""
-    with subprocess.Popen(
+    with _launch(
         [exe, "--worker"], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as proc:
 
@@ -148,7 +165,7 @@ def invoke(exe, work, request, *, allow_fit_errors=False, timeout=120):
         start = time.perf_counter_ns()
         inp.write(json.dumps(request).encode())
         inp.seek(0)
-        with subprocess.Popen(
+        with _launch(
             [exe, "--json", "-"], cwd=work, stdin=inp, stdout=out
         ) as proc:
             code, usage = _finish(proc, timeout)

@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from bench_mobile import ROOT, _deadline, _reap, _sample
+from bench_mobile import ROOT, _deadline, _launch, _reap, _sample
 from mobile_suite import packet_cost, require, sha
 
 
@@ -24,7 +24,7 @@ def convert(exe, job, scratch, *, timeout=600):
             "--json",
         ]
         start = time.perf_counter_ns()
-        with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE) as proc:
+        with _launch(cmd, cwd=cwd, stdout=subprocess.PIPE) as proc:
             with _deadline(proc, timeout):
                 raw = proc.stdout.read()
                 code, usage = _reap(proc)

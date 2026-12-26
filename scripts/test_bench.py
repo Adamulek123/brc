@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -126,6 +127,40 @@ os.close(1)
                         fn("brc", {"source": "a.glb"}, self.work, timeout=0.5)
                     else:
                         fn("brc", self.work, {}, timeout=0.5)
+                self.assertIsNotNone(child.returncode)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process groups")
+    def test_timeout_stops_descendants_holding_stdout(self):
+        launch = subprocess.Popen
+        for fn in (mobile.invoke, mobile.invoke_ready, pair.convert):
+            read, write = os.pipe()
+            with self.subTest(fn=fn), os.fdopen(read, "rb") as trace, os.fdopen(write, "wb") as notify:
+                # The pipe transports lose their leader immediately. For the
+                # file transport the leader stays blocked until the deadline.
+                body = f"""
+import os, time
+if {fn is mobile.invoke_ready}:
+    input()
+if os.fork() == 0:
+    os.write({write}, str(os.getpgrp()).encode())
+    time.sleep(2)
+    os.write({write}, b"survived")
+elif {fn is mobile.invoke}:
+    time.sleep(2)
+"""
+                def spawn(cmd, **kwargs):
+                    nonlocal child
+                    child = launch([sys.executable, "-c", body], pass_fds=(write,), **kwargs)
+                    return child
+
+                child = None
+                with patch("subprocess.Popen", spawn), self.assertRaises(subprocess.TimeoutExpired):
+                    if fn is pair.convert:
+                        fn("brc", {"source": "a.glb"}, self.work, timeout=0.5)
+                    else:
+                        fn("brc", self.work, {}, timeout=0.5)
+                notify.close()
+                self.assertEqual(trace.read(), str(child.pid).encode())
                 self.assertIsNotNone(child.returncode)
 
     def test_binary_swap(self):
