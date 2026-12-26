@@ -81,20 +81,23 @@ pub(super) enum Tool {
         #[serde(skip_serializing_if = "Option::is_none")]
         sha256: Option<String>,
     },
-    /// Audit a signed SKU manifest or recover verified modules from allowed directories.
+    /// Batch verify SKU paths and SHA-256 hashes, save verdicts or recover approved files.
+    #[command(
+        after_help = "Audit: brc handoff MANIFEST --verdicts-out REPORT.json --json\nRecover: brc handoff MANIFEST --search DIR --stage DEST --json\nExit 1 includes per-SKU verdicts. Inspect the result before retrying."
+    )]
     Handoff(automation::handoff::Options),
     /// Compare a reference PNG and a candidate PNG.
     Compare { input: PathBuf, other: PathBuf },
     /// Diagnose an existing fit response or manifest.
     Explain { input: PathBuf },
-    /// Build a mobile scene using a JSON pack specification.
+    /// Build a packed scene. Use --against OLD.json to check changes in a revision.
     Pack {
         input: PathBuf,
         /// Preview resolved placements without building.
         #[arg(long)]
         plan: bool,
-        /// Compare the preview against an earlier pack specification.
-        #[arg(long, requires = "plan")]
+        /// Compare placements with the previous specification, with or without --plan.
+        #[arg(long)]
         against: Option<PathBuf>,
     },
     /// Create an editable brc.json policy in this directory.
@@ -144,6 +147,16 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     ensure!(bytes.len() <= 65536, "maximum 64 KiB");
     Ok(bytes)
 }
+pub(super) fn pack_spec(input: &Path) -> Result<Value> {
+    let mut req = parse(&read(input)?)?;
+    ensure!(
+        req.is_object() && req.get("op").is_none_or(|v| v == "pack"),
+        "expected a pack specification"
+    );
+    req["op"] = json!("pack");
+    Ok(req)
+}
+
 impl Tool {
     pub fn execute(self) -> Result<Value> {
         match self {
@@ -153,26 +166,27 @@ impl Tool {
                 plan,
                 against,
             } => {
-                let mut req = parse(&read(&input)?)?;
-                ensure!(
-                    req.is_object() && req.get("op").is_none_or(|v| v == "pack"),
-                    "expected a pack specification"
-                );
-                req["op"] = json!("pack");
+                let mut req = pack_spec(&input)?;
                 if plan {
                     req["plan"] = json!(true);
                 }
-                let mut result = pack::run(&req)?;
-                if let Some(path) = against {
-                    let mut before = parse(&read(&path)?)?;
-                    ensure!(
-                        before.is_object() && before.get("op").is_none_or(|v| v == "pack"),
-                        "expected a pack specification"
-                    );
-                    before["op"] = json!("pack");
-                    before["plan"] = json!(true);
-                    let old = pack::run(&before)?;
-                    result["plan"]["diff"] = pack::diff(&old, &result);
+                let Some(path) = against else {
+                    return pack::run(&req);
+                };
+                // Validate both specifications before any build writes files.
+                let mut before = pack_spec(&path)?;
+                before["plan"] = json!(true);
+                let old = pack::run(&before)?;
+                let preview = req["plan"] == true;
+                let mut planned = req.clone();
+                planned["plan"] = json!(true);
+                let mut result = pack::run(&planned)?;
+                let diff = pack::diff(&old, &result);
+                if preview {
+                    result["plan"]["diff"] = diff;
+                } else {
+                    result = pack::run(&req)?;
+                    result["diff"] = diff;
                 }
                 Ok(result)
             }

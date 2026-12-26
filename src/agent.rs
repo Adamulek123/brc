@@ -207,8 +207,10 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "focus":worker,
         "exits":{"0":"success","1":"quality or resource miss","2":"error"}
     });
-    caps["handoff_cli"] = json!("brc handoff MANIFEST [--search DIR ... --stage DIR] --json");
-    caps["pack_preview_cli"] = json!("brc pack SPEC --plan [--against PREVIOUS_SPEC] --json");
+    caps["handoff_cli"] = json!(
+        "brc handoff MANIFEST [--verdicts-out REPORT.json | --search DIR ... --stage DIR] --json"
+    );
+    caps["pack_preview_cli"] = json!("brc pack SPEC [--plan] [--against PREVIOUS_SPEC] --json");
 
     caps["optimize"] = crate::ops::optimize_capabilities();
     caps

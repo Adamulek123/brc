@@ -245,6 +245,19 @@ def check_mcp(exe, root, spec, expected):
                 "tools/call", {"name": "brc_pack", "arguments": dict(spec, **kw)}
             )["structuredContent"]
 
+        def compare(**args):
+            return rpc("tools/call", {"name": "brc_pack_diff", "arguments": args})["structuredContent"]
+
+        initial = set((root / "runs").iterdir())
+        compared = compare(input="next.json", against="spec.json")
+        assert compared["result"]["diff"]["placements"][0]["after"]["pose"] == [4, 0, 0, 45]
+        assert compared["result"]["part_blocker"]["minimum_excess"] == 1
+        assert compare(input="../next.json", against="spec.json")["exit"] == 2
+        assert compare(input="next.json", against="spec.json", plan=False)["exit"] == 2
+        invalid = dict(spec, assets=[{"input": str(root / "A/tile.glb")}])
+        (root / "outside.json").write_text(json.dumps(invalid))
+        assert compare(input="next.json", against="outside.json")["exit"] == 2
+        assert set((root / "runs").iterdir()) == initial
         schema = next(
             t for t in rpc("tools/list")["tools"] if t["name"] == "brc_pack"
         )["inputSchema"]
@@ -301,6 +314,11 @@ def main():
         assert (change["group"], change["instance"]) == (1, 2)
         assert change["before"]["pose"] == [4, 0, 0, 90]
         assert change["after"]["pose"] == [4, 0, 0, 45]
+        built = subprocess.run(
+            [exe, "pack", "next.json", "--against", "spec.json", "--json"], cwd=root, capture_output=True
+        )
+        result = json.loads(built.stdout)["result"]
+        assert built.returncode == 1 and result["selected"] is None and result["diff"] == diff
         check_mcp(exe, root, req, selected["studio_key"])
     print(
         "Scene pack planning, weighted fit, sharing, LODs, bounds, rejection and recovery passed"

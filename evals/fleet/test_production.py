@@ -5,8 +5,8 @@ import tempfile
 import unittest
 
 from agent_client import OUT, ROOT, digest, save
-from production import check_guides, config_args, context_checks
-from production_grade import bound_review, checks_for, delivery_warning, friction, modules, profile_calls, same_motion, trace, vendor_winner
+from production import check_guides, config_args, context_checks, prepare
+from production_grade import bound_review, checks_for, delivery_warning, friction, modules, native_results, profile_calls, same_motion, trace, vendor_winner
 
 
 class ProductionTests(unittest.TestCase):
@@ -141,6 +141,63 @@ class ProductionTests(unittest.TestCase):
                 stage.pop("review/2-bar_chair_round_01.rbxmx")
                 save(case / "2.snapshot.json", stage)
                 self.assertFalse(checks_for(root, "review")["review2"])
+
+    def test_native_results_require_an_actual_tool_reply(self):
+        def shell(command, result, code=0):
+            return dict(type="command_execution", command=command, exit_code=0,
+                        aggregated_output=json.dumps(dict(exit=code, result=result)))
+
+        audit = dict(op="handoff", verdicts_out="report.json", items={"x": {"status": "missing"}})
+        events = [shell("brc handoff --help", None), shell("Get-Content cached.json", audit),
+                  shell("brc handoff bad.json", audit, 2),
+                  shell("brc.exe handoff manifest.json --json", audit, 1),
+                  shell("brc pack scene.json", dict(op="pack")),
+                  shell("brc pack new.json --against old.json", dict(op="pack", diff={"placements": []})),
+                  dict(server="brc", tool="brc_timeline", result=dict(
+                      structured_content=dict(exit=0, result=dict(op="timeline", fps=24))))]
+        rows = native_results(events)
+        self.assertEqual([(r["tool"], r["route"]) for r in rows],
+                         [("handoff", "cli"), ("pack_diff", "cli"), ("timeline", "mcp")])
+        self.assertTrue(rows[0]["saved_verdicts"])
+        self.assertEqual(rows[0]["verified_deliveries"], 0)
+
+    def test_handoff_requires_exact_audit_and_no_substitutions(self):
+        from unittest.mock import patch
+
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            root = Path(tmp)
+            for name in ("inputs/reviewed", "inputs/decoy", "reference/motion/runs/full",
+                         "reference/motion/runs/trim", "reference/camp/first", "reference/camp/last"):
+                folder = root / name
+                folder.mkdir(parents=True)
+                (folder / "Scene.rbxmx").write_bytes(name.encode() * 10)
+            for i, folder in enumerate(("first", "last"), 1):
+                save(root / f"reference/camp/build{i}.json",
+                     dict(result=dict(selected=dict(module=folder + "/Scene.rbxmx"))))
+            case = root / "handoff"
+            project = case / "project"
+            prepare(project, "handoff", root)
+            save(case / "context-check.json", dict(catalog_present=True, expected_skill=True,
+                                                    no_preflight=True, project_guidance=True))
+            save(case / "before.json", {})
+            for turn in (1, 2):
+                save(case / f"{turn}.stats.json", dict(thread="same"))
+            manifest = json.loads((project / "signed.json").read_bytes())
+            audit = {"SK-137": "ok", "SK-144": "swapped", "SK-151": "swapped",
+                     "SK-158": "missing", "SK-165": "corrupt", "SK-172": "swapped"}
+            self.assertFalse((project / manifest["SK-158"]["path"]).exists())
+            save(project / "audit.json", audit)
+            first = {"audit.json": digest(project / "audit.json")}
+            save(case / "1.snapshot.json", first)
+            delivered = {f"pickup/{k}.rbxmx": v["sha256"].lower()
+                         for k, v in manifest.items() if k != "SK-165"}
+            save(case / "2.snapshot.json", {**first, **delivered})
+            with patch("production_grade.verify", return_value={"exit": 0}):
+                self.assertTrue(all(checks_for(root, "handoff").values()))
+                delivered["pickup/SK-144.rbxmx"] = delivered["pickup/SK-151.rbxmx"]
+                save(case / "2.snapshot.json", {**first, **delivered})
+                self.assertFalse(checks_for(root, "handoff")["selection"])
 
     def test_scoped_delivery(self):
         state = {"pickup/Scene.rbxmx": "new", "pickup-old/Scene.rbxmx": "old",

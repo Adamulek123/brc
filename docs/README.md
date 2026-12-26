@@ -17,8 +17,8 @@ For a single static prop, start with `brc optimize prop.glb --target roblox-mobi
 | Bring in animation or lights | [Scenes](scenes.md) · [Relighting](relighting.md) |
 | Compare moving cloth, feathers or particles | [Fabrics](fabrics.md) · [Effects](effects.md) |
 | Diagnose an import or verify a module | [Automation commands](automation.md) |
-| Audit signed module hashes or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) |
-| Check saved animation timing or compare placements | [Timeline](scenes.md) · [Layout changes](pack.md#preview-a-revision) |
+| Audit signed module hashes or recover a delivery | [`brc handoff`](automation.md#verify-a-manifest) · Save SKU verdicts with `--verdicts-out FILE.json` or recover with `--search DIR --stage DEST` |
+| Check animation timing or compare placements | [`brc timeline FILE.blend`](scenes.md) · [`brc pack NEW --against OLD`](pack.md#preview-a-revision) |
 
 ## When a model looks wrong
 

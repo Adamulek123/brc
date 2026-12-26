@@ -22,5 +22,9 @@
   "review": [
     "Can you prep the three cafe props in art drop for the patio review? We use the patio profile here. Try BRC MCP on the real files and only put ready modules in review/. Flag any that didn't make it and why.",
     "Plans changed. The same three assets are now for frugal. Re-evaluate each using that profile as written, even if it didn't make the first cut. Replace the contents of review/ with just the current passing modules. Keep earlier run evidence. Which items changed status?"
+  ],
+  "handoff": [
+    "A courier scrambled our cartons. Audit signed.json against the exact listed files. Use BRC to verify integrity as well as identity. Put a machine-readable verdict in audit.json keyed by SKU, values exactly ok, missing, corrupt (invalid module), or swapped (valid module, wrong digest). Don't deliver anything yet.",
+    "Recover every available approved SKU, using incoming and returns including subfolders. Hashes rule over labels. Put just the verified modules in pickup/, named <SKU>.rbxmx. Keep your audit, leave all source files intact and tell me what's missing."
   ]
 }

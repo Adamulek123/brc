@@ -47,7 +47,15 @@ From a checkout, run `python -B scripts/test_automation.py target/release/brc` w
 
 For external image problems, inspect `textures.external_failures` for the zero-based image index, relative URI and failure code.
 
-Use `brc handoff approved.json --json` to audit listed modules without copying anything.
+For one module use `brc verify`. For a manifest use `brc handoff approved.json --json`.
+Add `--verdicts-out report.json` to save the SKU verdict map without a conversion script.
+The report must be a new workspace-relative JSON file. It cannot be combined with staging.
+Omit both output options for a read-only audit.
+
+MCP `brc_handoff` accepts the same options. For example, audit with
+`{"manifest":"approved.json","verdicts_out":"report.json"}` or recover with
+`{"manifest":"approved.json","search":["warehouse","returns"],"stage":"shipment"}`.
+Use arrays for `search`, `exclude` and `revoke`.
 The manifest is a trusted list of approved whole-file hashes, not a signature verifier.
 Use workspace-relative module paths and unique alphanumeric SKU names with hyphens or underscores.
 
@@ -66,7 +74,7 @@ brc handoff approved.json --search warehouse --search returns --stage shipment -
 
 Search uses only the named directories recursively and matches .rbxmx files by digest.
 It skips redirected entries. Use a trusted workspace without concurrent writers.
-Only `--stage` writes. It copies verified modules to a top-level directory as SKU.rbxmx,
+`--stage` copies verified modules to a top-level directory as SKU.rbxmx,
 rechecks each copy and refuses to replace mismatches. It leaves unrelated files intact.
 Use `--exclude SKU` or `--revoke SHA256` repeatedly as needed. `--deduplicate` keeps
 the first passing SKU per digest in lexical order. Set `--packet-bytes` and

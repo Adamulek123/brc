@@ -36,6 +36,15 @@ Omit `--fetch` with a populated local cache. The existing importers check hashes
 
 For a focused run, pass the same `--cases dispatch qa` to the runner and grader. To check for an existing user skill, add `--expect-skill NAME` to the runner. It checks catalog visibility without mentioning the skill in the task. The runner uses normal Codex instructions and the repository's AGENTS.md. It adds a local-work boundary, uses workspace-write with shell networking disabled, and installs no skills. Existing user tools and skills may still be available. Review your local configuration before running. This tests the CLI environment, including its configured tools, without the T3 desktop wrapper.
 
+## Optional manifest recovery
+
+Pass `--cases handoff` to the runner and grader on a normally prepared root.
+This additional two-turn task reuses the existing module references. It asks for
+an exact-path audit followed by a digest-based recovery from the allowed folders.
+The grader checks the first verdict file, retained inputs, staged set and whole-file
+hashes independently of which tools the agent chooses. Inspect `native_results`
+in the trace to see whether it used the batch tool and saved verdicts directly.
+
 ## Optional review handoff
 
 Add `--with-review` during preparation to include the three café props from the
@@ -57,6 +66,11 @@ This isolates source archives nested inside another checkout. It rejects missing
 and unexpected rendered instruction blocks before sending a task. Each case saves
 the guidance digest, root and guide inventory in `guidance.json`. The catalog remains
 the user's own. No rendered system prompt is saved.
+
+Per-turn `native_results` records handoffs, timeline reads and placement comparisons
+with visible CLI or MCP responses. Exit 1 can contain valid per-item verdicts or
+an expected rejection. Help output, commands without visible responses and exit 2
+do not establish use. Check scripts that capture JSON internally against their files.
 
 Per-turn `friction` counts shell commands with errors, nonzero single-line JSON
 envelopes, MCP exits, provider interruptions, output characters and command patterns.

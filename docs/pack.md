@@ -4,7 +4,10 @@ Use `pack` when an agent needs several trusted, static GLBs to share a single sc
 
 ## Preview a revision
 
-Run `brc pack new.json --plan --against old.json --json` from the asset directory.
+Keep the original spec and build the revision with `brc pack new.json --against old.json --json`.
+Inspect `result.diff` in the reply and verify the selected module. For a read-only preview,
+add `--plan` and read `result.plan.diff`, or call MCP `brc_pack_diff` with
+`{"input":"new.json","against":"old.json"}` for the diff without a build.
 The earlier specification is optional. Groups and instances are one-based in the diff,
 compared in order. Each resolved placement uses studs and yaw in degrees.
 An insertion can shift all following instances. Check the collision part lower bound

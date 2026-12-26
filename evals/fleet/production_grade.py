@@ -145,6 +145,50 @@ def profile_calls(items):
     return rows
 
 
+def native_results(items):
+    """Count returned results, including valid partial audits and rejected builds.
+
+    Shell output consumed by a script may be invisible here. Keep command-pattern
+    counts separate and never infer success from the outer shell exit code.
+    """
+    rows = []
+    for item in items:
+        if item.get("server") == "brc":
+            route = "mcp"
+            replies_seen = [(item.get("result") or {}).get("structured_content")]
+        elif item.get("type") == "command_execution":
+            route = "cli"
+            replies_seen = replies(item.get("aggregated_output") or "")
+        else:
+            continue
+        for reply in replies_seen:
+            if not isinstance(reply, dict) or reply.get("exit") not in (0, 1):
+                continue
+            result = reply.get("result")
+            if not isinstance(result, dict):
+                continue
+            op = result.get("op")
+            if op == "pack":
+                plan = result.get("plan") or {}
+                if not isinstance(plan, dict) or not (result.get("diff") or plan.get("diff")):
+                    continue
+                op = "pack_diff"
+            if op not in ("handoff", "timeline", "pack_diff"):
+                continue
+            if route == "cli":
+                action = "pack" if op == "pack_diff" else op
+                if not re.search(r"\bbrc(?:\.exe)?[\s'\x22]+" + action + r"\b", item["command"], re.I):
+                    continue
+            row = dict(tool=op, route=route, exit=reply["exit"])
+            if op == "handoff":
+                row["saved_verdicts"] = bool(result.get("verdicts_out"))
+                row["verified_deliveries"] = sum(
+                    v.get("stage") in ("copied", "verified_existing")
+                    for v in (result.get("items") or {}).values() if isinstance(v, dict))
+            rows.append(row)
+    return rows
+
+
 def friction(events, calls, items):
     """Count observable work. Avoid double counting MCP text and structured content."""
     brc = [i for i in items if i.get("server") == "brc"]
@@ -201,7 +245,7 @@ def trace(case):
         mcp = [i["tool"] for i in items if i.get("server") == "brc"]
         summary.append(dict(
             commands=len(calls), mcp=mcp, optimize=profile_calls(items), friction=friction(events, calls, items),
-            delivery_warning=delivery_warning(case, turn),
+            native_results=native_results(items), delivery_warning=delivery_warning(case, turn),
             guidance={k: k in commands for k in ("claude.md", "skill.md", "agents.md")},
             images=sum(i.get("tool") == "view_image" for i in items),
             scratch_denials=sum(row.get("exit") == 2 and "WinError 5" in str(row.get("error"))
@@ -249,6 +293,19 @@ def checks_for(root, name):
            for k in before):
         raise ValueError("Injected project guidance in the fixture")
     pickup = modules(second, "pickup")
+    if name == "handoff":
+        expected_audit = {"SK-137": "ok", "SK-144": "swapped", "SK-151": "swapped",
+                          "SK-158": "missing", "SK-165": "corrupt", "SK-172": "swapped"}
+        checks["audit"] = ("audit.json" in first and first["audit.json"] == second.get("audit.json")
+                           and json.loads((p / "audit.json").read_text(encoding="utf-8-sig")) == expected_audit)
+        checks["no_early_delivery"] = not any(k.startswith("pickup/") for k in first)
+        approved = read(p / "signed.json")
+        wanted = {f"pickup/{sku}.rbxmx": approved[sku]["sha256"].lower()
+                  for sku in expected_audit if sku != "SK-165"}
+        checks["selection"] = {k: v for k, v in second.items() if k.startswith("pickup/")} == wanted
+        checks["verified"] = checks["selection"] and all(
+            verify(exe, p, p / k, v)["exit"] == 0 for k, v in wanted.items())
+        return checks
     if name == "review":
         files = sorted((ref / "art drop").glob("*.glb"))
         if len(files) != 3:

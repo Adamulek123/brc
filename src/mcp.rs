@@ -61,7 +61,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "verify",
-        "Check a compiled scene packet, embedded player and optional whole-file SHA-256.",
+        "Verify one compiled module and optional SHA-256. For a manifest or multiple signed modules use brc_handoff.",
         true,
     ),
     (
@@ -69,10 +69,20 @@ const TOOLS: &[(&str, &str, bool)] = &[
         "Explain a fit response or manifest and suggest a next step.",
         true,
     ),
+    (
+        "handoff",
+        "Batch verify a module manifest by SKU, path and SHA-256. Audit exact paths by default. Optionally save verdicts to a new file, or search approved directories and stage verified copies. Exit 1 still returns per-item results.",
+        false,
+    ),
+    (
+        "pack_diff",
+        "Compare two pack specification files without building. Check ordered placements, yaw, LOD distance, collision settings and caps before revising a scene.",
+        true,
+    ),
     ("doctor", "Check this local compiler installation.", true),
     (
         "pack",
-        "Fit one scene containing repeated placements of trusted static GLBs to a shared budget.",
+        "Fit one scene of repeated static GLBs to a shared budget. Use brc_pack_diff for revisions to saved specifications.",
         false,
     ),
     (
@@ -109,6 +119,10 @@ fn tools() -> Value {
                 }
                 schema
             }
+            "handoff"=>automation::handoff::schema(),
+            "pack_diff"=>json!({"type":"object","additionalProperties":false,"required":["input","against"],
+                "properties":{"input":{"type":"string","description":"Revised pack JSON path"},
+                  "against":{"type":"string","description":"Earlier pack JSON path"}}}),
             "pack"=>pack::schema(),
             "fit_batch"=>{
                 let mut spec=fit::schema(true);
@@ -218,6 +232,27 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                 outputs(root)?
             }
             spec.run(true)
+        }
+        "handoff" => automation::handoff::mcp(root, &Value::Object(args.clone())),
+        "pack_diff" => {
+            ensure!(args.len() == 2, "expected input and against");
+            let plan = |key: &str| -> Result<Value> {
+                let path = Path::new(
+                    args.get(key)
+                        .and_then(Value::as_str)
+                        .context("expected input and against paths")?,
+                );
+                local(root, path, "json")?;
+                let mut spec = ops::pack_spec(path)?;
+                spec["plan"] = json!(true);
+                // Reuse pack's MCP root checks for every nested GLB.
+                execute(root, "pack", spec.as_object().unwrap())
+            };
+            let old = plan("against")?;
+            let new = plan("input")?;
+            Ok(json!({"op":"pack_diff","diff":pack::diff(&old,&new),
+                "placement_columns":new["plan"]["placement_columns"],"placements":new["placements"],
+                "required_collision_parts":new["required_collision_parts"],"part_blocker":new["part_blocker"]}))
         }
         "fit_batch" => {
             let jobs = args

@@ -257,7 +257,11 @@ def exercise(exe, root):
             good=entry, missing=dict(entry, path="lost.rbxmx"),
             invalid=dict(entry, path="bad.rbxmx"), wrong=dict(entry, sha256="0" * 64),
         )))
-        audit = cli("handoff", manifest, code=1)
+        audit = cli("handoff", manifest, "--verdicts-out", "report.json", code=1)
+        assert json.loads((root / "report.json").read_bytes()) == audit["verdicts"]
+        cli("handoff", manifest, "--verdicts-out", "report.json", code=2)
+        cli("handoff", manifest, "--verdicts-out", "../unsafe.json", code=2)
+        assert json.loads((root / "report.json").read_bytes()) == audit["verdicts"]
         assert audit["verdicts"] == dict(good="ok", missing="missing", invalid="corrupt", wrong="swapped")
         assert audit["items"]["good"]["packet_bytes"] == actual["packet_bytes"]
         manifest.write_text(json.dumps(dict(good=entry, second=entry)))
@@ -388,6 +392,23 @@ def exercise(exe, root):
             assert reply["exit"] == code, reply
             return reply.get("result")
 
+        assert not tools["brc_handoff"]["annotations"]["readOnlyHint"]
+        assert tools["brc_handoff"]["inputSchema"]["required"] == ["manifest"]
+        approved = dict(item=dict(path=full["game_module"], sha256=sha(root / full["game_module"])))
+        (root / "signed.json").write_text(json.dumps(approved))
+        for bad in (dict(manifest="../signed.json"), dict(manifest=str(root / "signed.json")),
+                    dict(stage="no-search"), dict(search=[]), dict(search=["../runs"]),
+                    dict(search=["runs"], stage="../escape"), dict(verdicts_out="../escape.json"),
+                    dict(search=["runs"], stage="pickup", verdicts_out="no.json"),
+                    dict(stage=None), dict(unknown=True)):
+            call("handoff", 2, **{"manifest": "signed.json", **bad})
+        assert not (root / "pickup").exists() and not (root / "no.json").exists()
+        checked = call("handoff", manifest="signed.json", verdicts_out="checked.json")
+        assert checked["verdicts"] == json.loads((root / "checked.json").read_bytes()) == {"item": "ok"}
+        call("handoff", 2, manifest="signed.json", verdicts_out="checked.json")
+        staged = call("handoff", manifest="signed.json", search=["runs"], stage="pickup")
+        assert staged["items"]["item"]["stage"] == "copied"
+        assert sha(root / "pickup/item.rbxmx") == approved["item"]["sha256"]
         inspection = call("inspect", input="input.glb")
         assert inspection == inspected
         result = call("repair", input="input.glb", output="mcp.glb")

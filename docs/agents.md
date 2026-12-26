@@ -9,8 +9,8 @@ Set `full_plan: true` together with `plan: true` for the individual candidate jo
 A plan checks paths and options. Import, rendering and verification can still fail.
 
 - For animation, use `brc_timeline` or `brc timeline shot.blend --json` before [scene export](scenes.md).
-- To compare layouts, use `brc pack next.json --plan --against old.json --json`. See [pack](pack.md).
-- For a list of approved module hashes, use [manifest verification and recovery](automation.md#verify-a-manifest).
+- Use `brc_pack_diff` to compare layouts or `brc pack next.json --against old.json --json` to build and compare. See [pack](pack.md).
+- For approved hashes, use [`brc_handoff`](automation.md#verify-a-manifest) with a manifest. Set `verdicts_out` to save the per-SKU verdicts or `search` and `stage` to recover copies.
 
 ## Install the BRC skill
 
@@ -111,7 +111,7 @@ On servers whose schema lacks `profile`, run `brc optimize props/chair.glb --pro
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 
-Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. The last two tools can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
+Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. The last two tools can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
 
 BRC writes builds under `runs` and repairs beside the source. It cannot upload, publish or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
 

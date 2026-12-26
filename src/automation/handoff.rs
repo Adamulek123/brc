@@ -4,24 +4,32 @@ use super::*;
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
 
-#[derive(clap::Args, serde::Serialize)]
+#[derive(clap::Args, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Options {
     /// JSON object keyed by SKU, each value containing path and sha256.
     manifest: PathBuf,
+    /// Save just the SKU verdicts to a fresh JSON file, even on a partial audit.
+    #[arg(long, conflicts_with = "stage")]
+    verdicts_out: Option<PathBuf>,
     /// Search only these directories recursively instead of auditing listed paths.
     #[arg(long)]
+    #[serde(default)]
     search: Vec<PathBuf>,
     /// Copy approved modules as SKU.rbxmx. Never replace existing files.
     #[arg(long, requires = "search")]
     stage: Option<PathBuf>,
     /// Omit this SKU (repeatable).
     #[arg(long)]
+    #[serde(default)]
     exclude: Vec<String>,
     /// Reject this whole-file SHA-256 under all names (repeatable).
     #[arg(long)]
+    #[serde(default)]
     revoke: Vec<String>,
     /// Keep only the first SKU per digest in lexical order.
     #[arg(long)]
+    #[serde(default)]
     deduplicate: bool,
     #[arg(long)]
     packet_bytes: Option<u64>,
@@ -171,9 +179,45 @@ fn stage(root: &Path, dest: &Path, source: &Path, key: &str) -> Result<&'static 
     Ok("copied")
 }
 
+pub(crate) fn schema() -> Value {
+    let list = json!({"type":"array","items":{"type":"string","minLength":1}});
+    let cap = json!({"type":"integer","minimum":0});
+    json!({"type":"object","additionalProperties":false,"required":["manifest"],
+    "properties":{
+        "manifest":{"type":"string","description":"Relative JSON file keyed by SKU with path and sha256 for each module."},
+        "verdicts_out":{"type":"string","description":"Optional new JSON file containing only the SKU verdicts. Cannot combine with stage."},
+        "search":{"type":"array","minItems":1,"items":{"type":"string"},"description":"Only these approved folders, recursively. Omit to check exact listed paths."},
+        "stage":{"type":"string","description":"Optional top-level destination for verified SKU.rbxmx copies. Requires search. Never replaces existing files."},
+        "exclude":list,"revoke":{"type":"array","items":{"type":"string","pattern":"^[a-fA-F0-9]{64}$"},"description":"Recalled whole-file SHA-256 digests."},
+        "deduplicate":{"type":"boolean"},"packet_bytes":cap,"module_bytes":cap
+    }})
+}
+
+pub(crate) fn mcp(root: &Path, args: &Value) -> Result<Value> {
+    let mut options: Options = serde_json::from_value(args.clone())?;
+    ensure!(
+        !args.as_object().unwrap().values().any(Value::is_null),
+        "omit unused options"
+    );
+    ensure!(
+        args.get("search").is_none() || !options.search.is_empty(),
+        "search requires at least one directory"
+    );
+    options.manifest = path(Some(root), &options.manifest, "json", false)?;
+    options.run()
+}
+
 impl Options {
     pub(crate) fn run(self) -> Result<Value> {
         let root = std::env::current_dir()?.canonicalize()?;
+        ensure!(
+            self.stage.is_none() || !self.search.is_empty(),
+            "stage requires search"
+        );
+        ensure!(
+            self.stage.is_none() || self.verdicts_out.is_none(),
+            "stage conflicts with verdicts_out"
+        );
         let mut entries: BTreeMap<String, Entry> =
             serde_json::from_value(crate::ops::parse(&read(&self.manifest, 1 << 20)?)?)?;
         ensure!(
@@ -284,6 +328,24 @@ impl Options {
             verdicts[&sku] = row["status"].clone();
             rows[&sku] = row;
         }
-        Ok(json!({"op":"handoff","gate_passed":passed,"verdicts":verdicts,"items":rows}))
+        let mut report =
+            json!({"op":"handoff","gate_passed":passed,"verdicts":verdicts,"items":rows});
+        if let Some(output) = self.verdicts_out {
+            use std::io::Write;
+            let file = path(Some(&root), &output, "json", true)?;
+            let bytes = serde_json::to_vec_pretty(&report["verdicts"])?;
+            let mut out = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&file)
+                .with_context(|| format!("create new verdict file {}", output.display()))?;
+            if let Err(e) = out.write_all(&bytes).and_then(|_| out.flush()) {
+                drop(out);
+                fs::remove_file(file)?;
+                return Err(e.into());
+            }
+            report["verdicts_out"] = json!(output);
+        }
+        Ok(report)
     }
 }

@@ -2,7 +2,9 @@
 
 ## Deliver a mobile asset
 
-Start with the [documentation index](docs/README.md) for installation, budgets and runtime examples. Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`.
+If BRC MCP is connected, search its tool catalog for the task before opening a shell. Use `brc_handoff` for signed manifests (`manifest`, optional `verdicts_out` or `search` and `stage`), `brc_pack_diff` for a revision (`input` and `against`) and `brc_timeline` for Blender frame timing (`input`). The CLI equivalents below also work offline.
+
+Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`. Use the native operations below before writing verification loops or Blender probes. See the [documentation index](docs/README.md) for installation, budgets and runtime examples.
 
 | Request | Action |
 |---|---|
@@ -10,9 +12,10 @@ Start with the [documentation index](docs/README.md) for installation, budgets a
 | Named project budget | Replace the target with `--profile NAME` |
 | Explicit limits | Use [fit](docs/fit-glb.md) with the actual triangle, part, decoded texture and packet caps |
 | Quick draft | Add `--fast` only when an unchecked draft is wanted. Keep every cap. |
-| Audit or recover approved modules | [Manifest audit](docs/automation.md#verify-a-manifest) with `brc handoff MANIFEST --json`. Use `--search` only for allowed roots and `--stage` only for requested copies. |
-| Revise a static layout | [Pack](docs/pack.md) with `brc pack NEW --plan --against OLD --json` |
-| Motion or effects | Start with `brc timeline FILE.blend --json`. Use [scene export](docs/scenes.md) for playback or [snapshots](docs/brcmesh.md) to compare frames |
+| Check signed files or save a verdict per SKU | [`brc_handoff`](docs/automation.md#verify-a-manifest) or `brc handoff MANIFEST --verdicts-out REPORT.json --json`. Omit the output for read-only checks. Exit 1 still includes verdicts. |
+| Recover modules by SHA-256 | `brc handoff MANIFEST --search DIR --stage DEST --json` verifies copies. Repeat `--search` for allowed roots. Use `--exclude SKU` or `--revoke SHA256` for restrictions. |
+| Revise placements, LOD or scene limits | Keep both specs. Build with [`brc pack NEW --against OLD --json`](docs/pack.md) to check the diff. For comparison only, add `--plan` or call `brc_pack_diff`. |
+| Motion or effects | Read native timing with `brc_timeline` or `brc timeline FILE.blend --json`. Use [scene export](docs/scenes.md) for playback or [snapshots](docs/brcmesh.md) to compare frames |
 
 Check `brc --capabilities --json` for supported options. Add `--plan` before building to check the resolved limits without writing files. For repeated requests use [JSON Lines or MCP](docs/agents.md). Use `--brief` in loops.
 
