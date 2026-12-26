@@ -135,7 +135,9 @@ Register BRC alongside the [Roblox Studio MCP server](https://create.roblox.com/
 {"mcpServers":{"brc":{"command":"/path/to/brc","args":["mcp","--root","/path/to/asset-workspace"]}}}
 ```
 
-For a static GLB, call `brc_optimize` with `{"input":"props/chair.glb","plan":true}`, then remove `plan` to build. For an explicit draft, pass `"fast":true` to skip visual checks and keep the caps. An optional `reference` is a relative PNG and conflicts with fast mode. This uses the root project's standard budget or built-in limits and reports the [automatic decisions](project.md). For caller-defined caps, use `brc_fit`.
+For a static GLB, call `brc_optimize` with `{"input":"props/chair.glb","plan":true}`, then remove `plan` to build. To use the [`tight` profile](project.md) from the server root's `brc.json`, include `"profile":"tight"` in both calls. Omit `profile` to use the standard budget or, if the file is absent, built-in limits.
+
+For an explicit draft, pass `"fast":true` to skip visual checks and keep the caps. An optional `reference` is a relative PNG and conflicts with fast mode. For caller-defined caps, use `brc_fit`.
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 

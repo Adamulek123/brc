@@ -11,7 +11,7 @@ For a single static prop, start with `brc optimize prop.glb --target roblox-mobi
 | I want to… | Guide |
 | --- | --- |
 | Give an agent a task and verify what it delivers | [Install the skill](agents.md#install-the-brc-skill) · [Agent workflow and JSON examples](agents.md) |
-| Keep the same limits across builds | [Project profiles](project.md) |
+| Keep the same limits across builds | [Project profiles](project.md) · [Use a named profile with MCP](agents.md#mcp-and-studio) |
 | Fit one large model under explicit caps | [Triangle, part and texture limits](fit-glb.md) |
 | Fit several props into one scene | [Shared budgets and textures](pack.md) |
 | Bring in animation or lights | [Scenes](scenes.md) · [Relighting](relighting.md) |

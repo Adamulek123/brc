@@ -36,7 +36,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "optimize",
-        "Automatically fit a static GLB to the project's standard mobile limits or built-in defaults. Use plan=true first.",
+        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first.",
         false,
     ),
     (
@@ -92,6 +92,7 @@ fn tools() -> Value {
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
+                    "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Omit for the standard mobile target."},
                     "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference."},
                     "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
             "fit_blend"=>{
@@ -125,9 +126,11 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
     match op {
         "optimize" => {
             ensure!(
-                args.keys()
-                    .all(|k| matches!(k.as_str(), "input" | "plan" | "reference" | "fast")),
-                "expected input, optional plan, fast and reference"
+                args.keys().all(|k| matches!(
+                    k.as_str(),
+                    "input" | "profile" | "plan" | "reference" | "fast"
+                )),
+                "expected input, optional profile, plan, fast and reference"
             );
             local(
                 root,
@@ -153,7 +156,9 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
             }
             let mut request = Value::Object(args.clone());
             request["op"] = json!("optimize");
-            request["target"] = json!("roblox-mobile");
+            if !args.contains_key("profile") {
+                request["target"] = json!("roblox-mobile");
+            }
             request["brief"] = json!(true);
             ops::run(&request)
         }
