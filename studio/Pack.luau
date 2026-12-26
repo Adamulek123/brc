@@ -114,6 +114,7 @@ local function build(state, options)
         templates[i] = pair
     end
     local origin = options.pivot or CFrame.identity
+    local distant = 0
     for _, group in source.groups do
         local asset = source.assets[group.asset]
         for _, xyz in group.placements do
@@ -126,8 +127,20 @@ local function build(state, options)
                     pivot = pivot, doubleSided = part.double_sided,
                     name = "Prop" .. count .. "_" .. i,
                 }
-                display(state.model, piece, false)
-                if piece.template.far then table.insert(state.switches, piece) end
+                local far = false
+                if piece.template.far then
+                    if #state.switches == 0 then
+                        -- Sample once after the yielding template constructors have finished.
+                        local camera = workspace.CurrentCamera
+                        if camera then state.lastPosition = camera.CFrame.Position end
+                    end
+                    table.insert(state.switches, piece)
+                    if state.lastPosition then
+                        far = (pivot.Position - state.lastPosition).Magnitude > state.distance
+                        if far then distant += 1 end
+                    end
+                end
+                display(state.model, piece, far)
                 parts += 1
             end
             if asset.bounds then
@@ -146,11 +159,11 @@ local function build(state, options)
     state.stats = {placements = count, meshParts = parts, proxies = proxies,
         editableMeshes = meshCount, editableImages = #images, farParts = 0}
     if #state.switches > 0 then
+        state.stats.farParts = distant
         local function refresh()
             local camera = workspace.CurrentCamera
             if camera then update(state, camera.CFrame.Position) end
         end
-        refresh()
         if options.autoLOD ~= false then
             local elapsed = 0
             state.ticker = Run.Heartbeat:Connect(function(dt)

@@ -1,19 +1,29 @@
 -- Narrow phase in normalized scene space. Static v1 packets have only spheres.
+-- Decoded obstacles are immutable. Only live solvers keep their private key data alive.
+local obstacleKeys=setmetatable({}, {__mode="kv"})
 local function collisionShapes(scene)
     local shapes={}
-    for _,source in scene.obstacles or {} do
-        local keys={}
-        for i,k in source.keys do
-            keys[i]={frame=CFrame.new(k[1],k[2],k[3],k[5],k[6],k[7],k[4]),
-                half=Vector3.new(k[8],k[9],k[10])}
+    local cached=obstacleKeys[scene]
+    local shared=cached or {}
+    for i,source in scene.obstacles or {} do
+        if not cached then
+            local keys=if type(source.keys)=="table" then table.create(#source.keys) else {}
+            for j,k in source.keys do
+                keys[j]={frame=CFrame.new(k[1],k[2],k[3],k[5],k[6],k[7],k[4]),
+                    half=Vector3.new(k[8],k[9],k[10])}
+            end
+            local rigid=true
+            for _,k in keys do
+                if (k.half-keys[1].half).Magnitude>1e-5 then rigid=false end
+            end
+            shared[i]=table.freeze({keys=table.freeze(keys),rigid=rigid})
         end
-        local rigid=true
-        for _,k in keys do
-            if (k.half-keys[1].half).Magnitude>1e-5 then rigid=false end
-        end
-        table.insert(shapes,{name=source.name,box=source.shape=="box",keys=keys,rigid=rigid,
-            frame=keys[1].frame,half=keys[1].half,previous=keys[1].frame})
+        local keys=shared[i].keys
+        table.insert(shapes,{name=source.name,box=source.shape=="box",keys=keys,rigid=shared[i].rigid,
+            frame=keys[1].frame,half=keys[1].half,previous=keys[1].frame,shared=shared})
     end
+    -- Publish only after every obstacle converted successfully.
+    if not cached and #shapes>0 then obstacleKeys[scene]=table.freeze(shared) end
     if #shapes==0 then
         for _,k in scene.colliders do
             local frame=CFrame.new(k[1],k[2],k[3])
@@ -127,17 +137,6 @@ local function pointContacts(sim,s,sweep)
             sim.contacts+=1
         end
     end
-end
-
-local function penetration(p,shapes)
-    local maximum=0
-    for _,s in shapes do
-        local depth
-        if s.box then depth=boxDepth(s.frame:PointToObjectSpace(p.x),s.half)
-        else depth=s.half.X-(p.x-s.frame.Position).Magnitude end
-        maximum=math.max(maximum,depth)
-    end
-    return maximum
 end
 
 local function segment(a,b)
@@ -285,6 +284,27 @@ local function separated(s,bounds,sweep,faces)
         h=Vector3.one*(s.half.X+boundsSkin+(sweep and scale*0.01 or 0))
     end
     return lo.X>h.X or lo.Y>h.Y or lo.Z>h.Z or hi.X< -h.X or hi.Y< -h.Y or hi.Z< -h.Z
+end
+
+-- Stats never move vertices, so both lists can share one current bound.
+local function penetration(points,shapes,bounds)
+    local maximum=0
+    for _,s in shapes do
+        if bounds and separated(s,bounds,false,false) then continue end
+        if s.box then
+            local frame,h=s.frame,s.half
+            for _,p in points do
+                local d=h-frame:PointToObjectSpace(p.x):Abs()
+                maximum=math.max(maximum,math.min(d.X,d.Y,d.Z))
+            end
+        else
+            local center,radius=s.frame.Position,s.half.X
+            for _,p in points do
+                maximum=math.max(maximum,radius-(p.x-center).Magnitude)
+            end
+        end
+    end
+    return maximum
 end
 
 local function primitives(sim,shapes,sweep,resolve)
