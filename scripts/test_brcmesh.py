@@ -81,20 +81,30 @@ def run(exe, temp):
     brcmesh.write(temp / "null.brcmesh", src)
     del src["lights"][0]["color"]
     brcmesh.write(temp / "missing.brcmesh", src)
-    assert (temp / "null.brcmesh").read_bytes() == (temp / "missing.brcmesh").read_bytes()
-    for key, data in [("vertices", [[np.nan, 0, 1]]), ("triangles", [[0, 1, 2, -1]]),
+    src["lights"][0]["color"] = [1, 1, 1]
+    brcmesh.write(temp / "white.brcmesh", src)
+    white = (temp / "white.brcmesh").read_bytes()
+    for path in ("null.brcmesh", "missing.brcmesh"):
+        assert (temp / path).read_bytes() == white
+    vertices = np.array(src["meshes"][0]["vertices"])
+    vertices[0, 0] = np.nan
+    for key, data in [("vertices", vertices), ("triangles", [[0, 1, 2, -1]]),
                       ("triangles", [[0, 1, 2, 1.5]]), ("uv", [[1, 2]])]:
         source = dict(src, meshes=[dict(src["meshes"][0], **{key: data})])
         bad = temp / "invalid.brcmesh"
         try:
             brcmesh.write(bad, source)
-        except ValueError:
+        except ValueError as exc:
+            if key == "vertices":
+                assert "nonfinite values" in str(exc), exc
             assert not bad.exists()
         else:
             raise AssertionError(f"invalid {key} accepted")
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for brcmesh checks")
     import bpy
     import numpy as np
 

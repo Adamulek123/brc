@@ -7,6 +7,9 @@ import sys
 from pathlib import Path
 from mathutils import Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixture_setup import colored_mesh, setup_render
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 CASES = [case for case in json.loads((ROOT / "cases.json").read_text())
@@ -63,28 +66,10 @@ def burst(spray):
     return emitter
 
 
-def scene_for(case):
+def scene_for(case, folder):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s = bpy.context.scene
-    s.render.engine = 'CYCLES'
-    from pathlib import Path as DevicePath
-    import runpy
-    runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](s)
-    s.cycles.samples = 4
-    s.cycles.use_denoising = False
-    s.cycles.max_bounces = 1
-    s.render.resolution_x = s.render.resolution_y = 256
-    s.render.resolution_percentage = 100
-    s.render.image_settings.file_format = 'PNG'
-    s.render.image_settings.color_mode = 'RGB'
-    s.render.image_settings.color_depth = '8'
-    s.render.dither_intensity = 0
-    s.view_settings.view_transform = 'Standard'
-    s.world = bpy.data.worlds.new("Black")
-    s.world.color = (0,0,0)
-    bpy.ops.object.camera_add(location=(0,-8,0), rotation=(math.pi/2,0,0))
-    s.camera = bpy.context.object
-    s.camera.data.angle = math.radians(36)
+    setup_render(s, 4, bounces=1, adaptive=None)
     name = case["id"]
     group = case["group"]
     objects = []
@@ -99,9 +84,10 @@ def scene_for(case):
         obj.matrix_world.identity()
         lo, hi = (Vector([fn(v.co[i] for v in obj.data.vertices) for i in range(3)])
                   for fn in (min,max))
+        center = (lo + hi) / 2
+        scale = 3.7 / max(hi - lo)
         for v in obj.data.vertices:
-            p = (v.co-(lo+hi)/2)*(3.7/max(hi-lo))
-            v.co = (p.x, p.y, p.z)
+            v.co = (v.co - center) * scale
         mat = obj.data.materials[0]
         nodes = mat.node_tree.nodes
         tex = next(n for n in nodes if n.type == 'TEX_IMAGE' and n.image.colorspace_settings.name == 'sRGB')
@@ -109,8 +95,7 @@ def scene_for(case):
         mat.node_tree.links.new(tex.outputs[0], shader.inputs[0])
         mat.node_tree.links.new(shader.outputs[0], next(n for n in nodes if n.type=='OUTPUT_MATERIAL').inputs[0])
         tex.image.scale(256,256)
-        (OUT / name).mkdir(exist_ok=True)
-        tex.image.save_render(str(OUT / name / "albedo.png"), scene=s)
+        tex.image.save_render(str(folder / "albedo.png"), scene=s)
         objects.append(obj)
     elif group == "cloth":
         objects.append(drape(name == "fold"))
@@ -132,9 +117,9 @@ def scene_for(case):
 
 
 def capture(case):
-    s, objects, emitter = scene_for(case)
     folder = OUT / case["id"]
     folder.mkdir(parents=True, exist_ok=True)
+    s, objects, emitter = scene_for(case, folder)
     for frame in range(1, max(case["frames"])+1):
         s.frame_set(frame)
         if frame not in case["frames"]:
@@ -149,18 +134,9 @@ def capture(case):
                 add.primitive_ico_sphere_add(subdivisions=1, radius=.085, location=point)
                 particles.append(paint(bpy.context.object, 1+i%2))
         deps = bpy.context.evaluated_depsgraph_get()
-        meshes = []
-        for obj in objects + particles:
-            evaluated = obj.evaluated_get(deps)
-            mesh = evaluated.to_mesh()
-            mesh.calc_loop_triangles()
-            meshes.append(dict(colors=[list(mat.diffuse_color[:3]) for mat in obj.data.materials],
-                               vertices=[list(evaluated.matrix_world @ v.co) for v in mesh.vertices],
-                               triangles=[[*t.vertices, t.material_index] for t in mesh.loop_triangles]))
-            if case["group"] == "textures":
-                meshes[-1]["uv"] = [[list(mesh.uv_layers.active.data[i].uv) for i in t.loops]
-                                     for t in mesh.loop_triangles]
-            evaluated.to_mesh_clear()
+        meshes = [colored_mesh(obj.evaluated_get(deps), materials=obj.data.materials,
+                               textured=case["group"] == "textures")
+                  for obj in objects + particles]
         stem = folder / str(frame)
         lights = [dict(position=list(o.location), energy=o.data.energy, size=o.data.size)
                   for o in s.objects if o.type == 'LIGHT']

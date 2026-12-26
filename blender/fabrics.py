@@ -7,7 +7,9 @@ from random import Random
 
 import bpy
 
-OUT = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixture_setup import colored_mesh, emission, setup_render
+
 SAMPLES = (1, 8, 16, 24, 32)
 
 
@@ -15,42 +17,9 @@ def scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s = bpy.context.scene
     s.frame_end = SAMPLES[-1]
-    s.render.engine = 'CYCLES'
-    from pathlib import Path as DevicePath
-    import runpy
-    runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](s)
-    s.cycles.samples = 32
+    setup_render(s, 32, bounces=1)
     s.cycles.seed = 187
-    s.cycles.use_adaptive_sampling = False
-    s.cycles.use_denoising = False
-    s.cycles.max_bounces = 1
-    s.render.resolution_x = s.render.resolution_y = 256
-    s.render.resolution_percentage = 100
-    s.render.image_settings.file_format = 'PNG'
-    s.render.image_settings.color_mode = 'RGB'
-    s.render.image_settings.color_depth = '8'
-    s.render.dither_intensity = 0
-    s.view_settings.view_transform = 'Standard'
-    s.world = bpy.data.worlds.new("Black")
-    s.world.color = (0, 0, 0)
-    bpy.ops.object.camera_add(location=(0, -8, 0), rotation=(pi/2, 0, 0))
-    s.camera = bpy.context.object
-    s.camera.data.angle = radians(36)
     return s
-
-
-def emission(hex_rgb):
-    def linear(v):
-        return v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4
-
-    mat = bpy.data.materials.new(hex_rgb)
-    mat.diffuse_color = (*[linear(v/255) for v in bytes.fromhex(hex_rgb)], 1)
-    mat.use_nodes = True
-    nodes = mat.node_tree.nodes
-    shader = nodes.new("ShaderNodeEmission")
-    shader.inputs["Color"].default_value = mat.diffuse_color
-    mat.node_tree.links.new(shader.outputs[0], nodes["Material Output"].inputs[0])
-    return mat
 
 
 class Surface:
@@ -334,20 +303,16 @@ def wingbeat(phase):
     return surf
 
 
-def read_mesh(obj, deps):
-    evaluated = obj.evaluated_get(deps)
-    mesh = evaluated.to_mesh()
-    mesh.calc_loop_triangles()
-    m = dict(colors=[list(mat.diffuse_color[:3]) for mat in mesh.materials],
-             vertices=[list(evaluated.matrix_world @ v.co) for v in mesh.vertices],
-             triangles=[[*t.vertices, t.material_index] for t in mesh.loop_triangles])
-    evaluated.to_mesh_clear()
-    return m
+def projected_extent(x, y, z):
+    depth = 8 + y
+    if not depth > .01:
+        raise ValueError(f"Vertex crosses camera plane at depth {depth}")
+    return max(abs(x), abs(z)) / (depth * tan(radians(18)))
 
 
-def capture(name):
+def capture(name, out):
     s = scene()
-    folder = OUT / name
+    folder = out / name
     folder.mkdir(parents=True, exist_ok=True)
     pose = {"plume": plume, "wingbeat": wingbeat}.get(name)
     if pose:
@@ -363,12 +328,13 @@ def capture(name):
         if frame not in SAMPLES:
             continue
         if pose:
-            geometry = pose(2*pi*(frame-1)/38)
-            for vertex, co in zip(bird.data.vertices, geometry.vertices, strict=True):
-                vertex.co = co
+            if frame != 1:  # Initial geometry already uses pose(0).
+                geometry = pose(2*pi*(frame-1)/38)
+                for vertex, co in zip(bird.data.vertices, geometry.vertices, strict=True):
+                    vertex.co = co
             bird.data.update()
         deps = bpy.context.evaluated_depsgraph_get()
-        meshes = [read_mesh(obj, deps) for obj in objects]
+        meshes = [colored_mesh(obj.evaluated_get(deps)) for obj in objects]
         ids = [m["triangles"] for m in meshes]
         if frame == 1:
             first = ids
@@ -376,8 +342,7 @@ def capture(name):
         count = sum(map(len, ids))
         data = json.dumps(dict(meshes=meshes, lights=[], fov=36, distance=8),
                           separators=(',', ':'), allow_nan=False)
-        extent = max(max(abs(x), abs(z))/((8+y)*tan(radians(18)))
-                     for m in meshes for x, y, z in m["vertices"])
+        extent = max(projected_extent(*v) for m in meshes for v in m["vertices"])
         print(name, frame, count, len(data), extent, flush=True)
         assert 0 < extent < .95, (name, frame, "clipped or too close to edge", extent)
         assert count < 6500 and len(data) < 1_700_000
@@ -387,5 +352,7 @@ def capture(name):
         bpy.ops.render.render(write_still=True)
 
 
-for case in ("weave", "dropped", "plume", "wingbeat"):
-    capture(case)
+if __name__ == "__main__":
+    out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
+    for case in ("weave", "dropped", "plume", "wingbeat"):
+        capture(case, out)
