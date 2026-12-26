@@ -251,7 +251,13 @@ local function player()
         local skin = not active.sampled and source.skin
         local bind = skin and decode(skin.bind)
         local bytes = not skin and decode(source.poses[1])
-        local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=bytes,last=bytes}
+        -- A sparse pose array can have length 1 and still supply another key.
+        local singlePose = static and next(source.poses,1)==nil
+        -- Native playback moves bones, but cloth and mesh colliders still
+        -- need vertex IDs when the solver starts.
+        local constructionOnly = not active.shared and (singlePose or (skin and not source.cloth and not source.mesh_collider))
+        local initialPose = if constructionOnly then nil else bytes
+        local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=initialPose,last=initialPose}
         -- Bound EditableMesh allocations even when simplification preserves many seams.
         for start = 1,#indices,48000 do
             local mesh = own(Assets:CreateEditableMesh(),"EditableMesh "..source.name)
@@ -286,6 +292,7 @@ local function player()
             else
                 content=Content.fromObject(mesh)
             end
+            if constructionOnly then vertices=nil end
             local part = Assets:CreateMeshPartAsync(content,{CollisionFidelity=Enum.CollisionFidelity.Box})
             part.Parent = active.model
             part.Name = source.name
