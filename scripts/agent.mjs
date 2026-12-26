@@ -1,5 +1,7 @@
 /** Checkout tools for one persistent Node REPL at the repository root. */
 import { existsSync, readFileSync, statSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { homedir, platform } from "node:os"
 import { resolve } from "node:path"
 import { files, fingerprint } from "./artifacts.mjs"
 import { statusChanges } from "./report-status.mjs"
@@ -28,7 +30,7 @@ let worker, reader
 const { startWorker } = await optional("worker")
 if (startWorker) {
     tools.request = job => {
-        worker ??= startWorker(resolve("target/release", process.platform === "win32" ? "brc.exe" : "brc"))
+        worker ??= startWorker(resolve("target/release", platform() === "win32" ? "brc.exe" : "brc"))
         return worker.request(job)
     }
 }
@@ -50,6 +52,10 @@ const { startChecks } = await optional("local-checks")
 if (startChecks) {
     tools.checks = async options => {
         await close()
+        if (!options?.cargo && spawnSync("cargo", ["-V"], { windowsHide: true }).error?.code === "ENOENT") {
+            const cargo = resolve(homedir(), ".cargo/bin", platform() === "win32" ? "cargo.exe" : "cargo")
+            if (existsSync(cargo)) return startChecks({ ...options, cargo })
+        }
         return startChecks(options)
     }
 }
