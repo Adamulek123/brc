@@ -294,6 +294,9 @@ def check(exe, work):
             t["name"] for t in tools
         }
 
+        schema = next(t["inputSchema"] for t in tools if t["name"] == "brc_optimize")
+        assert schema["properties"]["profile"]["type"] == "string"
+
         def optimize(**args):
             return rpc("tools/call", {"name": "brc_optimize", "arguments": args})[
                 "result"
@@ -304,6 +307,33 @@ def check(exe, work):
         auto = optimize(input=spec["input"])["structuredContent"]["result"]
         assert auto["selected"]["decisions"]["normal_transfer"] is False
         assert auto["visual"] == "coverage_control"
+
+        def profile_error(message, **args):
+            failure = optimize(**args)
+            reply = failure["structuredContent"]
+            assert failure["isError"] and reply["exit"] == 2, reply
+            assert message in reply["error"], reply
+
+        named = dict(input=spec["input"], profile="field")
+        profile_error("brc init", **named, plan=True)
+        policy = work / "brc.json"
+        budget = dict(triangles=5200, parts=11, texture_bytes=1310720, packet_bytes=3100000)
+        policy.write_text(json.dumps(dict(version=1, profiles=dict(field=budget))), encoding="utf-8")
+        profile_error("unknown profile", input=spec["input"], profile="missing")
+        profile_error("omit unused", input=spec["input"], profile=None)
+        profile_error("expected input", **named, target="roblox-mobile")
+        runs_before = set((work / "runs").iterdir())
+        plan = optimize(**named, plan=True)["structuredContent"]["result"]
+        assert set((work / "runs").iterdir()) == runs_before
+        assert plan["policy"]["profile"] == "field" and plan["limits"]["triangles"] == 5200
+        built = optimize(**named)["structuredContent"]["result"]
+        cli = run("optimize", spec["input"], "--profile", "field")
+        assert built["policy"] == plan["policy"] == cli["policy"]
+        assert built["limits"] == plan["limits"] == cli["limits"]
+        assert built["selected"]["actual"] == cli["selected"]["actual"]
+        assert (work / built["selected"]["module"]).read_bytes() == (work / cli["selected"]["module"]).read_bytes()
+        run("verify", built["selected"]["module"])
+        policy.unlink()
         assert not rpc("tools/call", {"name": "brc_doctor"})["result"]["isError"]
         for ref in ["../other.png", str(white)]:
             assert rpc(

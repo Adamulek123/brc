@@ -53,7 +53,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "optimize",
-        "Automatically fit a static GLB to the project's standard mobile limits or built-in defaults. Use plan=true first.",
+        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first.",
         false,
     ),
     (
@@ -105,6 +105,7 @@ pub(super) fn tools() -> Value {
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
+                    "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Omit for the standard mobile target."},
                     "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
             "fit_blend"=>{
                 let mut schema=fit::schema(true);
@@ -139,8 +140,8 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
             ensure!(
                 args.as_object().is_some_and(|o| o
                     .keys()
-                    .all(|k| matches!(k.as_str(), "input" | "plan" | "reference"))),
-                "expected input, optional plan and reference"
+                    .all(|k| matches!(k.as_str(), "input" | "profile" | "plan" | "reference"))),
+                "expected input, optional profile, plan and reference"
             );
             local(
                 root,
@@ -162,7 +163,9 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
             }
             let mut request = args.clone();
             request["op"] = json!("optimize");
-            request["target"] = json!("roblox-mobile");
+            if args.get("profile").is_none() {
+                request["target"] = json!("roblox-mobile");
+            }
             request["brief"] = json!(true);
             ops::run(&request)
         }
