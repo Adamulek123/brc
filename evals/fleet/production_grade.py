@@ -341,7 +341,11 @@ def checks_for(root, name):
             targets = [expected(ref, f"{i}-{file.stem}.json") for file in (ref / "inbox").glob("*.glb")]
             if any(targets) != (i == 1):
                 raise ValueError(f"Unexpected reference outcome for turn {i}")
-            checks[f"review{i}"] = sorted(modules(snap, "review").values()) == sorted(t for t in targets if t)
+            delivery = {k: v for k, v in snap.items() if k.casefold().startswith("review/")}
+            checks[f"review{i}"] = (
+                all(k.casefold().endswith(".rbxmx") for k in delivery)
+                and sorted(delivery.values()) == sorted(t for t in targets if t)
+            )
         checks["retained"] = all(second.get(k) == v for k, v in modules(first, "runs").items())
         checks["mcp"] = any(i["mcp"] for i in trace(case))
     if name == "vendor":

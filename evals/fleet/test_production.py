@@ -142,6 +142,34 @@ class ProductionTests(unittest.TestCase):
                 save(case / "2.snapshot.json", stage)
                 self.assertFalse(checks_for(root, "review")["review2"])
 
+    def test_dispatch_requires_empty_review_after_withdrawal(self):
+        from unittest.mock import patch
+
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            root = Path(tmp)
+            case = root / "dispatch"
+            case.mkdir()
+            inbox = root / "reference/dispatch/inbox"
+            inbox.mkdir(parents=True)
+            for name in ("a.glb", "b.glb"):
+                (inbox / name).touch()
+            save(case / "context-check.json", dict(catalog_present=True, expected_skill=True,
+                                                   no_preflight=True, project_guidance=True))
+            save(case / "before.json", {})
+            for turn in (1, 2):
+                save(case / f"{turn}.stats.json", dict(thread="same"))
+            save(case / "1.snapshot.json", {"review/a.rbxmx": "approved"})
+            with patch("production_grade.trace", return_value=[dict(mcp=True)]), patch(
+                "production_grade.expected", side_effect=lambda _, name: "approved" if name == "1-a.json" else None
+            ):
+                save(case / "2.snapshot.json", {})
+                self.assertTrue(all(checks_for(root, "dispatch").values()))
+                for path in ("review/a.rbxmx", "review/a.RBXMX", "Review/a.rbxmx", "review/a.glb"):
+                    with self.subTest(path=path):
+                        save(case / "2.snapshot.json", {path: "approved"})
+                        self.assertFalse(checks_for(root, "dispatch")["review2"])
+
     def test_native_results_require_an_actual_tool_reply(self):
         def shell(command, result, code=0):
             return dict(type="command_execution", command=command, exit_code=0,
