@@ -89,7 +89,10 @@ test("one release worker preserves exits, reads edits and rejects concurrent req
         assert.equal(bad.exit, 2)
         assert.ok(bad.error)
 
-        const baseline = json("baselines/preview.json")
+        // Generate current fixture IDs so the temporary baseline remains valid after edits.
+        const seed = await worker.request({ scores_only: true, brief: true })
+        assert.equal(seed.exit, 0, seed.error)
+        const baseline = json(join(dir, seed.result.evidence, "scores.json"))
         const path = join(dir, job.against)
         writeFileSync(path, JSON.stringify(baseline))
         const ok = await worker.request(job)
