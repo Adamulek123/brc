@@ -283,7 +283,7 @@ local function player()
         local singlePose = static and next(source.poses,1)==nil
         -- Native playback moves bones, but cloth and mesh colliders still
         -- need vertex IDs when the solver starts.
-        local constructionOnly = not active.shared and (singlePose or (skin and not source.cloth and not source.mesh_collider))
+        local constructionOnly = (not active.shared and singlePose) or (skin and not source.cloth and not source.mesh_collider)
         local initialPose = if constructionOnly then nil else bytes
         local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=initialPose,last=initialPose}
         -- Bound EditableMesh allocations even when simplification preserves many seams.
