@@ -8,6 +8,7 @@ mod mip;
 mod optics_tests;
 pub(super) mod pattern;
 pub(super) mod strips;
+pub(super) mod surface;
 mod texture_png;
 mod tint;
 use super::{Group, Object, Stage, Tile};
