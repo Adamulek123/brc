@@ -3,30 +3,18 @@
 import argparse
 import json
 import re
-import tempfile
 from pathlib import Path
 
-from production_khronos import check, inspect_glb, matches
-from production_polyhaven import download, package
+from production_khronos import ROOT, check, verify_cached
+from production_polyhaven import rebuild as rebuild_polyhaven
 
-ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "assets/edge/sources.json"
 CACHE = Path(".local/edge31/fresh")
 
 
 def rebuild(model):
-    # Several materials refer to the same JPEG. Preserve the glTF image slots,
-    # but fetch and verify that JPEG only once per model.
-    fetched = {}
-
-    def read(name):
-        if name not in fetched:
-            fetched[name] = download(model["files"][name])
-        return fetched[name]
-
-    raw = package(read)
-    check(fetched.keys() == model["files"].keys(), "Unused source pins")
-    return raw
+    print(f"Fetching {model['id']}", flush=True)
+    return rebuild_polyhaven(model, require_all=True)
 
 
 def verify(fetch=False):
@@ -47,26 +35,7 @@ def verify(fetch=False):
         seen.add(key)
         path = CACHE / (key + ".glb")
         check(model["path"] == path.as_posix(), f"Unexpected path for {key}")
-        path = ROOT / path
-        raw = (
-            path.read_bytes()
-            if path.is_file() and path.stat().st_size == model["bytes"]
-            else b""
-        )
-        replace = not matches(raw, model)
-        if replace:
-            check(fetch, f"Missing or modified {path}. Run with --fetch")
-            print(f"Fetching {key}", flush=True)
-            raw = rebuild(model)
-            check(matches(raw, model), f"GLB hash mismatch for {key}")
-        for field, value in inspect_glb(raw).items():
-            check(model[field] == value, f"Incorrect {field} for {key}")
-        if replace:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-                staged = Path(tmp) / path.name
-                staged.write_bytes(raw)
-                staged.replace(path)
+        verify_cached(ROOT / path, model, fetch, rebuild)
     return models
 
 

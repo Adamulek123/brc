@@ -6,6 +6,12 @@ use std::{
     path::Path,
 };
 
+enum PngUse {
+    Image,
+    Reference,
+    Capture,
+}
+
 pub struct Image {
     pub w: usize,
     pub h: usize,
@@ -37,23 +43,29 @@ impl Image {
         })
     }
     pub fn read(path: &Path) -> Result<Self> {
-        Self::decode(BufReader::new(
-            File::open(path).with_context(|| path.display().to_string())?,
-        ))
+        Self::read_png(path, PngUse::Image)
     }
     pub fn decode(reader: impl BufRead + Seek) -> Result<Self> {
-        Self::decode_png(reader, false)
+        Self::decode_png(reader, PngUse::Image)
     }
 
     pub fn reference(path: &Path) -> Result<Self> {
-        let reader = BufReader::new(File::open(path).with_context(|| path.display().to_string())?);
-        Self::decode_png(reader, true)
+        Self::read_png(path, PngUse::Reference)
     }
 
-    fn decode_png(reader: impl BufRead + Seek, reference: bool) -> Result<Self> {
+    pub fn capture(path: &Path) -> Result<Self> {
+        Self::read_png(path, PngUse::Capture)
+    }
+
+    fn read_png(path: &Path, usage: PngUse) -> Result<Self> {
+        let reader = BufReader::new(File::open(path).with_context(|| path.display().to_string())?);
+        Self::decode_png(reader, usage)
+    }
+
+    fn decode_png(reader: impl BufRead + Seek, usage: PngUse) -> Result<Self> {
         let mut r = png::Decoder::new(reader).read_info()?;
         let info = r.info();
-        if reference {
+        if matches!(usage, PngUse::Reference) {
             ensure!(
                 (info.width, info.height) == (256, 256),
                 "reference resolution mismatch"
@@ -61,6 +73,11 @@ impl Image {
             ensure!(
                 info.trns.is_none(),
                 "reference must not use a transparency key"
+            );
+        } else if matches!(usage, PngUse::Capture) {
+            ensure!(
+                info.trns.is_none(),
+                "capture must not use a transparency key"
             );
         }
         ensure!(
@@ -83,7 +100,7 @@ impl Image {
             .iter_mut()
             .zip(buf.chunks_exact(f.color_type.samples()))
         {
-            ensure!(src.len() == 3 || src[3] == 255, "captures must be opaque");
+            ensure!(src[3] == 255, "captures must be opaque");
             dst.copy_from_slice(&src[..3]);
         }
         Ok(img)
@@ -105,6 +122,24 @@ impl Image {
         resolver.rows(self, 0, &mut result.data, size, 0..size);
         Ok(result)
     }
+}
+
+#[test]
+fn captures_reject_keyed_rgb_without_requiring_reference_size() -> Result<()> {
+    use std::io::Cursor;
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 320, 256);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_trns(vec![0, 255, 0, 0, 0, 0]);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&[255, 0, 0].repeat(320 * 256))?;
+    writer.finish()?;
+    let keyed = Image::decode_png(Cursor::new(&bytes), PngUse::Capture);
+    assert!(matches!(keyed, Err(e) if e.to_string().contains("transparency key")));
+    let rgb = Image::decode(Cursor::new(&bytes))?;
+    let capture = Image::decode_png(Cursor::new(rgb.encode()?), PngUse::Capture)?;
+    assert_eq!(capture.data, rgb.data);
+    Ok(())
 }
 
 fn horizontal(pixels: &[[u8; 3]], cols: &[(usize, f32)]) -> [f32; 4] {
@@ -182,7 +217,7 @@ impl Resolver {
         if self.samples == 4 {
             const OFFSETS: &[u8; 256 * 256 * 8] = include_bytes!("../camera/cycles4.bin");
             let xy = |p: usize, q: u8| (p as f32 + 0.5 + q as i8 as f32 / 84.) * self.scale;
-            for k in range.start * size..range.end * size {
+            for k in first..range.end * size {
                 let mut sum = [0u32; 3];
                 for pair in OFFSETS[k * 8..k * 8 + 8].chunks_exact(2) {
                     let x = ((self.left + xy(k % size, pair[0])) as usize).min(src.w - 1);
@@ -303,15 +338,6 @@ impl Metrics {
         self.motion = self.motion.max(other.motion);
     }
 }
-pub fn compare<const PANEL: bool>(
-    a: &Image,
-    b: &Image,
-    prev: Option<&(Image, Image)>,
-) -> Result<(Metrics, Image)> {
-    let (metrics, panel, _) = compare_motion::<PANEL>(a, b, prev)?;
-    Ok((metrics, panel))
-}
-
 // Keep the pinned score unchanged. Relative error reveals missed small movements
 // even when most visible pixels remain still between the two frames.
 pub fn compare_motion<const PANEL: bool>(

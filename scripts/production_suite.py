@@ -71,28 +71,73 @@ def rejection(message):
     return {"status": "unsupported", "reason": detail}
 
 
+def resource_limits(policy):
+    return {
+        "triangles": policy["triangles"],
+        "mesh_parts": policy["parts"],
+        "texture_rgba_bytes": policy["texture_bytes"],
+        "packet_bytes": policy["packet_bytes"],
+    }
+
+
+def check_miss(attempt, limits):
+    violations = attempt["violations"]
+    scored = attempt.get("metrics") is not None
+    require(
+        isinstance(violations, list) and bool(violations) != scored,
+        "expected exactly one refusal reason",
+    )
+    actual = attempt.get("actual")
+    if actual is None:
+        require(violations == ["atlas_too_small"], "missing resource costs")
+        return
+    # Archived rows are audited separately against their original policy.
+    if limits is None:
+        return
+    require(
+        isinstance(actual, dict) and actual.keys() == limits.keys(),
+        "unexpected cost fields",
+    )
+    exceeded = set()
+    for field in ("triangles", "mesh_parts", "texture_rgba_bytes", "packet_bytes"):
+        cost = actual[field]
+        if (
+            cost is None
+            and exceeded
+            and field in ("texture_rgba_bytes", "packet_bytes")
+        ):
+            continue
+        require(type(cost) is int and cost > 0, "invalid cost for " + field)
+        if cost > limits[field]:
+            exceeded.add(field)
+    require(
+        len(violations) == len(exceeded) and set(violations) == exceeded,
+        "incorrect resource violations",
+    )
+
+
 def refusal(row, result):
-    attempts = row.pop("misses")
+    attempts = row["misses"]
     scores = [m["metrics"] for m in attempts if m["metrics"] is not None]
     require(
-        bool(attempts) and (bool(scores) == result["resource_passed"]),
+        bool(attempts) and result["resource_passed"] is bool(scores),
         "inconsistent refusal",
     )
+    for attempt in attempts:
+        check_miss(attempt, result.get("limits"))
     for score in scores:
         require(
-            0 <= score["iou"] <= 1
-            and 0 <= score["color"] <= 1
+            all(
+                type(score[k]) in (float, int) and 0 <= score[k] <= 1
+                for k in ("iou", "color")
+            )
             and (score["iou"] < 0.95 or score["color"] > 0.06),
             "invalid visual refusal",
         )
-    require(
-        all(m["violations"] or m["metrics"] for m in attempts), "unexplained refusal"
-    )
     row["status"] = "visual" if scores else "budget"
     row["violations"] = dict(
         collections.Counter(v for m in attempts for v in m["violations"])
     )
-    row["misses"] = attempts
 
 
 def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
@@ -122,10 +167,9 @@ def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
         )
         if selected:
             path = work / selected["module"]
+            manifest = json.loads(path.with_name("manifest.json").read_bytes())
             if coverage:
-                data = json.loads(path.with_name("manifest.json").read_bytes())[
-                    "comparison"
-                ]
+                data = manifest["comparison"]
                 require(
                     data["method"] == "coverage_control"
                     and data["brightness"] == selected["brightness"]
@@ -139,9 +183,7 @@ def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
             require(path not in published, "shared output")
             published.add(path)
             row["module_bytes"] = path.stat().st_size
-            row["packet_sha256"] = json.loads(
-                path.with_name("manifest.json").read_bytes()
-            )["studio_key"].removeprefix("model/1-")
+            row["packet_sha256"] = manifest["studio_key"].removeprefix("model/1-")
         else:
             if coverage:
                 for miss, attempt in zip(
@@ -195,8 +237,6 @@ def native(exe, model, dest, trials, index, coverage=False):
 
 
 def check_views(jobs, results, rows):
-    if not jobs:
-        return
     for job, result in zip(jobs, results, strict=True):
         require("error" not in result, str(result))
         require(job["id"] == result["id"], "view id mismatch")
@@ -254,6 +294,12 @@ def verify_geometry(blender, workspace, jobs, rows, colors=False):
         folder = workspace / "color"
         folder.mkdir()
         evidence = verify_views(blender, folder, jobs, script="production_colors.py")
+        for geometry, color in zip(results, evidence, strict=True):
+            require("error" not in color, str(color))
+            require(
+                geometry["source_triangles"] == color["source_triangles"],
+                "source triangle count changed between imports",
+            )
         check_views(jobs, evidence, rows)
         apply_colors(rows, evidence)
 
@@ -327,6 +373,12 @@ def main():
     parser.add_argument("exe", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--trials", type=int, choices=range(1, 11), default=2)
+    parser.add_argument(
+        "--saved-timeout",
+        type=int,
+        default=1800,
+        help="maximum seconds for each saved-file compilation (default 1800)",
+    )
     parser.add_argument("--collection", choices=SOURCES)
     parser.add_argument(
         "--colors",
@@ -345,6 +397,7 @@ def main():
         help="report raster sample coverage control alongside brightness for native GLBs",
     )
     args = parser.parse_args()
+    require(args.saved_timeout > 0, "saved timeout must be positive")
     require(
         not (args.saved_blend and args.coverage_control),
         "use native GLBs with coverage control",
@@ -357,12 +410,24 @@ def main():
     manifests, models = load(names, args.only)
     binary = sha(args.exe)
     blender = sha(Path(args.blender))
+    scripts = [
+        "production_suite",
+        "mobile_suite",
+        "bench_mobile",
+        "production_views",
+        "mobile_views",
+        "production_blend",
+    ]
+    if args.colors:
+        scripts.append("production_colors")
+    digests = {s: sha(ROOT / "scripts" / (s + ".py")) for s in scripts}
     with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
         rows, samples = run(args, models, Path(tmp))
     require(
         manifests == load(names, args.only)[0]
         and binary == sha(args.exe)
-        and blender == sha(Path(args.blender)),
+        and blender == sha(Path(args.blender))
+        and all(sha(ROOT / "scripts" / (s + ".py")) == d for s, d in digests.items()),
         "inputs changed during run",
     )
     policies = {"standard": POLICIES["standard"]} if args.saved_blend else POLICIES
@@ -370,21 +435,11 @@ def main():
         set(rows) == {m["id"] + "/" + t for m in models for t in policies},
         "incomplete run",
     )
-    scripts = [
-        "production_suite",
-        "mobile_suite",
-        "bench_mobile",
-        "production_views",
-        "mobile_views",
-    ]
-    scripts.append("production_blend")
-    if args.colors:
-        scripts.append("production_colors")
     report = {
         "system": platform.platform(),
         "binary_sha256": binary,
         "blender_sha256": blender,
-        "scripts_sha256": {s: sha(ROOT / "scripts" / (s + ".py")) for s in scripts},
+        "scripts_sha256": digests,
         "manifests": manifests,
         "models": [m["id"] for m in models],
         "trials": args.trials,

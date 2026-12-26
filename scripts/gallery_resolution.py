@@ -8,11 +8,10 @@ import os
 import struct
 import subprocess
 import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from bench_mobile import ROOT, source
-from mobile_suite import require, sha, verify_views
+from mobile_suite import read_packet, require, sha, verify_views
 
 
 def build(exe, work, glb, side, digest):
@@ -37,11 +36,7 @@ def build(exe, work, glb, side, digest):
     ]
     reply = json.loads(subprocess.check_output(cmd, cwd=work, timeout=120))["result"]
     module = work / "runs" / key / "Scene.rbxmx"
-    raw = "".join(
-        v.text for v in ET.parse(module).iter("string") if v.get("name") == "Value"
-    ).encode()
-    packet = json.loads(raw)
-    hash_id = hashlib.sha256(raw).hexdigest()
+    raw, packet, hash_id = read_packet(module)
     data = [(p["poses"], p["levels"]) for p in packet["parts"]]
     triangles = sum(len(level) // 3 for _, (level,) in data)
     maps = 0
@@ -135,8 +130,10 @@ def sweep(exe, blender, work, fetch):
         "models": {},
     }
     jobs, rows = [], []
+    sources = {}
     for spec in pins["models"].values():
         glb = source(spec, pins["revision"], fetch)
+        sources[glb.stem] = glb
         model = {"source_sha256": spec["sha256"], "profiles": []}
         summary["models"][glb.stem] = model
         for side in (64, 128, 256, 512):
@@ -178,9 +175,7 @@ def sweep(exe, blender, work, fetch):
         if model["minimum_passing_px"] is None:
             tmp = work / name
             tmp.mkdir()
-            model["diagnostics_only"] = controls(
-                exe, blender, tmp, ROOT / ".local/library/glb" / f"{name}.glb", model
-            )
+            model["diagnostics_only"] = controls(exe, blender, tmp, sources[name], model)
         print(
             name,
             [(p["side"], round(max(p["colors"]), 5), p["passed"]) for p in profiles],
@@ -193,10 +188,7 @@ def sweep(exe, blender, work, fetch):
     return summary
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("exe", type=Path)
-    parser.add_argument("output", type=Path)
+def add_blender_argument(parser):
     parser.add_argument(
         "--blender",
         type=Path,
@@ -204,6 +196,13 @@ def main():
         or Path(os.environ.get("LOCALAPPDATA", ""))
         / "Programs/Blender Foundation/blender-4.5.17-windows-x64/blender.exe",
     )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("output", type=Path)
+    add_blender_argument(parser)
     parser.add_argument("--fetch", action="store_true")
     args = parser.parse_args()
     require(not args.output.exists(), "choose a fresh JSON destination")

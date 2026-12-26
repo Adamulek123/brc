@@ -1,8 +1,10 @@
 """Verify large, static GLBs against compiled modules in background Blender."""
 
+import base64
 import hashlib
 import io
 import json
+import struct
 import sys
 import xml.etree.ElementTree as ET
 from functools import lru_cache
@@ -15,6 +17,7 @@ from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mobile_views as mobile
+from mobile_suite import read_packet
 
 CHUNK = 32768
 
@@ -166,7 +169,7 @@ def check(row, key, actual):
     return actual
 
 
-def compare(row):
+def job_paths(row):
     source, module = Path(row["source"]), Path(row["module"])
     if (
         not source.is_absolute()
@@ -174,17 +177,50 @@ def compare(row):
         or source.suffix.lower() != ".glb"
     ):
         raise ValueError("expected absolute GLB and module paths")
-    digest = check(row, "source_sha256", sha(source))
-    count, views = references(source, digest)
+    return source, module
+
+
+def read_module(row, module):
     data = module.read_bytes()
     module_sha = check(row, "module_sha256", hashlib.sha256(data).hexdigest())
-    # candidate() independently verifies the embedded digest before decoding
-    # the signed coordinates and indexing the first LOD of every part.
-    triangles = mobile.candidate(io.BytesIO(data))
-    key = ET.fromstring(data).findtext(
-        "./Item[@class='ModuleScript']/Item[@class='StringValue']/Properties/string[@name='Name']"
-    )
-    packet_sha = check(row, "packet_sha256", key.removeprefix("model/1-"))
+    # Silhouette-only controls may omit maps. Color jobs read ColorMap explicitly.
+    _, packet, key = read_packet(io.BytesIO(data), require_maps=False)
+    check(row, "packet_sha256", key)
+    if packet["version"] != 1 or len(packet["times"]) != 1:
+        raise ValueError("expected static version 1 packet")
+    return module_sha, key, packet
+
+
+def static_meshes(packet):
+    # Keep the same static mesh checks as the pinned mobile candidate reader,
+    # but retain indexed vertices for the color rasterizer.
+    for part in packet["parts"]:
+        if not isinstance(part, dict):
+            raise TypeError("expected a mesh part")
+        if part.get("skin") or part.get("cloth") or part["keys"] != [1]:
+            raise ValueError("expected static part")
+        (pose,) = part["poses"]
+        raw = base64.b64decode(pose, validate=True)
+        vertices = np.frombuffer(raw, dtype="<i2").reshape(-1, 6)
+        indices = np.asarray(part["levels"][0])
+        if (
+            indices.ndim != 1
+            or indices.dtype.kind not in "iu"
+            or not indices.size
+            or indices.size % 3
+            or indices.min() < 0
+            or indices.max() >= len(vertices)
+        ):
+            raise ValueError("invalid level 1 triangle indices")
+        yield part, vertices[:, :3] / 16383.0, indices.reshape(-1, 3)
+
+
+def compare(row):
+    source, module = job_paths(row)
+    digest = check(row, "source_sha256", sha(source))
+    count, views = references(source, digest)
+    module_sha, packet_sha, packet = read_module(row, module)
+    triangles = np.concatenate([points[faces] for _, points, faces in static_meshes(packet)])
     scores = []
     for direction, ref in views:
         mask = silhouette(triangles, mobile.projection(direction))
@@ -201,30 +237,39 @@ def compare(row):
     }
 
 
+def run_jobs(rows, destination, compare_job, *, colors=False):
+    errors = (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        RuntimeError,
+        ET.ParseError,
+    )
+    if colors:
+        errors += (OverflowError, AttributeError, struct.error)
+    results = []
+    for index, row in enumerate(rows):
+        result = {"id": None, "ious": [], "passed": False}
+        if colors:
+            result["colors"] = []
+        try:
+            result["id"] = row["id"]
+            result.update(compare_job(row, index))
+        except errors as exc:
+            result["error"] = f"{type(exc).__name__}: {exc}"
+        results.append(result)
+    with destination.open("x", encoding="utf-8") as file:
+        json.dump(results, file, indent=2, allow_nan=False)
+
+
 def main():
     source, destination = map(Path, sys.argv[sys.argv.index("--") + 1 :])
     rows = json.loads(source.read_bytes())
     if not isinstance(rows, list) or not rows:
         raise ValueError("expected a nonempty list of jobs")
-    results = []
-    for row in rows:
-        result = {"id": None, "ious": [], "passed": False}
-        try:
-            result["id"] = row["id"]
-            result.update(compare(row))
-        except (
-            OSError,
-            ValueError,
-            TypeError,
-            KeyError,
-            IndexError,
-            RuntimeError,
-            ET.ParseError,
-        ) as exc:
-            result["error"] = f"{type(exc).__name__}: {exc}"
-        results.append(result)
-    with destination.open("x", encoding="utf-8") as file:
-        json.dump(results, file, indent=2, allow_nan=False)
+    run_jobs(rows, destination, lambda row, _: compare(row))
 
 
 if __name__ == "__main__":

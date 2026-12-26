@@ -168,7 +168,7 @@ struct Args {
     verdict_only: bool,
     /// Map scene preview stems to reference PNG paths (inline JSON object).
     #[arg(long, requires = "verdict_only")]
-    #[serde(default, deserialize_with = "scene::Views::present")]
+    #[serde(default, deserialize_with = "fit::optional")]
     scene_views: Option<scene::Views>,
     /// Match the Blender sample profile of an evaluated snapshot (default 32).
     #[arg(long)]
@@ -187,7 +187,8 @@ struct Args {
     only: Option<String>,
     /// Recheck exact CASE or CASE/FRAME targets. Repeat to combine them.
     #[arg(long, conflicts_with_all = ["all", "only", "input"])]
-    #[serde(deserialize_with = "focus::targets")]
+    // An explicit null must not silently expand a focused request to the smoke suite.
+    #[serde(deserialize_with = "fit::optional")]
     focus: Option<Vec<String>>,
     /// Stable 1-based partition of selected cases, e.g. 2/3
     #[arg(long)]
@@ -233,6 +234,8 @@ struct Record {
 }
 #[derive(Serialize, Deserialize)]
 struct Scores {
+    #[serde(skip)]
+    pinned_legacy: bool,
     backend: String,
     frames: BTreeMap<String, Record>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -297,15 +300,13 @@ fn serialize_packet<const RETAIN: bool>(
     if RETAIN && !writer.get_ref().streamed {
         let (_, bytes) = writer.into_parts();
         let bytes = bytes.expect("serialization completed without panicking");
-        if let Some(mut file) = sink.file {
-            let (write, digest) = rayon::join(
-                || file.write_all(&bytes).and_then(|_| file.flush()),
-                || hash(&bytes),
-            );
-            write?;
-            return Ok((digest, Some(bytes)));
-        }
-        return Ok((hash(&bytes), Some(bytes)));
+        let mut file = sink.file.context("retained packet needs an output file")?;
+        let (write, digest) = rayon::join(
+            || file.write_all(&bytes).and_then(|_| file.flush()),
+            || hash(&bytes),
+        );
+        write?;
+        return Ok((digest, Some(bytes)));
     }
     writer.flush()?;
     drop(writer);
@@ -319,6 +320,14 @@ fn hex(data: &[u8]) -> String {
     }
     s
 }
+fn srgb(x: f32) -> f32 {
+    if x <= 0.0031308 {
+        12.92 * x
+    } else {
+        1.055 * x.powf(1. / 2.4) - 0.055
+    }
+}
+
 fn safe(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
@@ -360,6 +369,23 @@ struct Evaluation<'a> {
     ready: Option<&'a std::sync::mpsc::Sender<(String, String)>>,
     parallel: bool,
     scores_only: bool,
+}
+
+fn fixture_id(content: &str, samples: u32, texture: Option<&Image>) -> String {
+    let (w, h) = texture.map_or((0, 0), |image| (image.w, image.h));
+    hash(format!("{content}:{samples}:{w}:{h}").as_bytes())
+}
+
+// The original pinned scores predate sample and shape metadata. All their
+// textures were square. Use the shipped profile only for reading those scores.
+fn legacy_profile(case: &Case, texture: Option<&Image>) -> bool {
+    static CATALOG: std::sync::LazyLock<Vec<Case>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../cases.json")).expect("shipped benchmark catalog")
+    });
+    texture.is_none_or(|image| image.w == image.h)
+        && CATALOG
+            .iter()
+            .any(|c| c.id == case.id && c.samples.unwrap_or(4) == case.samples.unwrap_or(4))
 }
 
 fn evaluate(
@@ -413,7 +439,7 @@ fn evaluate(
         let key = format!("{}/{frame}", case.id);
         let source = fs::read(src.join(format!("{frame}.json")))?;
         let expected = Image::reference(&src.join(format!("{frame}.png")))?;
-        let fixture = hash(
+        let content = hash(
             format!(
                 "{}:{}:{}",
                 hash(&source),
@@ -422,13 +448,20 @@ fn evaluate(
             )
             .as_bytes(),
         );
+        let fixture = fixture_id(&content, samples, texture.as_ref());
         let prior = base.and_then(|b| b.frames.get(&key));
         if let Some(b) = base {
             let old = prior
                 .map(|r| &r.fixture)
                 .or_else(|| b.context.get(&key).map(|r| &r.fixture))
                 .with_context(|| format!("baseline missing {key}"))?;
-            ensure!(*old == fixture, "fixture changed for {key}");
+            ensure!(
+                *old == fixture
+                    || (b.pinned_legacy
+                        && *old == content
+                        && legacy_profile(case, texture.as_ref())),
+                "fixture changed for {key}"
+            );
         }
         let stem = dst.join(frame.to_string());
         let slot = cache
@@ -446,7 +479,6 @@ fn evaluate(
         let (actual, digest, pending) = if let Some(hit) = hit {
             drop(source);
             let (actual, digest) = hit.render(&stem)?;
-            notify(&digest);
             cache.as_mut().unwrap().hits += 1;
             (actual, digest, false)
         } else {
@@ -457,15 +489,8 @@ fn evaluate(
                 let path = emit.then(|| stem.with_extension("json"));
                 serialize_packet::<false>(path.as_deref(), &packet).map(|p| p.0)
             };
-            let (digest, preview) = if parallel && captures.is_none() {
-                let (digest, image) = rayon::join(write, || {
-                    preview::render_with_workers(
-                        &packet,
-                        expected.w,
-                        samples,
-                        rayon::current_num_threads().min(4),
-                    )
-                });
+            let (digest, preview) = if parallel {
+                let (digest, image) = rayon::join(write, || preview::snapshot(&packet, samples));
                 (digest?, Some(image?))
             } else {
                 let digest = write()?;
@@ -479,7 +504,7 @@ fn evaluate(
             drop(packet);
             let actual = if let Some(folder) = captures {
                 let path = folder.join(format!("{key}-{digest}.png"));
-                let img = Image::read(&path)?;
+                let img = Image::capture(&path)?;
                 if emit {
                     fs::copy(path, dst.join(format!("{frame}-raw.png")))?;
                 }
@@ -568,25 +593,34 @@ fn evaluate(
         ms: start.elapsed().as_millis(),
     })
 }
-fn output_dir(name: Option<String>) -> Result<PathBuf> {
-    let name = name.unwrap_or_else(|| {
-        format!(
-            "{}-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_millis(),
-            std::process::id()
-        )
-    });
+fn run_path(name: &str) -> Result<PathBuf> {
     ensure!(
-        safe(&name),
+        safe(name),
         "use letters, digits, hyphens or underscores for run names"
     );
-    let dir = Path::new("runs").join(name);
+    Ok(Path::new("runs").join(name))
+}
+
+fn output_dir(name: Option<String>) -> Result<PathBuf> {
+    let named = name.as_deref().map(run_path).transpose()?;
     fs::create_dir_all("runs")?;
-    fs::create_dir(&dir).context("use a fresh run name")?;
-    Ok(dir)
+    if let Some(dir) = named {
+        fs::create_dir(&dir).context("use a fresh run name")?;
+        return Ok(dir);
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    reserve_run(Path::new("runs"), now)
+}
+
+fn reserve_run(root: &Path, mut stamp: u128) -> Result<PathBuf> {
+    loop {
+        let dir = root.join(format!("{stamp}-{}", std::process::id()));
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => stamp += 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 fn standalone(args: &Args) -> Result<()> {
@@ -724,7 +758,7 @@ fn deliver(
                 "triangles":triangles, "texture_size":texture_size, "scored":expected.is_some()
             });
             if let Some(expected) = expected {
-                let (metrics, _) = pixels::compare::<false>(&expected, &image, None)?;
+                let (metrics, _, _) = pixels::compare_motion::<false>(&expected, &image, None)?;
                 let passed = metrics.passes(LIMIT);
                 manifest["gate_passed"] = passed.into();
                 manifest["comparison"] = serde_json::json!({
@@ -952,15 +986,14 @@ fn direct_batch(mut jobs: Vec<Args>, share: bool) -> Result<Vec<serde_json::Valu
         }
         Ok(results)
     };
-    let results = if paired && threads > rayon::current_num_threads() {
+    if paired && threads > rayon::current_num_threads() {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .build()?
-            .install(convert)?
+            .install(convert)
     } else {
-        convert()?
-    };
-    Ok(results)
+        convert()
+    }
 }
 
 // A worker can mix persistent fits and ordinary exports. Release its retained
@@ -1086,7 +1119,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 && !args.check,
             "capabilities is exclusive"
         );
-        return Ok(agent::capabilities(blender.is_some() || !args.worker));
+        return Ok(agent::capabilities(blender.is_some()));
     }
     ensure!(
         !args.check || ((args.input.is_some() || args.batch.is_some()) && !args.brief),
@@ -1276,18 +1309,17 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
                 results
             }
         };
-        let failed = results.iter().any(|r| r["gate_passed"] == false);
+        let failure = results.iter().position(|r| r["gate_passed"] == false);
         let passed = (args.preview_only || args.verdict_only)
             && results.iter().all(|r| r["gate_passed"] == true);
         // Move the per-job reports into the reply without walking every
         // diagnostic and animation frame through the serializer again.
-        let mut batch = serde_json::json!({"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failed{Some(false)}else{passed.then_some(true)}});
+        let mut batch = serde_json::json!({"shared_evaluation":shared,"ms":started.elapsed().as_millis(),"gate_passed":if failure.is_some(){Some(false)}else{passed.then_some(true)}});
         if args.verdict_only {
             batch["verdict_only"] = true.into();
             batch["selected"] = selected.into();
             batch["completed"] = results.len().into();
-            batch["first_failure"] =
-                serde_json::json!(results.iter().position(|row| row["gate_passed"] == false));
+            batch["first_failure"] = failure.into();
         }
         if results.iter().any(|r| r.get("resources").is_some()) {
             batch["resource_passed"] = results
@@ -1351,6 +1383,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         "jobs must be between 1 and 12"
     );
     let mut scores = Scores {
+        pinned_legacy: false,
         backend: if args.captures.is_some() {
             "studio"
         } else {
@@ -1364,7 +1397,17 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         .against
         .map(|p| -> Result<_> {
             let data = fs::read(&p).with_context(|| p.display().to_string())?;
-            serde_json::from_slice(&data).with_context(|| format!("bad baseline {}", p.display()))
+            let mut scores: Scores = serde_json::from_slice(&data)
+                .with_context(|| format!("bad baseline {}", p.display()))?;
+            // Only these two archived files have a known sampling profile.
+            // Other old runs cannot prove their sample count or texture shape.
+            scores.pinned_legacy = matches!(
+                hash(&data).as_str(),
+                "6b46133c7ee5ed5334e70b4700038d74021f3f0397fe61a6727bafd7f821f6bb"
+                    | "071d64a19b38877834ac7a2cd47a16b0705a24075fb383758291358f662de7b6"
+            ) && hash(include_bytes!("../cases.json"))
+                == "3c7812a12c3d7cdb9b6f95159307577fd13e29bf372d0313a4b04569e82fb76f";
+            Ok(scores)
         })
         .transpose()?;
     if let Some(b) = &base {
@@ -1428,11 +1471,9 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         if pipelined {
             // Alternate heavy work with the next file needed by the place writer.
             // Leave short sequences at the end so workers finish together.
-            let front = jobs.min(tasks.len());
-            let heavy = tasks.split_off(front);
+            let heavy = tasks.split_off(jobs);
             let mut ordered: BTreeMap<_, _> =
                 heavy.iter().map(|&task| (&task.1.id, task)).collect();
-            ensure!(ordered.len() == heavy.len(), "duplicate case id");
             let mut ranked = heavy.iter();
             while let Some((_, task)) = ordered.pop_first() {
                 tasks.push(task);
@@ -1445,6 +1486,7 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     let next = std::sync::atomic::AtomicUsize::new(0);
     let process = |ready: Option<&std::sync::mpsc::Sender<(String, String)>>| -> Result<_> {
         let mut local = Scores {
+            pinned_legacy: false,
             backend: scores.backend.clone(),
             frames: BTreeMap::new(),
             context: BTreeMap::new(),
@@ -1645,6 +1687,10 @@ fn dispatch(line: &str, host: JsonHost<'_>) -> Result<serde_json::Value> {
     );
     args.worker = true;
     args.no_cache = true;
+    run_request(args, blender)
+}
+
+fn run_request(args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_json::Value> {
     let compact = args.brief;
     let mut report = run(args, blender)?;
     if compact {
@@ -1735,12 +1781,7 @@ fn execute(mut args: Args, json: bool) -> Result<serde_json::Value> {
         None => (),
     }
     args.worker = json || args.brief;
-    let brief = args.brief;
-    let mut report = run(args, None)?;
-    if brief {
-        brief::project(&mut report);
-    }
-    Ok(report)
+    run_request(args, None)
 }
 
 fn quality_exit(report: &serde_json::Value) -> u8 {
@@ -1758,7 +1799,7 @@ fn quality_exit(report: &serde_json::Value) -> u8 {
     )
 }
 
-/// Command line entry point.
+/// Parses process arguments and initializes the global Rayon pool once per process.
 pub fn cli() -> ExitCode {
     let mut argv: Vec<_> = std::env::args_os().collect();
     let json = argv

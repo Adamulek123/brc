@@ -1,19 +1,22 @@
 """Exercise direct import, sampled deformation, LODs, material maps, repro and diagnostics."""
 
+import argparse
 import base64
 import hashlib
 import json
 import os
 import struct
 import subprocess
-import sys
 import tempfile
 import uuid
 import xml.etree.ElementTree as ET
+from contextlib import chdir
 from pathlib import Path
 
 from PIL import Image
-from test_worker import ask
+from test_worker import ask, text_worker
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def verify(result):
@@ -35,12 +38,15 @@ def verify(result):
         == data
     )
     assert all(v.get("class") == "StringValue" for v in list(game.iter("Item"))[1:])
+    assert packet["times"]
     for part in packet["parts"]:
+        assert part["levels"] and part["poses"]
         for level in part["levels"]:
             assert len(level) % 3 == 0 and 0 <= min(level) <= max(level) < len(
                 part["uv"]
             )
         assert len(part["keys"]) == len(packet["times"])
+        assert all(type(k) is int and 1 <= k <= len(part["poses"]) for k in part["keys"])
         assert all(
             len(base64.b64decode(v)) == 12 * len(part["uv"]) for v in part["poses"]
         )
@@ -76,10 +82,11 @@ def check(worker, dest):
     assert len(silk["poses"]) > 6 and "]]>" in silk["name"]
     assert any(len(p["poses"]) == 1 for p in packet["parts"])
     assert (root / "model/1.png").read_bytes() != (root / "model/12.png").read_bytes()
-    assert Image.open(root / "model/ColorMap.png").getextrema()[3][0] < 160
+    with Image.open(root / "model/ColorMap.png") as color:
+        assert color.getextrema()[3][0] < 160
+        assert len(color.getcolors(65536)) >= 4
     assert Image.open(root / "model/MetalnessMap.png").getextrema()[0][1] > 170
     assert Image.open(root / "model/RoughnessMap.png").getextrema()[0][0] < 60
-    assert len(Image.open(root / "model/ColorMap.png").getcolors(65536)) >= 4
     request = {"input": str(root / "stage/scene.brcstage"), "budget": 1000}
     good = ask(
         worker,
@@ -93,8 +100,22 @@ def check(worker, dest):
         dict(request, name=prefix + "-miss", reference=str(dest / "negative.png")),
         1,
     )
-    assert bad["studio_key"] == result["studio_key"] and bad["comparison"]["regions"]
-    assert any(cell["target"] for cell in bad["comparison"]["regions"])
+    assert bad["studio_key"] == result["studio_key"]
+    # Particle peaks can lack a mesh owner. Check each attributed peak against
+    # the actual frame's LOD 0 geometry, independent of how regions rank.
+    targets = [
+        cell["target"]
+        for cell in bad["comparison"]["regions"]
+        if cell["target"] is not None
+    ]
+    assert targets
+    for target in targets:
+        index, face = target["part"], target["triangle"]
+        assert type(index) is int and 0 <= index < len(packet["parts"]), target
+        part = packet["parts"][index]
+        assert type(face) is int and 0 <= face < len(part["levels"][0]) // 3, target
+        assert target["object"] == part["name"], target
+        assert target["material"] == packet["tiles"][part["material"]]["name"], target
     gltf = ask(
         worker,
         {
@@ -104,7 +125,7 @@ def check(worker, dest):
         },
     )
     verify(gltf)
-    fox = Path(".local/rigs/glb/Fox.glb")
+    fox = ROOT / ".local/rigs/glb/Fox.glb"
     if fox.exists():
         rig = ask(
             worker,
@@ -143,7 +164,7 @@ def check(worker, dest):
             _, data = verify(record)
             verify_skin(data)
     lighting(worker, dest, prefix)
-    print("Scene tests passed in", root)
+    return root
 
 
 def verify_skin(bundle):
@@ -168,7 +189,7 @@ def lighting(worker, dest, prefix):
         "--python-exit-code",
         "1",
         "--python",
-        "blender/lighting_probe.py",
+        str(ROOT / "blender/lighting_probe.py"),
         "--",
         str(dest),
     ]
@@ -223,6 +244,15 @@ def lighting(worker, dest, prefix):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument(
+        "--keep-runs", action="store_true", help="retain named runs for Studio probes"
+    )
+    args = parser.parse_args()
+    binary = args.binary.resolve()
     Path(".local").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
         subprocess.run(
@@ -234,20 +264,12 @@ if __name__ == "__main__":
                 "--python-exit-code",
                 "1",
                 "--python",
-                "blender/scene_probe.py",
+                str(ROOT / "blender/scene_probe.py"),
                 "--",
                 temp,
             ],
             check=True,
         )
-        with subprocess.Popen(
-            [Path(sys.argv[1]).resolve(), "--worker"],
-            text=True,
-            encoding="utf8",
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        ) as worker:
-            try:
-                check(worker, Path(temp))
-            finally:
-                worker.stdin.close()
+        with chdir(Path.cwd() if args.keep_runs else temp), text_worker(binary) as worker:
+            root = check(worker, Path(temp))
+        print(f"Scene tests passed in {root}" if args.keep_runs else "Scene tests passed")

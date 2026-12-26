@@ -1,6 +1,7 @@
 """Fresh, camera-matched Cycles and Studio comparisons for opaque models."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -31,7 +32,8 @@ def build(name, models, fit=True):
         try:
             for model in models:
                 src = source / (model + ".glb")
-                assert hashlib.sha256(src.read_bytes()).hexdigest() == hashes[model]
+                if hashlib.sha256(src.read_bytes()).hexdigest() != hashes[model]:
+                    raise ValueError(f"Changed input {model}")
                 r = ask(
                     w,
                     {
@@ -44,6 +46,8 @@ def build(name, models, fit=True):
                 jobs.append(verify(r)[0])
         finally:
             w.stdin.close()
+    if w.returncode:
+        raise RuntimeError(f"worker exited with {w.returncode}")
     assemble_modules(
         jobs[0], folder, [(f, "Angle" + str(i)) for i, f in enumerate(jobs)]
     )
@@ -73,12 +77,12 @@ def build(name, models, fit=True):
         key = json.loads((job / "manifest.json").read_bytes())["studio_key"]
         module = "Angle" + str(i)
         cameras = json.loads((folder / (model + "-cameras.json")).read_bytes())
+        # Studio's Edit camera can remove roll. Align world up once for
+        # the entire orbit, keeping the model and lighting fixed.
+        basis = np.array(stage["basis"])[:3, :3]
+        up = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
+        pivot = up @ basis.T
         for j, camera in enumerate(cameras):
-            # Studio's Edit camera can remove roll. Align world up once for
-            # the entire orbit, keeping the model and lighting fixed.
-            basis = np.array(stage["basis"])[:3, :3]
-            up = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
-            pivot = up @ basis.T
             pose = up @ np.array(camera)[:3]
             pose[:, 3] = (pose[:, 3] - pivot @ stage["center"]) * stage["scale"]
             views.append(
@@ -94,6 +98,16 @@ def build(name, models, fit=True):
     (folder / "views.json").write_text(json.dumps(views, indent=2))
 
 
+def check_sources(folder, labels):
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    sources = [
+        Path(p.replace("\\", "/")).resolve() for p in manifest["runtime_sources"]
+    ]
+    expected = [run(folder.name + "-" + label).resolve() for label in labels]
+    if sources != expected:
+        raise ValueError("Plan does not match assembled runtime sources")
+
+
 def image(path):
     with Image.open(path) as im:
         w, h = im.size
@@ -105,12 +119,48 @@ def image(path):
         ) / 255, (w, h)
 
 
+def capture(path, *, extract=False):
+    raw = base64.b64decode(path.with_suffix(".b64").read_bytes().strip(), validate=True)
+    if extract and not path.exists():
+        path.write_bytes(raw)
+    elif path.read_bytes() != raw:
+        raise ValueError(f"Changed evidence {path}")
+    return image(path)
+
+
+def check_mask(mask, label):
+    if mask.sum() < 100 or mask[[0, -1]].any() or mask[:, [0, -1]].any():
+        raise ValueError(f"Blank or clipped {label}")
+
+
+def matte(light, dark, label):
+    # White and black backdrops separate even black metal from the background.
+    diff = (light - dark).mean(axis=2)
+    contrast = np.median(diff[:8])
+    if contrast < 0.4:
+        raise ValueError("Missing or stale backdrop " + label)
+    mask = diff < contrast * 0.5
+    check_mask(mask, label)
+    return mask
+
+
+def reference_image(path):
+    with Image.open(path) as im:
+        if im.size != (256, 256) or "A" not in im.getbands():
+            raise ValueError(f"Expected 256-square reference with alpha: {path}")
+        ref = np.asarray(im.convert("RGBA"), float) / 255
+    check_mask(ref[:, :, 3] >= 0.5, path)
+    return ref
+
+
 def score(folder):
     scores = {}
     viewport = None
     views = json.loads((folder / "views.json").read_bytes())
-    if not views or len({v["name"].rsplit("-", 1)[0] for v in views}) * 3 != len(views):
+    models = dict.fromkeys(v["name"].rsplit("-", 1)[0] for v in views)
+    if not views or len(models) * 3 != len(views):
         raise ValueError("Missing camera views")
+    check_sources(folder, models)
     for v in views:
         name = v["name"]
         model, idx = name.rsplit("-", 1)
@@ -119,27 +169,14 @@ def score(folder):
         packet = run(folder.name + "-" + model) / "model/1.json"
         if v["key"] != "model/1-" + hashlib.sha256(packet.read_bytes()).hexdigest():
             raise ValueError("Changed packet for " + name)
-        ref = (
-            np.asarray(Image.open(folder / (name + ".png")).convert("RGBA"), float)
-            / 255
-        )
-        dark, size = image(folder / (name + "-dark.jpg"))
-        light, other = image(folder / (name + "-light.jpg"))
+        ref = reference_image(folder / (name + ".png"))
+        dark, size = capture(folder / (name + "-dark.jpg"))
+        light, other = capture(folder / (name + "-light.jpg"))
         viewport = viewport or size
-        if size != other or size != viewport or ref.shape != (256, 256, 4):
+        if size != other or size != viewport:
             raise ValueError("Mismatched images")
-        # White and black backdrops separate even black metal from the background.
-        diff = np.mean(light - dark, axis=2)
-        contrast = np.median(diff[:8])
-        if contrast < 0.4:
-            raise ValueError("Missing or stale backdrop " + name)
-        actual = diff < contrast * 0.5
+        actual = matte(light, dark, name)
         target = ref[:, :, 3] >= 0.5
-        if any(
-            m.sum() < 100 or m[[0, -1]].any() or m[:, [0, -1]].any()
-            for m in (actual, target)
-        ):
-            raise ValueError("Blank or clipped " + name)
         mask = actual & target
         if mask.sum() < 100:
             raise ValueError("No matching foreground " + name)
@@ -179,6 +216,8 @@ def score(folder):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run without -O to enable verification assertions")
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["build", "score"])
     p.add_argument("name")

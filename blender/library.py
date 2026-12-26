@@ -8,6 +8,9 @@ import sys
 import bpy
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixture_setup import evaluated_mesh, fit_poses, loop_uv, quantized_albedo, setup_render
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 ASSETS = ROOT / "assets/library"
@@ -23,26 +26,7 @@ def load_scene(model):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(path))
     scene = bpy.context.scene
-    scene.render.engine = 'CYCLES'
-    from pathlib import Path as DevicePath
-    import runpy
-    runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](scene)
-    scene.cycles.samples = 32
-    scene.cycles.use_adaptive_sampling = False
-    scene.cycles.use_denoising = False
-    scene.cycles.max_bounces = 0
-    scene.render.resolution_x = scene.render.resolution_y = 256
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = 'PNG'
-    scene.render.image_settings.color_mode = 'RGB'
-    scene.render.image_settings.color_depth = '8'
-    scene.render.dither_intensity = 0
-    scene.view_settings.view_transform = 'Standard'
-    scene.world = bpy.data.worlds.new("Black")
-    scene.world.color = (0, 0, 0)
-    bpy.ops.object.camera_add(location=(0, -DISTANCE, 0), rotation=(math.pi / 2, 0, 0))
-    scene.camera = bpy.context.object
-    scene.camera.data.angle = math.radians(FOV)
+    setup_render(scene, 32, distance=DISTANCE, fov=FOV)
     return scene, [o for o in scene.objects if o.type == 'MESH']
 
 
@@ -52,14 +36,10 @@ def use_albedo(objects, path, scene):
     tree = mat.node_tree
     bsdf = next(n for n in tree.nodes if n.type == 'BSDF_PRINCIPLED')
     image = bsdf.inputs["Base Color"].links[0].from_node.image
-    assert image.colorspace_settings.name == 'sRGB'
-    image.scale(512, 512)
-    image.save_render(str(path), scene=scene)
-
-    # Read back the quantized RGB file so both renderers receive the same pixels.
+    albedo = quantized_albedo(image, path, scene)
     tree.nodes.clear()
     tex = tree.nodes.new("ShaderNodeTexImage")
-    tex.image = bpy.data.images.load(str(path))
+    tex.image = albedo
     shader = tree.nodes.new("ShaderNodeEmission")
     output = tree.nodes.new("ShaderNodeOutputMaterial")
     tree.links.new(tex.outputs["Color"], shader.inputs["Color"])
@@ -78,28 +58,15 @@ def turntable(objects, model, frames):
     tilt = Matrix.Rotation(math.radians(model["pitch"]), 4, 'X')
     poses = [tilt @ Matrix.Rotation(math.radians(model["yaw"] + 55 * (f - 1)), 4, 'Z')
              @ Matrix.Translation(-center) for f in frames]
-    # One scale for all views. Require |x|, |z| <= slope * (distance + y).
-    slope = .88 * math.tan(math.radians(FOV / 2))
-    extent = max(max(abs(x), abs(z)) - slope * y
-                 for pose in poses for x, y, z in (pose @ p for p in points))
-    scale = Matrix.Scale(DISTANCE * slope / extent, 4)
-    return [scale @ pose for pose in poses]
+    return fit_poses(poses, points, distance=DISTANCE, fov=FOV)
 
 
 def extract(obj, deps):
-    evaluated = obj.evaluated_get(deps)
-    mesh = evaluated.to_mesh()
-    try:
-        mesh.calc_loop_triangles()
-        corners = mesh.uv_layers.active.data
-        uv = [[list(corners[i].uv) for i in t.loops] for t in mesh.loop_triangles]
+    with evaluated_mesh(obj.evaluated_get(deps)) as (mesh, source):
+        uv = loop_uv(mesh)
         assert len(mesh.materials) == 1 and uv
         assert all(0 <= c <= 1 for tri in uv for pair in tri for c in pair)
-        return dict(vertices=[list(evaluated.matrix_world @ v.co) for v in mesh.vertices],
-                    triangles=[[*t.vertices, t.material_index] for t in mesh.loop_triangles],
-                    colors=[[1, 1, 1]], uv=uv)
-    finally:
-        evaluated.to_mesh_clear()
+        return dict(**source, colors=[[1, 1, 1]], uv=uv)
 
 
 def capture(case, model):

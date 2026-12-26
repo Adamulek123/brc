@@ -1,9 +1,8 @@
 """Publish the offline, hash-checked visual comparison from mobile_compare.py --keep."""
 
 import argparse
-import hashlib
 import json
-import os
+import math
 import statistics
 import subprocess
 import tempfile
@@ -11,9 +10,10 @@ from pathlib import Path
 
 import numpy as np
 from gallery_page import page
-from PIL import Image, ImageDraw, ImageFont
+from gallery_resolution import add_blender_argument
+from mobile_suite import ROOT, require, sha, silhouette_passed, valid_fraction, work_env
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
-ROOT = Path(__file__).resolve().parents[1]
 LABELS = {
     "BoomBox": "Boom box",
     "WaterBottle": "Water bottle",
@@ -31,14 +31,106 @@ MINT = "#60dfc2"
 PEACH = "#ffae85"
 
 
-def sha(path):
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
+def positive_count(value):
+    return type(value) is int and value > 0
 
 
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
+def verify_trials(row, method):
+    samples = row["samples"]
+    stages = {"module"} if method == "brc" else {"module", "reduce"}
+    require(
+        row["status"] == "ok"
+        and len(samples) == 3
+        and all(set(s) == stages for s in samples)
+        and (row.keys() & {"module", "reduce"}) == stages,
+        "expected three complete trials and matching stage summaries",
+    )
+    for stage in stages:
+        measurements = [s[stage] for s in samples]
+        for sample in measurements:
+            wall = sample["wall_ms"]
+            require(
+                type(sample["exit"]) is int
+                and sample["exit"] == 0
+                and type(wall) in (float, int)
+                and math.isfinite(wall)
+                and wall > 0
+                and positive_count(sample["peak_bytes"]),
+                f"invalid {stage} trial",
+            )
+        require(
+            statistics.median(s["wall_ms"] for s in measurements)
+            == row[stage]["median_ms"]
+            and max(s["peak_bytes"] for s in measurements)
+            == row[stage]["max_peak_bytes"],
+            f"invalid {stage} timing or memory summary",
+        )
+
+
+def pipeline_median(samples):
+    totals = [sum(x["wall_ms"] for x in trial.values()) for trial in samples]
+    return round(statistics.median(totals), 3)
+
+
+def verify_row(row, method, model):
+    verify_trials(row, method)
+    require(
+        pipeline_median(row["samples"]) == row["median_pipeline_ms"],
+        "invalid pipeline median",
+    )
+    info, color, shape = row["evidence"], row["color"], row["silhouettes"]
+    count = info["module_triangles"]
+    require(
+        shape["id"] == model["name"] + "_" + method
+        and "error" not in shape
+        and "error" not in color
+        and model["sha256"] == color["source_sha256"]
+        and info["module_sha256"] == color["module_sha256"]
+        and positive_count(row["source_triangles"])
+        and positive_count(color["source_triangles"])
+        and row["source_triangles"] == color["source_triangles"]
+        and positive_count(count)
+        and positive_count(color["module_triangles"])
+        and count == color["module_triangles"]
+        and positive_count(info["texture_rgba_bytes"])
+        and info["over_target"] is (count > 3000),
+        "inconsistent geometry or identity",
+    )
+    geometry = silhouette_passed(shape) and count <= 3000
+    if method == "brc":
+        require(
+            info.keys().isdisjoint(
+                {"glb_triangles", "glb_over_target", "residual_delta"}
+            ),
+            "unexpected reduction evidence",
+        )
+    else:
+        reduced = info["glb_triangles"]
+        require(
+            positive_count(reduced)
+            and info["glb_over_target"] is (reduced > 3000)
+            and type(info["residual_delta"]) is int
+            and info["residual_delta"] == count - reduced,
+            "inconsistent reduction evidence",
+        )
+        geometry = geometry and reduced == count
+    require(
+        color["scope"] == "opaque_base_color"
+        and color["directions"] == shape["directions"]
+        and all(type(x) is int for d in color["directions"] for x in d),
+        "inconsistent color scope or views",
+    )
+    for array in (color["ious"], color["colors"]):
+        require(
+            len(array) == 5 and all(map(valid_fraction, array)), "expected five scores"
+        )
+    visual = min(color["ious"]) >= 0.95 and max(color["colors"]) <= 0.06
+    require(
+        row["geometry_passed"] is geometry
+        and color["passed"] is visual
+        and row["passed"] is (geometry and visual),
+        "inconsistent pass/fail verdict",
+    )
 
 
 def jobs(folder, summary):
@@ -63,20 +155,7 @@ def jobs(folder, summary):
             job = by_id[key]
             row = summary["results"][key]
             info = row["evidence"]
-            stages = {"module"} if method == "brc" else {"module", "reduce"}
-            require(
-                row["status"] == "ok"
-                and len(row["samples"]) == 3
-                and all(
-                    set(sample) == stages
-                    and all(
-                        s["exit"] == 0 and s["wall_ms"] > 0 and s["peak_bytes"] > 0
-                        for s in sample.values()
-                    )
-                    for sample in row["samples"]
-                ),
-                f"incomplete or inconsistent trials for {key}",
-            )
+            verify_trials(row, method)
             source, module = Path(job["source"]), Path(job["module"])
             require(
                 source.is_absolute()
@@ -127,14 +206,7 @@ def evaluate(folder, blender, work):
             work,
         ],
         check=True,
-        env=dict(
-            os.environ,
-            TEMP=str(work),
-            TMP=str(work),
-            TMPDIR=str(work),
-            BLENDER_USER_RESOURCES=str(work / "user"),
-            PYTHONDONTWRITEBYTECODE="1",
-        ),
+        env=work_env(work),
     )
     scores = json.loads((work / "scores.json").read_bytes())
     require(specs == list(jobs(folder, summary)), "input changed during rendering")
@@ -146,33 +218,24 @@ def evaluate(folder, blender, work):
             "gallery",
             "gallery_render",
             "gallery_page",
+            "gallery_resolution",
+            "bench_mobile",
             "production_colors",
             "production_views",
             "mobile_views",
             "mobile_compare",
+            "mobile_suite",
         )
     }
-    for key, row in summary["results"].items():
-        color = scores["colors"][key]
-        require(
-            row["source_triangles"] == color["source_triangles"]
-            and row["evidence"]["module_triangles"] == color["module_triangles"]
-            and color["directions"] == row["silhouettes"]["directions"]
-            and len(color["ious"])
-            == len(color["colors"])
-            == len(row["silhouettes"]["ious"])
-            == 5,
-            f"inconsistent views or geometry for {key}",
-        )
-        row["color"] = color
-        row["passed"] = row["geometry_passed"] and color["passed"]
-        row["median_pipeline_ms"] = round(
-            statistics.median(
-                sum(stage["wall_ms"] for stage in sample.values())
-                for sample in row["samples"]
-            ),
-            3,
-        )
+    for spec in specs:
+        model = spec["model"]
+        for method in METHODS:
+            key = model["name"] + "_" + method
+            row = summary["results"][key]
+            row["color"] = scores["colors"][key]
+            row["passed"] = row["geometry_passed"] and row["color"]["passed"]
+            row["median_pipeline_ms"] = pipeline_median(row["samples"])
+            verify_row(row, method, model)
     return summary
 
 
@@ -184,7 +247,7 @@ def heatmap(a, b):
         / 255,
         1,
     )
-    palette = np.asarray([Image.new("RGB", (1, 1), c).getpixel((0, 0)) for c in HEAT])
+    palette = np.asarray([ImageColor.getrgb(c) for c in HEAT])
     channels = [
         np.interp(t, np.linspace(0, 1, len(HEAT)), channel) for channel in palette.T
     ]
@@ -276,13 +339,7 @@ def main():
         "run", type=Path, help="Directory with summary.json and views.json"
     )
     parser.add_argument("output", type=Path, help="Fresh destination")
-    parser.add_argument(
-        "--blender",
-        type=Path,
-        default=os.environ.get("BLENDER")
-        or Path(os.environ.get("LOCALAPPDATA", ""))
-        / "Programs/Blender Foundation/blender-4.5.17-windows-x64/blender.exe",
-    )
+    add_blender_argument(parser)
     args = parser.parse_args()
     require(not args.output.exists(), "choose a fresh output directory")
     with tempfile.TemporaryDirectory(dir=args.run) as tmp:

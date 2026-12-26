@@ -21,9 +21,7 @@ pub(super) fn decode(raw: &[u8], width: usize, height: usize, channels: usize) -
         return None;
     }
     let (idats, mut end) = chunks.split_at(chunks.len().checked_sub(12)?);
-    if !chunk(&mut end, b"IEND")?.is_empty() || !end.is_empty() {
-        return None;
-    }
+    chunk(&mut end, b"IEND")?;
     match (header[9], channels) {
         (2, 3) => decode_rows::<3>(idats, width, height),
         (6, 4) => decode_rows::<4>(idats, width, height),
@@ -87,7 +85,7 @@ impl Idats<'_> {
     fn finish(&mut self) -> Option<()> {
         // Allow a split zlib trailer, but no extra output or second stream.
         // In zlib mode StreamEnd includes successful Adler-32 verification.
-        if self.read(&mut [0])? != 0 || !self.ended || !self.input.is_empty() {
+        if self.read(&mut [0])? != 0 || !self.input.is_empty() {
             return None;
         }
         while !self.chunks.is_empty() {

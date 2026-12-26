@@ -25,7 +25,7 @@ def suite(work):
     return rows
 
 
-def assemble(work, dest, frozen, *, phone=None):
+def assemble(work, dest, frozen, *, phone=None, capture_format=None):
     rows = suite(work)
     manifest = {"freezeStatic": frozen, "modules": {}, "visual_misses": []}
     with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -47,25 +47,43 @@ def assemble(work, dest, frozen, *, phone=None):
         build(dest, modules, relight=True, freeze_static=frozen, phone=phone)
     if phone is not None:
         manifest["phone"] = json.loads(phone)
+    if capture_format:
+        manifest["capture_format"] = capture_format
     manifest["place_sha256"] = sha(dest / "ClientProbe.rbxlx")
     (dest / "probe.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
 
 
-def score(work, dest):
+def checked_probe(
+    work, dest, *, require_frozen=False, message="probe or module digest mismatch"
+):
     rows = suite(work)
     probe = json.loads((dest / "probe.json").read_bytes())
     frozen = probe["freezeStatic"]
     require(
         type(frozen) is bool
+        and (not require_frozen or frozen)
         and sha(dest / "ClientProbe.rbxlx") == probe["place_sha256"]
         and probe["modules"] == {k: r["module_sha256"] for k, r in rows.items()},
-        "probe or module digest mismatch",
+        message,
     )
+    return rows, probe
+
+
+def score(work, dest):
+    rows, probe = checked_probe(work, dest)
+    frozen = probe["freezeStatic"]
     failures = []
     peaks = {}
     for preset in ("samsung_galaxy_a06", "iphone_17_pro"):
-        trials = json.loads((dest / (preset + ".json")).read_bytes())
+        capture = json.loads((dest / (preset + ".json")).read_bytes())
+        require(
+            isinstance(capture, dict)
+            and capture.get("preset") == preset
+            and capture.get("place_sha256") == probe["place_sha256"],
+            "wrong preset or probe, recapture with the current recorder",
+        )
+        trials = capture["trials"]
         require(
             len(trials) == len(rows) and {r["scene"] for r in trials} == rows.keys(),
             "incomplete or duplicate client measurements",
@@ -81,16 +99,32 @@ def score(work, dest):
                 trial["ok"] is True
                 and all(result[k] is True for k in ("running", "studio", "touch"))
                 and result["samples"] == 120
-                and result["freezeStatic"] is frozen,
-                "wrong client mode or sample count",
+                and result["freezeStatic"] is frozen
+                and len(result["viewport"]) == 2
+                and all(type(v) is int and v >= 128 for v in result["viewport"]),
+                "wrong client mode, sample count or viewport",
             )
+            for key in ("frameMs", "stepMs"):
+                times = result[key]
+                require(
+                    all(
+                        type(times[k]) in (float, int) and math.isfinite(times[k])
+                        for k in ("p50", "p95", "max")
+                    )
+                    and 0 <= times["p50"] <= times["p95"] <= times["max"],
+                    "invalid timing distribution for " + key,
+                )
             frame = result["frameMs"]["p95"]
             require(
-                type(frame) in (float, int)
-                and math.isfinite(frame)
-                and frame > 0
+                result["frameMs"]["p50"] > 0
                 and result["frameBudget30"] is (frame <= 1000 / 30),
                 "invalid frame measurement",
+            )
+            require(
+                type(result["meshes"]) is int
+                and type(result["opaqueMeshes"]) is int
+                and 0 <= result["opaqueMeshes"] <= result["meshes"],
+                "invalid mesh counts",
             )
             values.append(frame)
             if frame > 1000 / 30:
@@ -124,6 +158,16 @@ if __name__ == "__main__":
             report = score(args.work, args.dest)
             print(json.dumps(report, allow_nan=False))
             raise SystemExit(0 if report["studio_runtime_passed"] else 1)
-        print(json.dumps(assemble(args.work, args.dest, args.freeze_static)))
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+        probe = assemble(
+            args.work, args.dest, args.freeze_static, capture_format="edge-v1"
+        )
+        print(json.dumps(probe))
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        KeyError,
+        TypeError,
+        OverflowError,
+    ) as exc:
         parser.error(str(exc))
