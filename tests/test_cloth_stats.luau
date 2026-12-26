@@ -1,4 +1,3 @@
--- From the checkout root: lune run tests/test_cloth_stats.luau
 local fs=require("@lune/fs")
 local luau=require("@lune/luau")
 local r=require("@lune/roblox")

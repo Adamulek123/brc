@@ -1,4 +1,3 @@
--- From the checkout root with Lune 0.10.4: lune run tests/test_pack_initial.luau
 local R = require("@lune/roblox")
 local C, V = R.CFrame, R.Vector3
 local function noop() end

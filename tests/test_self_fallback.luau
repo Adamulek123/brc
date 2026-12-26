@@ -1,4 +1,3 @@
--- From the checkout root: lune run tests/test_self_fallback.luau
 local fs=require("@lune/fs")
 local r=require("@lune/roblox")
 local V=r.Vector3

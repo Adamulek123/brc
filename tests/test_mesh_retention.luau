@@ -1,4 +1,3 @@
--- From the checkout root with Lune 0.10.4: lune run tests/test_mesh_retention.luau
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local rb = require("@lune/roblox")

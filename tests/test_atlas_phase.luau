@@ -1,4 +1,3 @@
--- From the checkout root with Lune 0.10.4: lune run tests/test_atlas_phase.luau
 local fs,luau,r=require("@lune/fs"),require("@lune/luau"),require("@lune/roblox")
 local source=fs.readFile("studio/Scene.luau")
 local body=assert(source:match("(local function illuminate%b().-)local function appearance"))

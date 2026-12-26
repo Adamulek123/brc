@@ -1,4 +1,3 @@
--- From the checkout root: lune run tests/test_fixed_links.luau
 local fs=require("@lune/fs")
 local r=require("@lune/roblox")
 local V=r.Vector3

@@ -1,4 +1,3 @@
--- From the checkout root: lune run tests/test_surface_bounds.luau
 local V=require("@lune/roblox").Vector3
 local collide,visits=require("@lune/luau").load(table.concat({
     "local Vector3=...",

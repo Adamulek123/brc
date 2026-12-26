@@ -1,5 +1,3 @@
--- From the checkout root with Lune 0.10.4:
--- lune run tests/test_illuminate.luau
 -- lune run tests/test_illuminate.luau --bench [path/to/Scene.luau]
 -- The benchmark times reconstruction and dispatch, excluding the engine upload.
 local fs=require("@lune/fs")
