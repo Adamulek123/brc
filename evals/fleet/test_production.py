@@ -1,15 +1,122 @@
 """Offline tests for the production evaluation. No Codex or BRC process is launched."""
+from concurrent.futures import ThreadPoolExecutor
 import json
+import subprocess
+import sys
+import uuid
 from pathlib import Path
 import tempfile
 import unittest
 
+from execution import session_timings, shell_timings
+from worker_slots import worker_slot
 from agent_client import OUT, ROOT, digest, save
 from production import check_guides, config_args, context_checks, prepare
 from production_grade import bound_review, checks_for, delivery_warning, friction, modules, native_results, profile_calls, same_motion, trace, vendor_winner
 
 
 class ProductionTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "live eval uses Windows named mutexes")
+    def test_worker_limit_spans_processes_and_recovers_after_exit(self):
+        pool = f"brc-test-{uuid.uuid4()}"
+        script = """from worker_slots import worker_slot
+import sys
+with worker_slot(pool=sys.argv[1]) as slot:
+    print(slot, flush=True)
+    sys.stdin.readline()
+"""
+        with subprocess.Popen([sys.executable, "-B", "-c", script, pool],
+                              cwd=Path(__file__).parent, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as child:
+            try:
+                self.assertEqual(child.stdout.readline().strip(), "0")
+                with ThreadPoolExecutor(1) as waiter, worker_slot(pool=pool) as second:
+                    self.assertEqual(second, 1)
+
+                    def acquire(stress):
+                        with worker_slot(stress, pool=pool) as slot:
+                            return slot
+
+                    # A stress worker may use the third slot. A normal one must wait.
+                    self.assertEqual(waiter.submit(acquire, True).result(timeout=5), 2)
+                    queued = waiter.submit(acquire, False)
+                    with self.assertRaises(TimeoutError):
+                        queued.result(timeout=0.2)
+                    child.kill()
+                    child.wait(timeout=5)
+                    self.assertEqual(queued.result(timeout=5), 0)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def test_shell_waits_are_separate_from_retries_and_short_yields(self):
+        def event(second, kind, **kw):
+            return dict(timestamp=f"2026-01-01T00:00:{second:02d}Z",
+                        type="event_msg" if kind.startswith("task_") else "response_item",
+                        payload=dict(type=kind, **kw))
+
+        def launch(second, key, code):
+            return event(second, "custom_tool_call", call_id=key, name="exec", input=code)
+
+        def reply(second, key):
+            return event(second, "custom_tool_call_output", call_id=key,
+                         output="Script running with cell ID 1")
+
+        events = [event(0, "task_started"), launch(2, "one", "await tools.exec_command({})"),
+                  launch(3, "two", "await tools.exec_command({})"), reply(5, "two"),
+                  launch(6, "three", "await tools.mcp__brc__brc_timeline({})"),
+                  reply(33, "one"), reply(37, "three"), event(38, "task_complete"),
+                  event(40, "task_started"), launch(41, "four", "await tools.exec_command({})"),
+                  event(44, "task_complete")]
+        first, incomplete = shell_timings(events)
+        self.assertEqual(first, dict(shell_cells=2, shell_waits=1, first_tool_seconds=2, operations=[]))
+        self.assertIsNone(incomplete)
+        self.assertEqual(shell_timings(events[:-1]), [first, None])
+        denied = friction([], [{"command": "build", "aggregated_output": "Access is denied. (os error 5)"}], [])
+        self.assertEqual((denied["shell_denials"], denied["provider_capacity"]), (1, 0))
+
+    def test_operation_timeline_keeps_only_shell_and_brc_timing(self):
+        def completed(kind, **fields):
+            return dict(type="event_msg", payload=dict(
+                type="item_completed", started_at_ms=101, completed_at_ms=505,
+                item=dict(type=kind, **fields)))
+
+        records = [dict(type="event_msg", payload=dict(type="task_started"), timestamp="2026-01-01T00:00:00Z"),
+                   completed("CommandExecution", command="private", aggregated_output="private"),
+                   completed("McpToolCall", server="other"),
+                   completed("McpToolCall", server="brc", arguments={"path": "private"}),
+                   dict(type="event_msg", payload=dict(type="task_complete"))]
+        self.assertEqual(shell_timings(records)[0]["operations"], [
+            dict(kind="shell", start_ms=101, end_ms=505, has_output=True),
+            dict(kind="brc_mcp", start_ms=101, end_ms=505, has_output=False)])
+
+    def test_rollout_missing_or_for_another_project_is_unknown(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            case = Path(tmp)
+            thread = str(uuid.uuid4())
+            save(case / "1.stats.json", {"thread": thread})
+            self.assertEqual(session_timings(case, case), [])
+            root = case / "2026/01/01"
+            root.mkdir(parents=True)
+            file = root / f"rollout-2026-01-01-{thread}.jsonl"
+            file.write_text(json.dumps(dict(payload=dict(id=thread, cwd="other"))), encoding="utf-8")
+            self.assertEqual(session_timings(case, case), [])
+
+            metadata = dict(payload=dict(id=thread, cwd=str(case / "project")))
+            start = dict(type="event_msg", payload=dict(type="task_started"), timestamp="2026-01-01T00:00:00Z")
+            stop = dict(type="event_msg", payload=dict(type="task_complete"))
+            file.write_text("\n".join(map(json.dumps, [metadata, start, stop, start, stop])),
+                            encoding="utf-8")
+            (case / "1.jsonl").write_text(json.dumps(dict(type="error", message="at capacity")))
+            (case / "2.jsonl").write_text(json.dumps(dict(type="turn.completed")))
+            save(case / "2.stats.json", dict(thread=thread, after_output_seconds=61))
+            first, second = trace(case, case)
+            self.assertEqual(first["friction"]["provider_capacity"], 1)
+            self.assertEqual(first["execution"]["shell_waits"], 0)
+            self.assertEqual(second["after_output_seconds"], 61)
+            self.assertIsNone(trace(case)[0]["execution"])
+
     def test_context_retains_user_catalog_and_project_guidance(self):
         content = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         guidance = {"text": "<INSTRUCTIONS>" + content + "</INSTRUCTIONS>"}

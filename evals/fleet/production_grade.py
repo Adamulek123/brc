@@ -10,6 +10,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from agent_client import digest, save
+from execution import session_timings
 from production import DEFAULT_CASES, LIMITS, ROOT, TASKS, prepare, read
 
 
@@ -205,7 +206,9 @@ def friction(events, calls, items):
     plans = [n for i, n in zip(brc, texts) if (i.get("arguments") or {}).get("plan")]
     missing = [line for text in output for line in text.splitlines()
                if re.search(r"cannot find path|does not exist|no such file", line, re.I)]
+    denied = re.compile(r"access is denied|permission denied|winerror 5\b|os error 5\b|\bEPERM\b", re.I)
     return dict(
+        shell_denials=sum(bool(denied.search(text)) for text in output),
         shell_chars=sum(map(len, output)), mcp_chars=sum(texts), plan_chars=sum(plans), plans=len(plans),
         shell_errors=sum(i.get("exit_code") not in (0, None) for i in calls),
         nonzero_envelopes=[v["exit"] for text in output for v in replies(text) if v.get("exit") in (1, 2)],
@@ -239,8 +242,16 @@ def delivery_warning(case, turn):
     return None
 
 
-def trace(case):
+def trace(case, sessions=None):
     summary = []
+    try:
+        timing = session_timings(case, sessions)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # Keep artifact grades independent of optional local diagnostics.
+        print(f"{case.name} has no usable timing evidence ({type(exc).__name__})")
+        timing = []
+    worker = case.parent / f"{case.name}.worker.json"
+    mode = read(worker)["mode"] if worker.exists() else None
     for turn in (1, 2):
         events = list(map(json.loads, (case / f"{turn}.jsonl").read_bytes().splitlines()))
         items = [e["item"] for e in events if e["type"] == "item.completed"]
@@ -248,7 +259,13 @@ def trace(case):
         # A shell batch can verify a module successfully and then fail on a later render.
         commands = "\n".join(i["command"].lower() for i in calls)
         mcp = [i["tool"] for i in items if i.get("server") == "brc"]
+        stats = case / f"{turn}.stats.json"
+        after_output = read(stats).get("after_output_seconds") if stats.exists() else None
+        evidence = timing[turn - 1] if turn <= len(timing) else None
+        if calls and evidence and not evidence["shell_cells"]:
+            evidence = None  # Unknown rollout format. Do not claim zero waits.
         summary.append(dict(
+            mode=mode, after_output_seconds=after_output, execution=evidence,
             commands=len(calls), mcp=mcp, optimize=profile_calls(items), friction=friction(events, calls, items),
             native_results=native_results(items), delivery_warning=delivery_warning(case, turn),
             guidance={k: k in commands for k in ("claude.md", "skill.md", "agents.md")},
@@ -389,17 +406,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--cases", nargs="+", choices=list(TASKS), default=DEFAULT_CASES)
+    parser.add_argument("--sessions", type=Path, help="Local Codex sessions directory for shell timing evidence")
     args = parser.parse_args()
     root = args.root.resolve()
     if not root.is_relative_to(ROOT / "runs"):
         parser.error("Use a folder under runs/")
     if digest(root / "target/release/brc.exe") != read(root / "environment.json")["binary"]:
         parser.error("The run binary changed")
+    if args.sessions is not None and not args.sessions.is_dir():
+        parser.error("Expected a Codex sessions directory")
     scores, traces = {}, {}
     for name in args.cases:
         try:
             scores[name] = checks_for(root, name)
-            traces[name] = trace(root / name)
+            traces[name] = trace(root / name, args.sessions)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             scores[name] = None
             print(name, str(exc))

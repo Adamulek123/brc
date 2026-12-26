@@ -10,6 +10,7 @@ import subprocess
 import time
 
 from agent_client import HERE, ROOT, client, digest, save
+from worker_slots import NORMAL_LIMIT, STRESS_LIMIT, worker_slot
 
 
 def read(path):
@@ -181,6 +182,7 @@ def turn(case, index, request, conn, config, thread):
     with log.open("xb") as out, prefix.with_suffix(".err").open("xb") as err:
         proc = subprocess.run(command + flags, cwd=p, env=env, input=request.encode(),
                               stdout=out, stderr=err, timeout=720)
+    returned = time.time()
     events = [json.loads(line) for line in log.read_bytes().splitlines() if line]
     if proc.returncode or not events or events[-1]["type"] != "turn.completed":
         raise RuntimeError(f"Incomplete turn at {prefix}")
@@ -192,6 +194,7 @@ def turn(case, index, request, conn, config, thread):
     prefix.with_suffix(".md").write_text("\n".join(answer), encoding="utf-8")
     save(prefix.with_suffix(".snapshot.json"), snapshot(p))
     save(prefix.with_suffix(".stats.json"), dict(thread=session, seconds=round(time.monotonic()-start, 2),
+         after_output_seconds=round(max(0, returned - log.stat().st_mtime), 3),
          commands=sum(i["type"] == "command_execution" for i in items), usage=events[-1].get("usage")))
     print(case.name, index, "complete", flush=True)
     return session
@@ -201,9 +204,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="Run created by prepare_production.py")
     parser.add_argument("--cases", nargs="+", choices=list(TASKS), default=DEFAULT_CASES)
-    parser.add_argument("--jobs", type=int, default=3, choices=range(1, 5))
+    parser.add_argument("--jobs", type=int, help="Local workers. Two total by default across builds.")
+    parser.add_argument("--stress", action="store_true", help="Opt into a high-concurrency stress run")
     parser.add_argument("--expect-skill", help="Check for an installed skill without mentioning it to the agent")
     args = parser.parse_args()
+    limit = STRESS_LIMIT if args.stress else NORMAL_LIMIT
+    if args.jobs is None:
+        args.jobs = limit
+    if not 1 <= args.jobs <= limit:
+        parser.error(f"Choose 1..{limit} jobs for this mode. Higher concurrency requires --stress.")
     root = args.root.resolve()
     if not root.is_relative_to(ROOT / "runs"):
         parser.error("Use folders within runs/")
@@ -233,6 +242,19 @@ def main():
         shutil.copyfile(ROOT / "AGENTS.md", root / "root-instructions.txt")
 
     def run(name):
+        queued = time.monotonic()
+        with worker_slot(args.stress) as slot:
+            admitted = time.time()
+            record = dict(mode="stress" if args.stress else "normal", limit=limit, slot=slot,
+                          jobs=args.jobs, queued_seconds=round(time.monotonic() - queued, 3),
+                          started=admitted)
+            try:
+                run_case(name)
+            finally:
+                record["finished"] = time.time()
+                save(root / f"{name}.worker.json", record)
+
+    def run_case(name):
         case = root / name
         p = case / "project"
         prepare(p, name, root)
