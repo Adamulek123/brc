@@ -1,19 +1,29 @@
 -- Narrow phase in normalized scene space. Static v1 packets have only spheres.
+-- Decoded obstacles are immutable. Only live solvers keep their private key data alive.
+local obstacleKeys=setmetatable({}, {__mode="kv"})
 local function collisionShapes(scene)
     local shapes={}
-    for _,source in scene.obstacles or {} do
-        local keys={}
-        for i,k in source.keys do
-            keys[i]={frame=CFrame.new(k[1],k[2],k[3],k[5],k[6],k[7],k[4]),
-                half=Vector3.new(k[8],k[9],k[10])}
+    local cached=obstacleKeys[scene]
+    local shared=cached or {}
+    for i,source in scene.obstacles or {} do
+        if not cached then
+            local keys=if type(source.keys)=="table" then table.create(#source.keys) else {}
+            for j,k in source.keys do
+                keys[j]={frame=CFrame.new(k[1],k[2],k[3],k[5],k[6],k[7],k[4]),
+                    half=Vector3.new(k[8],k[9],k[10])}
+            end
+            local rigid=true
+            for _,k in keys do
+                if (k.half-keys[1].half).Magnitude>1e-5 then rigid=false end
+            end
+            shared[i]=table.freeze({keys=table.freeze(keys),rigid=rigid})
         end
-        local rigid=true
-        for _,k in keys do
-            if (k.half-keys[1].half).Magnitude>1e-5 then rigid=false end
-        end
-        table.insert(shapes,{name=source.name,box=source.shape=="box",keys=keys,rigid=rigid,
-            frame=keys[1].frame,half=keys[1].half,previous=keys[1].frame})
+        local keys=shared[i].keys
+        table.insert(shapes,{name=source.name,box=source.shape=="box",keys=keys,rigid=shared[i].rigid,
+            frame=keys[1].frame,half=keys[1].half,previous=keys[1].frame,shared=shared})
     end
+    -- Publish only after every obstacle converted successfully.
+    if not cached and #shapes>0 then obstacleKeys[scene]=table.freeze(shared) end
     if #shapes==0 then
         for _,k in scene.colliders do
             local frame=CFrame.new(k[1],k[2],k[3])
