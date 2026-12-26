@@ -283,7 +283,7 @@ impl Plan {
         }
     }
 }
-fn islands(indices: &[u32], len: usize) -> impl Iterator<Item = Vec<usize>> {
+pub(super) fn islands(indices: &[u32], len: usize) -> impl Iterator<Item = Vec<usize>> + use<> {
     let mut links: Vec<usize> = (0..len).collect();
     use crate::scene::root;
     for t in indices.chunks_exact(3) {

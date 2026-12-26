@@ -302,6 +302,8 @@ def check(exe, work):
         rpc("notifications/initialized", notify=True)
         tools = rpc("tools/list")["result"]["tools"]
         assert {"brc_fit", "brc_optimize"} <= {t["name"] for t in tools}
+        schema = next(t["inputSchema"] for t in tools if t["name"] == "brc_optimize")
+        assert schema["properties"]["profile"]["type"] == "string"
 
         schema = next(t["inputSchema"] for t in tools if t["name"] == "brc_optimize")
         assert schema["properties"]["profile"]["type"] == "string"
@@ -335,6 +337,8 @@ def check(exe, work):
         assert auto["decision"]["active_visual"] == auto["visual"]
         assert not auto["decision"]["blockers"]
 
+        checked = call("brc_optimize", input=spec["input"], multi_angle=True)
+        assert checked["structuredContent"]["result"]["selected"]["multi_angle"]["passed"]
         named = dict(input=spec["input"], profile="field")
         expect_error("brc_optimize", "brc init", **named, plan=True)
         policy = work / "brc.json"
@@ -361,6 +365,9 @@ def check(exe, work):
         assert built["selected"]["actual"] == cli["selected"]["actual"]
         assert (work / built["selected"]["module"]).read_bytes() == (work / cli["selected"]["module"]).read_bytes()
         run("verify", built["selected"]["module"])
+        checked = call("brc_optimize", **named, multi_angle=True)["structuredContent"]["result"]
+        assert checked["limits"] == cli["limits"]
+        assert checked["selected"]["multi_angle"]["passed"]
         policy.unlink()
 
         doctor = rpc("tools/call", {"name": "brc_doctor"})["result"]

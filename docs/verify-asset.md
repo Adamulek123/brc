@@ -1,6 +1,16 @@
 # Independently check one compiled asset
 
-Use this checkout tool after a static GLB fit. It compares the original geometry and base color against the finest level of a local `Scene.rbxmx` from five directions. A fit can pass its internal comparison while both compiler renders share a source import error. This check reads the GLB through Blender instead.
+Compare the original geometry and base color against the finest level of a local `Scene.rbxmx` from five directions. A fit can pass its internal comparison while both compiler renders share a source import error. This check reads the GLB through Blender instead.
+
+## Installed kit
+
+Run `brc verify` on the selected module first. For trusted self-contained static GLBs use Python 3.11+ and Blender 4.5 on PATH, in `BLENDER` or supplied with `--blender`. Replace the kit folder and module path below. Choose a new output directory.
+
+```sh
+python -B BRC/review/compare_glb.py model.glb runs/fit-example/Scene.rbxmx review-01
+```
+
+Read `review-01/report.json` and inspect all five PNG strips at native size. Each shows source, decoded module and fourfold absolute RGB difference. Exit 0 means the geometry and opaque base color gates passed, 1 means a measured miss and 2 means invalid evidence or execution failure. Check the material flags and note any lost details. These measurements exclude lighting, transparency behavior and Roblox runtime performance. Use the checkout verifier below for linked textures, manifest binding and optional lighting checks.
 
 ## Run
 

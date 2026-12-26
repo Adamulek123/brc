@@ -272,7 +272,7 @@ elif {fn is mobile.invoke}:
             worker.stdin = io.StringIO()
             worker.stdout = io.StringIO('{"exit":2,"error":"diagnostic"}\n'
                                         '{"exit":0,"result":{"comparison":{"metrics":{"iou":1,"color":0}}}}\n')
-            worker.wait.return_value = 0
+            worker.returncode = 0
             self.assertEqual(scorer.score("private", "set", "ok", "brc", hybrid=True), 0)
             self.assertEqual(launch.call_args.kwargs["cwd"], root / "results/ok")
             self.assertEqual(list(Path("runs/ok").iterdir()), [Path("runs/ok/summary.json")])

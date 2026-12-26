@@ -11,7 +11,7 @@ python scripts/test_advanced.py --base physics --name extended
 pwsh -File scripts/studio-session.ps1 Start -Run extended -Owner compiler
 ```
 
-In the exact owned local editor, run [the original contact controls](../scripts/test_contacts.luau) and [the new controls](../scripts/test_advanced.luau). Save both returned JSON strings and finish through [managed capture](studio.md). The new test reads the resulting mesh positions after each of 72 fixed steps. Each positive case has a disabled control.
+In the exact owned local editor, run [the original contact controls](../tests/test_contacts.luau) and [the new controls](../tests/test_advanced.luau). Save both returned JSON strings and finish through [managed capture](studio.md). The new test reads the resulting mesh positions after each of 72 fixed steps. Each positive case has a disabled control.
 
 - Two narrow perpendicular strips cross between vertices. Measure the height of both moving edges where they intersect the lower strip's centerline.
 - A moving concave trough tests two-sided mesh contacts at a crease. Independently interpolate its displayed profile under the sheet vertices.

@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+import compare_glb
 import production_blend as blend
 import production_client as client
 import production_diagnostic as diagnostic
@@ -31,6 +32,68 @@ from production_suite import (
     sha,
     summarize,
 )
+
+
+class KitReview(unittest.TestCase):
+    def test_blender_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, module = root / "asset.glb", root / "Scene.rbxmx"
+
+            def render(command, **kwargs):
+                work = kwargs["cwd"]
+                self.assertIn("--disable-autoexec", command)
+                self.assertEqual(kwargs["check"], True)
+                if fault == "blender":
+                    raise subprocess.CalledProcessError(2, command)
+                job = json.loads((work / "job.json").read_bytes())
+                geo = dict(source_sha256=job["source_sha256"], module_sha256=job["module_sha256"],
+                           packet_sha256="a" * 64, source_triangles=2, module_triangles=2,
+                           directions=[[i, 1, 0] for i in range(5)], ious=[1.0] * 5, passed=True)
+                rgb = dict(geo, scope="opaque_base_color", colors=[0.0] * 5)
+                images = work / "images"
+                images.mkdir()
+                for i in range(1, 6):
+                    image = images / f"{i}.png"
+                    image.write_bytes(bytes([i]))
+                report = dict(geometry=geo, base_color=rgb, gate_passed=True, release_verified=False,
+                              images={p.name: sha(p) for p in images.iterdir()})
+                if fault == "missing":
+                    image.unlink()
+                elif fault == "changed":
+                    image.write_bytes(b"changed")
+                elif fault == "input":
+                    source.write_bytes(b"changed")
+                elif fault == "digest":
+                    rgb["module_sha256"] = "b" * 64
+                elif fault == "duplicate":
+                    geo["directions"][4] = geo["directions"][0]
+                elif fault in ("miss", "false pass"):
+                    rgb["colors"][4] = 0.1
+                    if fault == "miss":
+                        report["gate_passed"] = rgb["passed"] = False
+                elif fault == "malformed":
+                    del report["gate_passed"]
+                (work / "result.json").write_text(json.dumps(report))
+
+            for fault in ("pass", "miss", "missing", "changed", "input", "digest",
+                          "duplicate", "false pass", "malformed", "blender"):
+                output = root / fault
+                source.write_bytes(b"source")
+                module.write_bytes(b"module")
+                args = ["compare_glb", str(source), str(module), str(output), "--blender", sys.executable]
+                with (self.subTest(fault=fault), patch.object(sys, "argv", args),
+                      patch.object(compare_glb.subprocess, "run", render), patch("builtins.print") as log):
+                    expected = {"pass": 0, "miss": 1}.get(fault, 2)
+                    self.assertEqual(compare_glb.main(), expected)
+                    reply = json.loads(log.call_args.args[0])
+                    self.assertEqual(reply["exit"], expected)
+                    if expected == 2:
+                        self.assertFalse(output.exists())
+                    else:
+                        self.assertEqual(json.loads((output / "report.json").read_bytes()), reply)
+                        self.assertEqual(reply["result"]["images"],
+                                         {f"{i}.png": sha(output / f"{i}.png") for i in range(1, 6)})
 
 
 def expected_limits(policy):

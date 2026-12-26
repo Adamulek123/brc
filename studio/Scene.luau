@@ -49,9 +49,8 @@ end
 
 -- Decoded keys are immutable. Reuse successful scans without keeping packets alive.
 local constantKeys=setmetatable({}, {__mode="k"})
-local function needsPlayback(track,samples)
-    local source=track.source
-    if track.collider or source.skin or source.cloth or source.mesh_collider or #source.poses~=1 then
+local function needsPlayback(source,samples)
+    if source.skin or source.cloth or source.mesh_collider or #source.poses~=1 then
         return true
     end
     -- Leave malformed keys on the normal seek path so errors still surface.
@@ -91,6 +90,7 @@ end
 local function indexParticles(frames)
     local indices = table.create(#frames)
     local previous,current,seen = {},{},{}
+    local misses,peak = 0,0
     for i,frame in frames do
         -- Keep the final hash for both the preceding interval and self-seeks.
         if not previous or i==#frames then
@@ -106,6 +106,7 @@ local function indexParticles(frames)
         -- Reuse the two ID arrays without clearing a peak-sized buffer on every frame.
         if #current>#frame then current = {} end
         for j,p in frame do current[j] = p[1] end
+        if #frame>peak then peak = #frame end
         local shift
         -- Compiler IDs are strings. Dense numeric keys already have cheap array lookups.
         if #current==#frame and (#frame==0 or type(current[1])=="string") then
@@ -113,14 +114,40 @@ local function indexParticles(frames)
         end
         if shift then
             indices[i] = shift
-            previous,current = current,previous
+            misses = 0
+        elseif misses<2 and #frame<=65535 and type(current[1])=="string" then
+            -- A gap can disturb both adjacent intervals. Rebuild the set so
+            -- the next uniform window can resume shifting. Bound clearing cost.
+            misses += 1
+            if peak>2*#frame then
+                seen,peak = {},#frame
+            else
+                table.clear(seen)
+            end
+            local unique = true
+            for j=1,#frame do
+                local id = current[j]
+                if seen[id] then unique = false end
+                seen[id] = j
+            end
+            -- One target slot per source, zero for absent IDs. Last ID wins.
+            local slots = buffer.create(2*#previous)
+            local write = buffer.writeu16
+            for j,id in previous do
+                write(slots,2*j-2,seen[id] or 0)
+            end
+            indices[i] = slots
+            -- A repeated source ID cannot be represented by a shift.
+            if not unique then current = nil end
         else
             -- Stop speculating on unordered data. Reuse the IDs already read.
             local row = {}
             for j,p in frame do row[current[j]] = p end
             indices[i] = row
             previous = nil
+            continue
         end
+        previous,current = current,previous
     end
     return indices
 end
@@ -291,9 +318,27 @@ local function player()
         return surface
     end
 
-    local function appearance(scene)
+    local function canShare(scene,opts)
         -- Fitted turntables need private writable textures for each camera.
-        if not scene.rig then return createSurface(scene) end
+        if scene.lighting then return false end
+        if scene.rig then return true end
+        -- Require read-only use even when a sibling already populated the pool.
+        if opts.shareStatic~=true or opts.live then return false end
+        if scene[active.slot] then return true end
+        if next(scene.bones or {}) or next(scene.obstacles or {}) or next(scene.colliders or {}) then return false end
+        for _,frame in scene.particles do
+            if next(frame) then return false end
+        end
+        for _,source in scene.parts do
+            if needsPlayback(source,#scene.times) or next(source.poses,1) or #source.keys~=#scene.times then
+                return false
+            end
+        end
+        return true
+    end
+
+    local function appearance(scene,opts)
+        if not canShare(scene,opts) then return createSurface(scene) end
         -- Reserve before waiting so even an immediate clear by the builder
         -- cannot destroy resources still needed by another mount.
         local shared=scene[active.slot] or {count=0,resources={},levels={}}
@@ -471,7 +516,9 @@ local function player()
         active.visibleParticles = nil
         local count = 0
         local row = active.byId[b]
-        local shift = if type(row)=="number" then row else nil
+        local kind = type(row)
+        local shift = if kind=="number" then row else nil
+        local slots = if kind=="buffer" then row else nil
         local target = frames[b]
         for _, p in frames[a] do
             count += 1
@@ -487,7 +534,9 @@ local function player()
                 part.Parent = active.model
                 pool[count] = part
             end
-            local q = (if shift then target[count+shift] else row[p[1]]) or p
+            local q = (if shift then target[count+shift]
+                elseif slots then target[buffer.readu16(slots,2*count-2)]
+                else row[p[1]]) or p
             part.Size = Vector3.one * math.max(0.001,2*(p[5]+(q[5]-p[5])*t))
             part.Position = active.pivot*Vector3.new(p[2],p[3],p[4]):Lerp(Vector3.new(q[2],q[3],q[4]),t)
             part.Transparency = 0
@@ -544,10 +593,14 @@ local function player()
         clear()
         local opts=options or {}
         assert(not opts.wind or (typeof(opts.wind)=="Vector3" and opts.wind.Magnitude<=100),"Invalid wind")
+        -- Identify this mount before asset creation can yield. A pending
+        -- upload must not keep the cleared simulation alive.
+        local uploadToken=opts.live and {}
         active = {scene=scene,level=level,resources={},model=Instance.new("Model"),tracks={},pool={},
+            uploadToken=uploadToken,
             freezeStatic=opts.freezeStatic,slot=opts.freezeStatic and "frozen" or "shared",
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
-        local surface = appearance(scene)
+        local surface = appearance(scene,opts)
         if coroutine.status(caller)=="dead" then return end
         mountLamps(active,opts)
         for _,src in scene.parts do
@@ -577,8 +630,12 @@ local function player()
             -- render queue drains, without advancing physics or moving pins.
             task.defer(function()
                 -- A single upload frame can take longer than a timed delay.
-                for _=1,6 do task.wait() end
-                if active~=mounted or active.connection then return end
+                if not active or active.uploadToken~=uploadToken then return end
+                for _=1,6 do
+                    task.wait()
+                    if not active or active.uploadToken~=uploadToken then return end
+                end
+                if active.connection then return end
                 for _,p in active.sim.points do
                     for _,ref in p.refs do ref[1]:SetPosition(ref[2].id,p.x) end
                 end
@@ -597,7 +654,7 @@ local function player()
         local tracks=active.tracks
         local count=0
         for i,track in tracks do
-            if needsPlayback(track,#scene.times) then
+            if track.collider or needsPlayback(track.source,#scene.times) then
                 count+=1
                 if count~=i then tracks[count]=track end
             end

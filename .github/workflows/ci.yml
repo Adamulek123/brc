@@ -167,14 +167,14 @@ jobs:
       - run: python scripts/test_lighting.py
       - run: python scripts/test_pages.py
       - run: python scripts/test_capture_cache.py
-      - run: node scripts/test-managed.js
+      - run: node tests/test-managed.js
       - name: Test Windows session ownership with simulated Studio processes
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'session-test'
           New-Item -ItemType File -Force "$env:LOCALAPPDATA/Roblox/Versions/stub/RobloxStudioBeta.exe" | Out-Null
-          ./scripts/test-session.ps1
+          ./tests/test-session.ps1
       - name: Test source install and keep its target/dist kit for installer and release checks
         shell: bash
         run: python scripts/test_first_run.py
@@ -196,7 +196,7 @@ jobs:
       - name: Test installed CLI, JSON Lines, MCP, visual checks and scene packs
         shell: bash
         run: |
-          tests=(kit normal_fit project glb_materials)
+          tests=(kit normal_fit project glb_materials multi_angle)
           if [[ "$FULL" == true ]]; then
             tests+=(automation pack worker focus snapshot_profiles)
           fi

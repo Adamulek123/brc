@@ -36,6 +36,34 @@ local function edgeContacts(sim)
     local grid=sim.edgeGrid
     local buckets=sim.buckets
     local long=sim.long
+    -- clothState fixes edge order and group ownership. Only split at
+    -- boundaries if each group occurs in one contiguous run.
+    local starts=sim.edgeStarts
+    if not starts then
+        starts={}
+        local seen,bySize={},{}
+        local first=1
+        while first<=#edges do
+            local group=edges[first][1].group
+            if seen[group] then starts={} break end
+            seen[group]=true
+            local last=first
+            while last<#edges and edges[last+1][1].group==group do last+=1 end
+            -- Share scratch only between equally sized runs. A large grid
+            -- should not have to be cleared for every small panel.
+            local size=last-first+1
+            if first==1 then
+                bySize[size]={grid=grid,buckets=buckets}
+            else
+                local pool=bySize[size] or {grid={},buckets={}}
+                bySize[size]=pool
+                starts[first]=pool
+            end
+            first=last+1
+        end
+        sim.edgeStarts=starts
+    end
+    local first,firstLong=1,1
     table.clear(grid)
     table.clear(long)
     local used=0
@@ -46,6 +74,12 @@ local function edgeContacts(sim)
     end
     for i,e in edges do
         local a,b=e[1],e[2]
+        local pool=starts[i]
+        if pool then
+            grid,buckets,used=pool.grid,pool.buckets,0
+            table.clear(grid)
+            first,firstLong=i,#long+1
+        end
         local pad=Vector3.one*(a.group.distance*.5)
         local lo=a.x:Min(a.old,b.x,b.old)-pad
         local hi=a.x:Max(a.old,b.x,b.old)+pad
@@ -54,11 +88,11 @@ local function edgeContacts(sim)
         local x,y,z=math.floor(lo.X/cell),math.floor(lo.Y/cell),math.floor(lo.Z/cell)
         local u,v,w=math.floor(hi.X/cell),math.floor(hi.Y/cell),math.floor(hi.Z/cell)
         if (u-x+1)*(v-y+1)*(w-z+1)>64 then
-            for j=1,i-1 do test(e,edges[j]) end
+            for j=first,i-1 do test(e,edges[j]) end
             table.insert(long,e)
             continue
         end
-        for _,f in long do test(e,f) end
+        for j=firstLong,#long do test(e,long[j]) end
         for j=x,u do
             for k=y,v do
                 local row=j*16777216+k*4096
@@ -172,14 +206,60 @@ local function querySurface(sim,node,p,lo,hi)
 end
 
 local function collideSurfaces(sim)
+    -- A point can move only in its own queries. Skip a block only if its
+    -- padded sweeps miss every refitted root, before any corrections.
+    local function clear(points,first,last,surfaces,pad)
+        local low,high
+        for i=first,last do
+            local p=points[i]
+            if p.pin<1 then
+                local old,x=p.old,p.x
+                if old~=old or x~=x then return false end
+                if not low then low,high=old,old end
+                low,high=low:Min(old):Min(x),high:Max(old):Max(x)
+            end
+        end
+        if not low then return nil end
+        local lo,hi=low-pad,high+pad
+        for _,surface in surfaces do
+            local min,max=surface.tree.lo,surface.tree.hi
+            if min.X>hi.X or min.Y>hi.Y or min.Z>hi.Z or max.X<lo.X or max.Y<lo.Y or max.Z<lo.Z then continue end
+            return false
+        end
+        return true
+    end
+
     local pad=Vector3.one*.012
-    for _,surface in sim.surfaces do
+    local points,surfaces=sim.points,sim.surfaces
+    for _,surface in surfaces do
         if surface.dirty then
             refit(surface.tree)
             surface.dirty=false
         end
-        for _,p in sim.points do
-            if p.pin<1 then querySurface(sim,surface.tree,p,p.old:Min(p.x)-pad,p.old:Max(p.x)+pad) end
+    end
+    -- Bound the wasted scan on dense cloth to one block.
+    local first=1
+    if #surfaces>=8 and #points>=128 then
+        for i=1,#points,32 do
+            local last=math.min(i+31,#points)
+            local miss=clear(points,i,last,surfaces,pad)
+            if miss==false then break end
+            if last==#points then return end
+            -- Keep array iteration for short, entirely pinned prefixes.
+            if miss or last>=#points/2 then first=last+1 end
+        end
+    end
+    for _,surface in surfaces do
+        local tree=surface.tree
+        if first==1 then
+            for _,p in points do
+                if p.pin<1 then querySurface(sim,tree,p,p.old:Min(p.x)-pad,p.old:Max(p.x)+pad) end
+            end
+        else
+            for i=first,#points do
+                local p=points[i]
+                if p.pin<1 then querySurface(sim,tree,p,p.old:Min(p.x)-pad,p.old:Max(p.x)+pad) end
+            end
         end
     end
 end

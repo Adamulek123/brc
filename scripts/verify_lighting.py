@@ -1,5 +1,6 @@
 """Blender-only, independent relighting of a static native fit and its GLB."""
 
+import hashlib
 import json
 import sys
 from math import radians
@@ -136,9 +137,35 @@ def compare(
     source_repeat_seed=None,
     diagnostic_bounces=None,
     angles=ANGLES,
+    shared=None,
 ):
-    rows = []
+    if (
+        source_repeat_seed is not None
+        or diagnostic_bounces is not None
+        or angles is not ANGLES
+    ):
+        shared = None
+    pairs = []
+    reused = {}
+    pending = {}
     for label in ("source", "module"):
+        if shared is not None:
+            # Only the standalone quality search opts in. Bind each image set
+            # to the actual input bytes before sharing it with another trial.
+            with Path(job[label]).open("rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+            if digest != job[label + "_sha256"]:
+                raise ValueError(f"{label} changed before rendering")
+            key = (label, digest, transparency, samples)
+            if key in shared:
+                reused[label], images, views = shared[key]
+                for name, data in images.items():
+                    with (work / name).open("xb") as file:
+                        file.write(data)
+                if label == "module":
+                    pairs = views
+                continue
+            images = {}
         repeat = label == "module" and source_repeat_seed is not None
         scene, lights, fill = setup_trial(
             samples, seed=source_repeat_seed if repeat else None, bounces=diagnostic_bounces
@@ -149,10 +176,19 @@ def compare(
         for path, source, view in render_views(
             scene, lights, fill, models, work, label, angles
         ):
+            if shared is not None:
+                images[path.name] = path.read_bytes()
             if label == "module":
-                iou, mae = measure(read_png(work / source), read_png(path))
-                view.update(iou=iou, color=mae, passed=iou >= 0.95 and mae <= 0.06)
-                rows.append(view)
+                pairs.append((path.name, source, view))
+        if shared is not None:
+            pending[key] = job["id"], images, tuple(pairs)
+
+    rows = []
+    for name, source, view in pairs:
+        iou, mae = measure(read_png(work / source), read_png(work / name))
+        rows.append(dict(view, iou=iou, color=mae, passed=iou >= 0.95 and mae <= 0.06))
+    if shared is not None:
+        shared.update(pending)
     return {
         "scope": (
             "bounce_diagnostic"
@@ -163,6 +199,7 @@ def compare(
             if transparency
             else "cycles_agx_rgba"
         ),
+        **({"renders_from": reused} if reused else {}),
         "samples": samples,
         "views": rows,
         "passed": all(item["passed"] for item in rows),
@@ -171,12 +208,20 @@ def compare(
 
 if __name__ == "__main__":
     root = Path(sys.argv[sys.argv.index("--") + 1])
-    for spec in json.loads((root / "lights.json").read_bytes()):
+    jobs = json.loads((root / "lights.json").read_bytes())
+    options = sys.argv[sys.argv.index("--") + 2 :]
+    shared = None
+    if "--share-quality-renders" in options:
+        if len(jobs) > 3 or len({job["source"] for job in jobs}) != 1:
+            raise ValueError("expected up to three fits of a single source")
+        shared = {}
+    for spec in jobs:
         destination = root / spec["id"]
         lighting = compare(
             spec,
             destination,
-            transparency="--straight-alpha" in sys.argv[sys.argv.index("--") + 2 :],
+            transparency="--straight-alpha" in options,
+            shared=shared,
         )
         with (destination / "lighting.json").open("x", encoding="utf-8") as file:
             json.dump(lighting, file, allow_nan=False)

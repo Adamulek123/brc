@@ -67,7 +67,10 @@ console.log(Object.keys(brc))
 
 ## Parallel work
 
-Use one owner per file, one Studio operator and the [queue](docs/workflow.md). Delegate only when authorized. For durable T3 tasks check capabilities and placement before `delegate_task`. Use the same committed local base. Require an orchestrator-guaranteed workspace path for worktrees. Otherwise assign disjoint shared edits if safe or report the limitation. Never create child checkouts by shell or prompt. Keep `target/` and `runs/` per checkout. No nested delegation.
+- Check `git rev-parse --show-toplevel` and `git status -sb`. On local `main`, use `t3_worktree_handoff` to move to an external worktree before editing unless the user directs otherwise. Preserve existing changes. Never reset automatically or nest worktrees.
+- Delegate only when authorized. Check capabilities and placement before `delegate_task`. Give each editor a separate T3 worktree from the same local commit (`isolation: "worktree"`). If unavailable, report the blocker. Never create child checkouts manually or delegate recursively.
+- Use one owner per file, one Studio operator and the [queue](docs/workflow.md). Keep `target/` and `runs/` per checkout.
+- Stage only task changes. Publish only with authorization. Finish authorized PRs or report the unpublished branch, HEAD SHA and reason.
 
 ### Communication between agents
 
