@@ -122,7 +122,8 @@ impl Fit {
         );
         ensure!(
             direct || self.has_extension("blend"),
-            "fit expects .glb or .blend"
+            "fit expects .glb or .blend, got {:?}. Export a static binary glTF (.glb) with embedded assets or save the Blender scene as .blend",
+            self.input
         );
         ensure!(
             (16..=6000).contains(&self.triangles),

@@ -255,7 +255,16 @@ fn plan<'a>(job: &'a Args, fit_input: &mut Option<(&'a Path, u64)>) -> Result<Va
     {
         bytes
     } else {
-        let metadata = fs::metadata(input).with_context(|| input.display().to_string())?;
+        let input_error = || {
+            if job.fit_search {
+                format!(
+                    "Cannot read input {input:?}. Check the path from the project directory and file permissions"
+                )
+            } else {
+                input.display().to_string()
+            }
+        };
+        let metadata = fs::metadata(input).with_context(input_error)?;
         if binary {
             ensure!(
                 metadata.len() <= crate::MAX_BINARY,
@@ -270,7 +279,7 @@ fn plan<'a>(job: &'a Args, fit_input: &mut Option<(&'a Path, u64)>) -> Result<Va
             "expected source file {}",
             input.display()
         );
-        fs::File::open(input).with_context(|| input.display().to_string())?;
+        fs::File::open(input).with_context(input_error)?;
         if job.fit_search {
             *fit_input = Some((input, metadata.len()));
         }
