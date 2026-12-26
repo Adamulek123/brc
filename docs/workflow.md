@@ -2,6 +2,21 @@
 
 Start with the same local main commit for each worker. The coordinator records the commit, clean status, assigned files, case and baseline. Keep runs local to each checkout. Store a durable comparison before deleting a worktree. No external coordination service is required.
 
+## Search a source tree in a persistent Node session
+
+For repeated regex searches from the checkout root, load this helper once in a Node 20+ REPL. Each query lists and reads the current files, so it sees edits without reindexing.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { searchSource } = await import(pathToFileURL("scripts/search-source.mjs").href)
+console.log(await searchSource("src", /fn (verify|validate)_/))
+console.log(await searchSource("scripts", /^def (verify_fit|compile_fit|verify_geometry|packet_cost)\(/))
+```
+
+Results include the path, one-based line number and matching text. Paths sort as JavaScript strings using the platform's path separator. Search `src` for Rust, `scripts` or `blender` for Python and `docs` for Markdown. Use a JavaScript regex without `g` or `y`. The search skips dot entries and symlinks, including a linked source folder, but does not apply Git ignore rules. An empty string means no matches.
+
+Use this only for the small trusted source trees. It reads matching file types in parallel, up to 256 files, and rejects results whose JavaScript string length exceeds 32,768. Use `rg` for large files, other extensions or ignore rules.
+
 ## Work in increasing cost order
 
 1. Reproduce the first miss with `target/release/brc --only burst --fail-fast --name before`. Inspect the JSON score and comparison strip. The raw quality command returns 1 for a measured miss. Finish the sequence to distinguish a position error from drift.
