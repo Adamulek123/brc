@@ -91,6 +91,7 @@ end
 local function indexParticles(frames)
     local indices = table.create(#frames)
     local previous,current,seen = {},{},{}
+    local misses,peak = 0,0
     for i,frame in frames do
         -- Keep the final hash for both the preceding interval and self-seeks.
         if not previous or i==#frames then
@@ -106,6 +107,7 @@ local function indexParticles(frames)
         -- Reuse the two ID arrays without clearing a peak-sized buffer on every frame.
         if #current>#frame then current = {} end
         for j,p in frame do current[j] = p[1] end
+        if #frame>peak then peak = #frame end
         local shift
         -- Compiler IDs are strings. Dense numeric keys already have cheap array lookups.
         if #current==#frame and (#frame==0 or type(current[1])=="string") then
@@ -113,14 +115,40 @@ local function indexParticles(frames)
         end
         if shift then
             indices[i] = shift
-            previous,current = current,previous
+            misses = 0
+        elseif misses<2 and #frame<=65535 and type(current[1])=="string" then
+            -- A gap can disturb both adjacent intervals. Rebuild the set so
+            -- the next uniform window can resume shifting. Bound clearing cost.
+            misses += 1
+            if peak>2*#frame then
+                seen,peak = {},#frame
+            else
+                table.clear(seen)
+            end
+            local unique = true
+            for j=1,#frame do
+                local id = current[j]
+                if seen[id] then unique = false end
+                seen[id] = j
+            end
+            -- One target slot per source, zero for absent IDs. Last ID wins.
+            local slots = buffer.create(2*#previous)
+            local write = buffer.writeu16
+            for j,id in previous do
+                write(slots,2*j-2,seen[id] or 0)
+            end
+            indices[i] = slots
+            -- A repeated source ID cannot be represented by a shift.
+            if not unique then current = nil end
         else
             -- Stop speculating on unordered data. Reuse the IDs already read.
             local row = {}
             for j,p in frame do row[current[j]] = p end
             indices[i] = row
             previous = nil
+            continue
         end
+        previous,current = current,previous
     end
     return indices
 end
@@ -471,7 +499,9 @@ local function player()
         active.visibleParticles = nil
         local count = 0
         local row = active.byId[b]
-        local shift = if type(row)=="number" then row else nil
+        local kind = type(row)
+        local shift = if kind=="number" then row else nil
+        local slots = if kind=="buffer" then row else nil
         local target = frames[b]
         for _, p in frames[a] do
             count += 1
@@ -487,7 +517,9 @@ local function player()
                 part.Parent = active.model
                 pool[count] = part
             end
-            local q = (if shift then target[count+shift] else row[p[1]]) or p
+            local q = (if shift then target[count+shift]
+                elseif slots then target[buffer.readu16(slots,2*count-2)]
+                else row[p[1]]) or p
             part.Size = Vector3.one * math.max(0.001,2*(p[5]+(q[5]-p[5])*t))
             part.Position = active.pivot*Vector3.new(p[2],p[3],p[4]):Lerp(Vector3.new(q[2],q[3],q[4]),t)
             part.Transparency = 0
