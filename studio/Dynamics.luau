@@ -5,6 +5,18 @@ local function frameOf(scene,v)
     return CFrame.fromMatrix(p,Vector3.new(v[1],v[5],v[9]).Unit,Vector3.new(v[2],v[6],v[10]).Unit)
 end
 
+-- Each decoded packet owns distinct joint tables. Only live native rigs
+-- should keep their converted poses alive, even if sampled handles remain.
+local nativeFrames=setmetatable({}, {__mode="kv"})
+local function poseFrames(scene,data)
+    local frames=nativeFrames[data]
+    if frames then return frames end
+    frames={}
+    for k,pose in data.poses do frames[k]=frameOf(scene,pose) end
+    nativeFrames[data]=table.freeze(frames)
+    return frames
+end
+
 local function skeleton(scene,skin,mesh)
     local byName,ordered,byIndex = {},{},{}
     for i,name in skin.names do byName[name]=i end
@@ -24,8 +36,7 @@ local function skeleton(scene,skin,mesh)
         bone.Name = label
         bone:SetAttribute("SourceJoint",name)
         bone.CFrame = parent and parent.rest:ToObjectSpace(rest) or rest
-        local record = {rest=rest,id=id,bone=bone,parent=parent,frames={}}
-        for k,pose in data.poses do record.frames[k]=frameOf(scene,pose) end
+        local record = {rest=rest,id=id,bone=bone,parent=parent,frames=poseFrames(scene,data)}
         byIndex[i]=record
         table.insert(ordered,record)
         return record
