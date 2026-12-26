@@ -5,12 +5,14 @@ import base64
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -352,6 +354,22 @@ class Parser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
+@contextmanager
+def workspace(parent):
+    if os.name != "nt":
+        with tempfile.TemporaryDirectory(prefix="verify-", dir=parent) as temp:
+            yield Path(temp).resolve()
+        return
+    # Windows TemporaryDirectory applies an owner-only ACL that excludes
+    # restricted tokens. Inherit the trusted project's permissions instead.
+    work = parent.resolve() / ("verify-" + secrets.token_hex(16))
+    work.mkdir()
+    try:
+        yield work
+    finally:
+        shutil.rmtree(work)
+
+
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("source", type=Path)
@@ -376,8 +394,8 @@ def main():
         args = parser.parse_args()
         scratch = ROOT / ".local"
         scratch.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="verify-", dir=scratch) as work:
-            reply = verify(args, Path(work))
+        with workspace(scratch) as work:
+            reply = verify(args, work)
     except INPUT_ERRORS as exc:
         reply = {"exit": 2, "error": f"{type(exc).__name__}: {exc}"}
     print(json.dumps(reply, allow_nan=False))

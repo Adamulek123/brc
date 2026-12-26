@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import production_suite as suite
+import verify_asset
 from bench_mobile import accepted
 from production_blend import distinct_faces
 from production_client import require_lighting
@@ -27,6 +28,16 @@ from production_suite import (
 
 
 class Production(unittest.TestCase):
+    def test_review_workspace_cleans_up_after_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            with self.assertRaisesRegex(RuntimeError, "render failed"):
+                with verify_asset.workspace(parent) as work:
+                    self.assertEqual(work.parent, parent.resolve())
+                    (work / "job.json").write_text("{}")
+                    raise RuntimeError("render failed")
+            self.assertEqual(list(parent.iterdir()), [])
+
     def test_only_checks_selected_files_and_the_whole_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
