@@ -381,6 +381,8 @@ def public_models(exe, repo):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions for glb materials checks")
     exe = Path(sys.argv[1]).resolve()
     cwd = Path.cwd()
     with tempfile.TemporaryDirectory(dir=cwd) as work:
