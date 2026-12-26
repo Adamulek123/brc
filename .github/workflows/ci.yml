@@ -37,6 +37,11 @@ jobs:
           echo 'CARGO_PROFILE_RELEASE_LTO=off' >> "$GITHUB_ENV"
           echo 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> "$GITHUB_ENV"
           echo 'CARGO_PROFILE_RELEASE_OPT_LEVEL=0' >> "$GITHUB_ENV"
+          # Speed up fixture hashing and PNG round trips in smoke tests.
+          mkdir -p .cargo
+          for crate in sha2 png fdeflate flate2 miniz_oxide zlib-rs; do
+            printf '\n[profile.release.package.%s]\nopt-level = 2\n' "$crate" >> .cargo/config.toml
+          done
           if [[ "$RUNNER_OS" == Windows ]]; then
             echo 'CARGO_PROFILE_RELEASE_INCREMENTAL=true' >> "$GITHUB_ENV"
           fi
@@ -89,29 +94,27 @@ jobs:
           exit "$status"
       - run: cargo fmt --check
         shell: bash
-      # Refresh compiler state on main when Rust or embedded files change.
-      # On edits, rustc can still reuse unchanged work from the same profile.
+      # Keep one rustc snapshot per Windows smoke profile and dependency set.
+      # rustc checks source changes. Cargo still builds and links the kit here.
       - name: Cache Windows incremental compilation on main
         if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with: &incremental-cache
-          key: audit-${{ github.run_id }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ hashFiles('src/**/*.rs', 'examples/**/*.rs', 'studio/**/*.luau', 'camera/cycles4.bin', 'cases.json', 'report.html', 'fixtures/shape/1.json') }}
-          restore-keys: |
-            incremental-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
-            audit-${{ github.run_id }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-
+        with: &incremental-cacheseed
+          key: incremental-libs1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
           path: target/release/incremental
       - name: Restore Windows incremental compilation without writing a branch cache
         if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name != 'workflow_dispatch'
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with: *incremental-cache
+        with: *incremental-cacheseed
       # Populate only after a green main smoke run. Keep BRC outputs and kits out.
       - name: Cache smoke dependencies on main
-        if: env.FULL != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: env.FULL != 'true' && github.event_name == 'workflow_dispatch'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           # A main cache is immutable. Rotate it when the smoke-only Cargo overrides change.
-          key: &smoke-key smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
-          path: &smoke-paths |
+          key: &smoke-keyseed smoke-libs1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          restore-keys: smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          path: &smoke-pathsseed |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
             target/release/build
@@ -121,14 +124,14 @@ jobs:
             target/release/.fingerprint/*
             !target/release/.fingerprint/brc-*
       - name: Reuse smoke dependencies without writing a branch cache
-        if: env.FULL != 'true' && github.event_name != 'push'
+        if: env.FULL != 'true' && github.event_name != 'workflow_dispatch'
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          key: *smoke-key
-          path: *smoke-paths
+          key: *smoke-keyseed
+          path: *smoke-pathsseed
           # Let locked Cargo reuse unchanged crates on a miss. Only main writes,
           # and it still builds each new dependency set from an empty target.
-          restore-keys: smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-
+          restore-keys: smoke-libs1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-
       - run: cargo clippy --release --all-targets --locked -- -D warnings
         shell: bash
       - run: cargo test --release --locked
@@ -173,8 +176,8 @@ jobs:
       - name: Audit the Windows x64 alpha and generate draft notes
         if: runner.os == 'Windows'
         run: python scripts/release.py target/dist > release-notes.md
-  pairs:
-    name: pairs ${{ matrix.platform }} trial-${{ matrix.trial }}
+  control:
+    name: control ${{ matrix.platform }} trial-${{ matrix.trial }}
     needs: seed
     strategy:
       fail-fast: false
@@ -197,14 +200,6 @@ jobs:
             blender: blender-4.5.17-windows-x64.zip
             digest: 282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d
           - trial: 3
-            platform: windows
-            runner: windows-latest
-            exe: brc-kit/brc.exe
-            installer: scripts/install.ps1
-            notes: release-notes.md
-            blender: blender-4.5.17-windows-x64.zip
-            digest: 282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d
-          - trial: 4
             platform: windows
             runner: windows-latest
             exe: brc-kit/brc.exe
@@ -280,13 +275,28 @@ jobs:
           exit "$status"
       - run: cargo fmt --check
         shell: bash
+      # Refresh compiler state on main when Rust or embedded files change.
+      # On edits, rustc can still reuse unchanged work from the same profile.
+      - name: Cache Windows incremental compilation on main
+        if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: &incremental-cachecontrol
+          fail-on-cache-miss: true
+          key: audit-51871872404-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ hashFiles('src/**/*.rs', 'examples/**/*.rs', 'studio/**/*.luau', 'camera/cycles4.bin', 'cases.json', 'report.html', 'fixtures/shape/1.json') }}
+          restore-keys: audit-51871872404-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-
+          path: target/release/incremental
+      - name: Restore Windows incremental compilation without writing a branch cache
+        if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name != 'push'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: *incremental-cachecontrol
+      # Populate only after a green main smoke run. Keep BRC outputs and kits out.
       - name: Cache smoke dependencies on main
         if: env.FULL != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           # A main cache is immutable. Rotate it when the smoke-only Cargo overrides change.
-          key: &paired-key smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
-          path: &paired-paths |
+          key: &smoke-keycontrol smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          path: &smoke-pathscontrol |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
             target/release/build
@@ -299,53 +309,199 @@ jobs:
         if: env.FULL != 'true' && github.event_name != 'push'
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          key: *paired-key
-          path: *paired-paths
+          fail-on-cache-miss: true
+          key: *smoke-keycontrol
+          path: *smoke-pathscontrol
           # Let locked Cargo reuse unchanged crates on a miss. Only main writes,
           # and it still builds each new dependency set from an empty target.
           restore-keys: smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-
-      - name: first fresh snapshot
-        if: matrix.trial > 2
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          fail-on-cache-miss: true
-          key: audit-${{ github.run_id }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ hashFiles('src/**/*.rs', 'examples/**/*.rs', 'studio/**/*.luau', 'camera/cycles4.bin', 'cases.json', 'report.html', 'fixtures/shape/1.json') }}
-          path: target/release/incremental
-      - name: first existing snapshot
-        if: matrix.trial <= 2
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          fail-on-cache-miss: true
-          key: incremental-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
-          path: target/release/incremental
       - run: cargo clippy --release --all-targets --locked -- -D warnings
         shell: bash
       - run: cargo test --release --locked
         shell: bash
       - run: cargo build --release --locked --bin brc
         shell: bash
-      - name: Set aside the first build and restore the same dependencies
+      - run: python scripts/package.py
         shell: bash
-        run: mv target target-first
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - name: Install Windows ZIP
+        if: runner.os == 'Windows'
+        run: |
+          $kit = (Get-ChildItem target/dist/*.zip).FullName
+          $hash = (Get-Content "$kit.sha256").Split(' ')[0]
+          ./scripts/install.ps1 $kit $hash
+      - name: Install Linux tarball
+        if: runner.os == 'Linux'
+        run: |
+          set -- target/dist/*.tar.gz
+          test "$#" -eq 1
+          kit=$1
+          sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")"
+      - name: Test installed CLI, JSON Lines, MCP, visual checks and scene packs
+        shell: bash
+        run: |
+          tests=(kit normal_fit project glb_materials)
+          if [[ "$FULL" == true ]]; then
+            tests+=(automation pack worker focus snapshot_profiles)
+          fi
+          for test in "${tests[@]}"; do
+            echo "Testing $test"
+            python "scripts/test_$test.py" "${{ matrix.exe }}"
+          done
+      - name: Pinned preview gate from installed kit
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$FULL" == true ]]; then flags+=(--all); fi
+          ./${{ matrix.exe }} --json "${flags[@]}" --brief --scores-only --against baselines/preview.json --name ci
+      - name: Check distribution contents and installer safeguards
+        shell: bash
+        run: python scripts/test_distribution.py brc-kit target/dist/brc-*-${{ matrix.platform }}-x86_64.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+      - name: Audit the Windows x64 alpha and generate draft notes
+        if: runner.os == 'Windows'
+        run: python scripts/release.py target/dist > release-notes.md
+  warm:
+    name: warm ${{ matrix.platform }} trial-${{ matrix.trial }}
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - trial: 1
+            platform: windows
+            runner: windows-latest
+            exe: brc-kit/brc.exe
+            installer: scripts/install.ps1
+            notes: release-notes.md
+            blender: blender-4.5.17-windows-x64.zip
+            digest: 282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d
+          - trial: 2
+            platform: windows
+            runner: windows-latest
+            exe: brc-kit/brc.exe
+            installer: scripts/install.ps1
+            notes: release-notes.md
+            blender: blender-4.5.17-windows-x64.zip
+            digest: 282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d
+          - trial: 3
+            platform: windows
+            runner: windows-latest
+            exe: brc-kit/brc.exe
+            installer: scripts/install.ps1
+            notes: release-notes.md
+            blender: blender-4.5.17-windows-x64.zip
+            digest: 282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fail-on-cache-miss: true
-          key: *paired-key
-          path: *paired-paths
-      - name: second fresh snapshot
-        if: matrix.trial <= 2
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
+          python-version: '3.12'
+      - name: Shorten smoke builds without changing release binaries
+        if: env.FULL != 'true'
+        shell: bash
+        run: |
+          echo 'CARGO_PROFILE_RELEASE_LTO=off' >> "$GITHUB_ENV"
+          echo 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> "$GITHUB_ENV"
+          echo 'CARGO_PROFILE_RELEASE_OPT_LEVEL=0' >> "$GITHUB_ENV"
+          # Speed up fixture hashing and PNG round trips in smoke tests.
+          mkdir -p .cargo
+          for crate in sha2 png fdeflate flate2 miniz_oxide zlib-rs; do
+            printf '\n[profile.release.package.%s]\nopt-level = 2\n' "$crate" >> .cargo/config.toml
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            echo 'CARGO_PROFILE_RELEASE_INCREMENTAL=true' >> "$GITHUB_ENV"
+          fi
+      - name: Validate release tag against Cargo version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python -c "import os, sys; sys.path.insert(0, 'scripts'); from release import TAG; sys.exit(0 if TAG == os.environ['GITHUB_REF_NAME'] else 'Expected ' + TAG)"
+      - name: Install Rust and run offline Python checks in parallel
+        shell: bash
+        run: |
+          # Only the detail review needs NumPy and Pillow. Allow the other
+          # fixture checks to run while pip and rustup download their inputs.
+          (
+            set -e
+            python -m pip install --disable-pip-version-check --no-compile numpy pillow
+            python scripts/test_detail_review.py
+          ) &
+          details=$!
+          (
+            set -e
+            python scripts/test_mobile_suite.py
+            python scripts/test_production.py
+            python scripts/test_quality_fit.py
+            python scripts/test_edge_client.py
+            python scripts/test_phone_probe.py
+            python scripts/showcase_page.py --check
+          ) &
+          checks=$!
+          status=0
+          install_rust() {
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --no-self-update || return 1
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              cargo clippy --version && "$(rustup which clippy-driver)" --version
+            fi
+          }
+          if ! install_rust; then
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              # An interrupted extraction can leave rustup reporting success with
+              # missing Clippy binaries. Retry only setup in a clean toolchain home.
+              echo "::warning::Incomplete Rust installation. Retrying once in a fresh directory."
+              RUSTUP_HOME=$(mktemp -d "$RUNNER_TEMP/rustup.XXXXXXXX")
+              export RUSTUP_HOME
+              echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+              install_rust || status=$?
+            else
+              status=1
+            fi
+          fi
+          wait "$checks" || status=$?
+          wait "$details" || status=$?
+          exit "$status"
+      - run: cargo fmt --check
+        shell: bash
+      # Keep one rustc snapshot per Windows smoke profile and dependency set.
+      # rustc checks source changes. Cargo still builds and links the kit here.
+      - name: Cache Windows incremental compilation on main
+        if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: &incremental-cachewarm
           fail-on-cache-miss: true
-          key: audit-${{ github.run_id }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ hashFiles('src/**/*.rs', 'examples/**/*.rs', 'studio/**/*.luau', 'camera/cycles4.bin', 'cases.json', 'report.html', 'fixtures/shape/1.json') }}
+          key: incremental-libs1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
           path: target/release/incremental
-      - name: second existing snapshot
-        if: matrix.trial > 2
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - name: Restore Windows incremental compilation without writing a branch cache
+        if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name != 'push'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: *incremental-cachewarm
+      # Populate only after a green main smoke run. Keep BRC outputs and kits out.
+      - name: Cache smoke dependencies on main
+        if: env.FULL != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          # A main cache is immutable. Rotate it when the smoke-only Cargo overrides change.
+          key: &smoke-keywarm smoke-libs1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          path: &smoke-pathswarm |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target/release/build
+            target/release/deps/*
+            !target/release/deps/brc*
+            !target/release/deps/libbrc*
+            target/release/.fingerprint/*
+            !target/release/.fingerprint/brc-*
+      - name: Reuse smoke dependencies without writing a branch cache
+        if: env.FULL != 'true' && github.event_name != 'push'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           fail-on-cache-miss: true
-          key: incremental-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
-          path: target/release/incremental
+          key: *smoke-keywarm
+          path: *smoke-pathswarm
+          # Let locked Cargo reuse unchanged crates on a miss. Only main writes,
+          # and it still builds each new dependency set from an empty target.
+          restore-keys: smoke-libs1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-
       - run: cargo clippy --release --all-targets --locked -- -D warnings
         shell: bash
       - run: cargo test --release --locked
