@@ -65,6 +65,66 @@ local function needsPlayback(track,samples)
     return false
 end
 
+-- Only adjacent samples interpolate. For a rolling window of unique IDs,
+-- check the entire overlap and ensure no new ID matches a dropped slot.
+local function particleShift(previous,current,seen)
+    local offset = 0
+    if #previous>0 and #current>0 then
+        local first = table.find(previous,current[1])
+        if not first then return nil end
+        offset = first-1
+    end
+    local overlap = math.min(#previous-offset,#current)
+    for j=1,overlap do
+        if previous[j+offset]~=current[j] then return nil end
+    end
+    for j=overlap+1,#current do
+        local id = current[j]
+        if seen[id] then return nil end
+        seen[id] = true
+    end
+    for j=1,offset do seen[previous[j]] = nil end
+    for j=offset+overlap+1,#previous do seen[previous[j]] = nil end
+    return -offset
+end
+
+local function indexParticles(frames)
+    local indices = table.create(#frames)
+    local previous,current,seen = {},{},{}
+    for i,frame in frames do
+        -- Keep the final hash for both the preceding interval and self-seeks.
+        if not previous or i==#frames then
+            local row = {}
+            for _,p in frame do row[p[1]] = p end
+            indices[i] = row
+            continue
+        end
+        if #previous==0 and next(frame)==nil then
+            indices[i] = 0
+            continue
+        end
+        -- Reuse the two ID arrays without clearing a peak-sized buffer on every frame.
+        if #current>#frame then current = {} end
+        for j,p in frame do current[j] = p[1] end
+        local shift
+        -- Compiler IDs are strings. Dense numeric keys already have cheap array lookups.
+        if #current==#frame and (#frame==0 or type(current[1])=="string") then
+            shift = particleShift(previous,current,seen)
+        end
+        if shift then
+            indices[i] = shift
+            previous,current = current,previous
+        else
+            -- Stop speculating on unordered data. Reuse the IDs already read.
+            local row = {}
+            for j,p in frame do row[current[j]] = p end
+            indices[i] = row
+            previous = nil
+        end
+    end
+    return indices
+end
+
 local function player()
     local active,mounting
     local function abandoned()
@@ -127,7 +187,19 @@ local function player()
     local function illuminate(fit,image,size,base)
         local origin=Vector3.new(table.unpack(fit.origin))
         local x,y=Vector3.new(table.unpack(fit.x)),Vector3.new(table.unpack(fit.y))
-        local kernels,lobes=decode(fit.kernels),decode(fit.lobes)
+        -- The module's decode function is a key no JSON packet can supply.
+        -- Each immutable fit has one color map. Only live refresh callbacks
+        -- keep its decoded inputs alive. Writable pixels stay per image.
+        local shared=fit[decode]
+        if not shared then
+            shared=setmetatable({}, {__mode="v"})
+            fit[decode]=shared
+        end
+        if type(base)~="buffer" then base=shared.base or decode(base) end
+        local kernels=shared.kernels or decode(fit.kernels)
+        local lobes=shared.lobes or decode(fit.lobes)
+        shared.base,shared.kernels,shared.lobes=base,kernels,lobes
+
         local function reconstruct(pixels,phase)
             buffer.copy(pixels,0,base)
             for i=0,buffer.len(lobes)-9,9 do
@@ -145,13 +217,6 @@ local function player()
         end
         local pixels=buffer.create(buffer.len(base))
         local canAllocate=buffer.len(lobes)>0 and buffer.len(base)<=1024*1024
-        -- The module's decode function is a key no JSON packet can supply.
-        -- Borrow only the last uploaded atlas while its owner holds it.
-        local shared=fit[decode]
-        if not shared then
-            shared=setmetatable({}, {__mode="v"})
-            fit[decode]=shared
-        end
         local last,previous,spare
         local function refresh()
             local camera=workspace.CurrentCamera
@@ -197,10 +262,10 @@ local function player()
             local size = Vector2.new(map.size, map.size)
             local image = own(Assets:CreateEditableImage({Size=size}),name)
             local rgba=map.rgba
-            if type(rgba)~="buffer" then rgba=decode(rgba) end
             if scene.lighting and name=="ColorMap" then
                 illuminate(scene.lighting,image,size,rgba)
             else
+                if type(rgba)~="buffer" then rgba=decode(rgba) end
                 image:WritePixelsBuffer(Vector2.zero,size,rgba)
                 -- After a successful private upload, keep large maps decoded
                 -- in place. Equal strings can share storage, so leave them
@@ -306,7 +371,7 @@ local function player()
         local singlePose = static and next(source.poses,1)==nil
         -- Native playback moves bones, but cloth and mesh colliders still
         -- need vertex IDs when the solver starts.
-        local constructionOnly = not active.shared and (singlePose or (skin and not source.cloth and not source.mesh_collider))
+        local constructionOnly = (not active.shared and singlePose) or (skin and not source.cloth and not source.mesh_collider)
         local initialPose = if constructionOnly then nil else bytes
         local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=initialPose,last=initialPose}
         -- Bound EditableMesh allocations even when simplification preserves many seams.
@@ -401,9 +466,13 @@ local function player()
     local function particles(a,b,t)
         local pool,frames = active.pool,active.scene.particles
         local previous = active.visibleParticles or #pool
+        if previous==0 and #frames[a]==0 then return end
         -- If an update fails midway, the next seek must check the whole pool.
         active.visibleParticles = nil
         local count = 0
+        local row = active.byId[b]
+        local shift = if type(row)=="number" then row else nil
+        local target = frames[b]
         for _, p in frames[a] do
             count += 1
             local part = pool[count]
@@ -418,7 +487,7 @@ local function player()
                 part.Parent = active.model
                 pool[count] = part
             end
-            local q = active.byId[b][p[1]] or p
+            local q = (if shift then target[count+shift] else row[p[1]]) or p
             part.Size = Vector3.one * math.max(0.001,2*(p[5]+(q[5]-p[5])*t))
             part.Position = active.pivot*Vector3.new(p[2],p[3],p[4]):Lerp(Vector3.new(q[2],q[3],q[4]),t)
             part.Transparency = 0
@@ -491,12 +560,7 @@ local function player()
         end
         local indices = scene[particleIndex]
         if not indices then
-            indices = table.create(#scene.particles)
-            for i, frame in scene.particles do
-                local row = {}
-                for _,p in frame do row[p[1]] = p end
-                indices[i] = row
-            end
+            indices = indexParticles(scene.particles)
             -- Publish only after every frame succeeds, so a failed mount can retry.
             scene[particleIndex] = indices
         end

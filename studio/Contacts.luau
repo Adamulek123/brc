@@ -402,8 +402,18 @@ local function selfCollide(sim)
         local hi=(a.x:Max(b.x,c.x)+pad)/cell
         local size=hi-lo
         if size.X>12 or size.Y>12 or size.Z>12 then
-            -- Bound grid traversal for an unusually stretched triangle.
-            for _,p in sim.points do separate(sim,p,a,b,c,u,v,n,old) end
+            -- Group membership is fixed after welding. Index once on the first
+            -- oversized face, preserving point order for in-place corrections.
+            if not a.group.points then
+                for _,p in sim.points do
+                    local group=p.group
+                    if group then
+                        group.points=group.points or {}
+                        table.insert(group.points,p)
+                    end
+                end
+            end
+            for _,p in a.group.points do separate(sim,p,a,b,c,u,v,n,old) end
             continue
         end
         for i=math.floor(lo.X),math.floor(hi.X) do

@@ -86,6 +86,7 @@ local function clothState(scene,tracks,level,opts)
         end
     end
     local groups={}
+    local allPinned=true
     local length,count,fixedLinks=0,0,0
     local objects,edges={},{}
     local function edge(a,b,opposite)
@@ -135,6 +136,7 @@ local function clothState(scene,tracks,level,opts)
                 if not point then
                     local x=piece.mesh:GetPosition(v.id)
                     point={rest=x,x=x,old=x,pin=info[2],refs={},index=#sim.points+1}
+                    if point.pin~=1 then allPinned=false end
                     point.group=groups[src.name]
                     point.target=x
                     if point.pin>0 and opts.animatedPins~=false then
@@ -160,6 +162,8 @@ local function clothState(scene,tracks,level,opts)
     end
     if count>0 then sim.cell=math.max(0.001,length/count*1.35) end
     sim.linkCount=#sim.links+fixedLinks
+    -- Targets animate, but pin weights are fixed for the lifetime of the cloth.
+    sim.iterations=if allPinned and #sim.points>0 then 0 else 5
     return sim
 end
 
@@ -177,7 +181,13 @@ local function stepCloth(sim,seconds,advance)
             p.x=(x+(x-p.old)*0.989+accel):Lerp(p.target,p.pin)
             p.old=x
         end
-        for iteration=1,5 do
+        if sim.iterations==0 and sim.cell then
+            -- The skipped self-contact grid would reject a NaN key before upload.
+            for _,p in sim.points do
+                if p.group and p.x~=p.x then error("NaN in self-contact position") end
+            end
+        end
+        for iteration=1,sim.iterations do
             for _,e in sim.links do
                 local a,b=e[1],e[2]
                 local d=b.x-a.x

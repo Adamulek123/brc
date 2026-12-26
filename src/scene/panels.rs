@@ -193,7 +193,11 @@ fn same_paint(a: &Grid, b: &Grid, uv: &[[f32; 2]], sample: &impl Fn([f32; 2]) ->
     };
     const SIDE: usize = 32;
     let mut rgb = 0;
-    let mut glow = 0;
+    let mut glow_error = 0;
+    let mut delta = 0i64;
+    let mut squared = 0i64;
+    let mut sums = [[0i64; 3]; 2];
+    let mut energy = [0i64; 2];
     let mut alpha = 0;
     let mut bias = 0i32;
     for y in 0..SIDE {
@@ -205,14 +209,37 @@ fn same_paint(a: &Grid, b: &Grid, uv: &[[f32; 2]], sample: &impl Fn([f32; 2]) ->
             let (back, back_glow) = sample([remap(0, t.x), remap(1, t.y)]);
             for k in 0..3 {
                 rgb += usize::from(front[k].abs_diff(back[k]));
-                glow += usize::from(front_glow[k].abs_diff(back_glow[k]));
+                let d = i64::from(front_glow[k]) - i64::from(back_glow[k]);
+                glow_error += d.abs();
+                delta += d;
+                squared += d * d;
+                for (i, value) in [front_glow[k], back_glow[k]].into_iter().enumerate() {
+                    let v = i64::from(value);
+                    sums[i][k] += v;
+                    energy[i] += v * v;
+                }
             }
             alpha += usize::from(front[3].abs_diff(back[3]));
             bias += i32::from(front[3]) - i32::from(back[3]);
         }
     }
+    const PIXELS: i64 = (SIDE * SIDE) as i64;
+    const N: i64 = 3 * PIXELS;
+    const TOLERANCE: i64 = 6;
+    // The inside of a lit shell can add a neutral glow floor. Share its
+    // outward paint only when both sides carry the same detailed pattern.
+    // Bound the offset to one tolerance per face, then check the RMS
+    // residual against the original tolerance. Compute spatial variance
+    // per channel so a flat tint cannot count as detail.
+    const MAX_OFFSET: i64 = 2 * TOLERANCE;
+    let same_pattern = (0..3).all(|k| (sums[0][k] - sums[1][k]).abs() <= MAX_OFFSET * PIXELS)
+        && N * squared - delta * delta <= (TOLERANCE * N).pow(2)
+        && (0..2).all(|i| {
+            PIXELS * energy[i] - sums[i].iter().map(|s| s * s).sum::<i64>()
+                > MAX_OFFSET.pow(2) * N * PIXELS
+        });
     rgb <= SIDE * SIDE * 3 * 6
-        && glow <= SIDE * SIDE * 3 * 6
+        && (glow_error <= N * TOLERANCE || same_pattern)
         && alpha <= SIDE * SIDE * 6
         && bias.unsigned_abs() as usize <= SIDE * SIDE * 2
 }
@@ -580,6 +607,31 @@ mod tests {
         let plain = |_| ([127, 164, 255, 255], [0; 3]);
         let gradient = |x: f32| ([(x * 600.).round() as u8, 164, 255, 255], [0; 3]);
         let plan = Plan::new(&indices, &vertices, &uv, |[x, _]| gradient(x.min(1. - x))).unwrap();
+        let lit_pair = |offset: [u8; 3], patterned: bool, mirrored: bool| {
+            Plan::new(&indices, &vertices, &uv, |[x, _]| {
+                let t = if x < 0.5 {
+                    x
+                } else if mirrored {
+                    1. - x
+                } else {
+                    x - 0.6
+                };
+                let light = if patterned {
+                    (t * 400.).round() as u8
+                } else {
+                    0
+                };
+                (
+                    plain([x, 0.]).0,
+                    offset.map(|v| light + if x > 0.5 { v } else { 0 }),
+                )
+            })
+        };
+        assert!(lit_pair([10; 3], true, true).is_some());
+        assert!(lit_pair([10; 3], false, true).is_none());
+        assert!(lit_pair([10; 3], true, false).is_none());
+        assert!(lit_pair([32; 3], true, true).is_none());
+        assert!(lit_pair([20, 8, 8], true, true).is_none());
         // Both charts have the same mean. Only mirrored gradients match.
         assert!(
             Plan::new(&indices, &vertices, &uv, |[x, _]| {
