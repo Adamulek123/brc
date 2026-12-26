@@ -49,9 +49,8 @@ end
 
 -- Decoded keys are immutable. Reuse successful scans without keeping packets alive.
 local constantKeys=setmetatable({}, {__mode="k"})
-local function needsPlayback(track,samples)
-    local source=track.source
-    if track.collider or source.skin or source.cloth or source.mesh_collider or #source.poses~=1 then
+local function needsPlayback(source,samples)
+    if source.skin or source.cloth or source.mesh_collider or #source.poses~=1 then
         return true
     end
     -- Leave malformed keys on the normal seek path so errors still surface.
@@ -291,9 +290,27 @@ local function player()
         return surface
     end
 
-    local function appearance(scene)
+    local function canShare(scene,opts)
         -- Fitted turntables need private writable textures for each camera.
-        if not scene.rig then return createSurface(scene) end
+        if scene.lighting then return false end
+        if scene.rig then return true end
+        -- Require read-only use even when a sibling already populated the pool.
+        if opts.shareStatic~=true or opts.live then return false end
+        if scene[active.slot] then return true end
+        if next(scene.bones or {}) or next(scene.obstacles or {}) or next(scene.colliders or {}) then return false end
+        for _,frame in scene.particles do
+            if next(frame) then return false end
+        end
+        for _,source in scene.parts do
+            if needsPlayback(source,#scene.times) or next(source.poses,1) or #source.keys~=#scene.times then
+                return false
+            end
+        end
+        return true
+    end
+
+    local function appearance(scene,opts)
+        if not canShare(scene,opts) then return createSurface(scene) end
         -- Reserve before waiting so even an immediate clear by the builder
         -- cannot destroy resources still needed by another mount.
         local shared=scene[active.slot] or {count=0,resources={},levels={}}
@@ -547,7 +564,7 @@ local function player()
         active = {scene=scene,level=level,resources={},model=Instance.new("Model"),tracks={},pool={},
             freezeStatic=opts.freezeStatic,slot=opts.freezeStatic and "frozen" or "shared",
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
-        local surface = appearance(scene)
+        local surface = appearance(scene,opts)
         if coroutine.status(caller)=="dead" then return end
         mountLamps(active,opts)
         for _,src in scene.parts do
@@ -597,7 +614,7 @@ local function player()
         local tracks=active.tracks
         local count=0
         for i,track in tracks do
-            if needsPlayback(track,#scene.times) then
+            if track.collider or needsPlayback(track.source,#scene.times) then
                 count+=1
                 if count~=i then tracks[count]=track end
             end
