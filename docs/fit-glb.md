@@ -52,6 +52,14 @@ These example limits apply to the emitted module. Get the policy from the game. 
 
 For several assets or multiple budgets, [group GLB fits](agents.md#fit-an-asset-pack). For repeated saved-frame builds, [keep Blender open](agents.md#repeat-blender-fits) when the host can retain the idle scene.
 
+## Check five source views
+
+Use `brc optimize prop.glb --target roblox-mobile --multi-angle --json` or add `--multi-angle` to a static GLB fit. The option requires a generated lit control and conflicts with `--fast`, `--budget-only` and `--reference`. The default remains one lit view.
+
+Candidates that pass the budget and lit check must also match the decoded GLB in five 512×512 orthographic views. Each needs silhouette IoU ≥ 0.95 and mean absolute sRGB error ≤ 0.06 over shared pixels. Black counts as covered. The plan lists directions and fixed fallbacks for empty edge-on projections. A failed view stops that candidate before module output. Its direction and scores appear in `multi_angle.views` on the candidate and in the manifest comparison.
+
+These extra CPU renders treat surfaces as opaque and compare base color. They share the importer and its texture limits. Use the [independent verifier](verify-asset.md) for sign-off and inspect transparency, lighting and fine detail separately.
+
 ## Check dark surfaces
 
 The default lit comparison estimates foreground by brightness. On a dark asset a small change in shading can move many pixels across that cutoff. Use `--coverage-control` on `brc fit` or `"coverage_control":true` in a fit request to measure the silhouette from the renderer's four covered samples per pixel. Choose the comparison method before testing. This option requires an automatic control and conflicts with both `reference` and `budget_only`.

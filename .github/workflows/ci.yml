@@ -196,7 +196,7 @@ jobs:
       - name: Test installed CLI, JSON Lines, MCP, visual checks and scene packs
         shell: bash
         run: |
-          tests=(kit normal_fit project glb_materials)
+          tests=(kit normal_fit project glb_materials multi_angle)
           if [[ "$FULL" == true ]]; then
             tests+=(automation pack worker focus snapshot_profiles)
           fi

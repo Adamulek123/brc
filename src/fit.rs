@@ -32,6 +32,10 @@ pub(super) struct Fit {
     #[arg(long, conflicts_with_all = ["budget_only", "reference"])]
     #[serde(default)]
     coverage_control: bool,
+    /// Also compare five opaque silhouette and base-color views against the decoded GLB.
+    #[arg(long, conflicts_with_all = ["budget_only", "reference"])]
+    #[serde(default)]
+    multi_angle: bool,
     /// Redistribute texture space and preserve attached details for native GLBs.
     #[arg(long)]
     #[serde(default)]
@@ -87,6 +91,7 @@ pub(super) fn schema(mcp: bool) -> Value {
         "reference":{"type":"string","description":"Optional opaque 256px first lit PNG, replaces internal comparison"},
         "budget_only":{"type":"boolean","default":false,"description":"Disable visual scoring. Incompatible with reference."},
         "coverage_control":{"type":"boolean","default":false,"description":"Use raster coverage and lit RGB for automatic comparison of dark surfaces. Incompatible with reference and budget_only."},
+        "multi_angle":{"type":"boolean","default":false,"description":"Also check five opaque GLB views. Requires a generated control and conflicts with reference and budget_only."},
         "adaptive":{"type":"boolean","default":false,"description":"Use detail-aware allocation for static GLBs."},
         "bake_normals":{"type":"boolean","default":false,"description":"Transfer source normals on eligible reduced surfaces. Requires adaptive. Can increase texture bytes."},
         "plan":{"type":"boolean","default":false,"description":"Validate only, no writes or measured verdict"}
@@ -103,6 +108,10 @@ impl Fit {
     fn validate(&self) -> Result<bool> {
         ensure!(self.input.to_str().is_some(), "input path must be UTF-8");
         let direct = self.has_extension("glb");
+        ensure!(
+            !self.multi_angle || (direct && !self.budget_only && self.reference.is_none()),
+            "multi_angle requires a static GLB and generated control (no fast, budget_only or reference)"
+        );
         ensure!(
             !self.bake_normals || self.adaptive,
             "bake_normals requires adaptive"
@@ -224,6 +233,9 @@ impl Fit {
             "visual":if self.coverage_control {"coverage_control"} else if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
             "reference":self.reference,"gate_passed":null,"resource_passed":null,
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
+        if self.multi_angle {
+            report["multi_angle"] = scene::angles::policy();
+        }
         if self.automatic {
             report["optimization"] = json!({
                 "layout": if self.adaptive {"adaptive"} else if direct {"standard"} else {"blender"},
@@ -241,8 +253,19 @@ impl Fit {
         if self.bake_normals {
             report["bake_normals"] = true.into();
         }
+        let packet_refit = (self.automatic
+            && self.adaptive
+            && self.coverage_control
+            && self.packet_bytes <= 3_200_000
+            && self.triangles >= 64
+            && self.texture_bytes >= 65_536)
+            .then_some(self.packet_bytes);
         if self.plan {
             report["plan"] = plan;
+            if packet_refit.is_some() {
+                report["plan"]["packet_refit"] =
+                    json!({"max_extra_trials":1,"min_triangle_fraction":0.75,"min_atlas_size":128});
+            }
             report["plan"]["source_evaluations"] = json!(1);
             report["plan"]["control"] = json!(control);
             if self.automatic && self.bake_normals {
@@ -261,7 +284,15 @@ impl Fit {
             }
             return Ok(report);
         }
-        scene::fit_profiles(jobs, &self.input, &mut report, brief, blender, group)?;
+        scene::fit_profiles(
+            jobs,
+            &self.input,
+            &mut report,
+            brief,
+            blender,
+            group,
+            packet_refit,
+        )?;
         report["ms"] = json!((start.elapsed() + group.take_preparation()).as_millis());
         Ok(report)
     }

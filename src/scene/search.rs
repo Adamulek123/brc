@@ -1,6 +1,7 @@
 //! Fit jobs share only this request's decoded GLB or evaluated Blender stages.
 use super::*;
 use std::path::PathBuf;
+mod refine;
 
 // Cluster compatible draws without crossing potentially coincident surfaces.
 // Bounds come from the actual quantized positions. A one-unit guard absorbs
@@ -180,6 +181,8 @@ pub(super) struct Scratch {
     pub control_image: Option<Image>,
     pub control_mask: Vec<u8>,
     pub automatic: bool,
+    pub multi_angle: bool,
+    pub angles: Option<angles::Controls>,
     // At most one successful comparison for each of the four fit sizes.
     pub passes: std::collections::BTreeMap<usize, (String, Value)>,
     pub geometry: std::collections::BTreeMap<usize, Geometry>,
@@ -247,6 +250,7 @@ pub(crate) fn fit_profiles(
     brief: bool,
     blender: Option<&mut Blender>,
     group: &mut FitGroup,
+    mut packet_refit: Option<u64>,
 ) -> Result<()> {
     let mut stages = std::collections::BTreeMap::new();
     let mut batch_ms = 0;
@@ -294,13 +298,31 @@ pub(crate) fn fit_profiles(
     let scratch = &mut group.scratch;
     scratch.automatic = jobs[0].fit_baseline;
     let auto = report.get("optimization").is_some();
+    let multi_angle = report.get("multi_angle").is_some();
+    if multi_angle && scratch.angles.is_none() {
+        scratch.angles = Some(
+            source
+                .context("missing GLB source")?
+                .scene
+                .angle_controls()?,
+        );
+    }
+    if multi_angle != scratch.multi_angle {
+        // A dark coverage control must pass ordinary blank-image validation
+        // again when a batch switches back to a single-view fit.
+        scratch.control_image = None;
+        scratch.multi_angle = multi_angle;
+    }
     let mut retry = false;
-    for mut job in jobs {
+    let mut pending = None;
+    let mut held: Option<refine::Candidate> = None;
+    let mut jobs = jobs.into_iter().map(|job| (job, false));
+    while let Some((mut job, refining)) = pending.take().or_else(|| jobs.next()) {
         let size = job.atlas_size.unwrap();
         let budget = job.budget.unwrap();
         let baseline = job.fit_baseline;
         let fallback = auto && job.fit_adaptive && !baseline && !job.fit_bake_normals;
-        if fallback && !retry {
+        if fallback && !retry && !refining {
             continue;
         }
         retry = false;
@@ -320,6 +342,12 @@ pub(crate) fn fit_profiles(
             continue;
         }
         let dir = output_dir(job.name.clone())?;
+        // A passing refit must compete with the first ordinary winner. Defer
+        // writing either module until both searches have finished.
+        let comparing = refining || held.is_some();
+        if comparing {
+            scratch.packed = Some(String::new());
+        }
         let mut result = if baseline && let Some((saved, png)) = &scratch.control {
             let path = dir.join("first-lit.png");
             fs::write(&path, png)?;
@@ -334,27 +362,38 @@ pub(crate) fn fit_profiles(
                 Prepared::Blender(dir, batch_ms, None, digest.clone())
             };
             job.fit_reference = reference.clone();
-            compile_profile(job, input, prepared, scratch)?
+            compile_profile(&job, input, prepared, scratch)?
         };
         if baseline {
             let path = PathBuf::from(result["reference"].as_str().context("missing control")?);
             if scratch.control_image.is_none() {
-                scratch.control_image = Some(if auto && report["visual"] == "coverage_control" {
-                    ensure!(
-                        scratch.control_mask.iter().any(|&v| v != 0),
-                        "empty control geometry"
-                    );
-                    Image::reference(&path)?
-                } else {
-                    crate::agent::reference(&path).context(
+                scratch.control_image = Some(
+                    if (auto || multi_angle) && report["visual"] == "coverage_control" {
+                        ensure!(
+                            scratch.control_mask.iter().any(|&v| v != 0),
+                            "empty control geometry"
+                        );
+                        Image::reference(&path)?
+                    } else {
+                        crate::agent::reference(&path).context(
                     "control view is blank, supply a reference or explicitly choose budget_only",
                 )?
-                });
+                    },
+                );
             }
             reference = Some(path);
             report["control"] = result;
             continue;
         }
+        let deferred = if comparing {
+            scratch
+                .packed
+                .take()
+                .filter(|data| !data.is_empty())
+                .map(|data| (data, result.clone()))
+        } else {
+            None
+        };
         eligible |= result["resources"]["passed"] == true;
         if auto {
             let issues = result["issues"]
@@ -367,7 +406,7 @@ pub(crate) fn fit_profiles(
             let anchors = has("attachment_anchors");
             let hollow = has("hollow_glass_proxy");
             let strips = has("directional_texture_strips");
-            retry = transferred && !fallback && !result["game_module"].is_string();
+            retry = !refining && transferred && !fallback && !result["studio_key"].is_string();
             let metrics = &result["comparison"]["metrics"];
             // A single control view cannot clear transmission, small text or occlusion.
             // Surface borderline scores without changing the caller's acceptance limits.
@@ -390,12 +429,20 @@ pub(crate) fn fit_profiles(
                 "directional_strips":strips,
                 "review_fine_detail": has("protected_label_tiles") || has("component_proxies")
                     || has("repeat_relief") || has("paired_uv_panels")
-                    || strips || anchors || outlines
+                    || strips || anchors || outlines || has("crossbar_geometry") || has("periodic_sheet")
                     || issues.iter().any(|i| i["channel"] == "Sheen Weight"),
                 "review_other_angles": marginal || report["visual"] == "disabled",
                 "review_transparency": glazing || hollow || has("paired_sheet")
                     || issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
             });
+        }
+        if refining {
+            row["decisions"]["packet_refit"] = true.into();
+            if job.fit_compact_uv {
+                row["decisions"]["compact_uv"] = true.into();
+            } else {
+                scratch.geometry.remove(&budget);
+            }
         }
         row["actual"] = result["resources"]["actual"].take();
         row["violations"] = result["resources"]["violations"].take();
@@ -405,7 +452,7 @@ pub(crate) fn fit_profiles(
             .get_mut("metrics")
             .map(Value::take)
             .unwrap_or_default();
-        for key in ["brightness", "coverage"] {
+        for key in ["brightness", "coverage", "multi_angle"] {
             if let Some(value) = comparison.get_mut(key) {
                 row[key] = value.take();
             }
@@ -426,6 +473,22 @@ pub(crate) fn fit_profiles(
                 row[key] = v.take();
             }
         }
+        if let Some((data, manifest)) = deferred {
+            let candidate = refine::Candidate {
+                row,
+                data,
+                manifest,
+            };
+            if refining {
+                held = Some(candidate);
+                continue;
+            }
+            let detail = held.take().context("missing refit candidate")?;
+            let (winner, alternate) = detail.choose(candidate);
+            candidates.push(alternate);
+            held = Some(winner);
+            break;
+        }
         if row["module"].is_string() || scratch.packed.as_ref().is_some_and(|p| !p.is_empty()) {
             selected = row;
             if !brief {
@@ -433,7 +496,23 @@ pub(crate) fn fit_profiles(
             }
             break;
         }
+        if !retry
+            && let Some(cap) = packet_refit
+            && let Some(target) = refine::target(&row, cap)
+            && source.is_some_and(|s| s.scene.check_size(size / 2).is_ok())
+        {
+            refine::configure(&mut job, &row, target);
+            job.name = job.name.map(|n| format!("{n}-refit"));
+            pending = Some((job, true));
+            packet_refit = None;
+        }
         candidates.push(row);
+    }
+    if let Some(winner) = held {
+        selected = winner.publish()?;
+        if !brief {
+            candidates.push(selected.clone());
+        }
     }
     report["resource_passed"] = eligible.into();
     if eligible && reference.is_some() {

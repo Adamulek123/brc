@@ -102,6 +102,9 @@ pub(super) enum Tool {
         /// Draft the first budget-compliant module without visual scoring or normal transfer.
         #[arg(long)]
         fast: bool,
+        /// Require five additional opaque silhouette and base-color checks for a static GLB.
+        #[arg(long, conflicts_with_all = ["fast", "reference"])]
+        multi_angle: bool,
         #[arg(long)]
         brief: bool,
         #[arg(long)]
@@ -160,7 +163,8 @@ const STANDARD: Budget = Budget {
 pub(super) fn optimize_capabilities() -> Value {
     json!({"targets":{(MOBILE_TARGET):{"profile":"standard","fallback":STANDARD}},
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
-        "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference"]},
+        "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference","multi_angle"]},
+        "multi_angle":crate::scene::angles::policy(),
         "conflicts":["target","profile"]})
 }
 
@@ -206,6 +210,8 @@ struct Job {
     brief: bool,
     #[serde(default)]
     fast: bool,
+    #[serde(default)]
+    multi_angle: bool,
     reference: Option<PathBuf>,
 }
 
@@ -266,6 +272,11 @@ fn policy(request: &Value) -> Result<Value> {
         "fast conflicts with reference"
     );
     spec["plan"] = json!(estimate || job.plan);
+    ensure!(
+        !estimate || request.get("multi_angle").is_none(),
+        "multi_angle requires optimize"
+    );
+    spec["multi_angle"] = json!(job.multi_angle);
     if let Some(path) = job.reference {
         spec["reference"] = json!(path)
     }

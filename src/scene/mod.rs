@@ -1,13 +1,16 @@
 //! Scene compilation, independent of benchmark fixtures and evaluation.
+pub(crate) mod angles;
 mod attachments;
 mod blend;
 mod charts;
 mod components;
+mod crossbars;
 mod extent;
 mod fittings;
 mod glazing;
 mod hollow;
 mod panels;
+mod recess;
 mod relief;
 
 pub(crate) use blend::check_blend_size;
@@ -651,8 +654,16 @@ fn sample(
     center: [f32; 3],
     scale: f32,
 ) -> Result<Vec<[f32; 6]>> {
+    decode_sample(&sample_bytes(root, key, count)?, center, scale)
+}
+
+fn sample_bytes(root: &Path, key: [usize; 2], count: usize) -> Result<Vec<u8>> {
     let data = fs::read(root.join(format!("{}-{}.bin", key[0], key[1])))?;
     ensure!(data.len() == 24 * count, "invalid vertex buffer");
+    Ok(data)
+}
+
+fn decode_sample(data: &[u8], center: [f32; 3], scale: f32) -> Result<Vec<[f32; 6]>> {
     data.chunks_exact(24)
         .map(|p| {
             let mut v = std::array::from_fn(|i| {
@@ -828,8 +839,23 @@ fn optimize(
             return vec![meshopt::optimize_vertex_cache(&reduced, verts.len())];
         }
     }
-    let locks = vec![false; verts.len()];
+    let mut locks = vec![false; verts.len()];
     let mut seams = None;
+    if matches!(mode, Reduction::Adaptive | Reduction::AdaptiveRedistribute)
+        && lods == 1
+        && budget >= 256
+        && idx.len() <= 3 * 128_000
+    {
+        let pocket = recess::anchors(idx, &pos);
+        if !pocket.is_empty() {
+            let mut flags = seam_flags(&pos, uv);
+            for &id in &pocket {
+                locks[id] = true;
+                flags[id] = meshopt::SimplifyVertex::Lock;
+            }
+            seams = Some(flags);
+        }
+    }
     let mut last = idx.to_vec();
     for level in 0..lods {
         let target = (budget >> level).max(1) * 3;
@@ -1499,6 +1525,25 @@ fn geometry(
                 let mut anchored = false;
                 if adaptive
                     && !redistribute
+                    && opens.is_empty()
+                    && lods == 1
+                    && batch == 1
+                    && !sheet
+                    && !tile.constant
+                    && tile.panel.is_none()
+                    && tile.strips.is_none()
+                    && tile.relief.is_none()
+                    && is_static(obj)
+                    && levels[0].len() <= goal * 3
+                    && let Some(improved) = crossbars::refine(&good, &bind, &obj.uv, &levels[0])
+                {
+                    levels[0] = improved;
+                    anchored = true;
+                    stage.issues.push(json!({"code":"crossbar_geometry","object":obj.name,"material":group.material}));
+                }
+                if adaptive
+                    && !anchored
+                    && !redistribute
                     && lods == 1
                     && !tile.constant
                     && tile.panel.is_none()
@@ -1683,18 +1728,30 @@ fn geometry(
                 tracks.push((part, ids));
             }
         }
+        // Blender writes separate files even for held poses. Only reuse a
+        // validated sample from this packing pass, never the processed bind.
+        let mut previous = None;
         for i in 1..stage.times.len() {
-            if obj.samples[i] == obj.samples[i - 1] {
-                for (part, _) in &mut tracks {
-                    part.keys.push(part.poses.len());
+            let pose = if obj.samples[i] == obj.samples[i - 1] {
+                None
+            } else if samples.is_some() {
+                Some(read(i)?)
+            } else {
+                let data = sample_bytes(root, obj.samples[i], obj.uv.len())?;
+                if previous.as_ref() == Some(&data) {
+                    None
+                } else {
+                    let pose = decode_sample(&data, stage.center, stage.scale)?;
+                    previous = (data.capacity() <= 2 * 1024 * 1024).then_some(data);
+                    Some(pose)
                 }
-                continue;
-            }
-            let pose = read(i)?;
+            };
             for (part, ids) in &mut tracks {
-                let data = pack(&pose, ids);
-                if part.poses.last() != Some(&data) {
-                    part.poses.push(data);
+                if let Some(pose) = &pose {
+                    let data = pack(pose, ids);
+                    if part.poses.last() != Some(&data) {
+                        part.poses.push(data);
+                    }
                 }
                 part.keys.push(part.poses.len());
             }
@@ -2283,11 +2340,11 @@ pub(super) fn verdicts(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Resul
 }
 
 fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> {
-    compile_profile(args, input, prepared, &mut search::Scratch::default())
+    compile_profile(&args, input, prepared, &mut search::Scratch::default())
 }
 
 fn compile_profile(
-    args: Args,
+    args: &Args,
     input: &Path,
     prepared: Prepared,
     scratch: &mut search::Scratch,
@@ -2300,9 +2357,10 @@ fn compile_profile(
         size,
         budget,
         lods,
-    } = options(&args, input)?;
+    } = options(args, input)?;
     let mut native = None;
     let mut pattern = None;
+    let mut surface = None;
     let mut source_digest = None;
     let mut external_images = Vec::new();
     let (output, batch_extract_ms, decoded, start) = match prepared {
@@ -2333,6 +2391,9 @@ fn compile_profile(
             external_images = source.external_images;
             if args.fit_search && args.fit_adaptive {
                 pattern = direct::pattern::Plan::detect(&source.scene);
+                if size == 256 && !args.fit_baseline && pattern.is_none() {
+                    surface = Some(direct::surface::Filter::new(&source.scene));
+                }
             }
             let import = source.scene.paint_with_layout(
                 size,
@@ -2353,7 +2414,7 @@ fn compile_profile(
             source_digest = Some(digest);
         } else if !extracted {
             source_digest = extract(
-                &args,
+                args,
                 input,
                 d.as_deref().context("missing stage directory")?,
                 size,
@@ -2476,7 +2537,7 @@ fn compile_profile(
     } else {
         let existing_issues = stage.issues.len();
         let reduce = |stage: &mut Stage, target, mode| {
-            geometry(stage, root, samples.as_deref(), target, lods, &args, mode)
+            geometry(stage, root, samples.as_deref(), target, lods, args, mode)
         };
         let mode = if !static_fit {
             Reduction::Ordinary
@@ -2568,11 +2629,14 @@ fn compile_profile(
             }
         }
     }
-    let repeated = if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
-        plan.apply(&mut stage, &mut parts, atlas, static_fit)
-    } else {
-        false
-    };
+    let repeated =
+        if static_fit && let (Some(filter), Some(atlas)) = (surface, direct_atlas.as_mut()) {
+            filter.apply(&mut stage, &mut parts, atlas, budget)
+        } else if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
+            plan.apply(&mut stage, &mut parts, atlas, static_fit)
+        } else {
+            false
+        };
     let mut baked = false;
     if static_fit
         && !repeated
@@ -2599,6 +2663,14 @@ fn compile_profile(
             .is_some_and(|atlas| hollow::apply(&mut stage, &mut parts, atlas));
     drop(samples);
     prune_collapsed(&mut parts, &mut stage.issues)?;
+    if args.fit_compact_uv {
+        // Score the same coordinates we ship. At 256 px the maximum shift
+        // per axis is about 0.0013 texels.
+        for value in parts.iter_mut().flat_map(|p| p.uv.iter_mut().flatten()) {
+            *value = ((f64::from(*value) * 100_000.).round() / 100_000.) as f32;
+        }
+        stage.issues.push(json!({"code":"compact_uv","decimals":5}));
+    }
     let (atlas, lighting) = if let Some(atlas) = direct_atlas {
         (atlas, None)
     } else if stage.probes.is_empty() {
@@ -2796,7 +2868,11 @@ fn compile_profile(
         // Supplied references always run their own render and comparison.
         let mut packet_digest = None;
         if let Some(path) = &args.fit_reference {
-            let reuse = static_fit && args.direct_glb && scratch.automatic && !args.fit_coverage;
+            let reuse = static_fit
+                && args.direct_glb
+                && scratch.automatic
+                && !args.fit_coverage
+                && !scratch.multi_angle;
             let prior = if reuse && let Some((previous, score)) = scratch.passes.get(&size) {
                 let key = hash(data.as_bytes());
                 let matched = previous == &key;
@@ -2829,6 +2905,19 @@ fn compile_profile(
                 fit_score = results["1"].take();
                 if !pass {
                     return Ok(None);
+                }
+                if scratch.multi_angle {
+                    let checks = scratch
+                        .angles
+                        .as_ref()
+                        .context("missing GLB angle controls")?
+                        .check(&parts, &atlas, size)?;
+                    let passed = checks["passed"] == true;
+                    fit_score["multi_angle"] = checks;
+                    if !passed {
+                        fit_score["passed"] = false.into();
+                        return Ok(None);
+                    }
                 }
                 if reuse {
                     let key = packet_digest.get_or_insert_with(|| hash(data.as_bytes()));
@@ -2920,7 +3009,7 @@ fn compile_profile(
         "batch_extract_ms":batch_extract_ms,
         "extract_ms":extraction_ms,
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
-    include_import_flags(&args, &mut report);
+    include_import_flags(args, &mut report);
     if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
         if scratch.packed.is_none() {
             report["game_module"] = json!(dir.join("Scene.rbxmx"));
@@ -2965,16 +3054,20 @@ fn test_glb(scene: &Value, binary: &[u8]) -> Vec<u8> {
     out
 }
 
-#[test]
-fn prepared_glb_keeps_the_decoded_source_identity() -> Result<()> {
-    struct TestDir(std::path::PathBuf);
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            if let Err(error) = fs::remove_dir_all(&self.0) {
-                eprintln!("Failed to clean up {}: {error}", self.0.display());
-            }
+#[cfg(test)]
+struct TestDir(std::path::PathBuf);
+
+#[cfg(test)]
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("Failed to clean up {}: {error}", self.0.display());
         }
     }
+}
+
+#[test]
+fn prepared_glb_keeps_the_decoded_source_identity() -> Result<()> {
     let dir = TestDir(output_dir(None)?);
     let input = dir.0.join("scene.glb");
     let vertices = [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.]];
@@ -3104,6 +3197,45 @@ fn joint_tracks_and_native_skin_hierarchy() {
         });
         assert!(validate_bones(&stage).is_err());
     }
+}
+
+#[test]
+fn held_sample_files_preserve_motion_and_validate_late_changes() -> Result<()> {
+    let dir = TestDir(output_dir(None)?);
+    let mut stage = triangle_stage(&[0, 1, 2], 3, 5);
+    let write = |i, nz| {
+        let vertices = [
+            [0f32, 0., 0., 0., 0., 1.],
+            [1., 0., 0., 0., 0., 1.],
+            [0., 1., 0., 0., 0., nz],
+        ];
+        let bytes: Vec<_> = vertices
+            .into_iter()
+            .flatten()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        fs::write(dir.0.join(format!("{i}-0.bin")), bytes)
+    };
+    for (i, nz) in [1., 0.5, 0.5, 0.5, 1.].into_iter().enumerate() {
+        write(i, nz)?;
+    }
+    let mut compile = || {
+        geometry(
+            &mut stage,
+            &dir.0,
+            None,
+            16,
+            1,
+            &Args::default(),
+            Reduction::Ordinary,
+        )
+    };
+    let (_, parts) = compile()?;
+    assert_eq!(parts[0].keys, [1, 2, 2, 2, 3]);
+    assert_eq!(parts[0].poses[0], parts[0].poses[2]);
+    write(4, f32::NAN)?;
+    assert!(matches!(compile(), Err(e) if e.to_string() == "invalid normalized vertex"));
+    Ok(())
 }
 
 #[test]

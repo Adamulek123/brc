@@ -36,7 +36,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "optimize",
-        "Automatically fit a static GLB to the project's standard mobile limits or built-in defaults. Use plan=true first.",
+        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first.",
         false,
     ),
     (
@@ -92,7 +92,9 @@ fn tools() -> Value {
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
-                    "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference."},
+                    "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Omit for the standard mobile target."},
+                    "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference and multi_angle."},
+                    "multi_angle":{"type":"boolean","description":"Require five extra opaque source views. Conflicts with fast and reference."},
                     "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
             "fit_blend"=>{
                 let mut schema=fit::schema(true);
@@ -100,6 +102,7 @@ fn tools() -> Value {
                 if let Some(fields)=schema["properties"].as_object_mut(){
                     fields.remove("adaptive");
                     fields.remove("bake_normals");
+                    fields.remove("multi_angle");
                 }
                 schema
             }
@@ -125,9 +128,11 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
     match op {
         "optimize" => {
             ensure!(
-                args.keys()
-                    .all(|k| matches!(k.as_str(), "input" | "plan" | "reference" | "fast")),
-                "expected input, optional plan, fast and reference"
+                args.keys().all(|k| matches!(
+                    k.as_str(),
+                    "input" | "profile" | "plan" | "reference" | "fast" | "multi_angle"
+                )),
+                "expected input, optional profile, plan, fast, multi_angle and reference"
             );
             local(
                 root,
@@ -153,7 +158,9 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
             }
             let mut request = Value::Object(args.clone());
             request["op"] = json!("optimize");
-            request["target"] = json!("roblox-mobile");
+            if !args.contains_key("profile") {
+                request["target"] = json!("roblox-mobile");
+            }
             request["brief"] = json!(true);
             ops::run(&request)
         }

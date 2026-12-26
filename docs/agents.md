@@ -19,6 +19,10 @@ brc optimize prop.glb --target roblox-mobile --json
 
 On exit 0 from the build, run `brc verify PATH --json` with `result.selected.module` as PATH. Return the path, `result.selected.actual`, limits, warnings and which views you checked. Plans never produce modules. For an explicitly requested draft, add `--fast` and report visual quality as unmeasured.
 
+For static GLBs, add `--multi-angle` to both commands to require [five additional source views](fit-glb.md#check-five-source-views). JSON and MCP optimize and fit requests accept `"multi_angle":true`. Inspect `selected.multi_angle.views` on success or the last measured view on each rejected candidate. Keep the option enabled on retries.
+
+For a [packet-limited GLB](project.md#packet-limits), `plan.packet_refit` allows one conditional trial. Check `selected.decisions.packet_choice` and inspect other angles if it is present. A passing alternative in `candidates` has no module.
+
 On exit 1, report the failed checks and keep the requested limits. On exit 2, read the diagnostic and fix the input or command. Never pick up an old module by searching the output directory.
 
 For repeated drafts, keep one `brc --worker` process open in the asset project. Send one JSON object per line and read one reply before sending the next. This avoids launching the compiler for each model.
@@ -71,6 +75,30 @@ Honor the game's limits over the examples. Choose either `--target` or `--profil
 
 In fit replies, exit 0 covers both plans and successful builds. A plan has no selection. A measured rejection is exit 1. Exit 2 requires correction. Stop on errors and inspect any partial evidence. In other requests use `check:true` for preflight where supported. The CLI exposes `--check` and `--brief`. Worker requests keep these controls on the outer object.
 
+### Reuse a release worker from Node
+
+In a trusted **source checkout** with Node 20+ and a persistent REPL, open one process for repeated JSON requests. Start at the checkout root and use the actual executable path. On Windows include `.exe`.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { startWorker } = await import(pathToFileURL("scripts/worker.mjs").href)
+const worker = startWorker("./target/release/brc")
+console.log(await worker.request({ input: "fixtures/sneaker/1.json",
+  albedo: "fixtures/sneaker/albedo.png", check: true }))
+```
+
+Send one request at a time. Subsequent calls reuse the worker and read inputs again. This example creates fresh CPU preview scores for one frame.
+
+```js
+const reply = await worker.request({ focus: ["burst/6"], scores_only: true,
+  brief: true, against: "baselines/preview.json" })
+console.log(reply.exit, reply.result ?? reply.error)
+```
+
+Inspect every exit code. Measured misses (1) and request errors (2) are normal replies. A fit array can return exit 2 with per-job results in `result.fits`. Use the CLI for separate commands such as `brc verify`.
+
+Run `await worker.close()` at the end of the session and before rebuilding or changing executables. It waits for a pending request to finish. In scripts, close the worker in a `finally` block. A broken pipe or malformed reply ends the session and makes `close()` reject too. Check for partial output before retrying with a new worker.
+
 ## Fit an asset pack
 
 Read `fit.array` in capabilities. For up to 64 trusted GLB builds, send a JSON array to `brc --json -` on stdin or as one line to `brc --worker`. The embedded host also accepts the array. Each entry is the inner fit specification. Use individual fit objects for plans and full diagnostics. The MCP equivalent is `brc_fit_batch` with this array under `jobs`.
@@ -111,7 +139,9 @@ Register BRC alongside the [Roblox Studio MCP server](https://create.roblox.com/
 {"mcpServers":{"brc":{"command":"/path/to/brc","args":["mcp","--root","/path/to/asset-workspace"]}}}
 ```
 
-For a static GLB, call `brc_optimize` with `{"input":"props/chair.glb","plan":true}`, then remove `plan` to build. For an explicit draft, pass `"fast":true` to skip visual checks and keep the caps. An optional `reference` is a relative PNG and conflicts with fast mode. This uses the root project's standard budget or built-in limits and reports the [automatic decisions](project.md). For caller-defined caps, use `brc_fit`.
+For a static GLB, call `brc_optimize` with `{"input":"props/chair.glb","plan":true}`, then remove `plan` to build. To use the [`tight` profile](project.md) from the server root's `brc.json`, include `"profile":"tight"` in both calls. Omit `profile` to use the standard budget or, if the file is absent, built-in limits.
+
+For an explicit draft, pass `"fast":true` to skip visual checks and keep the caps. An optional `reference` is a relative PNG and conflicts with fast mode. For caller-defined caps, use `brc_fit`.
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 

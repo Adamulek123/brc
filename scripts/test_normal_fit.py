@@ -12,7 +12,7 @@ from test_kit import runner, write_glb
 from test_pack import payload
 
 
-def relief(root, *, transmission=False):
+def relief(root, *, transmission=False, textured=False):
     # Four smooth ridges on a 32 by 32 quad grid, with an initially flat map.
     verts = []
     uv = []
@@ -79,6 +79,13 @@ def relief(root, *, transmission=False):
         "bufferViews": views,
         "buffers": [{"byteLength": len(binary)}],
     }
+    if textured:
+        glb["images"] = [{"uri": "bars.png"}]
+        glb["textures"] = [{"source": 0}]
+        glb["materials"][0]["pbrMetallicRoughness"] = {
+            "baseColorTexture": {"index": 0},
+            "metallicFactor": 0.0,
+        }
     if transmission:
         ext = "KHR_materials_transmission"
         glb["extensionsUsed"] = [ext]
@@ -184,8 +191,101 @@ def check(exe, root):
     assert data(tight["selected"]) == data(a)
 
 
+def packet_limits(exe, root):
+    from test_source import rgb_png
+
+    relief(root, textured=True)
+    run = runner(exe, root)
+    request = {"op": "optimize", "input": "fan.glb", "profile": "custom"}
+    limits = dict(triangles=1200, texture_bytes=800000, packet_bytes=1000000, parts=1)
+
+    def policy(cap):
+        profile = dict(limits, packet_bytes=cap)
+        (root / "brc.json").write_text(
+            json.dumps({"version": 1, "profiles": {"custom": profile}})
+        )
+
+    # A ramp favors geometry. Stripes benefit from the larger atlas. The
+    # narrowest stripes fail at 128px, so the ordinary search must continue.
+    for step, choice in [(0, "geometry"), (2, "geometry"), (8, "texture")]:
+        values = range(256) if not step else [220, 50] * (128 // step)
+        row = b"".join(bytes([x]) * (3 * (step or 1)) for x in values)
+        (root / "bars.png").write_bytes(rgb_png(256, 256, [row] * 256))
+        policy(limits["packet_bytes"])
+        # Measure the ordinary no-transfer packet, then miss it by 500 bytes.
+        fit = dict(input="fan.glb", adaptive=True, coverage_control=True, **limits)
+        flat = run("-", request={"fit": fit})
+        cap = flat["selected"]["actual"]["packet_bytes"] - 500
+        policy(cap)
+        plan = run("-", request=dict(request, plan=True))
+        assert plan["plan"]["packet_refit"]["max_extra_trials"] == 1
+        for options in ({"fast": True}, {"reference": flat["control"]["reference"]}):
+            other = run("-", request=dict(request, plan=True, **options))
+            assert "packet_refit" not in other["plan"]
+        manual = run("-", request={"fit": dict(fit, packet_bytes=cap)})
+        assert manual["selected"]["atlas_size"] == (256 if step == 2 else 128)
+        assert all(c["budget"] in (1200, 600) for c in manual["candidates"])
+        before = set(root.rglob("Scene.rbxmx"))
+        tight = run("-", request=request)
+        selected = tight["selected"]
+        assert selected["decisions"]["packet_choice"] == choice
+        assert selected["decisions"]["review_other_angles"]
+        if step == 2:
+            assert selected["budget"] == 600 and selected["atlas_size"] == 256
+            assert any(
+                c["atlas_size"] == 128 and c["visual_passed"] is False
+                for c in tight["candidates"]
+            )
+        assert set(root.rglob("Scene.rbxmx")) - before == {root / selected["module"]}
+        run("verify", selected["module"])
+        assert tight["limits"] == dict(
+            triangles=1200, texture_rgba_bytes=800000, packet_bytes=cap, mesh_parts=1
+        )
+        assert all(selected["actual"][k] <= v for k, v in tight["limits"].items())
+        retries = [c for c in tight["candidates"] if c["decisions"].get("packet_refit")]
+        assert len(retries) == 1 and retries[0]["visual_passed"]
+        assert tight["candidates"][0]["decisions"]["normal_transfer"]
+        assert tight["candidates"][1]["decisions"]["retried_without_transfer"]
+        assert retries[0]["decisions"]["retried_without_transfer"]
+        assert retries[0]["atlas_size"] == 256 and 900 <= retries[0]["budget"] < 1200
+        manifest_path = root / selected["evidence"] / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        assert manifest["resources"]["limits"] == tight["limits"]
+        assert manifest["game_module"] == selected["module"]
+        assert manifest["comparison"]["metrics"] == selected["metrics"]
+        brief = run("-", request=dict(request, brief=True))
+        assert brief["selected"]["decisions"] == selected["decisions"]
+        assert (root / brief["selected"]["module"]).read_bytes() == (
+            root / selected["module"]
+        ).read_bytes()
+
+    # With all 2048 source triangles the normal map is flat. The retry
+    # reduces the mesh, activating the bake and overflowing the packet again.
+    # It must yield to the ordinary 128px candidate without another retry.
+    limits["triangles"] = 2048
+    policy(limits["packet_bytes"])
+    full = run("-", request=request)["selected"]
+    assert not full["decisions"]["normal_transfer"]
+    policy(full["actual"]["packet_bytes"] - 500)
+    fallback = run("-", request=request)
+    retries = [c for c in fallback["candidates"] if c["decisions"].get("packet_refit")]
+    assert len(retries) == 1 and retries[0]["violations"] == ["packet_bytes"]
+    assert retries[0]["decisions"]["normal_transfer"] and not retries[0]["module"]
+    assert fallback["selected"]["atlas_size"] == 128
+    assert "packet_choice" not in fallback["selected"]["decisions"]
+    run("verify", fallback["selected"]["module"])
+
+    policy(0)
+    before = set(root.rglob("Scene.rbxmx"))
+    rejected = run("-", request=request, code=1)
+    assert rejected["selected"] is None and not rejected["resource_passed"]
+    assert all(not c["decisions"].get("packet_refit") for c in rejected["candidates"])
+    assert set(root.rglob("Scene.rbxmx")) == before
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions for normal fit checks")
     with tempfile.TemporaryDirectory(dir=".") as scratch:
         check(Path(sys.argv[1]).resolve(), Path(scratch).resolve())
+        packet_limits(Path(sys.argv[1]).resolve(), Path(scratch).resolve())

@@ -45,6 +45,14 @@ The first limit is the total near triangles, from 16 to 6,000. Texture bytes cou
 
 For GLBs, BRC tries adaptive texture allocation, attachment protection and normal transfer where eligible. If a candidate with baked normal maps fails, the search retries once without baking at the same size and triangle limit. The `normal_transfer` and `retried_without_transfer` fields refer to this texture step. The separate `glossy_normal_transfer` field reports a vertex normal correction that can also run on the retry. Plans label these conditional jobs. The `optimization` object records the strategy. Read `selected.decisions` for operations actually used and review flags for fine detail, transparency or borderline first views. These flags are prompts for inspection. A clear flag cannot guarantee fidelity. Run the [independent search](quality-search.md) before approving a prop. The manual `fit` defaults are unchanged.
 
+### Packet limits
+
+When only the packet is too large, automatic GLB optimization can make one retry at the same atlas size. This can preserve lettering that would blur when the atlas width halves. The retry needs a 128 or 256 pixel atlas, room for the materials at half that width, at least 64 triangles and 65,536 decoded texture bytes, and a packet cap of at most 3,200,000 bytes. It runs after any retry without normal transfer. Manual fits, supplied references, fast drafts, packs and Blender inputs keep their existing search.
+
+`plan.packet_refit` describes this conditional trial. The optimizer estimates the fixed texture payload, reserves 3% of the remaining packet space and skips a target below 75% of the measured triangles. Usually the retry lowers the triangle target. For directional texture strips, it keeps the original mesh and rounds UVs to five decimal places before measuring and scoring the packet. This moves each coordinate by at most 0.0013 texels at 256 pixels. The trial reports `decisions.compact_uv`. The estimate changes no limits. Every candidate must pass the original resource and visual checks.
+
+A passing retry competes with the first passing ordinary candidate. To keep the larger atlas it must reduce lit color error by at least 0.003 and 12%, with at most 0.003 loss in silhouette IoU. If only the retry passes, it wins. Look for `decisions.packet_refit` on the extra trial and `selected.decisions.packet_choice` for `texture` (retry) or `geometry` (ordinary winner) when a retry qualified. Only the winner gets a module. Check other angles and small features before delivery.
+
 Exit 1 means measured rejection. Exit 2 means invalid input or an execution error. An absent score or null gate is unmeasured.
 
 ## Wire requests
