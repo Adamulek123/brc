@@ -52,7 +52,8 @@ def download(source):
     return zipfile.ZipFile(io.BytesIO(download_bytes(source, 60)))
 
 
-def verify_family(family, source, models, fetch):
+def family_files(family, source, models):
+    """Validate kit metadata without touching the asset directory."""
     if source["url"] != f"{SITE}/assets/{family}":
         raise ValueError(f"Invalid source for {family}")
     expected = {"License.txt", source["prefix"] + "Textures/colormap.png"}
@@ -61,18 +62,30 @@ def verify_family(family, source, models, fetch):
         or {row["member"] for row in source["files"]} != expected
     ):
         raise ValueError(f"Missing or unexpected supporting files for {family}")
-    missing = []
+    files = []
     for row in source["files"] + models:
         path = ROOT / row["path"]
         member = row.get("member", source["prefix"] + path.name)
         relative = member.removeprefix(source["prefix"])
         destination = ASSETS / family / relative
-        if path != destination or not path.resolve().is_relative_to(ASSETS.resolve()):
+        if path != destination or not path.is_relative_to(ASSETS) or ".." in path.parts:
+            raise ValueError(f"Unexpected asset path {path}")
+        digest = row["sha256"]
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError(f"Invalid SHA-256 for {path}")
+        files.append((path, member, digest))
+    return files
+
+
+def verify_family(family, source, models, fetch):
+    missing = []
+    for path, member, digest in family_files(family, source, models):
+        if not path.resolve().is_relative_to(ASSETS.resolve()):
             raise ValueError(f"Unexpected asset path {path}")
         if path.exists():
-            check(path.read_bytes(), row["sha256"], path)
+            check(path.read_bytes(), digest, path)
         elif fetch:
-            missing.append((path, member, row["sha256"]))
+            missing.append((path, member, digest))
         else:
             raise FileNotFoundError(f"{path} missing. Run with --fetch.")
 
@@ -87,11 +100,7 @@ def verify_family(family, source, models, fetch):
                     output.write(data)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fetch", action="store_true", help="download missing files")
-    args = parser.parse_args()
-    manifest = json.loads(MANIFEST.read_bytes())
+def catalog(manifest):
     sources = manifest["sources"]
     models = manifest["models"]
     if len(models) < 200 or {m["family"] for m in models} != set(sources):
@@ -100,8 +109,24 @@ def main():
         if len({m[key] for m in models}) != len(models):
             raise ValueError(f"Duplicate model {key}")
     for family, source in sources.items():
+        family_files(family, source, [m for m in models if m["family"] == family])
+    return sources, models
+
+
+def verify(sources, models, *, fetch=False):
+    for family, source in sources.items():
         rows = [m for m in models if m["family"] == family]
-        verify_family(family, source, rows, args.fetch)
+        if rows:
+            verify_family(family, source, rows, fetch)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fetch", action="store_true", help="download missing files")
+    args = parser.parse_args()
+    manifest = json.loads(MANIFEST.read_bytes())
+    sources, models = catalog(manifest)
+    verify(sources, models, fetch=args.fetch)
     print(f"Verified {len(models)} GLBs and supporting files from {len(sources)} kits.")
 
 

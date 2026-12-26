@@ -20,7 +20,7 @@ python scripts/mobile_suite.py target/release/brc .local/mobile/worker-results.j
 python scripts/test_mobile_suite.py
 ```
 
-Choose fresh report paths. The runner verifies the [pinned sources](mobile-sources.md) before and after the batch. Each trial uses a new process and workspace. Repeated trials must agree on the module hash, verdict, scores and accounting. Scratch modules are removed after scoring. Only the small reports and downloaded inputs need to stay on disk. The final command audits the committed Windows measurements offline and checks rejection of malformed evidence.
+Choose fresh report paths. The runner checks the full [source catalog](mobile-sources.md) and verifies every selected GLB, license and palette before and after the batch. With `--split` or `--limit`, files outside the selection can be absent. Run `python scripts/mobile_assets.py` to verify every file offline. Each trial uses a new process and workspace. Repeated trials must agree on the module hash, verdict, scores and accounting. Scratch modules are removed after scoring. Only the small reports and downloaded inputs need to stay on disk. The final command audits the committed Windows measurements offline and checks rejection of malformed evidence.
 
 The default launches one process per fit. With `--pack-size 60`, a process handles 20 models at three budgets per model. The same resource, module and silhouette checks run in both modes. Packed timings and process peaks are recorded once per invocation in `packs`, with the sum of invocation times and maximum process peak under `pack_totals`. The time includes startup and JSON transport and excludes independent verification and cleanup. Use a multiple of three to keep each model's policies together.
 
