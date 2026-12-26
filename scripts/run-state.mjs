@@ -10,7 +10,10 @@ export function recordStart(directory, log, step) {
     renameSync(path + ".tmp", path)
 }
 
+// Probe the owner first. If it published and exited during recovery,
+// the final file must take precedence over a stale interruption report.
 export function readRun(directory) {
+    const pending = readPending(directory)
     try {
         const result = JSON.parse(readFileSync(join(directory, "result.json"), "utf8"))
         if (result?.status === "failed" || (result?.status === "passed" && result.code === 0)) {
@@ -18,9 +21,11 @@ export function readRun(directory) {
         }
         return { status: "incomplete" }
     } catch (error) {
-        if (error.code !== "ENOENT") return { status: "incomplete", error: error.message }
+        return error.code === "ENOENT" ? pending : { status: "incomplete", error: error.message }
     }
+}
 
+function readPending(directory) {
     // A surviving child may still hold the build lock. Never signal or restart it.
     try {
         const { log, step, owner, startedAt } = JSON.parse(readFileSync(join(directory, "pending.json"), "utf8"))

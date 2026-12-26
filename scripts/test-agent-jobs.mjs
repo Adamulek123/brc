@@ -125,3 +125,18 @@ test("a lost session leaves a recoverable, non-passing record", async t => {
     assert.equal((await retry.done).status, "passed")
     assert.equal(readRun(directory).status, "incomplete")
 })
+
+test("a result published during the owner probe takes precedence", t => {
+    mkdirSync("runs", { recursive: true })
+    const directory = mkdtempSync(resolve("runs", "recovery-"))
+    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    writeFileSync(join(directory, "pending.json"), JSON.stringify({ owner: process.pid }))
+    const result = { status: "passed", code: 0, log: join(directory, "output.log") }
+    t.mock.method(process, "kill", (pid, signal) => {
+        assert.equal(pid, process.pid)
+        assert.equal(signal, 0)
+        writeFileSync(join(directory, "result.json"), JSON.stringify(result))
+        throw Object.assign(new Error(), { code: "ESRCH" })
+    })
+    assert.deepEqual(readRun(directory), result)
+})
