@@ -561,7 +561,11 @@ local function player()
         clear()
         local opts=options or {}
         assert(not opts.wind or (typeof(opts.wind)=="Vector3" and opts.wind.Magnitude<=100),"Invalid wind")
+        -- Identify this mount before asset creation can yield. A pending
+        -- upload must not keep the cleared simulation alive.
+        local uploadToken=opts.live and {}
         active = {scene=scene,level=level,resources={},model=Instance.new("Model"),tracks={},pool={},
+            uploadToken=uploadToken,
             freezeStatic=opts.freezeStatic,slot=opts.freezeStatic and "frozen" or "shared",
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
         local surface = appearance(scene,opts)
@@ -594,8 +598,12 @@ local function player()
             -- render queue drains, without advancing physics or moving pins.
             task.defer(function()
                 -- A single upload frame can take longer than a timed delay.
-                for _=1,6 do task.wait() end
-                if active~=mounted or active.connection then return end
+                if not active or active.uploadToken~=uploadToken then return end
+                for _=1,6 do
+                    task.wait()
+                    if not active or active.uploadToken~=uploadToken then return end
+                end
+                if active.connection then return end
                 for _,p in active.sim.points do
                     for _,ref in p.refs do ref[1]:SetPosition(ref[2].id,p.x) end
                 end
