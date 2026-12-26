@@ -33,4 +33,4 @@ Add `--fast` for a draft. It keeps the same resource limits and skips visual che
 
 Each workflow produces four Roblox modules. Blender and gltfpack simplify the originals before BRC packages them. Peak RAM measures the build process on Windows.
 
-[Agent guide](docs/agents.md) · [Documentation](docs/README.md) · [MIT license](LICENSE)
+[Installed five-view comparison](docs/verify-asset.md#installed-kit) · [Agent guide](docs/agents.md) · [Documentation](docs/README.md) · [MIT license](LICENSE)
