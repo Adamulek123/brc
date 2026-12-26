@@ -3,16 +3,16 @@
 import base64
 import hashlib
 import json
+import math
 import struct
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-import zlib
 from pathlib import Path
 
-from test_source import png, triangle
-from test_worker import ask
+from test_source import encode_glb, png, rgb_png, triangle
+from test_worker import ask, mcp_server, text_worker
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,38 +64,12 @@ def grid(n):
             },
         ],
     }
-    doc = json.dumps(info).encode()
-    doc += b" " * (-len(doc) % 4)
-    return (
-        struct.pack(
-            "<4sIII4s", b"glTF", 2, 28 + len(doc) + len(binary), len(doc), b"JSON"
-        )
-        + doc
-        + struct.pack("<I4s", len(binary), b"BIN\0")
-        + binary
-    )
+    return encode_glb(info, binary)
 
 
 def gradient():
-    def chunk(tag, b):
-        return (
-            struct.pack(">I", len(b)) + tag + b + struct.pack(">I", zlib.crc32(tag + b))
-        )
-
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
-        + chunk(
-            b"IDAT",
-            zlib.compress(
-                b"".join(
-                    bytes([0]) + bytes([100 + 25 * y, 125, 225 - 50 * y]) * 4
-                    for y in range(4)
-                )
-            ),
-        )
-        + chunk(b"IEND", b"")
-    )
+    rows = (bytes([100 + 25 * y, 125, 225 - 50 * y]) * 4 for y in range(4))
+    return rgb_png(4, 4, rows)
 
 
 def payload(module):
@@ -173,12 +147,18 @@ def check_worker(root, w):
     assert packet["kind"] == "pack" and packet["version"] == 1
     assert [g["asset"] for g in packet["groups"]] == [1, 2, 1]
     assert packet["groups"][0]["placements"][1] == [4, 0, 0, 90]
-    assert len(packet["meshes"]) == 1
+    mesh, = packet["meshes"]
+    xyz = list(struct.iter_unpack("<3h6x", base64.b64decode(mesh["pose"], validate=True)))
+    assert len(xyz) == 3 and sorted(mesh["indices"]) == [0, 1, 2]
+    axes = list(zip(*xyz))
+    bounds = [[extreme(axis) / 16383 for axis in axes] for extreme in (min, max)]
     for a, color in zip(packet["assets"], [(215, 65, 90), (40, 192, 50)], strict=True):
         assert a["parts"][0]["mesh"] == 1
         data = packet["maps"][a["maps"]["ColorMap"] - 1]
         assert base64.b64decode(data["rgba"])[:3] == bytes(color)
-        assert len(a["bounds"]) == 2
+        for actual, expected in zip(a["bounds"], bounds, strict=True):
+            for value, target in zip(actual, expected, strict=True):
+                assert math.isclose(value, target, abs_tol=1e-6), (actual, expected)
     cost = selected["actual"]
     assert cost == {
         "triangles": 4,
@@ -200,7 +180,7 @@ def check_worker(root, w):
     (root / "broken.rbxmx").write_bytes(
         corrupt.replace(original, hashlib.sha256(body).hexdigest().encode())
     )
-    ask(w, {"op": "verify", "input": "broken.rbxmx"}, 2)
+    ask(w, {"op": "verify", "input": "broken.rbxmx"}, 2, error="invalid mesh reference")
     ask(w, dict(req, name="station"), 2)
     exact = ask(w, dict(req, **cost, brief=True, name="exact"))
     assert exact["selected"] == dict(selected, module=exact["selected"]["module"])
@@ -234,8 +214,9 @@ def check_worker(root, w):
         and small["selected"]["actual"]["texture_bytes"] <= 70000
     )
     assert small["assets"][0]["selected"]["atlas_size"] == 128
-    (root / "flat.glb").write_bytes(grid(20))
-    (root / "flat2.glb").write_bytes(grid(20))
+    flat = grid(20)
+    (root / "flat.glb").write_bytes(flat)
+    (root / "flat2.glb").write_bytes(flat)
     planes = ask(
         w,
         dict(
@@ -254,52 +235,30 @@ def check_worker(root, w):
 
 
 def check_mcp(exe, root, spec, expected):
-    with subprocess.Popen(
-        [exe, "mcp", "--root", root],
-        cwd=root.parent,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    ) as server:
-
-        def rpc(method, params=None, notify=False):
-            req = {"jsonrpc": "2.0", "method": method, "params": params or {}}
-            if not notify:
-                req["id"] = 1
-            print(json.dumps(req), file=server.stdin, flush=True)
-            if not notify:
-                return json.loads(server.stdout.readline())["result"]
-
+    with mcp_server(exe, root) as rpc:
         def call(**kw):
             return rpc(
                 "tools/call", {"name": "brc_pack", "arguments": dict(spec, **kw)}
             )["structuredContent"]
 
-        try:
-            rpc("initialize", {"protocolVersion": "2025-11-25"})
-            rpc("notifications/initialized", notify=True)
-            schema = next(
-                t for t in rpc("tools/list")["tools"] if t["name"] == "brc_pack"
-            )["inputSchema"]
-            assert schema["properties"]["assets"]["maxItems"] == 64
-            assert (
-                call(assets=[{"input": str(root / "A/tile.glb")}], plan=True)["exit"]
-                == 2
-            )
-            assert call(assets=[{"input": "../escape.glb"}], plan=True)["exit"] == 2
-            assert call(plan=True, name="mcp")["result"]["placements"] == 4
-            assert not (root / "runs" / "mcp").exists()
-            rejected = call(parts=7, name="mcp-miss")
-            assert rejected["exit"] == 1 and rejected["result"]["selected"] is None
-            emitted = call(name="mcp")
-            assert (
-                emitted["exit"] == 0
-                and emitted["result"]["selected"]["studio_key"] == expected
-            )
-        finally:
-            server.stdin.close()
-    assert server.returncode == 0
+        schema = next(
+            t for t in rpc("tools/list")["tools"] if t["name"] == "brc_pack"
+        )["inputSchema"]
+        assert schema["properties"]["assets"]["maxItems"] == 64
+        absolute = call(assets=[{"input": str(root / "A/tile.glb")}], plan=True)
+        assert absolute["exit"] == 2
+        traversal = call(assets=[{"input": "A/../A/tile.glb"}], plan=True)
+        assert traversal["exit"] == 2 and "parent traversal" in traversal["error"]
+        planned = call(plan=True, name="mcp")
+        assert planned["result"]["placements"] == 4
+        assert not (root / "runs" / "mcp").exists()
+        rejected = call(parts=7, name="mcp-miss")
+        assert rejected["exit"] == 1 and rejected["result"]["selected"] is None
+        emitted = call(name="mcp")
+        assert (
+            emitted["exit"] == 0
+            and emitted["result"]["selected"]["studio_key"] == expected
+        )
 
 
 def main():
@@ -310,19 +269,8 @@ def main():
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         root = Path(tmp)
-        with subprocess.Popen(
-            [exe, "--worker"],
-            cwd=root,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        ) as w:
-            try:
-                req = check_worker(root, w)
-            finally:
-                w.stdin.close()
-        assert w.returncode == 0
+        with text_worker(exe, cwd=root) as w:
+            req = check_worker(root, w)
         req.pop("op")
         (root / "spec.json").write_text(json.dumps(req), encoding="utf-8")
         cli = subprocess.run(
