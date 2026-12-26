@@ -66,20 +66,58 @@ local function display(model, piece, far)
     piece.far = far
 end
 
+local function pivotBounds(switches)
+    local lo, hi
+    for _, piece in switches do
+        local p = piece.pivot.Position
+        if not (p.Magnitude < math.huge) then return false end
+        lo = if lo then lo:Min(p) else p
+        hi = if hi then hi:Max(p) else p
+    end
+    return {lo = lo, hi = hi}
+end
+
 local function update(state, position)
     if position == state.lastPosition then return end
+    -- Only a completed update certifies that every switch is already far.
+    -- Build bounds once, off the mount path, and keep small packs on the simple loop.
+    if state.lastPosition and #state.switches >= 8 and state.stats.farParts == #state.switches then
+        if state.bounds == nil then state.bounds = pivotBounds(state.switches) end
+        if state.bounds and position.Magnitude < math.huge then
+            local gap = (position - state.bounds.hi):Max(state.bounds.lo - position)
+            -- The outer limit leaves hysteresis slack. Tiny gaps can square to zero in float32.
+            if math.max(gap.X, gap.Y, gap.Z) > math.max(state.distance, 1e-18) then
+                state.lastPosition = position
+                return
+            end
+        end
+    end
     -- A failed swap can leave only some pieces updated. Retry even at the old position.
     state.lastPosition = nil
+    local scan = (state.scan or 0) + 1
+    state.scan = scan
     local distant = 0
     for _, piece in state.switches do
         -- Retain the current detail across a ten percent hysteresis band.
         local limit = state.distance * (piece.far and 0.9 or 1)
         local far = (piece.pivot.Position - position).Magnitude > limit
-        if piece.far ~= far then display(state.model, piece, far) end
+        if piece.far ~= far then
+            display(state.model, piece, far)
+            -- A synchronous callback may have cached a position before this swap finished.
+            state.lastPosition = nil
+        end
         if far then distant += 1 end
     end
+    if state.scan == scan then
+        state.lastPosition = position
+    else
+        -- A nested update could have changed earlier pieces. Neither position is current.
+        distant = 0
+        for _, piece in state.switches do
+            if piece.far then distant += 1 end
+        end
+    end
     state.stats.farParts = distant
-    state.lastPosition = position
 end
 
 local function decodeSource(bytes)
