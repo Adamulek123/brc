@@ -31,6 +31,7 @@ The example budgets are caller choices. They give no guarantee of device allocat
 
 - Send `"op": "pack"` with these same fields over the JSON worker or `brc --json -`. For MCP, call `brc_pack` with the fields above and workspace-relative inputs. CLI specs can be up to 64 KiB.
 - Supply 1–64 groups and up to 1,024 placements in total. Each placement is `[x,y,z]` in studs with an optional fourth number for yaw in degrees around Y. Each number has magnitude at most 1,000,000. Omitted placements give one copy at the origin.
+- Looking down from +Y, positive yaw turns counterclockwise. For a revision, apply the signed change to the original yaw and compare the decoded placements before and after the edit.
 - Set `weight` from 1 to 100 per group, default 1. Identical input paths across groups use the highest requested weight and one fit per pass. Keep inputs and external images fixed throughout the request. Distinct filenames resolve dependencies independently.
 - `brief: true` trims successful responses. Keep the full manifest under `result.evidence`. Fits can also leave per-candidate manifests and first-lit control PNGs in sibling run directories. The scene receives one XML module.
 
