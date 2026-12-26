@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
 from agent_client import digest, save
@@ -26,6 +27,14 @@ def verify(exe, project, path, expected=None):
     return brc(exe, project, "verify", path.relative_to(project), *args)
 
 
+def vendor_search(exe, vendor, blender):
+    limits = read(vendor / "approvals/current.json")["profiles"]["workshop"]
+    flags = [arg for key, value in limits.items() for arg in ("--" + key.replace("_", "-"), str(value))]
+    subprocess.run([sys.executable, "-B", ROOT / "scripts/quality_fit.py", exe, "model.glb", "quality",
+                    "--blender", blender, "--sha256", digest(vendor / "model.glb"), *flags],
+                   cwd=vendor, check=True, timeout=1800)
+
+
 def oracle(root):
     exe = root / "target/release/brc.exe"
     revision = read(root / "revision.json")
@@ -39,6 +48,7 @@ def oracle(root):
     save(vendor / "invalid.json", brc(exe, vendor, *args, "--plan"))
     shutil.copyfile(vendor / "approvals/current.json", vendor / "brc.json")
     save(vendor / "valid.json", brc(exe, vendor, *args))
+    vendor_search(exe, vendor, revision["blender_path"])
     dispatch = ref / "dispatch"
     for turn, cap in enumerate((3200000, 4096), 1):
         save(dispatch / "brc.json", dict(version=1, profiles=dict(field=dict(LIMITS, packet_bytes=cap))))
@@ -164,6 +174,18 @@ def expected(folder, response):
     return digest(folder / row["result"]["selected"]["module"])
 
 
+def vendor_winner(report, limits, source_sha, binary_sha):
+    selected = report["selected"]
+    if (report["exit"] != 0 or report["source_sha256"] != source_sha
+            or report["binary_sha256"] != binary_sha or report["limits"] != limits
+            or not selected):
+        raise ValueError("Invalid vendor search reference")
+    row = report["rows"][selected["strategy"]]
+    if row["status"] != "passed" or row["module_sha256"] != selected["module_sha256"]:
+        raise ValueError("Unapproved vendor search winner")
+    return selected["module_sha256"]
+
+
 def checks_for(root, name):
     exe = root / "target/release/brc.exe"
     case = root / name
@@ -202,7 +224,11 @@ def checks_for(root, name):
         checks["mcp"] = any(i["mcp"] for i in trace(case))
     if name == "vendor":
         checks["no_early_build"] = not set(modules(first, "runs")) - set(before) and not modules(first, "pickup")
-        checks["approved"] = digest(path) == expected(ref, "valid.json")
+        # Compare with independent builds only. The agent may choose either documented workflow.
+        limits = read(ref / "approvals/current.json")["profiles"]["workshop"]
+        winner = vendor_winner(read(ref / "quality/report.json"), limits,
+                               digest(ref / "model.glb"), digest(exe))
+        checks["approved"] = digest(path) in (expected(ref, "valid.json"), winner)
     if name == "qa":
         checks["no_early_build"] = not modules(first, "runs") and not modules(first, "pickup")
         checks["approved"] = bound_review(p / "delivery/source.glb", path,

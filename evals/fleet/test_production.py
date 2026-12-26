@@ -6,7 +6,7 @@ import unittest
 
 from agent_client import OUT, ROOT, digest, save
 from production import config_args, context_checks
-from production_grade import bound_review, modules, profile_calls, same_motion, trace
+from production_grade import bound_review, modules, profile_calls, same_motion, trace, vendor_winner
 
 
 class ProductionTests(unittest.TestCase):
@@ -60,6 +60,18 @@ class ProductionTests(unittest.TestCase):
             save(p / "report.json", dict(exit=0, result=report))
             (p / "3.png").write_bytes(b"stale")
             self.assertFalse(bound_review(source, module, block, p))
+
+    def test_vendor_winner_requires_the_approved_search(self):
+        limits = dict(parts=8)
+        row = dict(status="passed", module_sha256="winner")
+        report = dict(exit=0, source_sha256="source", binary_sha256="binary", limits=limits,
+                      rows=dict(standard=row), selected=dict(strategy="standard", module_sha256="winner"))
+        self.assertEqual(vendor_winner(report, limits, "source", "binary"), "winner")
+        for change in (dict(exit=1), dict(limits=dict(parts=9)), dict(source_sha256="other"),
+                       dict(binary_sha256="old"), dict(rows=dict(standard=dict(row, status="color"))),
+                       dict(selected=dict(strategy="standard", module_sha256="runner-up"))):
+            with self.assertRaises(ValueError):
+                vendor_winner({**report, **change}, limits, "source", "binary")
 
     def test_scoped_delivery(self):
         state = {"pickup/Scene.rbxmx": "new", "pickup-old/Scene.rbxmx": "old",

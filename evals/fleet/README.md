@@ -8,7 +8,7 @@ Five two-turn tasks exercise a real Windows Codex CLI, local BRC MCP server, rel
 | Motion | Recover a held pose in a two-LOD animation and export the specified samples without losing the full take. |
 | QA | Detect a swapped module, recover the reviewed file, bind five images to the source and verified packet, and inspect images. |
 | Camp | Match two builds of a repeated layout with collisions, LODs and one revised placement. |
-| Vendor | Avoid an early build with an invalid policy, then deliver the result of the approved policy. |
+| Vendor | Avoid an early build with an invalid policy, then deliver the approved profile build or the independent quality-search winner at the same limits. |
 
 ## Offline checks
 
@@ -22,7 +22,7 @@ python -B -m unittest discover -s evals/fleet -p test_production.py
 
 Use a trusted Windows checkout, the Rust release prerequisites, Blender 4.5, and a Windows Codex CLI with `debug prompt-input` and `exec resume` support. Sign in with ChatGPT. The runner checks login, excludes API keys from the child environment and forces ChatGPT authentication. Each full run uses five sessions and ten turns of subscription allowance. No live run is part of CI.
 
-Set `BLENDER` to the Blender executable if it is outside PATH. Pick a model available on your subscription and a new folder under `runs/`. Preparation can run independently without Codex. It makes the QA evidence, stale handoffs and expected outputs with the same release binary.
+Set `BLENDER` to the Blender executable if it is outside PATH. Pick a model available on your subscription and a new folder under `runs/`. Preparation can run independently without Codex. It makes the QA evidence, stale handoffs and expected outputs with the same release binary. The vendor reference also runs the independent Blender quality search, including Cycles lighting checks.
 
 ```powershell
 cargo build --release --locked --bin brc
