@@ -177,6 +177,10 @@ class ProductionTests(unittest.TestCase):
 
         audit = dict(op="handoff", verdicts_out="report.json", items={"x": {"status": "missing"}})
         events = [shell("brc handoff --help", None), shell("Get-Content cached.json", audit),
+                  shell("brc handoff --help; Get-Content cached.json", audit),
+                  shell("brc handoff manifest.json --json && cat cached.json", audit),
+                  shell("echo brc handoff manifest.json", audit),
+                  shell("echo ./brc handoff manifest.json", audit),
                   shell("brc handoff bad.json", audit, 2),
                   shell("brc.exe handoff manifest.json --json", audit, 1),
                   shell("brc pack scene.json", dict(op="pack")),
@@ -184,6 +188,8 @@ class ProductionTests(unittest.TestCase):
                   dict(server="brc", tool="brc_timeline", result=dict(
                       structured_content=dict(exit=0, result=dict(op="timeline", fps=24))))]
         rows = native_results(events)
+        quoted = shell(r"& 'C:\Program Files\brc.exe' handoff manifest.json --json", audit, 1)
+        self.assertEqual(native_results([quoted]), rows[:1])
         self.assertEqual([(r["tool"], r["route"]) for r in rows],
                          [("handoff", "cli"), ("pack_diff", "cli"), ("timeline", "mcp")])
         self.assertTrue(rows[0]["saved_verdicts"])

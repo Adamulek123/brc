@@ -177,7 +177,12 @@ def native_results(items):
                 continue
             if route == "cli":
                 action = "pack" if op == "pack_diff" else op
-                if not re.search(r"\bbrc(?:\.exe)?[\s'\x22]+" + action + r"\b", item["command"], re.I):
+                # Aggregated output cannot attribute JSON to one part of a shell pipeline or script.
+                command = item["command"].strip()
+                direct = r"""(?:&\s*)?(?:(?:[^\s"']*[\\/])?brc(?:\.exe)?|(["'])(?:[^"']*[\\/])?brc(?:\.exe)?\1)\s+"""
+                if (re.search(r"[;|\r\n<>$()\x60]|(?!^)&", command)
+                        or re.search(r"(?:^|\s)(?:--help|-h)(?:\s|$)", command, re.I)
+                        or not re.match(direct + action + r"(?:\s|$)", command, re.I)):
                     continue
             row = dict(tool=op, route=route, exit=reply["exit"])
             if op == "handoff":
