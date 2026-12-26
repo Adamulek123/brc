@@ -184,7 +184,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
             "array":{"max_jobs":MAX_JOBS,"inputs":["glb"],"brief":true,"plan":false,"share":"adjacent_exact_paths"},
             "visual_default":"first_lit_vs_512px_compiler_preview","min_iou":crate::scene::FIT_IOU,"max_color":crate::scene::FIT_COLOR},
         "cli_json":true,"json_stdin":{"args":["--json","-"],"max_bytes":8388608},
-        "mcp":{"transport":"stdio","tool":"brc_fit","inputs":["glb"],"tools":crate::mcp::tools().as_array().unwrap().iter().map(|v|v["name"].clone()).collect::<Vec<_>>()},
+        "mcp":{"transport":"stdio","tool":"brc_fit","inputs":["glb"],"tools":crate::mcp::tool_names().collect::<Vec<_>>()},
         "catalog":{"bundled":true,"fixtures_required_for_execution":true},
         "relative_motion_diagnostic":true,
         "batch":["path","array","object"],"batch_inputs":["evaluated_json","brcmesh","direct_glb","blend"],
@@ -287,11 +287,7 @@ fn plan<'a>(job: &'a Args, fit_input: &mut Option<(&'a Path, u64)>) -> Result<Va
         }
         row["name"] = json!(job.name);
     } else if let Some(name) = &job.name {
-        ensure!(
-            safe(name),
-            "use letters, digits, hyphens or underscores for run names"
-        );
-        let dir = Path::new("runs").join(name);
+        let dir = crate::run_path(name)?;
         ensure!(!dir.try_exists()?, "use a fresh run name");
         row["evidence"] = json!(dir);
     }
