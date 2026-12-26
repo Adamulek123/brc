@@ -16,6 +16,8 @@ def sample_lamp(tracks, obj, transform):
     )
     if track["kind"] != data.type:
         raise ValueError(f"Changing light type on {obj.name}")
+    if not obj.hide_render:
+        track["visible"] = True
     rotation = transform.to_quaternion().to_matrix().to_4x4()
     rotation.translation = transform.translation
     width = data.size if data.type == "AREA" else 0.1
@@ -44,7 +46,11 @@ def sample_lamp(tracks, obj, transform):
 
 
 def finish_lamps(tracks, scale, issues):
+    lights = []
     for track in tracks.values():
+        if not track.pop("visible", False):
+            continue
+        lights.append(track)
         sun = track["kind"] == "SUN"
         clipped = False
         for key in track["keys"]:
@@ -72,4 +78,4 @@ def finish_lamps(tracks, scale, issues):
                 "clipped": clipped,
             }
         )
-    return list(tracks.values())
+    return lights
