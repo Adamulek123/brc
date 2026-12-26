@@ -3,7 +3,8 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local rb = require("@lune/roblox")
 local player = luau.load("local game,script,Instance,Vector3,Vector2,CFrame,Color3,Content,Enum,workspace,mountLamps,seekLamps = ...\n"
-    ..fs.readFile("studio/Dynamics.luau").."\n"..fs.readFile("studio/Scene.luau"))
+    ..fs.readFile("studio/Dynamics.luau").."\n"..fs.readFile("studio/Scene.luau"),
+    {environment={task=require("@lune/task")}})
 
 -- Wait for weak values to expire without relying on a particular heap size.
 local function collect()
@@ -20,7 +21,7 @@ end
 
 local function noop() end
 local function one() return 1 end
-local function check(kind)
+local function check(kind,shared)
     local pose = string.rep("\0",36)
     local part = {name=kind,uv={{0,0},{1,0},{0,1}},levels={{0,1,2}},poses={pose},keys={1,1,1}}
     if kind=="native" or kind=="sampled" then
@@ -33,10 +34,11 @@ local function check(kind)
         part.keys[3]=2
     end
     local scene = {version=1,times={0,1,2},fps=1,parts={part},maps={},particles={{},{},{}}}
+    if shared then scene.rig={} end
     local refs = setmetatable({}, {__mode="v"})
     local writes = 0
     local mesh = {
-        -- Object IDs make the lifetime of the private vertex lookup observable.
+        -- Object IDs make the lifetime of the vertex lookup observable.
         AddVertex=function()
             local id={}
             refs.id=id
@@ -79,4 +81,6 @@ local function check(kind)
 end
 
 for _,kind in {"static","native","frozen","sampled","sparse","missing"} do check(kind) end
+check("native",true)
+check("sampled",true)
 print("Mesh retention checks passed")

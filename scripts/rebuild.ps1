@@ -1,12 +1,46 @@
 # Regenerate to a staging directory. Never update tracked fixtures or baselines here.
+param([switch]$HelpersOnly)
+
+function Get-BlenderExecutable {
+    $blender = $env:BLENDER
+    if (-not $blender) {
+        $blender = (Get-ChildItem "$env:LOCALAPPDATA/Programs/Blender Foundation/*4.5*/blender.exe" |
+            Select-Object -First 1).FullName
+    }
+    if (-not $blender) { throw 'Set BLENDER to the Blender 4.5 executable.' }
+    return $blender
+}
+
+function Save-SampleGlb($revision, $name, $path, $tempDir, $sha256) {
+    $base = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/$revision/Models"
+    if (-not (Test-Path -LiteralPath $path)) {
+        $download = "$tempDir/$name-$([guid]::NewGuid().ToString('N')).part"
+        Invoke-WebRequest "$base/$name/glTF-Binary/$name.glb" -OutFile $download
+        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $sha256) {
+            throw "Unexpected download digest for $name. Check provenance."
+        }
+        Move-Item -LiteralPath $download -Destination $path
+    }
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $sha256) {
+        throw "Unexpected cached digest for $name. Check provenance."
+    }
+}
+
+function Invoke-FixtureBuild($cache, $pack, $label) {
+    $blender = Get-BlenderExecutable
+    $stage = "$cache/build-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory "$stage/tmp" -Force | Out-Null
+    $env:TEMP = $env:TMP = (Resolve-Path "$stage/tmp").Path
+    & $blender -b --factory-startup --disable-autoexec -t 4 --python-exit-code 1 --python "blender/$pack.py" -- "$stage/fixtures" *> "$stage/blender.log"
+    if ($LASTEXITCODE -ne 0) { Get-Content "$stage/blender.log" -Tail 20; throw "$label build failed" }
+    Write-Output "Staged references at $stage/fixtures"
+    python "assets/$pack/verify.py" "$stage/fixtures"
+}
+
+if ($HelpersOnly) { return }
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/.."
-$blender = $env:BLENDER
-if (-not $blender) {
-    $blender = (Get-ChildItem "$env:LOCALAPPDATA/Programs/Blender Foundation/*4.5*/blender.exe" |
-        Select-Object -First 1).FullName
-}
-if (-not $blender) { throw 'Set BLENDER to the Blender 4.5 executable.' }
+$blender = Get-BlenderExecutable
 $asset = 'assets/Avocado.glb'
 if (-not (Test-Path -LiteralPath $asset)) {
     Invoke-WebRequest 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Avocado/glTF-Binary/Avocado.glb' -OutFile $asset

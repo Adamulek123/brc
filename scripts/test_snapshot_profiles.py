@@ -22,6 +22,8 @@ def main():
                        name=key.replace("/", "-"), snapshot_samples=case.get("samples", 4))
             if (root / "albedo.png").is_file():
                 job["albedo"] = str(root / "albedo.png")
+            if key in jobs:
+                raise ValueError(f"duplicate frame {key}")
             jobs[key] = job
     if not jobs or jobs.keys() != expected.keys():
         raise ValueError("case catalog differs from preview baseline")
@@ -71,13 +73,17 @@ def main():
                     if (not row["scored"] or not row["preview_only"]
                             or row["snapshot_samples"] != job["snapshot_samples"]):
                         raise ValueError(f"{key} unexpected preview profile")
+                    if type(row["gate_passed"]) is not bool:
+                        raise ValueError(f"{key} invalid gate")
                     passed &= row["gate_passed"]
                     if not row["gate_passed"] or any(
                         abs(metrics[m] - expected[key]["metrics"][m]) > 1e-12
                         for m in ("iou", "color")
                     ):
                         failures.append(key)
-                if result["gate_passed"] != passed or reply["exit"] != int(not passed):
+                if (result["gate_passed"] is not passed
+                        or verdict["result"]["gate_passed"] is not passed
+                        or reply["exit"] != int(not passed)):
                     raise ValueError("incorrect aggregate gate")
         finally:
             worker.stdin.close()

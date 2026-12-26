@@ -209,7 +209,15 @@ local function faceContacts(sim,s)
             if not normal then continue end
         else
             local d=closest(a,b,c)
-            if d.Magnitude>=h.X or d.Magnitude<1e-8 then continue end
+            if d.Magnitude>=h.X then continue end
+            if d.Magnitude<1e-8 then
+                -- At the center there is no radial direction. Preserve
+                -- the previous side, using winding for a coplanar start.
+                d=(b-a):Cross(c-a)
+                if d:Dot(d)<=1e-14 then continue end
+                local x,y,z=face[1].old,face[2].old,face[3].old
+                if (x-s.previous.Position):Dot((y-x):Cross(z-x))<0 then d=-d end
+            end
             normal,extent=d.Unit,h.X
         end
         for _,p in face do
@@ -394,8 +402,18 @@ local function selfCollide(sim)
         local hi=(a.x:Max(b.x,c.x)+pad)/cell
         local size=hi-lo
         if size.X>12 or size.Y>12 or size.Z>12 then
-            -- Bound grid traversal for an unusually stretched triangle.
-            for _,p in sim.points do separate(sim,p,a,b,c,u,v,n,old) end
+            -- Group membership is fixed after welding. Index once on the first
+            -- oversized face, preserving point order for in-place corrections.
+            if not a.group.points then
+                for _,p in sim.points do
+                    local group=p.group
+                    if group then
+                        group.points=group.points or {}
+                        table.insert(group.points,p)
+                    end
+                end
+            end
+            for _,p in a.group.points do separate(sim,p,a,b,c,u,v,n,old) end
             continue
         end
         for i=math.floor(lo.X),math.floor(hi.X) do

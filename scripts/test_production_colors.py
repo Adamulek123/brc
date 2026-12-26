@@ -12,6 +12,8 @@ import unittest
 import zlib
 from pathlib import Path
 
+from test_source import encode_glb
+
 ROOT = Path(__file__).resolve().parents[1]
 POSITIONS = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
 UV = [(0, 1), (1, 1), (1, 0), (0, 0)]
@@ -117,17 +119,7 @@ def glb(mode=""):
             extensions={"KHR_materials_transmission": {"transmissionFactor": 0.5}},
         )
         doc["extensionsUsed"].append("KHR_materials_transmission")
-    text = json.dumps(doc).encode()
-    text += b" " * (-len(text) % 4)
-    data += b"\0" * (-len(data) % 4)
-    return (
-        struct.pack(
-            "<4sIII4s", b"glTF", 2, 28 + len(text) + len(data), len(text), b"JSON"
-        )
-        + text
-        + struct.pack("<I4s", len(data), b"BIN\0")
-        + data
-    )
+    return encode_glb(doc, data)
 
 
 def module(path, mode):
@@ -197,9 +189,7 @@ def module(path, mode):
 
 class Controls(unittest.TestCase):
     def test_comparison(self):
-        cache = ROOT / ".local/production/colors27"
-        cache.mkdir(exist_ok=True, parents=True)
-        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             work = Path(tmp)
             source = work / "original.glb"
             source.write_bytes(glb())
@@ -262,7 +252,8 @@ class Controls(unittest.TestCase):
             self.assertLess(max(data[4]["ious"]), 0.51)
             for r in data[5:-4]:
                 self.assertFalse(r["passed"])
-                self.assertIn("mismatch", r["error"])
+                field = "packet digest" if r["id"] == "bad_digest" else r["id"]
+                self.assertIn(f"{field} mismatch", r["error"])
             external, glass, rgba, repeat = data[-4:]
             self.assertFalse(external["passed"])
             self.assertIn("self-contained", external["error"])

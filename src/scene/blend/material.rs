@@ -1,5 +1,6 @@
 //! Constant material subset of scene_materials.py and material_audit.py.
 use super::*;
+use crate::srgb;
 use std::collections::HashMap;
 
 // Blender 4.5 DNA_node_types.h and DNA_material_types.h.
@@ -19,7 +20,7 @@ fn surface(d: &Dna<'_>, tree: u64) -> Result<u64> {
     let mut output = None;
     for &node in &nodes {
         d.require(node, "bNode")?;
-        match d.text(node, "idname")?.as_str() {
+        match d.text(node, "idname")? {
             "ShaderNodeOutputMaterial" if d.i(node, "flag")? & NODE_DO_OUTPUT != 0 => {
                 ensure!(output.replace(node).is_none(), "multiple active outputs");
             }
@@ -87,7 +88,7 @@ fn principled(d: &Dna<'_>, node: u64) -> Result<[u8; 10]> {
             "linked Principled input {name}"
         );
         let label = if name == "Anisotropic IOR Level" {
-            "Anisotropic".into()
+            "Anisotropic"
         } else {
             name
         };
@@ -154,14 +155,7 @@ fn principled(d: &Dna<'_>, node: u64) -> Result<[u8; 10]> {
 
 fn encode(rgb: [f32; 3], alpha: f32, metal: f32, rough: f32) -> [u8; 10] {
     let byte = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u8;
-    let [r, g, b] = rgb.map(|c| {
-        let c = c.clamp(0., 1.);
-        byte(if c <= 0.0031308 {
-            12.92 * c
-        } else {
-            1.055 * c.powf(1. / 2.4) - 0.055
-        })
-    });
+    let [r, g, b] = rgb.map(|c| byte(srgb(c.clamp(0., 1.))));
     [
         r,
         g,
@@ -180,11 +174,10 @@ fn material(d: &Dna<'_>, mat: u64) -> Result<(String, bool, [u8; 10])> {
     if mat == 0 {
         return Ok(("<default>".into(), true, encode([0.8; 3], 1., 0., 0.5)));
     }
-    d.require(mat, "Material")?;
     let id = d.text(mat, "id.name")?;
     let name = id.strip_prefix("MA").context("invalid material ID")?;
     ensure!(
-        d.ptr(mat, "id.lib")? == 0 && d.ptr(mat, "id.override_library")? == 0,
+        d.ptr(mat, "id.override_library")? == 0,
         "linked material {name}"
     );
     ensure!(
@@ -212,10 +205,7 @@ fn material(d: &Dna<'_>, mat: u64) -> Result<(String, bool, [u8; 10])> {
 }
 
 pub(super) fn atlas(d: &Dna<'_>, materials: &[u64], size: usize) -> Result<(Vec<Tile>, Vec<u8>)> {
-    ensure!(
-        !materials.is_empty() && size <= 1024,
-        "invalid material atlas"
-    );
+    debug_assert!(!materials.is_empty() && size <= 1024);
     let grid = (materials.len() - 1).isqrt() + 1;
     let stride = size / grid;
     ensure!(stride >= 8, "increase atlas size");
@@ -231,9 +221,7 @@ pub(super) fn atlas(d: &Dna<'_>, materials: &[u64], size: usize) -> Result<(Vec<
             pixels.fill(pixel);
         } else {
             for row in pixels.chunks_exact_mut(size).skip(y).take(stride) {
-                row.get_mut(x..x + stride)
-                    .context("invalid atlas bounds")?
-                    .fill(pixel);
+                row[x..x + stride].fill(pixel);
             }
         }
         tiles.push(Tile {

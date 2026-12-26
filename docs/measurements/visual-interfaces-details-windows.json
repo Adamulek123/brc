@@ -1,0 +1,239 @@
+{
+  "render": {
+    "blender": "4.5.17 LTS",
+    "engine": "Cycles",
+    "device": "GPU",
+    "samples": 48,
+    "size": 768,
+    "method": "Each pair shares an orthographic camera fitted to the source, five area lights and AgX Medium High Contrast. The module routes ColorMap alpha separately into Principled Alpha. These showcase views are separate from the historical opaque tests."
+  },
+  "cases": {
+    "ph-drill-press-01": {
+      "source_png": "0fdb7f5b50cd45cf84fff565101ded210b4709d92eae60d15eff326aaf0b304d",
+      "module_png": "4df17f867fbb4b90173f78565e4b54b9d2935d0cb75d33de67eb91c16aba1cc8",
+      "source_sha256": "8e52dfda549df69fe7decc718ad588e2abefbbceaa0405c9510081e771c91f8c",
+      "module_sha256": "440d72ef1d74d6a3ad344b4af4d03e2f98d366c0d86a0d31d94f72909f780f30",
+      "pitch": 18,
+      "yaw": -32,
+      "frame": {
+        "iou": 0.982927,
+        "color": 0.045716
+      },
+      "worst_color": {
+        "x": 432,
+        "y": 48,
+        "size": 96,
+        "iou": 0.968325,
+        "color": 0.113285
+      },
+      "worst_coverage": {
+        "x": 240,
+        "y": 288,
+        "size": 96,
+        "iou": 0.92029,
+        "color": 0.078747
+      },
+      "worst_detail": {
+        "x": 288,
+        "y": 96,
+        "size": 96,
+        "iou": 0.999813,
+        "color": 0.030219,
+        "edge_recall": 0.302732889199372,
+        "edge_precision": 0.3946379879298206,
+        "edge_f1": 0.3426294449393501
+      },
+      "regions": {
+        "front-plate": {
+          "xywh": [
+            313,
+            257,
+            45,
+            87
+          ],
+          "min_iou": 0.95,
+          "max_color": 0.06,
+          "min_edge_f1": 0.5,
+          "iou": 1.0,
+          "color": 0.017542717384953128,
+          "edge_recall": 0.7348427704064598,
+          "edge_precision": 0.6330535196863813,
+          "edge_f1": 0.6801609238816304,
+          "failed_checks": [],
+          "passed": true
+        },
+        "side-plate": {
+          "xywh": [
+            414,
+            233,
+            34,
+            81
+          ],
+          "min_iou": 0.95,
+          "max_color": 0.06,
+          "min_edge_f1": 0.5,
+          "iou": 0.9979358472156049,
+          "color": 0.018801213278893426,
+          "edge_recall": 0.7995303080409975,
+          "edge_precision": 0.7032907874215418,
+          "edge_f1": 0.748328994858134,
+          "failed_checks": [],
+          "passed": true
+        },
+        "side-label": {
+          "xywh": [
+            422,
+            250,
+            22,
+            32
+          ],
+          "min_iou": 0.95,
+          "max_color": 0.06,
+          "min_edge_f1": 0.5,
+          "iou": 1.0,
+          "color": 0.004879679144385026,
+          "edge_recall": 0.9367669436965937,
+          "edge_precision": 0.885383015444528,
+          "edge_f1": 0.9103504760604716,
+          "failed_checks": [],
+          "passed": true
+        },
+        "table-slots": {
+          "xywh": [
+            273,
+            540,
+            154,
+            51
+          ],
+          "min_iou": 0.95,
+          "max_color": 0.06,
+          "min_edge_f1": 0.5,
+          "iou": 0.9953082276063758,
+          "color": 0.014543759393363788,
+          "edge_recall": 0.7546861344505187,
+          "edge_precision": 0.773167965051426,
+          "edge_f1": 0.7638152661511928,
+          "failed_checks": [],
+          "passed": true
+        }
+      },
+      "regions_passed": true
+    },
+    "khronos-stainedglasslamp": {
+      "source_png": "7571df43a4cccda572f8b525fabc4eae494a71ce86b02f7e9df534b056f1abf0",
+      "module_png": "608c0fdbd980c9ac53063b818fe1203b8c1f8b85ff4185bb24cf1b2933c071dd",
+      "source_sha256": "d77aaa5a38e4f6d5b965ec3b6d7cf9993f051c2a22ae8ac526ae5d709e22eaa4",
+      "module_sha256": "7304eb77b9ed03063ad68aa4e013f39378db6aa4f47a4dc227af0469b54ac688",
+      "pitch": 18,
+      "yaw": -32,
+      "frame": {
+        "iou": 0.968454,
+        "color": 0.077546
+      },
+      "worst_color": {
+        "x": 240,
+        "y": 336,
+        "size": 96,
+        "iou": 0.79822,
+        "color": 0.176064
+      },
+      "worst_coverage": {
+        "x": 432,
+        "y": 336,
+        "size": 96,
+        "iou": 0.797874,
+        "color": 0.16893
+      },
+      "worst_detail": {
+        "x": 384,
+        "y": 480,
+        "size": 96,
+        "iou": 0.943447,
+        "color": 0.036449,
+        "edge_recall": 0.11203870142260029,
+        "edge_precision": 0.14689353462826066,
+        "edge_f1": 0.1271202158381961
+      },
+      "regions": {
+        "foot-engraving": {
+          "xywh": [
+            313,
+            651,
+            142,
+            38
+          ],
+          "min_iou": 0.95,
+          "max_color": 0.06,
+          "min_edge_f1": 0.5,
+          "iou": 0.9988730045218325,
+          "color": 0.05474882551274809,
+          "edge_recall": 0.6226213054467721,
+          "edge_precision": 0.6544438636540523,
+          "edge_f1": 0.6381360992200791,
+          "failed_checks": [],
+          "passed": true
+        },
+        "lattice": {
+          "xywh": [
+            336,
+            161,
+            96,
+            23
+          ],
+          "min_iou": 0.95,
+          "max_color": 0.06,
+          "min_edge_f1": 0.5,
+          "iou": 0.9998472577436773,
+          "color": 0.05455789486392265,
+          "edge_recall": 0.7597707794633395,
+          "edge_precision": 0.7725208126629144,
+          "edge_f1": 0.7660927502370499,
+          "failed_checks": [],
+          "passed": true
+        },
+        "pendants": {
+          "xywh": [
+            193,
+            314,
+            114,
+            80
+          ],
+          "min_iou": 0.95,
+          "max_color": 0.06,
+          "min_edge_f1": 0.5,
+          "iou": 0.764067783496544,
+          "color": 0.14353837877700282,
+          "edge_recall": 0.4335125042584153,
+          "edge_precision": 0.5299616796698957,
+          "edge_f1": 0.4769095399691315,
+          "failed_checks": [
+            "iou",
+            "color",
+            "edge_f1"
+          ],
+          "passed": false
+        },
+        "glass-pattern": {
+          "xywh": [
+            279,
+            203,
+            196,
+            74
+          ],
+          "min_iou": 0.95,
+          "max_color": 0.06,
+          "min_edge_f1": 0.5,
+          "iou": 0.9971285811621947,
+          "color": 0.059826133951195744,
+          "edge_recall": 0.7517033558781185,
+          "edge_precision": 0.709816637191628,
+          "edge_f1": 0.7301597662230607,
+          "failed_checks": [],
+          "passed": true
+        }
+      },
+      "regions_passed": false
+    }
+  },
+  "regions_passed": false
+}

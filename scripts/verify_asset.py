@@ -16,9 +16,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
-HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from production_diagnostic import check_lighting
 from production_suite import ROOT, apply_colors, apply_views, check_views, require, sha
 
 INPUT_ERRORS = (
@@ -188,7 +188,6 @@ def evaluate(blender, work, job, actual):
     with (work / "blender.log").open("xb+") as log:
         proc = subprocess.run(
             command,
-            check=False,
             cwd=work,
             stdin=subprocess.DEVNULL,
             stdout=log,
@@ -222,27 +221,7 @@ def evaluate(blender, work, job, actual):
     apply_colors(rows, [rgb])
     if job["lit"]:
         lit = result["lit"]
-        views = lit["views"]
-        require(
-            len(views) == 6
-            and {(v["pitch"], v["yaw"], v["light_scale"]) for v in views}
-            == {
-                (pitch, yaw, s)
-                for pitch, yaw in ((-15, 20), (35, 115), (60, 230))
-                for s in (0.25, 1.0)
-            },
-            "missing lit views",
-        )
-        for v in views:
-            require(
-                0 <= v["iou"] <= 1
-                and 0 <= v["color"] <= 1
-                and v["passed"] is (v["iou"] >= 0.95 and v["color"] <= 0.06),
-                "invalid lit verdict",
-            )
-        require(
-            lit["passed"] is all(v["passed"] for v in views), "inconsistent lit result"
-        )
+        check_lighting(lit)
         row["lit"] = lit
         if not lit["passed"] and row["status"] == "passed":
             row["status"] = "lighting"
@@ -323,27 +302,19 @@ def verify(args, work):
     if output is not None:
         output.mkdir()
         row["images"] = []
-        for i in range(1, 6):
-            name = f"{i}.png"
-            with (
-                (work / "images" / name).open("rb") as src,
-                (output / name).open("xb") as dst,
-            ):
+
+        def export(folder, name):
+            with (folder / name).open("rb") as src, (output / name).open("xb") as dst:
                 shutil.copyfileobj(src, dst)
             row["images"].append({"file": name, "sha256": sha(output / name)})
+
+        for i in range(1, 6):
+            export(work / "images", f"{i}.png")
         if args.lit:
             for label in ("source", "module"):
                 for angle in range(1, 4):
                     for light in range(1, 3):
-                        name = f"{label}-{angle}-{light}.png"
-                        with (
-                            (work / name).open("rb") as src,
-                            (output / name).open("xb") as dst,
-                        ):
-                            shutil.copyfileobj(src, dst)
-                        row["images"].append(
-                            {"file": name, "sha256": sha(output / name)}
-                        )
+                        export(work, f"{label}-{angle}-{light}.png")
         with (output / "report.json").open("x", encoding="utf-8") as file:
             json.dump(reply, file, indent=2, allow_nan=False)
     return reply

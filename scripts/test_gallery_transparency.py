@@ -12,10 +12,7 @@ import bpy
 import numpy as np
 
 ROOT = Path.cwd()
-sys.path[:0] = [
-    str(ROOT / "scripts"),
-    str(ROOT / "blender"),
-]
+sys.path.insert(0, str(ROOT / "scripts"))
 from gallery_render import maps, setup
 
 

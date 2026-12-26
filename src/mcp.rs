@@ -7,24 +7,7 @@ use std::sync::LazyLock;
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const MAX_LINE: u64 = 64 * 1024;
 
-fn local(root: &Path, path: &Path, extension: &str) -> Result<()> {
-    ensure!(
-        path.components().all(|c| matches!(
-            c,
-            std::path::Component::Normal(_) | std::path::Component::CurDir
-        )) && path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case(extension))
-            && !path.to_string_lossy().contains(':'),
-        "expected relative .{extension} path without parent traversal"
-    );
-    let target = root.join(path).canonicalize()?;
-    ensure!(
-        target.starts_with(root) && target.is_file(),
-        "file outside workspace or not a file"
-    );
-    Ok(())
-}
+use crate::automation::local;
 
 fn check_fit(root: &Path, spec: &fit::Fit, ext: &str) -> Result<()> {
     local(root, &spec.input, ext)?;
@@ -99,13 +82,18 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
 ];
 
-pub(super) fn tools() -> Value {
-    Value::Array(TOOLS.iter().map(|&(op,description,read_only)|{
+pub(super) fn tool_names() -> impl Iterator<Item = String> {
+    TOOLS.iter().map(|(op, _, _)| format!("brc_{op}"))
+}
+
+fn tools() -> Value {
+    Value::Array(TOOLS.iter().zip(tool_names()).map(|(&(op,description,read_only),name)|{
         let schema=match op{
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Omit for the standard mobile target."},
+                    "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference."},
                     "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
             "fit_blend"=>{
                 let mut schema=fit::schema(true);
@@ -125,12 +113,12 @@ pub(super) fn tools() -> Value {
             }
             _=>automation::schema(op)
         };
-        json!({"name":format!("brc_{op}"),"description":description,"inputSchema":schema,
+        json!({"name":name,"description":description,"inputSchema":schema,
           "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"idempotentHint":read_only,"openWorldHint":false}})
     }).collect())
 }
 
-fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
+fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<Value> {
     ensure!(
         args.get("op").is_none(),
         "tool name already specifies the operation"
@@ -138,14 +126,19 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
     match op {
         "optimize" => {
             ensure!(
-                args.as_object().is_some_and(|o| o
-                    .keys()
-                    .all(|k| matches!(k.as_str(), "input" | "profile" | "plan" | "reference"))),
-                "expected input, optional profile, plan and reference"
+                args.keys().all(|k| matches!(
+                    k.as_str(),
+                    "input" | "profile" | "plan" | "reference" | "fast"
+                )),
+                "expected input, optional profile, plan, fast and reference"
             );
             local(
                 root,
-                Path::new(args["input"].as_str().context("missing input")?),
+                Path::new(
+                    args.get("input")
+                        .and_then(Value::as_str)
+                        .context("missing input")?,
+                ),
                 "glb",
             )?;
             if let Some(path) = args.get("reference") {
@@ -158,19 +151,19 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
             if root.join("brc.json").is_symlink() || root.join("brc.json").try_exists()? {
                 local(root, Path::new("brc.json"), "json")?;
             }
-            if args["plan"] != true {
+            if args.get("plan") != Some(&Value::Bool(true)) {
                 outputs(root)?;
             }
-            let mut request = args.clone();
+            let mut request = Value::Object(args.clone());
             request["op"] = json!("optimize");
-            if args.get("profile").is_none() {
+            if !args.contains_key("profile") {
                 request["target"] = json!("roblox-mobile");
             }
             request["brief"] = json!(true);
             ops::run(&request)
         }
         "fit" | "fit_blend" => {
-            let spec: fit::Fit = serde_json::from_value(args.clone())?;
+            let spec: fit::Fit = serde_json::from_value(Value::Object(args.clone()))?;
             check_fit(root, &spec, if op == "fit" { "glb" } else { "blend" })?;
             if !spec.plan {
                 outputs(root)?
@@ -178,23 +171,32 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
             spec.run(true)
         }
         "fit_batch" => {
-            let jobs = args["jobs"].as_array().context("missing jobs array")?;
+            let jobs = args
+                .get("jobs")
+                .and_then(Value::as_array)
+                .context("missing jobs array")?;
             ensure!(
-                args.as_object().unwrap().len() == 1 && (1..=64).contains(&jobs.len()),
+                args.len() == 1 && (1..=64).contains(&jobs.len()),
                 "expected only 1..64 jobs"
             );
+            let mut specs = Vec::with_capacity(jobs.len());
             for job in jobs {
                 ensure!(job.is_object(), "each job needs named arguments");
-                check_fit(root, &serde_json::from_value(job.clone())?, "glb")?;
+                let spec = serde_json::from_value(job.clone())?;
+                check_fit(root, &spec, "glb")?;
+                specs.push(spec);
             }
             outputs(root)?;
-            fit::many(&serde_json::to_string(jobs)?)
+            fit::run_batch(specs.into_iter().map(Ok), Instant::now())
         }
         _ => {
-            let mut request = args.clone();
+            let mut request = Value::Object(args.clone());
             request["op"] = json!(op);
             if op == "pack" {
-                let assets = args["assets"].as_array().context("missing assets array")?;
+                let assets = args
+                    .get("assets")
+                    .and_then(Value::as_array)
+                    .context("missing assets array")?;
                 ensure!((1..=64).contains(&assets.len()), "expected 1..64 assets");
                 for entry in assets {
                     local(
@@ -203,7 +205,7 @@ fn call(root: &Path, op: &str, args: &Value) -> Result<Value> {
                         "glb",
                     )?;
                 }
-                if args["plan"] != true {
+                if args.get("plan") != Some(&Value::Bool(true)) {
                     outputs(root)?
                 }
                 pack::run(&request)
@@ -293,9 +295,9 @@ fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Reply> {
             } else {
                 &params["arguments"]
             };
-            if !args.is_object() {
+            let Some(args) = args.as_object() else {
                 return Some(error(id, -32602, "Expected named arguments"));
-            }
+            };
             let reply = envelope(call(root, op, args));
             json!({"isError":reply["exit"]!=0,"structuredContent":reply,
                 "content":[{"type":"text","text":reply.to_string()}]})

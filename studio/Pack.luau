@@ -79,14 +79,27 @@ end
 
 local function update(state, position)
     if position == state.lastPosition then return end
-    -- Only a completed update certifies that every switch is already far.
+    -- Only a completed update certifies that the switches are all far or all near.
     -- Build bounds once, off the mount path, and keep small packs on the simple loop.
-    if state.lastPosition and #state.switches >= 8 and state.stats.farParts == #state.switches then
+    local eligible = state.lastPosition and #state.switches >= 8
+    if eligible and state.stats.farParts == #state.switches then
         if state.bounds == nil then state.bounds = pivotBounds(state.switches) end
         if state.bounds and position.Magnitude < math.huge then
             local gap = (position - state.bounds.hi):Max(state.bounds.lo - position)
             -- The outer limit leaves hysteresis slack. Tiny gaps can square to zero in float32.
             if math.max(gap.X, gap.Y, gap.Z) > math.max(state.distance, 1e-18) then
+                state.lastPosition = position
+                return
+            end
+        end
+    elseif eligible and state.stats.farParts == 0 then
+        if state.bounds == nil then state.bounds = pivotBounds(state.switches) end
+        local bounds = state.bounds
+        if bounds and position.Magnitude < math.huge then
+            -- The larger signed offset on each axis gives the farthest corner.
+            -- Use the scan's Vector3 magnitude so float32 overflow also falls through.
+            local corner = (bounds.hi - position):Max(position - bounds.lo)
+            if corner.Magnitude < state.distance then
                 state.lastPosition = position
                 return
             end
@@ -274,10 +287,13 @@ end
 
 return function(command, options)
     assert(command == "new", "Use new to create a scene pack")
-    local state = {model = Instance.new("Model"), resources = {}, switches = {}}
-    state.model.Name = "CompiledPack"
+    local live = {model = Instance.new("Model"), resources = {}, switches = {}}
+    live.model.Name = "CompiledPack"
     local function clear(external)
-        if state.closed then return end
+        local state = live
+        if not state then return end
+        -- Detach before cleanup can re-enter or throw. Queued ticks still see closed.
+        live = nil
         state.closed = true
         if state.ticker then state.ticker:Disconnect() end
         state.cleanup:Disconnect()
@@ -285,12 +301,13 @@ return function(command, options)
         release(state)
         table.clear(state.switches)
     end
-    state.cleanup = state.model.Destroying:Connect(function() clear(true) end)
-    local ok, err = pcall(build, state, options or {})
+    live.cleanup = live.model.Destroying:Connect(function() clear(true) end)
+    local ok, err = pcall(build, live, options or {})
     if not ok then clear(false) error(err) end
     return function(action, value)
         if action == "clear" then clear(false) return end
-        assert(not state.closed, "Pack already cleared")
+        -- A display callback can clear the handle during this update.
+        local state = assert(live, "Pack already cleared")
         if action == "stats" then return table.clone(state.stats) end
         if action == "model" then return state.model end
         if action == "update" then

@@ -3,12 +3,18 @@
 import hashlib
 import json
 import math
+import os
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
+import production_blend as blend
+import production_client as client
+import production_diagnostic as diagnostic
 import production_suite as suite
 import verify_asset
 from bench_mobile import accepted
@@ -25,6 +31,15 @@ from production_suite import (
     sha,
     summarize,
 )
+
+
+def expected_limits(policy):
+    return {
+        "triangles": policy["triangles"],
+        "mesh_parts": policy["parts"],
+        "texture_rgba_bytes": policy["texture_bytes"],
+        "packet_bytes": policy["packet_bytes"],
+    }
 
 
 class Production(unittest.TestCase):
@@ -112,11 +127,13 @@ class Production(unittest.TestCase):
         # additional, unused mesh must not contribute to the active scene.
         mesh = {"primitives": [{"indices": 0}]}
         doc = {
-            "accessors": [{"count": 9, "componentType": 5123, "bufferView": 0}],
+            "accessors": [
+                {"count": n, "componentType": 5123, "bufferView": 0} for n in (9, 3)
+            ],
             "bufferViews": [{"byteOffset": 4}],
             "scenes": [{"nodes": [0]}],
             "nodes": [{"mesh": 0, "children": [1]}, {"mesh": 0}, {"mesh": 1}],
-            "meshes": [mesh, mesh],
+            "meshes": [mesh, {"primitives": [{"indices": 1}]}],
         }
         body = json.dumps(doc).encode()
         body += b" " * (-len(body) % 4)
@@ -181,12 +198,7 @@ class Production(unittest.TestCase):
         if route == "saved-blend":
             self.digest(row["blend_sha256"])
             self.assertGreater(row["blend_bytes"], 0)
-        limits = {
-            "triangles": policy["triangles"],
-            "mesh_parts": policy["parts"],
-            "texture_rgba_bytes": policy["texture_bytes"],
-            "packet_bytes": policy["packet_bytes"],
-        }
+        limits = expected_limits(policy)
         if row["status"] in ("visual", "budget"):
             self.assertNotIn("module_sha256", row)
             self.assertEqual(12, row["attempts"])
@@ -225,7 +237,11 @@ class Production(unittest.TestCase):
         self.assertTrue(all(0 < row["actual"][k] <= v for k, v in limits.items()))
         self.assertGreater(row["module_bytes"], row["actual"]["packet_bytes"])
         self.assertTrue(0.95 <= row["iou"] <= 1 and 0 <= row["color"] <= 0.06)
+        self.assertEqual(row["status"], self.independent_status(row))
+
+    def independent_status(self, row):
         self.assertEqual(len(row["views"]), 5)
+        self.assertEqual(len(row["directions"]), 5)
         self.assertEqual(len({tuple(d) for d in row["directions"]}), 5)
         self.assertTrue(all(0 <= v <= 1 for v in row["views"]))
         status = "passed" if min(row["views"]) >= 0.95 else "silhouette"
@@ -234,7 +250,7 @@ class Production(unittest.TestCase):
             proof = dict(row["base_color"], id="case", directions=row["directions"])
             apply_colors({"case": check}, [proof])
             status = check["status"]
-        self.assertEqual(row["status"], status)
+        return status
 
     def test_diagnostic(self):
         self.check_diagnostic("production-diagnostic", "production-v2")
@@ -295,16 +311,7 @@ class Production(unittest.TestCase):
         if native_file in ("production-v3", "production-v4"):
             self.assertEqual(native["blender_sha256"], r["cycles_blender_sha256"])
         self.assertEqual(list(r["rows"]), native["models"])
-        policy = POLICIES["standard"]
-        self.assertEqual(
-            r["limits"],
-            {
-                "triangles": policy["triangles"],
-                "mesh_parts": policy["parts"],
-                "texture_rgba_bytes": policy["texture_bytes"],
-                "packet_bytes": policy["packet_bytes"],
-            },
-        )
+        self.assertEqual(r["limits"], expected_limits(POLICIES["standard"]))
         for name, row in r["rows"].items():
             with self.subTest(name=name):
                 self.assertNotIn("gate_passed", row)
@@ -324,17 +331,13 @@ class Production(unittest.TestCase):
                     self.assertTrue(0 < row["actual"][k] <= limit)
                 for k in ("module_sha256", "packet_sha256"):
                     self.digest(row[k])
-                self.assertEqual(len(row["views"]), 5)
-                self.assertTrue(all(0 <= v <= 1 for v in row["views"]))
-                status = "passed" if min(row["views"]) >= 0.95 else "silhouette"
-                check = {"status": status, "directions": row["directions"]}
-                proof = dict(row["base_color"], id="case", directions=row["directions"])
-                apply_colors({"case": check}, [proof])
-                self.assertEqual(row["independent_only"], check["status"])
+                self.assertIn("base_color", row)
+                self.assertEqual(row["independent_only"], self.independent_status(row))
                 if "cycles" in row:
                     lit = row["cycles"]
                     self.assertEqual(lit["scope"], "cycles_agx_rgba")
-                    self.assertCountEqual(
+                    self.assertEqual(lit["samples"], 16)
+                    self.assertEqual(
                         [
                             (v["pitch"], v["yaw"], v["light_scale"])
                             for v in lit["views"]
@@ -390,6 +393,7 @@ class Production(unittest.TestCase):
                 self.assertCountEqual([s["scene"] for s in samples], list(expected))
                 for sample in samples:
                     result = sample["result"]
+                    self.assertIs(type(sample["ok"]), bool)
                     if not sample["ok"]:
                         self.assertTrue(isinstance(result, str) and result)
                         continue
@@ -400,15 +404,12 @@ class Production(unittest.TestCase):
                         expected[sample["scene"]]["actual"]["mesh_parts"],
                     )
                     self.assertEqual(result["samples"], 120)
-                    self.assertTrue(
-                        0
-                        < result["frameMs"]["p50"]
-                        <= result["frameMs"]["p95"]
-                        <= result["frameMs"]["max"]
-                    )
-                    self.assertIs(
-                        result["frameBudget30"], result["frameMs"]["p95"] <= 1000 / 30
-                    )
+                    frame = result["frameMs"]
+                    for key in ("p50", "p95", "max"):
+                        self.assertIn(type(frame[key]), (int, float))
+                        self.assertTrue(math.isfinite(frame[key]))
+                    self.assertTrue(0 < frame["p50"] <= frame["p95"] <= frame["max"])
+                    self.assertIs(result["frameBudget30"], frame["p95"] <= 1000 / 30)
 
     def test_reports(self):
         manifests = {n: ROOT / "assets/production" / (n + ".json") for n in SOURCES}
@@ -430,6 +431,8 @@ class Production(unittest.TestCase):
         ):
             r = json.loads((ROOT / "docs/measurements" / (file + ".json")).read_bytes())
             self.assertEqual(route, r["route"])
+            if "coverage" in file:
+                self.assertEqual(r["control_method"], "coverage_control")
             if "v2" in file or "v3" in file or "v4" in file:
                 self.assertEqual(
                     r["color_gate"],
@@ -458,14 +461,14 @@ class Production(unittest.TestCase):
                             if attempt.get("metrics") or "iou" in attempt:
                                 coverage = attempt["coverage"]
                                 if "coverage" in file:
-                                    self.assertEqual(
-                                        r["control_method"], "coverage_control"
-                                    )
                                     metric = attempt.get("metrics", attempt)
                                     for k in ("color", "iou"):
                                         self.assertEqual(metric[k], coverage[k])
                                     original = attempt["brightness"]
                                     score = original["metrics"]
+                                    for k in ("color", "iou"):
+                                        self.assertIn(type(score[k]), (float, int))
+                                        self.assertTrue(0 <= score[k] <= 1)
                                     self.assertIs(
                                         original["passed"],
                                         score["iou"] >= 0.95 and score["color"] <= 0.06,
@@ -487,6 +490,195 @@ class Production(unittest.TestCase):
                         for k in ("wall_ms", "peak_bytes", "reply_bytes"):
                             self.assertTrue(math.isfinite(sample[k]) and sample[k] > 0)
             self.assertEqual(r["summary"], summarize(r["rows"], r["samples"]))
+
+
+class Evidence(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name).resolve()
+        self.limits = suite.resource_limits(suite.POLICIES["standard"])
+
+    def test_refusals(self):
+        over = dict(
+            self.limits, mesh_parts=25, texture_rgba_bytes=None, packet_bytes=None
+        )
+        budget = {"actual": over, "metrics": None, "violations": ["mesh_parts"]}
+        visual = {
+            "actual": self.limits,
+            "metrics": {"iou": 0.94, "color": 0},
+            "violations": [],
+        }
+        result = {"resource_passed": True, "limits": self.limits}
+        row = {"misses": [budget, visual]}
+        suite.refusal(row, result)
+        self.assertEqual(row["status"], "visual")
+        for bad in (
+            dict(budget, metrics=visual["metrics"]),
+            dict(budget, violations=["triangles"]),
+            dict(budget, actual=self.limits),
+            dict(visual, actual=over),
+        ):
+            with self.assertRaises(ValueError):
+                suite.refusal({"misses": [visual, bad]}, result)
+
+    def test_diagnostic_requires_real_budget_misses(self):
+        model = {"id": "test", "triangles": 10, "path": "test.glb"}
+        result = {
+            "input": str(suite.ROOT / model["path"]),
+            "selected": None,
+            "resource_passed": False,
+            "limits": self.limits,
+        }
+        reply = (1, {"fits": [{"exit": 1, "result": result}]}, {})
+        with (
+            patch.object(diagnostic, "load", return_value=({}, [model])),
+            patch.object(diagnostic, "invoke", return_value=reply),
+        ):
+            for i, attempts in enumerate(
+                ([], [{"violations": []}], [{"violations": ["atlas_too_small"]}])
+            ):
+                result["candidates"] = attempts
+                folder = self.work / str(i)
+                folder.mkdir()
+                if i < 2:
+                    with self.assertRaises(ValueError):
+                        diagnostic.inspect(Path(__file__), None, folder, lit=True)
+                else:
+                    report = diagnostic.inspect(Path(__file__), None, folder, lit=True)
+                    self.assertEqual(diagnostic.failures(report), {"test": ["budget"]})
+                    self.assertIsNone(report["cycles_blender_sha256"])
+
+    def test_independent_imports_must_agree(self):
+        job = {
+            "id": "test",
+            "source": "test.glb",
+            "source_sha256": "a",
+            "module_sha256": "b",
+            "packet_sha256": "c",
+        }
+        row = {"source_triangles": 10, "actual": {"triangles": 3}}
+        shape = dict(
+            job,
+            source_triangles=10,
+            module_triangles=3,
+            directions=[(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1), (-2, 1, 1)],
+            ious=[1] * 5,
+            passed=True,
+        )
+        color = dict(
+            shape,
+            source_triangles=9,
+            scope="opaque_base_color",
+            colors=[0] * 5,
+            flags=[],
+        )
+        with (
+            patch.object(suite, "verify_views", side_effect=[[shape], [color]]),
+            patch.object(blend, "distinct_faces", return_value=9),
+            self.assertRaisesRegex(ValueError, "between imports"),
+        ):
+            suite.verify_geometry(None, self.work, [job], {"test": row}, colors=True)
+
+    def test_changed_report_stops_build(self):
+        report = self.work / "report.json"
+        exe = Path(__file__)
+        data = json.loads(
+            (
+                suite.ROOT / "docs/measurements/production-v4-coverage-windows.json"
+            ).read_bytes()
+        )
+        data["binary_sha256"] = suite.sha(exe)
+        report.write_text(json.dumps(data))
+        name, row = next(
+            (k.split("/")[0], v)
+            for k, v in data["rows"].items()
+            if k.endswith("/standard") and v["status"] == "passed"
+        )
+
+        def replay(model, tiers, work, dest, *args):
+            (dest / "standard.rbxmx").touch()
+            report.write_bytes(report.read_bytes() + b"\n")
+            return {"standard": dict(row, status="compiled")}
+
+        with (
+            patch.object(client, "SCRATCH", self.work),
+            patch.object(
+                client,
+                "load",
+                return_value=(data["manifests"], [{"id": name, "path": "test.glb"}]),
+            ),
+            patch.object(client, "invoke", return_value=(0, {"fits": []}, {})),
+            patch.object(client, "verify_pack", side_effect=replay),
+            patch.object(client, "build") as build,
+            self.assertRaisesRegex(ValueError, "report changed"),
+        ):
+            client.prepare(exe, report, self.work / "probe", [name], "standard")
+        build.assert_not_called()
+
+    def test_changed_blender_invalidates_diagnostic(self):
+        blender = self.work / "blender.exe"
+        blender.touch()
+        model = {"id": "test", "triangles": 1, "path": "test.glb", "sha256": "abc"}
+        manifest = {
+            "studio_key": "model/1-xyz",
+            "source_sha256": "abc",
+            "resources": {"actual": self.limits},
+        }
+        result = {
+            "input": str(suite.ROOT / model["path"]),
+            "selected": {"actual": self.limits, "module": "Scene.rbxmx"},
+        }
+
+        def invoke(exe, folder, requests, timeout):
+            (folder / "Scene.rbxmx").touch()
+            (folder / "manifest.json").write_text(json.dumps(manifest))
+            return 0, {"fits": [{"exit": 0, "result": result}]}, {}
+
+        with (
+            patch.object(diagnostic, "load", return_value=({}, [model])),
+            patch.object(diagnostic, "invoke", side_effect=invoke),
+            patch.object(diagnostic, "packet_cost", return_value=(self.limits, "xyz")),
+            patch.object(
+                diagnostic,
+                "verify_geometry",
+                side_effect=lambda *a, **kw: blender.write_bytes(b"changed"),
+            ),
+            self.assertRaisesRegex(ValueError, "Blender changed"),
+        ):
+            diagnostic.inspect(Path(__file__), str(blender), self.work)
+
+    def test_blender_sampling_and_deadline(self):
+        psutil = MagicMock(NoSuchProcess=ProcessLookupError)
+        proc = psutil.Popen.return_value.__enter__.return_value
+        proc.memory_info.return_value.rss = 10
+        proc.returncode = 0
+        child, gone = Mock(), Mock()
+        child.memory_info.return_value.rss = 20
+        child.exe.return_value = sys.executable
+        gone.memory_info.side_effect = ProcessLookupError
+        proc.children.return_value = [child, gone]
+
+        def launch(*args, stdout, **kwargs):
+            stdout.write(b'{"exit":0}')
+            proc.poll.side_effect = [None, 0]
+            return psutil.Popen.return_value
+
+        psutil.Popen.side_effect = launch
+        with (
+            patch.dict(sys.modules, psutil=psutil),
+            patch.dict(os.environ, BLENDER=sys.executable),
+        ):
+            _, sample = blend.measure("compiler", self.work, {})
+            self.assertEqual(sample["peak_bytes"], 30)
+            child.exe.return_value = __file__
+            with self.assertRaisesRegex(ValueError, "missed Blender"):
+                blend.measure("compiler", self.work, {})
+            with self.assertRaises(subprocess.TimeoutExpired):
+                blend.measure("compiler", self.work, {}, timeout=0)
+            proc.kill.assert_called_once()
+            child.kill.assert_called_once()
+            psutil.wait_procs.assert_called_once()
 
 
 if __name__ == "__main__":

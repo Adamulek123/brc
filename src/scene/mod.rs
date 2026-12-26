@@ -1312,7 +1312,7 @@ fn geometry(
     Ok((total, parts))
 }
 
-fn digest_file(path: &Path) -> Result<String> {
+pub(crate) fn digest_file(path: &Path) -> Result<String> {
     digest_stream(Sha256::new(), fs::File::open(path)?)
 }
 

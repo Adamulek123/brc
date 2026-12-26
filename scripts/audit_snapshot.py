@@ -20,6 +20,14 @@ RULES = {
 RULES = {label: re.compile(pattern) for label, pattern in RULES.items()}
 
 
+def unexpected_artifact(path):
+    return (
+        not DENY.isdisjoint(part.lower() for part in path.parts)
+        or path.suffix.lower() in BLOCK
+        or path.name.lower().startswith(".env.")
+    )
+
+
 def audit(ref):
     tree = subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", ref + "^{tree}"], text=True
@@ -39,14 +47,9 @@ def audit(ref):
                     continue
                 total += entry.size
                 names.add(name)
-                ext = path.suffix.lower()
-                if (
-                    DENY.intersection(name.split("/"))
-                    or ext in BLOCK
-                    or path.name.startswith(".env.")
-                ):
+                if unexpected_artifact(path):
                     hits.append([entry.name, "unexpected artifact"])
-                if ext in BINARY:
+                if path.suffix.lower() in BINARY:
                     continue
                 data = archive.extractfile(entry).read()
                 if b"\x00" in data:

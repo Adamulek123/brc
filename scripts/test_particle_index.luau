@@ -6,7 +6,7 @@ local rb = require("@lune/roblox")
 -- Use the real player and vector math with a held pose and no geometry.
 local factory = luau.load([[
 local game,script,Instance,CFrame,Vector3,Color3,Enum,mountLamps,seekLamps = ...
-]] .. fs.readFile("studio/Scene.luau"))
+]] .. fs.readFile("studio/Scene.luau"), {environment = {task = require("@lune/task")}})
 local function noop() end
 local function player(frames)
     local scene = {version=1,times={},fps=1,maps={},particles=frames,
@@ -74,4 +74,59 @@ local fixed = retry("new")
 fixed("seek",1.5)
 assert(fixed("model").parts[1].Position==rb.Vector3.new(5,0,0))
 fixed("clear")
+
+-- Compare arbitrary jumps with a fresh last-ID-wins lookup at every seek.
+local function check(rows)
+    local frames = {}
+    for i,ids in rows do
+        local frame = {}
+        for j,id in ids do frame[j] = {id,10*i+j,0,0,0.25} end
+        frames[i] = frame
+    end
+    local make = player(frames)
+    local h = make("new")
+    local pool = h("model").parts
+    for _,i in {#rows,2,1,3,2,#rows,1,4,4,3} do
+        h("seek",i-0.5)
+        local right = {}
+        for _,q in frames[math.min(i+1,#rows)] do right[q[1]] = q end
+        for j,part in pool do
+            local p = frames[i][j]
+            if p then
+                local q = right[p[1]] or p
+                local x = if i==#rows then p[2] else (p[2]+q[2])/2
+                assert(part.Transparency==0 and part.Position.X==x)
+            else
+                assert(part.Transparency==1)
+            end
+        end
+        assert(#pool>=#frames[i])
+    end
+    h("clear")
+end
+check({{"a","b","c","d"},{"b","c","d","e"},{"d"},{},{},{"x","y"}})
+check({{"a","b","c"},{"b","c","a"},{"a","c","b"},{"c","a","a"}})
+check({{"a","b","c"},{"a","c","b"},{"b","a"},{"x","b"}})
+check({{"a","b"},{"b","b"},{"b","a","b"},{}})
+check({{"x","y"},{"new","x","y"},{"y","z"},{"z","y"}})
+
+-- A rolling interval needs no ID read at seek. The final self-seek still does.
+reads = 0
+local rolling = player({{left[2],target(2)},{target(4)},{target(8)}})
+local handle = rolling("new")
+handle("seek",0.5)
+assert(reads==3 and handle("model").parts[2].Position.X==3)
+handle("seek",2)
+assert(reads==4 and handle("model").parts[1].Position.X==8)
+handle("clear")
+
+-- Malformed IDs inside a rolling run must fail before the cache is published.
+for _,invalid in {0/0, "missing"} do
+    local p = {invalid,1,0,0,0.25}
+    if invalid=="missing" then p[1]=nil end
+    local make = player({left,{{"gone",2,0,0,0.25},p,{"end",3,0,0,0.25}},left})
+    assert(not pcall(make,"new"))
+    p[1]="fixed"
+    make("new")("clear")
+end
 print("Particle index checks passed")

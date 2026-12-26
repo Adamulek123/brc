@@ -1,4 +1,5 @@
 """Check fresh JSONL requests, recovery, and a standalone textured conversion."""
+import ctypes
 import hashlib
 import json
 from pathlib import Path
@@ -6,13 +7,97 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 
 
-def ask(worker, obj, code=0):
+@contextmanager
+def text_worker(exe, cwd=None):
+    with subprocess.Popen(
+        [Path(exe).resolve(), "--worker"], cwd=cwd, text=True, encoding="utf-8",
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    ) as worker:
+        try:
+            yield worker
+        finally:
+            worker.stdin.close()
+    if worker.returncode:
+        raise RuntimeError(f"worker exited with {worker.returncode}")
+
+
+@contextmanager
+def mcp_server(exe, root):
+    with subprocess.Popen(
+        [exe, "mcp", "--root", root], cwd=root.parent, text=True, encoding="utf-8",
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    ) as server:
+        next_id = 0
+
+        def rpc(method, params=None, notify=False):
+            nonlocal next_id
+            req = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+            if not notify:
+                next_id += 1
+                req["id"] = next_id
+            print(json.dumps(req), file=server.stdin, flush=True)
+            if not notify:
+                reply = json.loads(server.stdout.readline())
+                assert reply["jsonrpc"] == "2.0" and reply["id"] == next_id, reply
+                return reply["result"]
+
+        try:
+            rpc("initialize", {"protocolVersion": "2025-11-25"})
+            rpc("notifications/initialized", notify=True)
+            yield rpc
+        finally:
+            server.stdin.close()
+    if server.returncode:
+        raise RuntimeError(f"MCP server exited with {server.returncode}")
+
+
+def embedded(bridge):
+    lib = ctypes.CDLL(str(bridge))
+    lib.brc_call.argtypes = [ctypes.c_char_p]
+    lib.brc_call.restype = ctypes.c_void_p
+    lib.brc_free.argtypes = [ctypes.c_void_p]
+    lib.brc_free.restype = None
+
+    def request(data):
+        ptr = lib.brc_call(data)
+        if not ptr:
+            raise RuntimeError("brc_call returned a null pointer")
+        try:
+            return ctypes.string_at(ptr)
+        finally:
+            lib.brc_free(ptr)
+
+    return request
+
+
+def binary_request(w):
+    def request(data):
+        w.stdin.write(data + b"\n")
+        w.stdin.flush()
+        return w.stdout.readline()
+
+    return request
+
+
+def ask(worker, obj, code=0, *, error=None):
     print(json.dumps(obj), file=worker.stdin, flush=True)
     response = json.loads(worker.stdout.readline())
     assert response["exit"] == code, response
-    return response.get("result")
+    if code == 2:
+        if isinstance(obj, list) and "result" in response:
+            # Individual fits can fail inside a completed array request.
+            assert response["result"]["fits"] and error is None, response
+            return response["result"]
+        assert isinstance(response.get("error"), str) and response["error"], response
+        assert "result" not in response, response
+        if error is not None:
+            assert error in response["error"], response
+        return None
+    assert response.get("result") is not None, response
+    return response["result"]
 
 
 def check_scores(worker, root, case):
@@ -58,7 +143,8 @@ def check_scores(worker, root, case):
         ask(worker, dict(opts, all=False, only="sneaker"), 2)
     assert not (runs / "light").exists()
     catalog.write_text(json.dumps(cases))
-    assert ask(worker, dict(opts, jobs=2)) == verify("light")
+    light = ask(worker, dict(opts, jobs=2))
+    assert light == verify("light")
     assert full["frames"] == len(scores["frames"])
     subprocess.run([Path(sys.argv[1]).resolve(), "--all", "--scores-only", "--name", "cli",
                     "--jobs", "1", "--against", str(baseline)], cwd=root, check=True)
@@ -82,8 +168,8 @@ def check_scores(worker, root, case):
     miss = ask(worker, dict(only="sneaker", scores_only=True, brief=True, name="miss"), 1)
     assert miss["cases"][0]["first_failure"] == 1 and not miss["baseline_gate"]
     shutil.copyfile("fixtures/sneaker/1.png", root / "fixtures/sneaker/1.png")
-    assert ask(worker, {"list": True})["cases"]
-    catalog.write_text(json.dumps([case]))
+    listing = ask(worker, {"list": True})
+    assert listing["cases"]
 
 
 def check(worker, root):
@@ -102,7 +188,8 @@ def check(worker, root):
     case["frames"] = [1]
     (root / "cases.json").write_text(json.dumps([case]))
     shutil.copytree(frame.parent, root / "fixtures/sneaker")
-    assert ask(worker, {"list": True})["cases"][0]["id"] == "sneaker"
+    listing = ask(worker, {"list": True})
+    assert listing["cases"][0]["id"] == "sneaker"
     for name in ("first", "second"):
         report = ask(worker, {"all": True, "name": name, "against": str(Path("baselines/preview.json").resolve()),
                               "only": "sneaker"})
@@ -125,17 +212,15 @@ def check(worker, root):
     (root / "cases.json").write_text(json.dumps([case]))
     (root / "fixtures/sneaker/1.png").unlink()
     ask(worker, {"all": True, "name": "broken"}, 2)
-    assert ask(worker, {"list": True})["cases"]
+    listing = ask(worker, {"list": True})
+    assert listing["cases"]
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     Path(".local").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path(".local").resolve()) as temp:
-        with subprocess.Popen([Path(sys.argv[1]).resolve(), "--worker"], cwd=temp, text=True,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
-            try:
-                check(worker, Path(temp))
-            finally:
-                worker.stdin.close()
-        assert worker.returncode == 0
+        with text_worker(sys.argv[1], cwd=temp) as worker:
+            check(worker, Path(temp))
     print("JSONL recovery, fresh generation, standalone conversion and output parity passed")
