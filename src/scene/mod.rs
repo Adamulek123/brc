@@ -1078,6 +1078,7 @@ fn prune_collapsed(parts: &mut Vec<Part>, issues: &mut Vec<Value>) -> Result<()>
                     fallback = i;
                 }
             }
+            compact_static(part, packed);
         }
     }
     parts.retain(|p| !p.levels[0].is_empty());
@@ -1086,6 +1087,33 @@ fn prune_collapsed(parts: &mut Vec<Part>, issues: &mut Vec<Value>) -> Result<()>
         "no usable triangles after position packing"
     );
     Ok(())
+}
+
+// Atlas edits and collapsed faces can orphan vertices. Keep the union of
+// drawable LODs in original order and move UVs with their exact packed rows.
+fn compact_static(part: &mut Part, mut packed: Vec<u8>) {
+    let mut remap = vec![u32::MAX; part.uv.len()];
+    for &index in part.levels.iter().flatten() {
+        remap[index as usize] = 0;
+    }
+    let mut kept = 0;
+    for (old, index) in remap.iter_mut().enumerate() {
+        if *index != u32::MAX {
+            *index = kept as u32;
+            if old != kept {
+                part.uv[kept] = part.uv[old];
+                packed.copy_within(old * 12..old * 12 + 12, kept * 12);
+            }
+            kept += 1;
+        }
+    }
+    if kept < part.uv.len() {
+        part.uv.truncate(kept);
+        part.poses[0] = BASE64_STANDARD.encode(&packed[..kept * 12]);
+        for id in part.levels.iter_mut().flatten() {
+            *id = remap[*id as usize];
+        }
+    }
 }
 
 // Rest positions can be far outside the animated bounds. Preserve their range.
@@ -3323,9 +3351,31 @@ fn packed_area_and_orphan_self_collision() -> Result<()> {
     };
     let mut stage = triangle_stage(&[0, 1, 2, 0, 1, 3], 4, 1);
     let (source, mut parts) = compile(&mut stage)?;
+    parts[0].uv = vec![[0., 0.], [1., 0.], [0., 0.1], [0., 1.]];
+    let mut multi = parts.clone();
+    // LOD 1 still uses vertex 2 even after LOD 0 loses its first face.
+    multi[0].levels.push(vec![2, 1, 3]);
+    multi[0].levels.push(vec![0, 1, 2]);
+    let pose = multi[0].poses.clone();
+    // A previous topology edit may already have removed the thin face.
+    let mut edited = parts.clone();
+    edited[0].levels[0].drain(..3);
+    prune_collapsed(&mut edited, &mut vec![])?;
+    prune_collapsed(&mut multi, &mut vec![])?;
+    assert_eq!(
+        multi[0].levels,
+        [vec![0, 1, 3], vec![2, 1, 3], vec![2, 1, 3]]
+    );
+    assert_eq!(multi[0].poses, pose);
+    assert_eq!(multi[0].uv, parts[0].uv);
     prune_collapsed(&mut parts, &mut stage.issues)?;
     assert_eq!(source, 2);
-    assert_eq!(parts[0].levels[0].len(), 3);
+    assert_eq!(parts[0].levels, [vec![0, 1, 2]]);
+    assert_eq!(parts[0].uv, [[0., 0.], [1., 0.], [0., 1.]]);
+    assert_eq!(edited[0].uv, parts[0].uv);
+    assert_eq!(edited[0].levels, parts[0].levels);
+    assert_eq!(edited[0].poses, parts[0].poses);
+    assert_eq!(parts[0].poses, [pack(&samples[0], &[0, 1, 3])]);
     assert_eq!(stage.issues[0]["code"], "collapsed_after_packing");
     let mut stage = triangle_stage(&[0, 1, 2], 4, 1);
     let (_, mut parts) = compile(&mut stage)?;
