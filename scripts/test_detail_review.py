@@ -105,26 +105,78 @@ class Details(unittest.TestCase):
             root = Path(name)
             source = root / "case-source.png"
             Image.new("RGBA", (64, 64), "white").save(source)
+            module = root / "case-module.png"
+            module.write_bytes(source.read_bytes())
             digest = hashlib.sha256(source.read_bytes()).hexdigest()
             Image.new("RGBA", (64, 64), "black").save(root / "fresh.png")
+            fresh = root / "fresh.png"
             spec = {"xywh": [0, 0, 8, 8], "min_iou": 0.95, "max_color": 0.06}
             policy = {"case": {"source_png": digest, "regions": {"plate": spec}}}
             case = {
                 "id": "case",
                 "pitch": 0,
                 "yaw": 0,
-                "source": {"sha256": "src", "image": "fresh.png"},
-                "module": {"sha256": "module", "image": "case-source.png"},
+                "source": {
+                    "sha256": "src", "image": fresh.name,
+                    "png_sha256": hashlib.sha256(fresh.read_bytes()).hexdigest(),
+                },
+                "module": {"sha256": "module", "image": module.name},
             }
             (root / "data.json").write_text(json.dumps({"cases": [case], "render": {}}))
             with self.assertRaises(ValueError):
                 review(root, policy)
             self.assertTrue(review(root, policy, root)["regions_passed"])
+            changed = Image.new("RGBA", (64, 64), "white")
+            changed.paste("black", (0, 0, 8, 8))
+            changed.save(module)
+            mismatch = review(root, policy, root)
+            self.assertFalse(mismatch["regions_passed"])
+            plate = mismatch["cases"]["case"]["regions"]["plate"]
+            self.assertFalse(plate["passed"])
+            self.assertEqual(plate["failed_checks"], ["color"])
+            fresh.write_bytes(source.read_bytes())
+            with self.assertRaisesRegex(ValueError, "Stale source"):
+                review(root, policy, root)
+            Image.new("RGBA", (64, 64), "black").save(fresh)
             source.write_bytes((root / "fresh.png").read_bytes())
             with self.assertRaises(ValueError):
                 review(root, policy, root)
             with self.assertRaises(ValueError):
                 review(root, None, root)
+
+    def test_pin_cannot_hide_a_bad_source_render(self):
+        with tempfile.TemporaryDirectory(dir=".") as name:
+            root = Path(name)
+            pin = root / "case-source.png"
+            Image.new("RGBA", (64, 64), "white").save(pin)
+            case = {
+                "id": "case", "pitch": 0, "yaw": 0,
+                "source": {"image": "fresh.png", "sha256": "src"},
+                "module": {"image": pin.name, "sha256": "module"},
+            }
+            (root / "data.json").write_text(json.dumps({"cases": [case], "render": {}}))
+            spec = {"xywh": [0, 0, 8, 8], "min_iou": 0.95, "max_color": 0.06}
+            policy = {
+                "case": {
+                    "source_png": hashlib.sha256(pin.read_bytes()).hexdigest(),
+                    "regions": {"plate": spec},
+                }
+            }
+            fresh = root / "fresh.png"
+            fresh.write_bytes(pin.read_bytes())
+            self.assertTrue(review(root, policy, root)["regions_passed"])
+            for reason, frame in (
+                ("Invalid source PNG", None),
+                ("Empty source render", Image.new("RGBA", (64, 64))),
+                ("Source render size mismatch", Image.new("RGBA", (64, 65), "white")),
+            ):
+                with self.subTest(reason=reason):
+                    if frame is None:
+                        fresh.write_bytes(b"invalid")
+                    else:
+                        frame.save(fresh)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        review(root, policy, root)
 
     def test_explicit_region_gate(self):
         src = np.ones((128, 128, 4))
