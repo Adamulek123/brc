@@ -12,8 +12,12 @@ import xml.etree.ElementTree as ET
 
 from first_use import BRIEFS, COSTS, ROOT, brc, copy_inputs, digest, save
 
+# Leave fleet test discovery ahead of the checkout's separate test_production.
 sys.path.insert(0, str(ROOT / "scripts"))
-from compare_glb import validate as validate_review
+try:
+    from compare_glb import validate as validate_review
+finally:
+    sys.path.pop(0)
 
 FIT_KEYS = ["triangles", "mesh_parts", "texture_rgba_bytes", "packet_bytes"]
 
