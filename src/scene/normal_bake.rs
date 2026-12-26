@@ -1,6 +1,6 @@
 //! Transfer high-poly shading onto a simplified surface through a shared UV
 //! chart. Uncovered and multiply-covered texels keep the original map.
-use super::{Part, Stage};
+use super::{Part, Stage, raster::TangentFrame};
 use anyhow::Result;
 use base64::prelude::*;
 use glam::{Quat, Vec2, Vec3};
@@ -92,12 +92,7 @@ fn transfer(
     if !(0.5..0.99999).contains(&n.dot(high)) {
         return None;
     }
-    let [a, b, c] = positions;
-    let [u, v, w] = tex;
-    let sign = (v - u).perp_dot(w - u).signum();
-    let t = ((b - a) * (w - u).y - (c - a) * (v - u).y) * sign;
-    let t = (t - n * t.dot(n)).try_normalize()?;
-    let b = -sign * n.cross(t);
+    let (t, b) = TangentFrame::new(positions, tex).axes(n)?;
     let bump = Vec3::new(pixel[0] as f32, pixel[1] as f32, pixel[2] as f32) / 127.5 - Vec3::ONE;
     let local = Vec3::new(t.dot(high), b.dot(high), n.dot(high));
     let rotated = Quat::from_rotation_arc(Vec3::Z, local) * bump;
@@ -136,6 +131,7 @@ pub(super) fn apply(
             // Component proxies carry unrelated UVs and are double-sided.
             || (tile.constant && part.double_sided)
             || tile.panel.is_some()
+            || tile.relief.is_some()
             || tile.strips.is_some()
             || part.levels[0].len() > 6000 * 3
             || stage.tiles.iter().filter(|t| t.rect == tile.rect).count() != 1
@@ -165,14 +161,7 @@ pub(super) fn apply(
         let verts = &samples[obj.samples[0][0]];
         let center = Vec3::from_array(stage.center);
         let packed = BASE64_STANDARD.decode(&part.poses[0])?;
-        let unpack = |i: usize| {
-            let v =
-                |k: usize| i16::from_le_bytes([packed[i * 12 + k], packed[i * 12 + k + 1]]) as f32;
-            [
-                Vec3::new(v(0), v(2), v(4)) / 16383.,
-                Vec3::new(v(6), v(8), v(10)) / 32767.,
-            ]
-        };
+        let unpack = |i: usize| super::raster::decode_vertex(&packed[i * 12..]);
         let mut count = 0;
         for (index, (&s, &d)) in orig.iter().zip(&dest).enumerate() {
             if s >= OVERLAP || d >= OVERLAP {
@@ -186,18 +175,19 @@ pub(super) fn apply(
             }
             let p = Vec2::new((col as f32 + 0.5) / w as f32, (row as f32 + 0.5) / h as f32);
             let a = weights(high.tex(s), p);
-            let b = weights(low.tex(d), p);
+            let tex = low.tex(d);
+            let b = weights(tex, p);
             let source = high.face(s).map(|i| verts[i]);
             let target = low.face(d).map(unpack);
-            let positions = target.map(|v| v[0]);
+            let positions = target.map(|v| v.0);
             let src = (interpolate(source.map(|v| Vec3::from_slice(&v)), a) - center) * stage.scale;
             // Collapsed UV seams can connect distant pieces of an assembly.
             if src.distance_squared(interpolate(positions, b)) > 0.025f32.powi(2) {
                 continue;
             }
             let source_n = interpolate(source.map(|v| Vec3::from_slice(&v[3..])), a);
-            let dest_n = interpolate(target.map(|v| v[1]), b);
-            if let Some(rgb) = transfer(dest_n, source_n, positions, low.tex(d), &pixel[4..7])
+            let dest_n = interpolate(target.map(|v| v.1), b);
+            if let Some(rgb) = transfer(dest_n, source_n, positions, tex, &pixel[4..7])
                 && pixel[4..7] != rgb
             {
                 pixel[4..7].copy_from_slice(&rgb);
@@ -231,6 +221,19 @@ mod tests {
         assert!(transfer(Vec3::Z, detail, pos, uv, &[170, 128, 249]).unwrap()[0] > a[0]);
         for n in [Vec3::Z, Vec3::ZERO, Vec3::NEG_Z, Vec3::X] {
             assert!(transfer(Vec3::Z, n, pos, uv, &flat).is_none());
+        }
+    }
+
+    #[test]
+    fn baked_detail_round_trips_through_the_shader() {
+        let pos = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let n = Vec3::new(0.2, 0., 1.).normalize();
+        let detail = Vec3::new(0.3, 0.6, 1.).normalize();
+        for u in [Vec2::X, Vec2::NEG_X] {
+            let uv = [Vec2::ZERO, u, Vec2::new(0.5, 1.)];
+            let rgb = transfer(n, detail, pos, uv, &[128, 128, 255]).unwrap();
+            let reconstructed = TangentFrame::new(pos, uv).mapped_normal(n, &rgb);
+            assert!(reconstructed.distance(detail) < 0.015);
         }
     }
 
@@ -283,7 +286,12 @@ mod tests {
         assert_eq!(src, dest);
         assert!(apply(&mut stage, &[low], &samples, &mut dest).unwrap());
         assert!(dest[(30 * 64 + 36) * 10 + 4] > 180);
-        assert_eq!(src[hole + 4], dest[hole + 4]);
+        // The fan also has an overlapping diagonal absent from the reduced mesh.
+        let shared_edge = (30 * 64 + 30) * 10;
+        let source_edge = (30 * 64 + 33) * 10;
+        for i in [hole, shared_edge, source_edge] {
+            assert_eq!(src[i + 4..i + 7], dest[i + 4..i + 7]);
+        }
         for (i, (a, b)) in src.iter().zip(dest).enumerate() {
             if !(4..=6).contains(&(i % 10)) {
                 assert_eq!(*a, b)

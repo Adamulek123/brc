@@ -3,39 +3,35 @@ use super::Part;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::str::FromStr;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Limits {
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "crate::fit::optional",
         skip_serializing_if = "Option::is_none"
     )]
     triangles: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "crate::fit::optional",
         skip_serializing_if = "Option::is_none"
     )]
     mesh_parts: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "crate::fit::optional",
         skip_serializing_if = "Option::is_none"
     )]
     texture_rgba_bytes: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "crate::fit::optional",
         skip_serializing_if = "Option::is_none"
     )]
     packet_bytes: Option<u64>,
 }
 
-// Distinguish an omitted policy or field from explicit JSON null.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
-}
 // Serde's derived struct decoder also accepts positional arrays. Require
 // named fields in every transport and preserve duplicate-key diagnostics.
 pub(crate) fn policy<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Limits>, D::Error> {
@@ -84,16 +80,13 @@ impl Limits {
         }
     }
     pub(super) fn empty(&self) -> bool {
-        self.triangles.is_none()
-            && self.mesh_parts.is_none()
-            && self.texture_rgba_bytes.is_none()
-            && self.packet_bytes.is_none()
+        self == &Self::default()
     }
 }
 
 // Scene.luau splits each part independently at each level, even when two
 // short tails would fit into a single EditableMesh.
-fn pieces(indices: usize) -> usize {
+pub(crate) fn pieces(indices: usize) -> usize {
     indices.div_ceil(48_000)
 }
 
@@ -178,6 +171,14 @@ fn runtime_splits_each_part() {
         [0, 15999, 16000, 16001, 32000, 32001].map(|n| pieces(n * 3)),
         [0, 1, 1, 2, 2, 3]
     );
-    assert_eq!(pieces(3) + pieces(47_997), 2);
+    let mut parts = [0, 1].map(|i| super::search::tests::triangle(i, false, 1));
+    parts[1].levels[0] = [0, 1, 2].repeat(15_999);
+    let limits = Limits {
+        mesh_parts: Some(1),
+        ..Limits::default()
+    };
+    let report = Report::geometry(&limits, &parts, &[16_000]);
+    assert_eq!(report.mesh_parts_by_lod, [2]);
+    assert!(!report.passed);
     assert!(include_str!("../../studio/Scene.luau").contains("for start = 1,#indices,48000 do"));
 }

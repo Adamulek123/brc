@@ -14,10 +14,40 @@ import tomllib
 import zipfile
 from pathlib import Path
 
+from kit import BRIDGE_FILES, REPO
+
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"][
     "version"
 ]
+TAG = f"v{VERSION}-alpha"
+
+
+def release_base(repo, tag):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("Expected GitHub owner/repository")
+    return f"https://github.com/{repo}/releases/download/{tag}"
+
+
+def bootstrap(name, digest, repo=REPO):
+    """Pin each standalone installer to its exact, platform-specific archive."""
+    base = release_base(repo, TAG)
+    if not re.fullmatch(r"\d+\.\d+\.\d+", VERSION) or not re.fullmatch(
+        r"[0-9a-f]{64}", digest
+    ):
+        raise ValueError("Expected a release version and SHA-256")
+    script = {
+        f"brc-{VERSION}-windows-x86_64.zip": "get.ps1",
+        f"brc-{VERSION}-linux-x86_64.tar.gz": "get.sh",
+    }[name]
+    template = (ROOT / "scripts" / (script + ".in")).read_text("ascii")
+    return script, (
+        template.replace("@BASE@", base)
+        .replace("@ARCHIVE@", name)
+        .replace("@SHA256@", digest)
+        .replace("@VERSION@", VERSION)
+        .encode("ascii")
+    )
 
 
 def guide(name, path, files):
@@ -58,7 +88,7 @@ def windows_arch(binary):
 def contents():
     root = ROOT
     files = {}
-    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "skills/brc/SKILL.md"):
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         files[name] = root / name
     notices = sorted((root / "notices").rglob("*"))
     if not any(path.is_file() for path in notices):
@@ -71,18 +101,11 @@ def contents():
 
     for tool in ("kit.py", "install.ps1", "install.sh"):
         files[f"update/{tool}"] = root / "scripts" / tool
-    for script in (
-        "scene_export",
-        "scene_dynamics",
-        "scene_lamps",
-        "scene_materials",
-        "material_audit",
-        "light_fit",
-        "cycles_device",
-    ):
-        name = f"blender/{script}.py"
+    for name in BRIDGE_FILES:
         files[name] = root / name
     for doc in (
+        "README",
+        "distribution",
         "quickstart",
         "fit-glb",
         "quality-search",
@@ -105,18 +128,18 @@ def contents():
         name = f"docs/{doc}.md"
         files[name] = root / name
     files["START.md"] = root / "docs/quickstart.md"
-    files["docs/measurements/pack-windows.json"] = (
-        root / "docs/measurements/pack-windows.json"
-    )
-    files["docs/measurements/mobile-windows.json"] = (
-        root / "docs/measurements/mobile-windows.json"
-    )
-    for name, path in files.items():
-        if name == "START.md" or (name.startswith("docs/") and name.endswith(".md")):
-            files[name] = guide(name, path, files)
-        elif not path.is_file() or path.is_symlink() or not path.stat().st_size:
-            raise ValueError(f"Missing or invalid kit file: {path}")
-    return {k: v if isinstance(v, bytes) else v.read_bytes() for k, v in files.items()}
+    for stem in ("pack-windows", "mobile-windows"):
+        name = f"docs/measurements/{stem}.json"
+        files[name] = root / name
+    return {name: kit_file(name, path, files) for name, path in files.items()}
+
+
+def kit_file(name, path, files):
+    if not path.is_file() or path.is_symlink() or not path.stat().st_size:
+        raise ValueError(f"Missing or invalid kit file: {path}")
+    if name == "START.md" or (name.startswith("docs/") and name.endswith(".md")):
+        return guide(name, path, files)
+    return path.read_bytes()
 
 
 def windows_contents():
@@ -164,7 +187,14 @@ def main():
     Path(str(kit) + ".sha256").write_text(
         f"{sha}  {kit.name}\n", encoding="ascii", newline="\n"
     )
-    print(json.dumps({"archive": str(kit), "sha256": sha, "bytes": kit.stat().st_size}))
+    result = {"archive": str(kit), "sha256": sha, "bytes": kit.stat().st_size}
+    if os_name in ("windows", "linux") and arch == "x86_64":
+        name, script = bootstrap(
+            kit.name, sha, os.environ.get("GITHUB_REPOSITORY", REPO)
+        )
+        (out / name).write_bytes(script)
+        result["installer"] = str(out / name)
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

@@ -64,19 +64,7 @@ def measure(exe, work, key, report):
     module = folder / "selected.rbxmx"
     strict = report["rows"][model_id]
     require(strict["source_sha256"] == model["sha256"], "wrong input digest")
-    options = [
-        "--triangles",
-        "6000",
-        "--parts",
-        "24",
-        "--texture-bytes",
-        "1310720",
-        "--packet-bytes",
-        "3200000",
-        "--coverage-control",
-        "--brief",
-        "--json",
-    ]
+    options = report["options"]
     command = [exe, "fit", src, *options]
     subprocess.run([*command, "--plan"], cwd=folder, check=True, stdout=subprocess.PIPE)
     times = []
@@ -146,9 +134,11 @@ def measure(exe, work, key, report):
 
 
 def build(exe, work):
-    from mobile_suite import sha
+    from edge_suite import OPTIONS
+    from mobile_suite import require, sha
 
     report = json.loads((ROOT / EDGE).read_bytes())
+    require(report["options"] == OPTIONS, "changed showcase fit options")
     info = {
         "binary_sha256": sha(exe),
         "texture_basis": "Each embedded GLB image once, including variants, versus every decoded module map. Width × height × 4 bytes, RGBA8 without mipmaps. Not device memory.",
@@ -228,10 +218,8 @@ def framing(models):
 def render(work, side=1024, samples=64):
     sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "blender")]
     import bpy
-    from gallery_render import BASIS
-    from mathutils import Matrix
     from mobile_suite import require, sha
-    from verify_lighting import geometry
+    from verify_lighting import geometry, orientation
 
     (work / "images").mkdir(exist_ok=True)
     data = json.loads((work / "data.json").read_bytes())
@@ -241,12 +229,7 @@ def render(work, side=1024, samples=64):
             "source": str(ROOT / item["source"]["path"]),
             "module": str(work / key / "selected.rbxmx"),
         }
-        pitch, yaw = item["pitch"], item["yaw"]
-        orientation = (
-            Matrix.Rotation(radians(pitch), 4, "X")
-            @ Matrix.Rotation(radians(yaw), 4, "Z")
-            @ BASIS.inverted()
-        )
+        orient = orientation(item["pitch"], item["yaw"])
         for label in ("source", "module"):
             require(
                 sha(Path(job[label])) == item[label]["sha256"], "changed render input"
@@ -254,7 +237,7 @@ def render(work, side=1024, samples=64):
             scene = studio(side, samples)
             models = geometry(scene, job, label == "source", transparency=True)
             for obj, local in models:
-                obj.matrix_world = orientation @ local
+                obj.matrix_world = orient @ local
             bpy.context.view_layer.update()
             if label == "source":
                 (x, z), scale = framing(models)
@@ -286,9 +269,18 @@ def main():
     work = args.work.resolve()
     work.mkdir(parents=True)
     build(args.exe.resolve(), work)
+    launch_render(args.blender, work)
+
+
+def launch_render(blender, work, side=None, samples=None):
+    settings = [] if side is None else [str(side)]
+    if samples is not None:
+        if side is None:
+            raise ValueError("Samples require a render size")
+        settings.append(str(samples))
     subprocess.run(
         [
-            args.blender,
+            blender,
             "-b",
             "--factory-startup",
             "--disable-autoexec",
@@ -298,6 +290,7 @@ def main():
             Path(__file__).resolve(),
             "--",
             work,
+            *settings,
         ],
         check=True,
     )

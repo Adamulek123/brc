@@ -8,6 +8,9 @@ import sys
 import bpy
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixture_setup import evaluated_mesh, loop_uv, quantized_albedo, setup_render
+
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets/rigs"
 CACHE = ROOT / ".local/rigs/glb"
@@ -37,29 +40,6 @@ def load_clip(clip, frames):
     return scene, obj
 
 
-def setup_render(scene, samples):
-    scene.render.engine = 'CYCLES'
-    from pathlib import Path as DevicePath
-    import runpy
-    runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](scene)
-    scene.cycles.samples = samples
-    scene.cycles.use_adaptive_sampling = False
-    scene.cycles.use_denoising = False
-    scene.cycles.max_bounces = 0
-    scene.render.resolution_x = scene.render.resolution_y = 256
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = 'PNG'
-    scene.render.image_settings.color_mode = 'RGB'
-    scene.render.image_settings.color_depth = '8'
-    scene.render.dither_intensity = 0
-    scene.view_settings.view_transform = 'Standard'
-    scene.world = bpy.data.worlds.new("Black")
-    scene.world.color = (0, 0, 0)
-    bpy.ops.object.camera_add(location=(0, -DISTANCE, 0), rotation=(math.pi / 2, 0, 0))
-    scene.camera = bpy.context.object
-    scene.camera.data.angle = math.radians(FOV)
-
-
 def emission(obj, path, scene):
     mat, = obj.data.materials
     tree = mat.node_tree
@@ -72,11 +52,9 @@ def emission(obj, path, scene):
     output = tree.nodes.new("ShaderNodeOutputMaterial")
     tree.links.new(shader.outputs[0], output.inputs["Surface"])
     if image:
-        assert image.colorspace_settings.name == 'sRGB'
-        image.scale(512, 512)
-        image.save_render(str(path), scene=scene)
+        albedo = quantized_albedo(image, path, scene)
         tex = tree.nodes.new("ShaderNodeTexImage")
-        tex.image = bpy.data.images.load(str(path))
+        tex.image = albedo
         tree.links.new(tex.outputs["Color"], shader.inputs["Color"])
         return [1, 1, 1]
     shader.inputs["Color"].default_value = (*color, 1)
@@ -117,22 +95,14 @@ def fit_clip(scene, obj, clip, frames):
 
 
 def extract(obj, color):
-    pose = evaluated(obj)
-    mesh = pose.to_mesh()
-    try:
-        mesh.calc_loop_triangles()
-        vertices = [list(pose.matrix_world @ v.co) for v in mesh.vertices]
-        triangles = [[*t.vertices, t.material_index] for t in mesh.loop_triangles]
-        assert 0 < len(triangles) <= 9000
-        source = dict(vertices=vertices, triangles=triangles, colors=[color])
+    with evaluated_mesh(evaluated(obj)) as (mesh, source):
+        assert 0 < len(source["triangles"]) <= 9000
+        source["colors"] = [color]
         if mesh.uv_layers.active:
-            corners = mesh.uv_layers.active.data
-            uv = [[list(corners[i].uv) for i in t.loops] for t in mesh.loop_triangles]
+            uv = loop_uv(mesh)
             assert all(0 <= c <= 1 for tri in uv for pair in tri for c in pair)
             source["uv"] = uv
         return source
-    finally:
-        pose.to_mesh_clear()
 
 
 def capture(case):
@@ -142,7 +112,7 @@ def capture(case):
     frames = case["frames"]
     scene, obj = load_clip(clip, frames)
     fit_clip(scene, obj, clip, frames)
-    setup_render(scene, case["samples"])
+    setup_render(scene, case["samples"], distance=DISTANCE, fov=FOV)
     color = emission(obj, folder / "albedo.png", scene)
     for frame in frames:
         scene.frame_set(frame)

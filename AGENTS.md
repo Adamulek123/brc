@@ -1,77 +1,54 @@
 # BRC · Blender to Roblox
 
-Start with the user's deliverable. A model that fits a byte budget can still lose the lettering on a plate, the teeth on a gear or the color of a glass shade.
+## Deliver a mobile asset
 
-## Choose a path
+Start with the [documentation index](docs/README.md) for installation, budgets and runtime examples. Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`.
 
-| Task | Start here | Check before handing off |
-|---|---|---|
-| Fit a static GLB or trusted Blender prop for mobile | [Quick start](docs/quickstart.md) · [Agent skill](skills/brc/SKILL.md) | Selected module, measured costs, warnings and visual review |
-| Hit specific triangle, part or memory caps | [Fit](docs/fit-glb.md) · [Project policy](docs/project.md) | Actual counts at the requested limits, including package bytes |
-| Automate repeated jobs | [JSON Lines and MCP](docs/agents.md) | Exit code, nullable gates and per-job failures |
-| Keep animation, cloth or effects | [Scene export](docs/scenes.md) · [Snapshots](docs/brcmesh.md) | Inspect motion between samples and identify baked fallbacks |
-| Investigate visual defects | [Edge cases](docs/edge-sources.md) · [Independent verification](docs/verify-asset.md) | Same view at full resolution, then a second angle and independent lighting |
-| Decide whether a detailed GLB can ship | [Independent quality search](docs/quality-search.md) | Keep all trials. If none pass, report the failed view and do not recommend a module. |
-| Change the compiler | [Benchmark](docs/mobile-benchmark.md) · [Studio](docs/studio.md) | Reproduce one failure before running the family and suite |
+| Request | Action |
+|---|---|
+| Fit a static GLB or saved Blender frame | `brc optimize prop.glb --target roblox-mobile --json` |
+| Named project budget | Replace the target with `--profile NAME` |
+| Explicit limits | Use [fit](docs/fit-glb.md) with the actual triangle, part, decoded texture and packet caps |
+| Quick draft | Add `--fast` only when an unchecked draft is wanted. Keep every cap. |
+| Motion or effects | Use [scene export](docs/scenes.md) for playback or [snapshots](docs/brcmesh.md) to compare frames |
 
-## First mobile fit
+Check `brc --capabilities --json` for supported options. Add `--plan` before building to check the resolved limits without writing files. For repeated requests use [JSON Lines or MCP](docs/agents.md). Use `--brief` in loops.
 
-Run from a writable project directory. Check for an existing `brc.json` before choosing budgets. For a standard mobile request without explicit limits, the target uses that policy or the built-in profile. Use `fit` for caller-specified limits.
+- **Exit 0** · For a build, verify `result.selected.module` with `brc verify PATH --json`. Report the module, actual costs against limits, warnings and what was checked. Read `selected.decisions`. A plan has no module and a null score means unmeasured.
+- **Exit 1** · Report the failed check and measured cost. Keep the limits and scoring mode. Never deliver a rejected fit.
+- **Exit 2** · Preserve the diagnostic and fix the input or invocation. Never infer success from partial files or directory timestamps.
 
-```sh
-brc --capabilities --json
-brc optimize prop.glb --target roblox-mobile --plan --json
-brc optimize prop.glb --target roblox-mobile --json
-```
+## Review quality
 
-- **Exit 0** · Inspect `result.selected.module`, actual costs and warnings. Verify the selected module with `brc verify PATH --json`. A successful plan has no module.
-- **Exit 1** · Report the missed gate and measured cost. Keep the requested limits. Never pass off a rejected candidate as the deliverable.
-- **Exit 2** · Fix the invocation, input or dependency. Preserve the error. A missing measurement is unknown.
+The default screen checks one CPU view. Fast drafts skip it. For sign-off use the [independent search](docs/quality-search.md) on static GLBs. Retain all trials and report the failed view if none pass.
 
-Use `--brief` in loops. Report the selected module, budget versus actual, checks performed and remaining risks. Never pick an output by directory timestamp.
+Compare source and module at native size with matching cameras, lighting, background and exposure. Check a rear or underside view. Zoom in on labels, wires, holes and seams. Check glass on light and dark backgrounds. Record visible defects even on passing frames, with input hash, command, module and region.
 
-Read `selected.decisions` for review warnings. For standard GLB budgets use `optimize` or MCP `brc_optimize`. The compiler handles coverage, adaptive detail allocation and eligible normal transfer. With explicit caps on `fit`, add `--adaptive --coverage-control` when needed. For a release decision from the checkout, run `python scripts/quality_fit.py target/release/brc prop.glb .local/quality/new-run`. Set `BLENDER` to Blender 4.5 or pass `--blender PATH`. The search independently scores standard, adaptive and normal-transfer candidates. The fast fit alone is insufficient to claim visual parity.
+Blender reconstructions show the decoded module. Only Studio captures demonstrate Roblox rendering. Decoded map bytes exclude device overhead. If static mesh allocation fails, test `freezeStatic = true` and report the mode. Distinguish Studio, emulator and physical client results.
 
-## Inspect before claiming fidelity
+## Change the compiler
 
-Inspect [local detail](docs/detail-scoring.md) for labels, cutouts and engraving even when the global score passes.
+Stay inside this repository and keep all scratch files in the workspace. Leave adjacent games, templates and live sessions alone. No publishing or asset uploads.
 
-For static scenery, test `freezeStatic = true` in the [runtime](docs/runtime.md) if editable mesh allocations fail. Report which mode ran. Use the [phone probe](docs/phone-probe.md) to distinguish Studio, emulator and operator-reported physical client measurements. Never publish a probe or upload assets without explicit authorization.
+1. Record the branch, base SHA, working changes, failing frame and hypothesis. Use a release build. Reproduce one failure with the [preview guide](docs/preview-benchmarks.md). For target work follow [Studio capture](docs/studio.md).
+2. Inspect the first miss, neighbors and worst metric in `index.html`. Check extraction, camera, edge sampling, capture and scoring before changing a general rule. Bound resource costs. Never choose output from reference pixels, scores, case names or frame IDs.
+3. Repeat with `--against runs/<before>/scores.json`, then check the family, smoke and full suite against the pinned baseline. Run [local checks](CONTRIBUTING.md#local-checks), including Rust formatting, release tests and Clippy with warnings denied.
+4. Report revisions, commands, backend, timings, misses, worst frame, scores, artifacts, tradeoffs and untested behavior. The coordinator queues Studio validation for changed families, using separate learning and validation cases when available.
 
-1. Read the source and module images side by side at native size. Use the same camera, lights, exposure and background. Include a second view showing the rear or underside.
-2. Zoom into the smallest meaningful detail. Look at plate edges, screws, seam streaks, labels, holes, wires, reflections and glass. Check a transparent asset against light and dark backgrounds. Record a precise region and describe any defect even on a passing frame.
-3. Identify the evidence. The internal fit compares one CPU view against a compiler control. A Cycles reconstruction tests a decoded module. Only Studio captures demonstrate Roblox rendering. Decoded map bytes exclude device overhead.
-4. For a visible failure, retain the input digest, exact command, module, view and a short reproduction. Separate representation loss, simplification, texture filtering and renderer errors. Keep the original result visible when correcting the evaluator.
+### Keep evidence comparable
 
-## Develop the compiler
-
-This is a standalone Rust tool and benchmark. Work in this Git repository. The adjacent games, assets, running game sessions and template are unrelated. Keep checkouts, evidence and temporary files within the workspace. No publishing or asset uploads.
-
-## One iteration
-
-1. Read README.md and docs/studio.md for target work. Record the branch, base SHA, git status, case, failing frame and one hypothesis. Use the release binary. Run `pwsh -File scripts/check.ps1 -Only burst -Quality -FailFast` with your own case. Exit 1 means a measured miss. Exit 2 means invalid evidence or invocation.
-2. Open the reported index.html. Inspect the first bad frame, adjacent samples and the worst metric. Distinguish extraction, conversion, camera, edge sampling, capture and scoring defects. A preview is a prediction. Only Studio captures count as Roblox evidence.
-3. Change one general rule in the assigned module. The compiler gets source geometry, camera, material inputs and lights. Do not read reference pixels, scores, case names or frame IDs to choose output. Keep resource costs bounded. Never save a benchmark scene as part of a game.
-4. Repeat the same case. Compare against the unmodified base run with `--against runs/<before>/scores.json`. Then check the family, smoke and all cases against the pinned baseline. Reject regressions even when the average improves. Record any deliberate tradeoff for review. Run cargo fmt --check, cargo test --release --locked and cargo clippy --release --all-targets --locked -- -D warnings.
-5. The coordinator queues Studio validation for changed families, both a learning case and a separate validation case when available. Run all cases before advancing baselines. Include base and candidate SHAs, commands, actual backend, timings, failures, worst frame, scores and artifact paths. State what is untested.
-
-## Fair comparisons
-
-- Never loosen limits, mask errors, drop cases or overwrite fixtures to make a conversion change pass. Keep metric, camera and golden-image changes separate for review. Only the coordinator promotes baselines after checking per-frame deltas and actual Studio evidence. Regression checks also require every selected frame to pass the absolute limits.
-- A capture missing its matching packet, a failed render, a wrong viewport or a blank reference blocks comparison. Never substitute the CPU result. Use a fresh run and keep the original capture bytes.
-- Keep the simulation source and camera fixed while tuning. A sequence of evaluated poses tests sampled playback. It cannot prove a cloth solver, continuous animation, runtime performance or native emitter behavior. Check those separately.
-- Add assets only with provenance, permission for redistribution, a pinned digest and a reproducible extraction recipe. Keep external downloads out of Git by default. Disable auto-execution in Blender. Stage rebuilt references and inspect changes before accepting them.
+- Reject regressions even when averages improve. Keep absolute limits. Never hide failures, drop cases or overwrite fixtures. Review metric, camera and reference changes separately. Only the coordinator advances baselines after full tests, per-frame review and Studio evidence.
+- Missing packets, failed renders, wrong viewports and blank references invalidate a comparison. Start a fresh run, keep raw captures and never substitute CPU predictions or save a benchmark scene into a game.
+- Fix simulation inputs and camera while tuning. Sampled poses cannot establish solver behavior, continuous motion, native effects or runtime performance.
+- Record asset provenance, redistribution permission, digest and extraction recipe. Keep downloads out of Git by default. Disable Blender auto-execution. Stage and inspect rebuilt references. For Cycles call `configure(scene)` from `blender/cycles_device.py` after reset or load. Keep HIP enabled on the Radeon RX 6700 XT.
 
 ## Parallel work
 
-Use one owner per file and one Studio operator. See docs/workflow.md for the queue. Do not start delegates without authorization. When authorized, use T3 Code delegate_task for durable tasks. Check capabilities and supported worktree placement first. Use a worktree only if the orchestrator guarantees a path inside the workspace. Otherwise use disjoint scoped shared work if safe, or report the limitation. Never create a child's checkout through a shell or its prompt. Use the same committed local base. No nested delegation. Keep target/ and runs/ local to each checkout.
+Use one owner per file, one Studio operator and the [queue](docs/workflow.md). Delegate only when authorized. For durable T3 tasks check capabilities and placement before `delegate_task`. Use the same committed local base. Require an orchestrator-guaranteed workspace path for worktrees. Otherwise assign disjoint shared edits if safe or report the limitation. Never create child checkouts by shell or prompt. Keep `target/` and `runs/` per checkout. No nested delegation.
 
-## Communication between agents
+### Communication between agents
 
-- Work quietly by default. Only message, steer or restart another thread when the user explicitly requests that coordination or the assigned work genuinely requires it. Permission to spawn or monitor agents covers the necessary assignment and tracking. It does not invite routine steering.
-- A delegated agent should put progress, file locations, findings, test results and optional suggestions in its final result. T3 delivers completion automatically. Do not send duplicate completion messages, status updates or unsolicited instructions to the parent or siblings.
-- For a blocking decision, first check the brief and available context. Prefer a dedicated parent-question tool if one is exposed. For a question already pending in a child, the parent can use `t3_pending_request` with `list`, `read` and `respond` on that child thread. This tool cannot create questions or approve permissions. Do not prompt the user just to reach the parent.
-- If no parent-question channel is available, send one concise question to the parent via `t3_thread_send` or the native parent messaging tool. Include the blocker and the decision needed. Continue independent work. Reserve interruptions for situations where waiting would cause a real problem, such as conflicting edits or data loss.
-
-## Blender rendering
-For Cycles renders, call configure(scene) from blender/cycles_device.py after resetting or loading the scene. Factory startup bypasses saved preferences. Keep HIP enabled on the Radeon RX 6700 XT and avoid forcing CPU in individual scripts.
+- Message, steer or restart a thread only when explicitly requested or necessary for the assignment. Spawning or monitoring permits necessary coordination only.
+- Put findings, paths, tests and suggestions in the final result. T3 delivers it automatically. Skip routine updates and duplicate messages.
+- For a blocker, check the brief first. Prefer a dedicated parent-question tool if available. A parent can use `t3_pending_request` to list, read or respond to pending child questions. It cannot create questions or approve permissions.
+- Otherwise ask the parent one concise question via `t3_thread_send` or native parent messaging. Never prompt the user just to reach the parent. Continue independent work. Interrupt only to prevent a real problem such as conflicting edits or data loss.

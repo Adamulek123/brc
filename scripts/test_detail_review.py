@@ -105,21 +105,39 @@ class Details(unittest.TestCase):
             root = Path(name)
             source = root / "case-source.png"
             Image.new("RGBA", (64, 64), "white").save(source)
+            module = root / "case-module.png"
+            module.write_bytes(source.read_bytes())
             digest = hashlib.sha256(source.read_bytes()).hexdigest()
             Image.new("RGBA", (64, 64), "black").save(root / "fresh.png")
+            fresh = root / "fresh.png"
             spec = {"xywh": [0, 0, 8, 8], "min_iou": 0.95, "max_color": 0.06}
             policy = {"case": {"source_png": digest, "regions": {"plate": spec}}}
             case = {
                 "id": "case",
                 "pitch": 0,
                 "yaw": 0,
-                "source": {"sha256": "src", "image": "fresh.png"},
-                "module": {"sha256": "module", "image": "case-source.png"},
+                "source": {
+                    "sha256": "src", "image": fresh.name,
+                    "png_sha256": hashlib.sha256(fresh.read_bytes()).hexdigest(),
+                },
+                "module": {"sha256": "module", "image": module.name},
             }
             (root / "data.json").write_text(json.dumps({"cases": [case], "render": {}}))
             with self.assertRaises(ValueError):
                 review(root, policy)
             self.assertTrue(review(root, policy, root)["regions_passed"])
+            changed = Image.new("RGBA", (64, 64), "white")
+            changed.paste("black", (0, 0, 8, 8))
+            changed.save(module)
+            mismatch = review(root, policy, root)
+            self.assertFalse(mismatch["regions_passed"])
+            plate = mismatch["cases"]["case"]["regions"]["plate"]
+            self.assertFalse(plate["passed"])
+            self.assertEqual(plate["failed_checks"], ["color"])
+            fresh.write_bytes(source.read_bytes())
+            with self.assertRaisesRegex(ValueError, "Stale source"):
+                review(root, policy, root)
+            Image.new("RGBA", (64, 64), "black").save(fresh)
             source.write_bytes((root / "fresh.png").read_bytes())
             with self.assertRaises(ValueError):
                 review(root, policy, root)

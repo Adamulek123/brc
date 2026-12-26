@@ -153,9 +153,9 @@ mod tests {
     use super::*;
 
     // Separate corners simulate hard normals and UV seams in exported solids.
-    fn solids() -> (Vec<u32>, Vec<[f32; 6]>) {
+    fn solids(count: usize) -> (Vec<u32>, Vec<[f32; 6]>) {
         let mut verts = Vec::new();
-        for i in 0..32 {
+        for i in 0..count {
             let center = Vec3::X * (i as f32 - 16.0) * 0.1;
             let radius = if i < 16 { 0.01 } else { 0.02 };
             for [a, b] in [
@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn retains_each_solid_and_spends_more_on_larger_ones() {
-        let (idx, verts) = solids();
+        let (idx, verts) = solids(32);
         let (out, adjusted) = reduce(&idx, &verts, 80).unwrap();
         assert_eq!(out.len(), 80 * 3);
         assert_eq!(
@@ -197,20 +197,34 @@ mod tests {
     }
 
     #[test]
-    fn declines_open_or_large_shells_and_inappropriate_budgets() {
-        let (idx, mut verts) = solids();
+    fn refuses_an_open_shell_even_with_enough_closed_islands() {
+        let (idx, verts) = solids(33);
+        assert!(reduce(&idx, &verts, 80).is_some());
         assert!(reduce(&idx[3..], &verts, 80).is_none());
+    }
+
+    #[test]
+    fn declines_large_or_thin_shells_and_inappropriate_budgets() {
+        let (idx, verts) = solids(32);
         assert!(reduce(&idx, &verts, 31).is_none());
         assert!(reduce(&idx, &verts, 128).is_none());
-        for v in &mut verts[..24] {
-            v[2] *= 10.;
+        let mut large = verts.clone();
+        let center = Vec3::X * -1.6;
+        for v in &mut large[..24] {
+            let point = center + (Vec3::from_slice(v) - center) * 7.;
+            v[..3].copy_from_slice(&point.to_array());
         }
-        assert!(reduce(&idx, &verts, 80).is_none());
+        assert!(reduce(&idx, &large, 80).is_none());
+        let mut thin = verts;
+        for v in &mut thin[..24] {
+            v[2] *= 0.1;
+        }
+        assert!(reduce(&idx, &thin, 80).is_none());
     }
 
     #[test]
     fn refuses_expansion_beyond_packed_position_range() {
-        let (idx, mut verts) = solids();
+        let (idx, mut verts) = solids(32);
         for v in &mut verts[31 * 24..] {
             v[2] += 1.98;
         }

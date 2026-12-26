@@ -21,10 +21,12 @@ def verify(folder, source):
         for p in folder.iterdir()
         if p.is_file() and p != path
     }
-    return expected == {"source": source, "files": actual}
+    return {"scene.brcstage", "reference.png"} <= actual.keys() and expected == {
+        "source": source, "files": actual
+    }
 
 
-def generate(worker, request, fallback):
+def generate(worker, request, fallback, *, on_retry=None):
     def submit(job):
         print(json.dumps(job), file=worker.stdin, flush=True)
         return json.loads(worker.stdout.readline())
@@ -32,6 +34,8 @@ def generate(worker, request, fallback):
     row = submit(request)
     if not fallback or row["exit"] != 2:
         return row, False
+    if on_retry is not None:
+        on_retry(request["name"], row)
     # Only for pinned library inputs. A visual failure is final. A rejected
     # import gets one new source conversion, in a separate evidence folder.
     retry = dict(request, name=request["name"] + "-blender")
@@ -41,7 +45,7 @@ def generate(worker, request, fallback):
 
 def score(split, name, prefix, binary, fresh=False, direct_glb=False, hybrid=False):
     sets = prepare(fresh)
-    root = directory(fresh) / name
+    root = directory(fresh).resolve() / name
     sources = json.loads((root / "sources.json").read_text())
     if (
         not sources
@@ -50,12 +54,30 @@ def score(split, name, prefix, binary, fresh=False, direct_glb=False, hybrid=Fal
     ):
         raise ValueError("Split mismatch or missing cases")
     report = Path("runs") / prefix
-    report.mkdir()
+    for i in range(len(sources)):
+        for suffix in ("", "-blender") if hybrid else ("",):
+            path = report.with_name(f"{prefix}-{i}{suffix}")
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(path)
+    # Keep case artifacts with the private inputs. Only the aggregate is shareable.
+    work = root / "results" / prefix
+    if work.exists() or work.is_symlink():
+        raise FileExistsError(work)
+    report.mkdir(parents=True)
+    work.mkdir(parents=True)
+
+    # Keep source-specific diagnostics with the local references, out of the
+    # public summary even when the second conversion succeeds.
+    def save_error(run, reply):
+        with (root / "native-errors.jsonl").open("a", encoding="utf-8") as log:
+            print(json.dumps({"run": run, "reply": reply}), file=log)
+
     started = time.monotonic()
     errors, failures, metrics = [], [], []
     retries = 0
     with subprocess.Popen(
         [str(Path(binary).resolve()), "--worker"],
+        cwd=work,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -80,7 +102,7 @@ def score(split, name, prefix, binary, fresh=False, direct_glb=False, hybrid=Fal
                     direct_glb=True,
                     atlas_size=128,
                 )
-            row, retried = generate(p, req, hybrid)
+            row, retried = generate(p, req, hybrid, on_retry=save_error)
             retries += int(retried)
             if row["exit"] == 2:
                 errors.append([i, row["error"]])

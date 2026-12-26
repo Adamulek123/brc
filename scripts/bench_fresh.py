@@ -2,11 +2,10 @@
 import argparse
 import json
 from pathlib import Path
-import statistics
 import subprocess
 import time
 
-from bench import measure, outputs, Memory, stats, byref, sizeof
+from bench import control_flags, measure, medians, process_memory, record, verify_outputs
 
 
 def request(worker, name, jobs):
@@ -22,14 +21,7 @@ def request(worker, name, jobs):
     report = response['result']
     if report['reused'] or report['completed'] != report['selected'] or not report['gate_passed']:
         raise RuntimeError('Expected full, successful uncached generation')
-    mem = Memory(size=sizeof(Memory))
-    if not stats(int(worker._handle), byref(mem), mem.size):
-        raise OSError('GetProcessMemoryInfo failed')
-    result = dict(name=name, wall_ms=round(wall, 2), engine_ms=report['ms'], frames=report['frames'],
-                  reused=0, peak_ws=mem.peak_ws, peak_commit=mem.peak_commit)
-    print(result, flush=True)
-    (Path('runs') / name / 'timing.json').write_text(json.dumps(result, indent=2))
-    return result
+    return record(name, wall, report['ms'], report['frames'], report['reused'], process_memory(worker))
 
 
 def main():
@@ -38,8 +30,11 @@ def main():
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--label', required=True)
     parser.add_argument('--repeat', type=int, default=5)
-    parser.add_argument('--jobs', type=int)
+    parser.add_argument('--jobs', type=int, choices=range(1, 13))
     args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error('--repeat must be positive')
+    original_flags = control_flags(args.original)
     modes = ['original', 'cli', 'worker']
     times = {key: [] for key in modes}
     extra = ['--no-cache']
@@ -59,7 +54,7 @@ def main():
                     if key == 'worker':
                         result = request(worker, name, args.jobs)
                     elif key == 'original':
-                        result = measure(args.original, name, [])
+                        result = measure(args.original, name, original_flags)
                     else:
                         result = measure(args.candidate, name, extra)
                     if result['reused']:
@@ -69,14 +64,9 @@ def main():
             worker.stdin.close()
     if worker.returncode:
         raise RuntimeError('Worker failed on exit')
-    reference = outputs(times['original'][0]['name'])
     for key, trials in times.items():
-        print(key, {k: statistics.median(t[k] for t in trials)
-                    for k in ('wall_ms', 'engine_ms', 'peak_ws', 'peak_commit')})
-        for row in trials:
-            if outputs(row['name']) != reference:
-                raise RuntimeError('Different outputs in ' + row['name'])
-    print(f'{len(reference)} identical files per trial')
+        print(key, medians(trials))
+    verify_outputs(times.values())
 
 
 if __name__ == '__main__':

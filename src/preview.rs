@@ -20,12 +20,12 @@ pub fn render(packet: &Packet, size: usize, samples: u32) -> anyhow::Result<Imag
     render_with_workers(packet, size, samples, 1)
 }
 
-// Standalone conversions can use the existing pool after shading finishes.
+// Standalone conversions and single-case parallel previews share the 256px profile.
 pub fn snapshot(packet: &Packet, samples: u32) -> anyhow::Result<Image> {
     render_with_workers(packet, 256, samples, rayon::current_num_threads().min(4))
 }
 
-pub(super) fn render_with_workers(
+fn render_with_workers(
     packet: &Packet,
     size: usize,
     samples: u32,

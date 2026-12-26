@@ -142,9 +142,8 @@ def check_graph(folder):
         "sampled_uv_texture",
         "approximate_lobe",
     }
-    assert "Tiled glass Transmission Weight" in export.audit(
-        "test.blend", users, issues
-    )
+    blockers = export.audit("test.blend", users, issues)
+    assert "Tiled glass Transmission Weight" in blockers
     for prop, name, value in (
         (tex, "projection", "BOX"),
         (uv, "uv_map", tiled[mat]),
@@ -190,7 +189,8 @@ def check_bakes():
     tile = materials.evaluate(
         mat, shader, [obj], 32, issues, "", materials.TileImages(32, None, [obj])
     )
-    assert len(nodes) == count and materials.surface(mat)[1] == shader
+    restored = materials.surface(mat)[1]
+    assert len(nodes) == count and restored == shader
     assert {item["channel"] for item in issues} == {"Roughness", "Base Color"}
     np.testing.assert_allclose(tile[16, 8, 8], 0.7152, atol=0.002)
     np.testing.assert_allclose(tile[16, 8, :3], (0, 0, 1), atol=0.001)
@@ -250,6 +250,8 @@ def check_production(folder):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
     check_profile_images()
     check_sampling()
     check_bakes()

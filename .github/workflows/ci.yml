@@ -67,11 +67,12 @@ jobs:
       - name: Install Rust and run offline Python checks in parallel
         shell: bash
         run: |
-          # Only the detail review needs NumPy and Pillow. Allow the other
+          # Install NumPy and Pillow for the image checks. Allow the other
           # fixture checks to run while pip and rustup download their inputs.
           (
             set -e
             python -m pip install --disable-pip-version-check --no-compile numpy pillow
+            python scripts/test_generators.py
             python scripts/test_detail_review.py
           ) &
           details=$!
@@ -80,6 +81,7 @@ jobs:
             python scripts/test_mobile_suite.py
             python scripts/test_production.py
             python scripts/test_quality_fit.py
+            python scripts/test_unseen_suite.py
             python scripts/test_edge_client.py
             python scripts/test_phone_probe.py
             python scripts/showcase_page.py --check
@@ -133,10 +135,25 @@ jobs:
         shell: bash
       - run: cargo test --release --locked
         shell: bash
-      - run: cargo build --release --locked --bin brc
+      - run: python scripts/test_bench.py
+      - run: python scripts/test_drivers.py
+      - run: python scripts/test_gallery.py
+      - run: python scripts/test_lighting.py
+      - run: python scripts/test_pages.py
+      - run: python scripts/test_capture_cache.py
+      - run: node scripts/test-managed.js
+      - name: Test Windows session ownership with simulated Studio processes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'session-test'
+          New-Item -ItemType File -Force "$env:LOCALAPPDATA/Roblox/Versions/stub/RobloxStudioBeta.exe" | Out-Null
+          ./scripts/test-session.ps1
+      - name: Test source install and keep its target/dist kit for installer and release checks
         shell: bash
-      - run: python scripts/package.py
-        shell: bash
+        run: python scripts/test_first_run.py
+      - name: Install prebuilt kit without developer tools and convert a GLB
+        run: python scripts/test_bootstrap.py target/dist
       - name: Install Windows ZIP
         if: runner.os == 'Windows'
         run: |
@@ -195,6 +212,10 @@ jobs:
         if: env.FULL == 'true'
         shell: bash
         run: '"$BLENDER" --background --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_production_views.py'
+      - name: Check Blender export and material regressions
+        if: env.FULL == 'true'
+        shell: bash
+        run: '"$BLENDER" -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_blender_export.py'
       - name: Check installed bridge and native import against Blender
         if: env.FULL == 'true'
         run: python scripts/test_blend.py ${{ matrix.exe }} --stress
@@ -223,7 +244,14 @@ jobs:
           python scripts/production_khronos.py --fetch
           python scripts/production_polyhaven.py --fetch
           python scripts/edge_suite.py ${{ matrix.exe }} target/production --automatic --production > target/production.log || { tail -50 target/production.log; exit 1; }
-          python scripts/check_visual_release.py target/production/report.json
+          "$BLENDER" -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/edge_render.py -- target/production target/details --size 768 --samples 48 --only ph-drill-press-01 khronos-stainedglasslamp > target/details.log || { tail -50 target/details.log; exit 1; }
+          python scripts/check_visual_release.py target/production/report.json --details target/details
+      - name: Check 30 additional production props against reviewed failures
+        if: env.FULL == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/unseen_suite.py ${{ matrix.exe }} target/props --fetch --regression > target/props.log || { tail -50 target/props.log; exit 1; }
+          tail -10 target/props.log
       - name: Save benchmark reports including measured failures
         if: always() && env.FULL == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -235,6 +263,8 @@ jobs:
             target/mobile.json
             target/automatic.json
             target/production/report.json
+            target/props/report.json
+            target/details/regions.json
           if-no-files-found: warn
           retention-days: 7
       - name: Save unsigned test kit

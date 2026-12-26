@@ -1,3 +1,12 @@
+param([string]$root)
+
+if (!$root) {
+    $repo = Split-Path $PSScriptRoot
+    $gitDir = git -C $repo rev-parse --path-format=absolute --git-common-dir
+    if (!$gitDir) { throw 'Cannot locate shared run directory.' }
+    $root = Join-Path (Split-Path $gitDir) '.local/StudioRuns'
+}
+$placePattern = "$placeKind-{0}.rbxlx"
 $processNames = @('RobloxStudioBeta.exe', 'RobloxPlayerBeta.exe')
 $sessionId = (Get-Process -Id $PID).SessionId
 
@@ -62,9 +71,9 @@ function Invoke-SessionAction {
         Copy-Item -LiteralPath $place -Destination $copy
         $run = @{
             Id = $RunId
+            Kind = $placeKind
             Owner = if ($Owner) { $Owner } else { Split-Path $repo -Leaf }
             Head = $manifest.head
-            Dirty = $manifest.dirty
             BuildHash = $manifest.sha256
             WindowsSession = $sessionId
             Observed = @()
@@ -127,7 +136,7 @@ public static class HollowPlaytestDisplay {
             RunId = $RunId
             Owner = $run.Owner
             Head = $run.Head
-            Dirty = $run.Dirty
+            Dirty = $null # Preserve the Start response. Build-time checkout state is unknown.
             BuildHash = $run.BuildHash
             Place = $name
             ExpiresUtc = [datetime]::new($run.ExpiresUtc, 'Utc')
@@ -138,12 +147,20 @@ public static class HollowPlaytestDisplay {
     if ($RunId) {
         $records = @(Join-Path $root "$RunId/run.json")
         if (!(Test-Path -LiteralPath $records[0])) {
-            if ($Action -eq 'Watch') { return }
+            if ($Action -eq 'Watch' -or $placeKind -eq 'ClientProbe') { return }
             throw "Unknown Studio run $RunId"
         }
     }
     foreach ($record in $records) {
         $run = Get-Content -LiteralPath $record -Raw | ConvertFrom-Json
+        # Older registrations predate Kind. Both launchers recorded the original place path.
+        $kind = $run.Kind
+        if (!$kind -and [IO.Path]::GetFileName($run.Source) -eq "$placeKind.rbxlx") { $kind = $placeKind }
+        if ($kind -ne $placeKind) {
+            if ($RunId) { throw "Wrong Studio place kind for $RunId" }
+            continue
+        }
+        if ($placeKind -eq 'ClientProbe' -and $run.Owner -ne $Owner) { throw 'Wrong owner' }
         if ($run.WindowsSession -ne $sessionId -or $run.Id -ne (Split-Path (Split-Path $record) -Leaf)) {
             throw 'Mismatched Studio session or directory'
         }
@@ -223,6 +240,7 @@ public static class HollowPlaytestDisplay {
     }
 }
 
+if ($placeKind -eq 'ClientProbe' -and $Action -ne 'Start' -and !$RunId) { throw 'Require exact client RunId' }
 if ($Action -in 'Stop','Watch','Renew' -and !$RunId) { throw 'An exact RunId is required.' }
 [void][IO.Directory]::CreateDirectory($root)
 # All worktrees share the same lock. Windows releases the file handle on process exit.

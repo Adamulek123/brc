@@ -1,12 +1,15 @@
 """Original emissive effects. In Blender, pass an output directory after --."""
 import json
-from math import cos, pi, radians, sin, sqrt, tau
+from math import cos, pi, sin, sqrt, tau
 from pathlib import Path
 from random import Random
 import sys
 
 import bpy
 from mathutils import Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixture_setup import colored_mesh, emission, setup_render
 
 FRAMES = (2, 6, 10, 14, 18)
 OUT = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
@@ -15,12 +18,6 @@ FRONT = Vector((0, -1, 0))
 
 def polar(angle, radius):
     return Vector((radius * cos(angle), 0, radius * sin(angle)))
-
-
-def linear(hex_color):
-    for byte in bytes.fromhex(hex_color):
-        c = byte / 255
-        yield c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
 
 
 class Geometry:
@@ -75,13 +72,7 @@ class Geometry:
         for color in self.slots:
             mat = bpy.data.materials.get(color)
             if mat is None:
-                mat = bpy.data.materials.new(color)
-                mat.diffuse_color = (*linear(color), 1)
-                mat.use_nodes = True
-                nodes = mat.node_tree.nodes
-                shader = nodes.new("ShaderNodeEmission")
-                shader.inputs["Color"].default_value = mat.diffuse_color
-                mat.node_tree.links.new(shader.outputs[0], nodes["Material Output"].inputs[0])
+                mat = emission(color)
             mesh.materials.append(mat)
         mesh.polygons.foreach_set("material_index", self.colors)
         obj = bpy.data.objects.new("Effect", mesh)
@@ -89,7 +80,7 @@ class Geometry:
         return obj
 
 
-def bolt(g, rng, start, end, width, colors, levels=4, taper=.2):
+def bolt(g, rng, start, end, width, colors, levels, taper=.2):
     # Split each section in its own local frame. Preserve endpoints at junctions.
     path = [start, end]
     for _ in range(levels):
@@ -181,7 +172,7 @@ def chain(g, frame):
 
 def vortex(g, frame):
     # Tilt a rotating three-arm spiral into depth. Faster inner orbits shear the arms.
-    def spiral(arm, u, offset=0):
+    def spiral(arm, u, offset):
         r = .39 + 1.77*u
         a = arm*tau/3 + 5.9*u + frame*(.20 - .09*u)
         x, y = (r+offset)*cos(a), (r+offset)*sin(a)
@@ -293,37 +284,12 @@ def comet(g, frame, tracks):
 def setup():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s = bpy.context.scene
-    s.render.engine = 'CYCLES'
-    from pathlib import Path as DevicePath
-    import runpy
-    runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](s)
-    s.cycles.samples = 48
-    s.cycles.use_adaptive_sampling = False
-    s.cycles.use_denoising = False
-    s.cycles.max_bounces = 0
-    s.render.resolution_x = s.render.resolution_y = 256
-    s.render.resolution_percentage = 100
-    s.render.image_settings.file_format = 'PNG'
-    s.render.image_settings.color_mode = 'RGB'
-    s.render.image_settings.color_depth = '8'
-    s.render.dither_intensity = 0
-    s.view_settings.view_transform = 'Standard'
-    s.world = bpy.data.worlds.new("Black")
-    s.world.color = (0, 0, 0)
-    bpy.ops.object.camera_add(location=(0, -8, 0), rotation=(pi/2, 0, 0))
-    s.camera = bpy.context.object
-    s.camera.data.angle = radians(36)
+    setup_render(s, 48)
     return s
 
 
 def write_sample(scene, obj, stem):
-    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    mesh = evaluated.to_mesh()
-    mesh.calc_loop_triangles()
-    source = dict(colors=[list(mat.diffuse_color[:3]) for mat in mesh.materials],
-                  vertices=[list(evaluated.matrix_world @ v.co) for v in mesh.vertices],
-                  triangles=[[*t.vertices, t.material_index] for t in mesh.loop_triangles])
-    evaluated.to_mesh_clear()
+    source = colored_mesh(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
     data = json.dumps(dict(meshes=[source], lights=[], fov=36, distance=8),
                       allow_nan=False, separators=(",", ":")).encode()
     assert 0 < len(source["triangles"]) < 6000 and len(data) < 1_700_000, stem

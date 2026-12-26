@@ -93,7 +93,6 @@ struct Source {
     maps: BTreeMap<String, Texture>,
     times: Vec<i32>,
     mobile: bool,
-    #[serde(default)]
     lighting: Option<Value>,
 }
 #[derive(Deserialize)]
@@ -120,6 +119,7 @@ impl Mesh {
     fn unpack(&self) -> Result<(Vec<[f32; 6]>, Bounds)> {
         ensure!(
             self.indices.len() <= 18_000
+                && self.indices.len().is_multiple_of(3)
                 && self.uv.len() <= self.indices.len()
                 && !self.uv.is_empty(),
             "invalid mesh size"
@@ -128,7 +128,7 @@ impl Mesh {
             self.uv
                 .iter()
                 .flatten()
-                .all(|v| v.is_finite() && (-0.00001..=1.00001).contains(v)),
+                .all(|v| (-0.00001..=1.00001).contains(v)),
             "invalid UV"
         );
         let bytes = BASE64_STANDARD.decode(&self.pose)?;
@@ -136,10 +136,8 @@ impl Mesh {
         let vertices = bytes
             .chunks_exact(12)
             .map(|p| {
-                std::array::from_fn(|i| {
-                    i16::from_le_bytes([p[i * 2], p[i * 2 + 1]]) as f32
-                        / if i < 3 { 16383. } else { 32767. }
-                })
+                let (p, n) = crate::scene::decode_vertex(p);
+                [p.x, p.y, p.z, n.x, n.y, n.z]
             })
             .collect::<Vec<[f32; 6]>>();
         let mut bounds = EMPTY;
@@ -153,11 +151,11 @@ impl Mesh {
             }
         }
         ensure!(used.into_iter().all(|v| v), "unused static vertex");
-        for indices in std::iter::once(&self.indices).chain(self.far.iter()) {
+        if let Some(indices) = &self.far {
             ensure!(
                 !indices.is_empty()
                     && indices.len().is_multiple_of(3)
-                    && indices.len() <= self.indices.len()
+                    && indices.len() < self.indices.len()
                     && indices.iter().all(|&i| (i as usize) < vertices.len()),
                 "invalid face list"
             );
@@ -165,6 +163,22 @@ impl Mesh {
         Ok((vertices, bounds))
     }
 }
+
+#[test]
+fn explicit_far_mesh_must_reduce_triangle_count() {
+    let mut mesh = Mesh {
+        pose: BASE64_STANDARD.encode([0; 48]),
+        uv: vec![[0.; 2]; 4],
+        indices: vec![0, 1, 2, 1, 2, 3],
+        far: None,
+    };
+    mesh.unpack().unwrap();
+    mesh.far = Some(mesh.indices.clone());
+    assert!(mesh.unpack().is_err());
+    mesh.far = Some(vec![0, 1, 2]);
+    mesh.unpack().unwrap();
+}
+
 fn extend(boxes: &mut Bounds, b: Bounds) {
     for k in 0..3 {
         boxes[0][k] = boxes[0][k].min(b[0][k]);
@@ -238,17 +252,31 @@ impl Assembly {
         Ok(())
     }
     pub fn finish(self) -> Result<(Vec<u8>, Costs, Value)> {
-        // All names are compiler constants. This packet carries neither the source
-        // filename nor arbitrary labels that could introduce a CDATA terminator.
+        // measure checks every string against fixed names or standard Base64.
+        // Source labels never enter the raw XML CDATA.
         let Self { pack, .. } = self;
         let bytes = serde_json::to_vec(&pack)?;
-        ensure!(
-            bytes.is_ascii() && !bytes.windows(3).any(|s| s == b"]]>"),
-            "invalid package characters"
-        );
         let (actual, stats) = pack.measure(bytes.len())?;
         Ok((bytes, actual, stats))
     }
+}
+
+#[test]
+fn pack_is_ascii_and_safe_for_raw_cdata() {
+    let map = json!({"size":1,"rgba":"AAAAAA=="});
+    let source = json!({"times":[0],"mobile":true,
+        "parts":[{"name":"雪]]>","double_sided":false,"uv":[[0,0],[1,0],[0,1]],
+            "poses":[BASE64_STANDARD.encode([0; 36])],"levels":[[0,1,2]]}],
+        "maps":{"ColorMap":map,"MetalnessMap":map,"RoughnessMap":map,"NormalMap":map}});
+    let group = Group {
+        asset: 1,
+        placements: vec![[0.; 4]],
+    };
+    let mut assembly = Assembly::new(vec![group], None);
+    assembly.append(&source.to_string(), false).unwrap();
+    let (bytes, _, _) = assembly.finish().unwrap();
+    assert!(bytes.is_ascii() && !bytes.windows(3).any(|s| s == b"]]>"));
+    verify(&bytes).unwrap();
 }
 
 impl Packet {

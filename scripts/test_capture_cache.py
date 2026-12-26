@@ -4,10 +4,33 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 from PIL import Image
 import capture_cache as cache
+
+
+def check_ingest(scripts, root, selected):
+    command = [sys.executable, "-B", scripts / "ingest.py", root]
+    target = selected.with_suffix(".png")
+    converted = subprocess.check_output(command, text=True)
+    assert "Converted 1 of 3" in converted and target.is_file()
+    target.unlink()
+    replacement = io.BytesIO()
+    Image.new("RGB", (512, 256), "red").save(replacement, "PNG")
+    selected.write_bytes(base64.b64encode(replacement.getvalue()))
+    failed = subprocess.run(command, capture_output=True, text=True)
+    assert failed.returncode and "managed capture changed" in failed.stderr
+    assert not target.exists()
+    (root / "captures/verified.json").unlink()
+    failed = subprocess.run(command, capture_output=True, text=True)
+    assert failed.returncode and "has not finished" in failed.stderr
+    (root / "captures/plan.json").unlink()
+    subprocess.run(command, check=True)  # Manual captures have no manifest.
+    with Image.open(target) as image:
+        assert image.getpixel((0, 0)) == (255, 0, 0)
 
 
 def test():
@@ -23,11 +46,12 @@ def test():
         for run, version, profile, expected in [
             ("first", "1", "high", 0), ("second", "1", "high", 1),
             ("version", "2", "high", 0), ("settings", "1", "low", 0),
+            ("partial", "1", "high", 0),
             ("renderer", "1", "high", 0), ("adapter", "1", "high", 0),
             ("corrupt", "1", "high", 0),
         ]:
             root = cache.folder(run)
-            (root / "case").mkdir(parents=True)
+            root.mkdir(parents=True)
             (root / "Benchmark.rbxlx").write_text(("new" if run == "renderer" else "old") + "]]></ProtectedString>")
             if run == "adapter":
                 Path("scripts/studio-capture.js").write_text("changed")
@@ -35,24 +59,32 @@ def test():
                 shutil.copy(scripts / "studio-capture.js", "scripts")
                 next(Path("runs/first/captures/case").glob("1-*.b64")).write_text("bad")
             frames = {}
-            for key in ["case/1", "case/2", "case/3"]:
+            for key in ["case/1", "case/2", "Mixed/3"]:
                 packet = root / (key + ".json")
+                packet.parent.mkdir(exist_ok=True)
                 packet.write_text(run if key == "case/2" else key)
-                frames[key] = dict(packet=cache.digest(packet), fixture=run if key == "case/3" else "same")
+                frames[key] = dict(packet=cache.digest(packet), fixture=run if key == "Mixed/3" else "same")
             (root / "scores.json").write_text(json.dumps(dict(backend="preview", frames=frames)))
             args = SimpleNamespace(action="plan", run=run, version=version, profile=profile,
-                                   reuse=None if run == "first" else "first", only=None)
+                                   reuse=None if run == "first" else "first",
+                                   only="Mixed" if run == "partial" else None)
             cache.main(args)
             assert len(list((root / "captures").rglob("*.b64"))) == expected, run
             for key, frame in frames.items():
+                if args.only and not key.startswith(args.only + "/"):
+                    continue
                 target = root / "captures" / (key + "-" + frame["packet"] + ".b64")
                 target.parent.mkdir(exist_ok=True)
                 if not target.exists():
                     target.write_bytes(base64.b64encode(image.getvalue()))
             args.action = "finish"
             cache.main(args)
+            if run == "partial":
+                check_ingest(scripts, root, next((root / "captures/Mixed").glob("3-*.b64")))
     print("Capture cache tests passed")
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Capture cache tests require assertions. Run without -O.")
     test()

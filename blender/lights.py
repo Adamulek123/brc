@@ -6,6 +6,9 @@ import sys
 
 import bpy
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixture_setup import setup_render
+
 out = Path(sys.argv[sys.argv.index("--") + 1])
 add = bpy.ops.mesh
 
@@ -29,26 +32,7 @@ def paint(obj, color):
 def capture(name):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s = bpy.context.scene
-    s.render.engine = 'CYCLES'
-    from pathlib import Path as DevicePath
-    import runpy
-    runpy.run_path(str(DevicePath(__file__).resolve().parents[0] / 'cycles_device.py'))['configure'](s)
-    s.cycles.samples = 48
-    s.cycles.use_denoising = False
-    s.cycles.use_adaptive_sampling = False
-    s.cycles.max_bounces = 0
-    s.render.resolution_x = s.render.resolution_y = 256
-    s.render.resolution_percentage = 100
-    s.render.image_settings.file_format = 'PNG'
-    s.render.image_settings.color_mode = 'RGB'
-    s.render.image_settings.color_depth = '8'
-    s.render.dither_intensity = 0
-    s.view_settings.view_transform = 'Standard'
-    s.world = bpy.data.worlds.new("Black")
-    s.world.color = (0,0,0)
-    bpy.ops.object.camera_add(location=(0,-8,0), rotation=(math.pi/2,0,0))
-    s.camera = bpy.context.object
-    s.camera.data.angle = math.radians(36)
+    setup_render(s, 48)
     meshes = []
     if name == "halo":
         add.primitive_torus_add(major_segments=52, minor_segments=24, major_radius=1.35,

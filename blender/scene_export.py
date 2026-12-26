@@ -3,6 +3,7 @@
 import json
 import math
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import bpy
@@ -10,10 +11,12 @@ import numpy as np
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
-from material_audit import audit
-from scene_dynamics import cloth, collider_sample, collider_tracks, skin, verify_skin
+from material_audit import audit, audit_issues, source_blockers
+from scene_dynamics import (
+    bone_key, cloth, collider_sample, collider_tracks, matrix, skin, verify_skin,
+)
 from scene_lamps import finish_lamps, sample_lamp
-from scene_materials import ProfileImages, atlas, simplify_material
+from scene_materials import ProfileImages, atlas, full_atlas_tiles, simplify_material, surface
 
 BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
     math.radians(-28), 4, "Z"
@@ -55,15 +58,29 @@ def array(collection, key, width, dtype=np.float32):
     return data.reshape(-1, width)
 
 
+def uses_image(mat):
+    """Follow shader inputs from the exported surface, ignoring orphan nodes."""
+    _, shader = surface(mat)
+    stack = [shader] if shader else []
+    seen = set()
+    while stack:
+        node = stack.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        if node.type == "TEX_IMAGE" and not node.mute:
+            return True
+        for socket in node.inputs:
+            if socket.enabled and socket.is_linked:
+                stack.extend(link.from_node for link in socket.links if not link.is_muted)
+    return False
+
+
 def unwrap_repeats(materials, issues):
     """Keep the original render UVs for shader lookups and bake into a second UV set."""
     bounds = {}
     for mat, objects in materials.items():
-        if (
-            not mat
-            or not mat.use_nodes
-            or not any(n.type == "TEX_IMAGE" for n in mat.node_tree.nodes)
-        ):
+        if not uses_image(mat):
             continue
         if any(o.type != "MESH" or not o.data.uv_layers for o in objects):
             continue
@@ -113,6 +130,59 @@ def unwrap_repeats(materials, issues):
     return {m: layer for m in bounds}, {o: layer for o in affected}, bounds
 
 
+@dataclass
+class Topology:
+    ids: np.ndarray
+    polygons: np.ndarray
+    tri: np.ndarray
+    slots: np.ndarray
+    mirrored: bool
+    first: np.ndarray
+    remap: np.ndarray
+
+    def check(self, mesh, transform, name, t):
+        if (transform.to_3x3().determinant() < 0) != self.mirrored:
+            raise ValueError(f"Changing winding on {name} at {t}")
+        mesh.calc_loop_triangles()
+        # Retain bind diagonals on deformed quads, but not changed face boundaries.
+        if (
+            not np.array_equal(
+                self.ids, array(mesh.loops, "vertex_index", 1, np.int32).ravel()
+            )
+            or not np.array_equal(
+                self.polygons, array(mesh.polygons, "loop_total", 1, np.int32)
+            )
+            or not np.array_equal(
+                self.slots,
+                array(mesh.loop_triangles, "material_index", 1, np.int32).ravel(),
+            )
+        ):
+            raise ValueError(f"Changing topology on {name} at {t}")
+
+    def split_normals(self, normals, record, targets):
+        if len(self.first) == len(self.ids) or np.array_equal(
+            normals, normals[self.first[self.remap]]
+        ):
+            return
+        # A flat seam opened after bind. Switch this mesh to loop indices once,
+        # including earlier samples, so later splits need no more rewrites.
+        for group, slot in zip(record["groups"], np.unique(self.slots)):
+            group["indices"] = self.tri[self.slots == slot].ravel().tolist()
+        record["uv"] = [record["uv"][i] for i in self.remap]
+        if record["cloth"]:
+            record["cloth"] = [record["cloth"][i] for i in self.remap]
+        if record["skin"]:
+            for key in ("vertices", "weights"):
+                record["skin"][key] = [record["skin"][key][i] for i in self.remap]
+        for j, k in record["samples"]:
+            filename = f"{j}-{k}.bin"
+            sample = np.fromfile(targets[0][0] / filename, dtype="<f4").reshape(-1, 6)
+            expanded = sample[self.remap]
+            for directory, _ in targets:
+                expanded.tofile(directory / filename)
+        self.first = np.arange(len(self.ids))
+
+
 def extract(obj, mesh, transform, mat_ids, issues, layer):
     mesh.calc_loop_triangles()
     triangles = mesh.loop_triangles
@@ -121,7 +191,8 @@ def extract(obj, mesh, transform, mat_ids, issues, layer):
     ids = array(mesh.loops, "vertex_index", 1, np.int32).ravel()
     tri = array(triangles, "loops", 3, np.int32)
     slots = array(triangles, "material_index", 1, np.int32).ravel()
-    if transform.to_3x3().determinant() < 0:
+    mirrored = transform.to_3x3().determinant() < 0
+    if mirrored:
         tri = tri[:, ::-1]
     source = mesh.uv_layers[layer] if layer else mesh.uv_layers.active
     uv = array(source.data, "uv", 2) if source else np.zeros((len(ids), 2), np.float32)
@@ -137,27 +208,27 @@ def extract(obj, mesh, transform, mat_ids, issues, layer):
             if slot < len(obj.material_slots)
             else None
         )
-        faces = remap.ravel()[tri[slots == slot]]
         if mat not in mat_ids:
             raise ValueError(f"Generated material missing on {obj.name}")
-        if (
-            mat
-            and mat.use_nodes
-            and any(n.type == "TEX_IMAGE" for n in mat.node_tree.nodes)
-            and np.any(
-                (uv[tri[slots == slot]] < -0.0001) | (uv[tri[slots == slot]] > 1.0001)
-            )
-        ):
-            issues.append(
-                {"code": "uv_clamped", "object": obj.name, "material": mat_ids[mat]}
-            )
+        loops = tri[slots == slot]
+        if uses_image(mat):
+            coords = uv[loops]
+            if np.any((coords < -0.0001) | (coords > 1.0001)):
+                issues.append(
+                    {"code": "uv_clamped", "object": obj.name, "material": mat_ids[mat]}
+                )
+            del coords
+        faces = remap.ravel()[loops]
         groups.append({"material": mat_ids[mat], "indices": faces.ravel().tolist()})
     return {
         "name": obj.name,
         "groups": groups,
         "uv": uv[first].clip(0, 1).round(7).tolist(),
         "samples": [],
-    }, (first, ids, tri, slots)
+    }, Topology(
+        ids, array(mesh.polygons, "loop_total", 1, np.int32),
+        tri, slots, mirrored, first, remap.ravel(),
+    )
 
 
 def camera_basis(meshes, materials):
@@ -189,9 +260,9 @@ def unwrap_static(meshes, side, fit=False):
         layers = o.data.uv_layers
         # On a reloaded mesh, adding a layer can relocate the UV collection.
         # Keep the name so the render flag is written through a live RNA handle.
-        original = layers.active.name
+        render = next((uv.name for uv in layers if uv.active_render), layers.active.name)
         layers.active = layers.new(name=layer)
-        layers[original].active_render = True
+        layers[render].active_render = True
     bpy.context.view_layer.objects.active = meshes[0]
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
@@ -228,11 +299,9 @@ def export(
     scene = load(path, clip)
     times = times or [scene.frame_current]
     issues, materials = [], {}
-    objects = [
-        o
-        for o in bpy.context.view_layer.objects
-        if not o.hide_render and o.visible_get()
-    ]
+    visible = [o for o in bpy.context.view_layer.objects if o.visible_get()]
+    objects = [o for o in visible if not o.hide_render]
+    light_objects = [] if combined or fit else [o for o in visible if o.type == "LIGHT"]
     meshes = [
         o for o in objects if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
     ]
@@ -276,6 +345,7 @@ def export(
     if basis != BASIS:
         issues.append({"code": "reverse_view"})
     tracks, bones, particles, colliders = {}, {}, [], {}
+    bone_owners = {}
     lamps = {}
     lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
     previous = min(scene.frame_start, times[0]) - 1
@@ -292,14 +362,17 @@ def export(
         previous = t
         graph = bpy.context.evaluated_depsgraph_get()
         points = []
+        for light in light_objects:
+            evaluated = light.evaluated_get(graph)
+            sample_lamp(lamps, evaluated, basis @ evaluated.matrix_world)
         for j, obj in enumerate(objects):
+            if obj.type == "LIGHT":
+                continue
             evaluated = obj.evaluated_get(graph)
             transform = basis @ evaluated.matrix_world
-            if obj.type == "LIGHT" and not (combined or fit):
-                sample_lamp(lamps, evaluated, transform)
             if obj.type == "ARMATURE":
                 for bone in evaluated.pose.bones:
-                    key = obj.name + "/" + bone.name
+                    key = bone_key(bone_owners, obj, bone.name)
                     record = bones.setdefault(
                         key,
                         {
@@ -309,13 +382,7 @@ def export(
                             "poses": [],
                         },
                     )
-                    record["poses"].append(
-                        [
-                            round(x, 7)
-                            for row in list(transform @ bone.matrix)[:3]
-                            for x in row
-                        ]
-                    )
+                    record["poses"].append(matrix(transform @ bone.matrix, 7))
             for s, system in enumerate(evaluated.particle_systems):
                 if system.settings.type != "EMITTER":
                     if not k:
@@ -345,13 +412,15 @@ def export(
                     if mesh.polygons:
                         raise ValueError(f"Changing topology on {obj.name} at {t}")
                     continue
-                record, (first, ids, tri, slots) = tracks[j]
+                record, topology = tracks[j]
+                ids = topology.ids
                 if not k:
+                    first = topology.first
                     record["cloth"] = cloth(obj, ids[first], issues)
                     record["skin"] = (
                         None
                         if record["cloth"]
-                        else skin(obj, transform, ids[first], first, basis, issues)
+                        else skin(obj, transform, ids[first], first, basis, issues, bone_owners)
                     )
                     if record["cloth"]:
                         settings = next(
@@ -361,30 +430,25 @@ def export(
                         )
                         if settings.use_self_collision:
                             record["self_distance"] = float(settings.self_distance_min)
+                else:
+                    topology.check(mesh, transform, obj.name, t)
+                normals = array(mesh.corner_normals, "vector", 3)
                 if k:
-                    mesh.calc_loop_triangles()
-                    current = array(mesh.loop_triangles, "loops", 3, np.int32)
-                    if transform.to_3x3().determinant() < 0:
-                        current = current[:, ::-1]
-                    # Triangulation diagonals can change on deformed quads. Retain the bind diagonal.
-                    if (
-                        not np.array_equal(
-                            ids, array(mesh.loops, "vertex_index", 1, np.int32).ravel()
-                        )
-                        or current.shape != tri.shape
-                        or not np.array_equal(
-                            slots,
-                            array(
-                                mesh.loop_triangles, "material_index", 1, np.int32
-                            ).ravel(),
-                        )
-                    ):
-                        raise ValueError(f"Changing topology on {obj.name} at {t}")
-                v = array(mesh.vertices, "co", 3)[ids[first]]
+                    topology.split_normals(normals, record, targets)
+                first = topology.first
+                local = array(mesh.vertices, "co", 3)
+                if any(
+                    m.type == "COLLISION" and m.show_viewport for m in obj.modifiers
+                ):
+                    colliders.setdefault(obj.name, []).append(
+                        collider_sample(local, transform)
+                    )
+                v = local[ids[first]]
+                del local
                 v = v @ np.array(transform.to_3x3(), np.float32).T + np.array(
                     transform.translation, np.float32
                 )
-                n = array(mesh.corner_normals, "vector", 3)[first] @ np.array(
+                n = normals[first] @ np.array(
                     transform.to_3x3().inverted_safe(), np.float32
                 )
                 n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-10)
@@ -392,17 +456,13 @@ def export(
                     raise ValueError(f"Nonfinite geometry on {obj.name} at {t}")
                 lo, hi = np.minimum(lo, v.min(0)), np.maximum(hi, v.max(0))
                 sample = np.column_stack((v, n))
-                if any(
-                    m.type == "COLLISION" and m.show_viewport for m in obj.modifiers
-                ):
-                    colliders.setdefault(obj.name, []).append(
-                        collider_sample(mesh, transform)
-                    )
                 # Use source object and sample indices, never names, for local filenames.
                 vertices = sample.astype("<f4", copy=False)
                 for directory, _ in targets:
                     vertices.tofile(directory / f"{j}-{k}.bin")
                 record["samples"].append([j, k])
+                if k + 1 == len(times):
+                    tracks[j] = record, None
             finally:
                 evaluated.to_mesh_clear()
         particles.append(points)
@@ -429,14 +489,7 @@ def export(
         samples = probes(
             scene, materials, meshes, layer, side, out, basis, center, scale
         )
-        tiles = [
-            {
-                "name": m.name,
-                "rect": [0, 0, side],
-                "double_sided": not m.use_backface_culling,
-            }
-            for m in materials
-        ]
+        tiles = full_atlas_tiles(materials, side)
         issues.append(
             {"code": "studio_light_fit", "probes": len(samples), "opaque": True}
         )
@@ -450,6 +503,8 @@ def export(
         active = bpy.context.view_layer.objects.active
         selected = tuple(bpy.context.selected_objects)
     tiles_by_size = ProfileImages(targets, len(materials)) if fit_search and profiles else None
+    source_issues = None
+    result = None
     for index, (directory, size) in enumerate(targets):
         if fit_search and size // math.ceil(math.sqrt(len(materials))) < 8:
             (directory / "atlas-too-small").touch()
@@ -458,10 +513,12 @@ def export(
         if not fit:
             tiles = atlas(materials, size, directory, diagnostics, tiled, combined, tiles_by_size, bounds)
         diagnostics.extend(lamp_issues)
+        if source_issues is None:
+            source_issues = source_blockers(path, materials)
         result = {
             "lamps": light_tracks,
             "probes": samples,
-            "material_audit": audit(path, materials, diagnostics),
+            "material_audit": audit_issues(source_issues, diagnostics),
             "size": size,
             "obstacles": obstacles,
             "colliders": [
@@ -473,8 +530,8 @@ def export(
             "objects": [r for r, _ in tracks.values()],
             "issues": diagnostics,
             "basis": [list(row) for row in basis],
-            "center": ((lo + hi) / 2).tolist(),
-            "scale": 3.65 / max(hi - lo),
+            "center": center.tolist(),
+            "scale": scale,
             "times": times,
             "fps": scene.render.fps / scene.render.fps_base,
             "bones": bones,
