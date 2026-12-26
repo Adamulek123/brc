@@ -100,3 +100,22 @@ test("result publication failures fail the run and preserve startup errors", asy
         if (step === "format") assert.match(result.error, /ENOENT/)
     }
 })
+
+test("the optional launcher handles only release builds and preserves the chosen Cargo", async t => {
+    const { root, module } = fixture(t)
+    writeFileSync(join(root, "scripts", "agent-cargo.mjs"),
+        "console.log(JSON.stringify(process.argv.slice(2)))")
+    const { startChecks } = await import(module)
+    const job = startChecks(commands)
+    assert.equal((await job.done).status, "passed")
+    for (const [step, subcommand] of [["tests", "test"], ["build", "build"], ["focus", "run"], ["full", "run"]]) {
+        const args = read(join(job.directory, step + ".log"))
+        assert.deepEqual(args.slice(0, 3), ["--cargo", commands.cargo, subcommand])
+        assert.ok(args.includes("--release") && args.includes("--locked"))
+        if (subcommand === "run") assert.ok(args.includes("baselines/preview.json"))
+    }
+    assert.deepEqual(read(join(job.directory, "format.log")), ["--check"])
+    assert.equal(read(join(job.directory, "clippy.log"))[0], "--release")
+    assert.deepEqual(read(join(job.directory, "mobile.log")), [])
+    assert.deepEqual(read(join(job.directory, "production.log")), [])
+})
