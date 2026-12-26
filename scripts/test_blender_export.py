@@ -110,6 +110,26 @@ class ExportTests(unittest.TestCase):
             np.testing.assert_array_equal(rows[a[1], :3], rows[b[1], :3])
             self.assertEqual(np.allclose(rows[a[1], 3:], rows[b[1], 3:]), k == 0)
 
+    def test_bending_cloth_keeps_bind_vertices_and_pins(self):
+        mesh = bpy.data.meshes.new("cloth")
+        mesh.from_pydata(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+            [], [(0, 1, 2), (2, 1, 3)],
+        )
+        self.obj.data = mesh
+        pins = self.obj.vertex_groups.new(name="Pins")
+        pins.add([0, 1, 2], 1, "REPLACE")
+        sim = self.obj.modifiers.new("Cloth", "CLOTH")
+        sim.settings.vertex_group_mass = pins.name
+        stage = bridge.export(Path("test.blend"), self.out, [1, 6], 16)
+        obj, = stage["objects"]
+        j, k = obj["samples"][-1]
+        rows = np.fromfile(self.out / f"{j}-{k}.bin", "<f4").reshape(-1, 6)
+        self.assertFalse(np.allclose(rows[0, 3:], rows[-1, 3:]))
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(obj["cloth"], [[0, 1], [1, 1], [2, 1], [3, 0]])
+        self.assertEqual(obj["groups"][0]["indices"], [0, 1, 2, 2, 1, 3])
+
     def test_lamp_visibility(self):
         bpy.ops.object.light_add(type="POINT")
         lamp = bpy.context.object

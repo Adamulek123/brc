@@ -169,8 +169,6 @@ class Topology:
         for group, slot in zip(record["groups"], np.unique(self.slots)):
             group["indices"] = self.tri[self.slots == slot].ravel().tolist()
         record["uv"] = [record["uv"][i] for i in self.remap]
-        if record["cloth"]:
-            record["cloth"] = [record["cloth"][i] for i in self.remap]
         if record["skin"]:
             for key in ("vertices", "weights"):
                 record["skin"][key] = [record["skin"][key][i] for i in self.remap]
@@ -433,7 +431,9 @@ def export(
                 else:
                     topology.check(mesh, transform, obj.name, t)
                 normals = array(mesh.corner_normals, "vector", 3)
-                if k:
+                # Live cloth reduction uses the bind vertices to choose pins and
+                # constraints. Keep sampling their original corners as folds form.
+                if k and not record["cloth"]:
                     topology.split_normals(normals, record, targets)
                 first = topology.first
                 local = array(mesh.vertices, "co", 3)
