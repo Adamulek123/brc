@@ -55,6 +55,30 @@ Honor the game's limits over the examples. Choose either `--target` or `--profil
 
 In fit replies, exit 0 covers both plans and successful builds. A plan has no selection. A measured rejection is exit 1. Exit 2 requires correction. Stop on errors and inspect any partial evidence. In other requests use `check:true` for preflight where supported. The CLI exposes `--check` and `--brief`. Worker requests keep these controls on the outer object.
 
+### Reuse a release worker from Node
+
+In a trusted **source checkout** with Node 20+ and a persistent REPL, open one process for repeated JSON requests. Start at the checkout root and use the actual executable path. On Windows include `.exe`.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { startWorker } = await import(pathToFileURL("scripts/worker.mjs").href)
+const worker = startWorker("./target/release/brc")
+console.log(await worker.request({ input: "fixtures/sneaker/1.json",
+  albedo: "fixtures/sneaker/albedo.png", check: true }))
+```
+
+Send one request at a time. Subsequent calls reuse the worker and read inputs again. This example creates fresh CPU preview scores for one frame.
+
+```js
+const reply = await worker.request({ focus: ["burst/6"], scores_only: true,
+  brief: true, against: "baselines/preview.json" })
+console.log(reply.exit, reply.result ?? reply.error)
+```
+
+Inspect every exit code. Measured misses (1) and request errors (2) are normal replies. A fit array can return exit 2 with per-job results in `result.fits`. Use the CLI for separate commands such as `brc verify`.
+
+Run `await worker.close()` at the end of the session and before rebuilding or changing executables. It waits for a pending request to finish. In scripts, close the worker in a `finally` block. A broken pipe or malformed reply ends the session and makes `close()` reject too. Check for partial output before retrying with a new worker.
+
 ## Fit an asset pack
 
 Read `fit.array` in capabilities. For up to 64 trusted GLB builds, send a JSON array to `brc --json -` on stdin or as one line to `brc --worker`. The embedded host also accepts the array. Each entry is the inner fit specification. Use individual fit objects for plans and full diagnostics. The MCP equivalent is `brc_fit_batch` with this array under `jobs`.
