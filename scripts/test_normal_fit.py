@@ -12,7 +12,7 @@ from test_kit import runner, write_glb
 from test_pack import payload
 
 
-def relief(root):
+def relief(root, *, transmission=False):
     # Four smooth ridges on a 32 by 32 quad grid, with an initially flat map.
     verts = []
     uv = []
@@ -79,7 +79,11 @@ def relief(root):
         "bufferViews": views,
         "buffers": [{"byteLength": len(binary)}],
     }
-    write_glb(root / "fan.glb", glb, binary)
+    if transmission:
+        ext = "KHR_materials_transmission"
+        glb["extensionsUsed"] = [ext]
+        glb["materials"][0]["extensions"] = {ext: {"transmissionFactor": 0.55}}
+    write_glb(root / ("glass.glb" if transmission else "fan.glb"), glb, binary)
 
 
 def normal_map(module):
@@ -134,6 +138,27 @@ def check(exe, root):
     limited = run("-", request={"fit": {**baked, "texture_bytes": limit}}, code=1)
     assert limited["selected"] is None and limited["resource_passed"] is False
     check_overrun(limited["candidates"][0], limit)
+
+    # An explicit reference forces serial execution even on this small GLB.
+    # Check both directions across a budget change and a failed row.
+    ref = batch[0]["result"]["control"]["reference"]
+    external = dict(job, coverage_control=False, reference=ref)
+    missing = dict(external, reference="missing.png")
+    for first, second, before, after in [(job, baked, a, b), (baked, job, b, a)]:
+        other = dict(external, bake_normals=second.get("bake_normals", False))
+        jobs = [first, dict(other, texture_bytes=0), other, missing, second]
+        rows = run("-", request=jobs, code=2)["fits"]
+        assert [row["exit"] for row in rows] == [0, 1, 0, 2, 0]
+        assert data(rows[0]["result"]["selected"]) == data(before)
+        assert data(rows[2]["result"]["selected"]) == data(after)
+        assert data(rows[4]["result"]["selected"]) == data(after)
+
+    # Coalescing before scheduling could pair the third file with the fan
+    # and send its translucent pixels to the opaque-only renderer.
+    relief(root, transmission=True)
+    glass = dict(job, input="glass.glb")
+    tail = run("-", request=[job, baked, glass])["fits"][2]["result"]["selected"]
+    assert data(tail) == data(run("-", request={"fit": glass})["selected"])
 
     def automatic(texture_bytes):
         profile = dict(limits, texture_bytes=texture_bytes)
