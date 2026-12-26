@@ -4,7 +4,7 @@
 
 [Install or update BRC](distribution.md) · [Optimize your first model](quickstart.md) · [Use the module in Studio](runtime.md)
 
-For a single static prop, start with `brc optimize prop.glb --target roblox-mobile --json`. A successful build gives you a module path in `result.selected.module`. Run the command from your asset project so BRC finds its budget.
+For a single static prop, start with `brc optimize prop.glb --target roblox-mobile --json`. A successful build gives you a module path in `result.selected.module`. Run the command from your asset project so BRC finds its budget. If texture detail drops under a tight packet cap, check the [packet retry decision](project.md#packet-limits).
 
 ## User guides
 
