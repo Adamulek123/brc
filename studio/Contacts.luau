@@ -65,18 +65,19 @@ end
 
 local function boxDepth(d,h)
     local depth=h-d:Abs()
+    -- Both callers only use positive depth. Avoid building a normal on misses.
+    if depth.X<=0 or depth.Y<=0 or depth.Z<=0 then return 0 end
     if depth.X<=depth.Y and depth.X<=depth.Z then return depth.X,Vector3.xAxis*(d.X<0 and -1 or 1) end
     if depth.Y<=depth.Z then return depth.Y,Vector3.yAxis*(d.Y<0 and -1 or 1) end
     return depth.Z,Vector3.zAxis*(d.Z<0 and -1 or 1)
 end
 
-local function sphereCorrection(s,p,sweep)
-    local radius=s.half.X+0.012
-    local d=p.x-s.frame.Position
-    if sweep then
+local function sphereCorrection(p,center,previous,radius)
+    local d=p.x-center
+    if previous then
         -- Relative segment vs sphere. Keep a fast moving sphere from passing
         -- through a stationary vertex between two solver steps.
-        local start=p.old-s.previous.Position
+        local start=p.old-previous
         local v=d-start
         local dot=start:Dot(v)
         local c=start:Dot(start)-radius*radius
@@ -96,15 +97,16 @@ local function sphereCorrection(s,p,sweep)
     if length<radius then return (length>1e-7 and d.Unit or Vector3.yAxis)*(radius-length) end
 end
 
-local function boxCorrection(s,p,sweep)
-    local h=s.half+Vector3.one*0.012
-    local d=s.frame:PointToObjectSpace(p.x)
-    if sweep then
-        local start=s.previous:PointToObjectSpace(p.old)
+local axes={Vector3.xAxis,Vector3.yAxis,Vector3.zAxis}
+
+local function boxCorrection(p,frame,previous,h)
+    local d=frame:PointToObjectSpace(p.x)
+    if previous then
+        local start=previous:PointToObjectSpace(p.old)
         local v=d-start
         local enter,leave,normal=0,1,nil
         -- Segment in the moving box's local frame, linear between endpoints.
-        for _,axis in {Vector3.xAxis,Vector3.yAxis,Vector3.zAxis} do
+        for _,axis in axes do
             local speed=axis:Dot(v)
             local pos=axis:Dot(start)
             local extent=axis:Dot(h)
@@ -121,17 +123,25 @@ local function boxCorrection(s,p,sweep)
                 if enter>leave then return nil end
             end
         end
-        if normal then return s.frame:VectorToWorldSpace(normal*(-normal:Dot(v)*(1-enter))) end
+        if normal then return frame:VectorToWorldSpace(normal*(-normal:Dot(v)*(1-enter))) end
     end
     local depth,normal=boxDepth(d,h)
-    if depth>0 then return s.frame:VectorToWorldSpace(normal*depth) end
+    if depth>0 then return frame:VectorToWorldSpace(normal*depth) end
 end
 
 local function pointContacts(sim,s,sweep)
-    local correction=s.box and boxCorrection or sphereCorrection
+    -- Shape transforms and padded extents stay fixed during this pass.
+    local correction,pose,extent,previous
+    if s.box then
+        correction,pose,extent=boxCorrection,s.frame,s.half+Vector3.one*0.012
+        if sweep then previous=s.previous end
+    else
+        correction,pose,extent=sphereCorrection,s.frame.Position,s.half.X+0.012
+        if sweep then previous=s.previous.Position end
+    end
     for _,p in sim.points do
         if p.pin==1 then continue end
-        local delta=correction(s,p,sweep)
+        local delta=correction(p,pose,previous,extent)
         if delta then
             p.x+=delta
             sim.contacts+=1
@@ -157,8 +167,6 @@ local function closest(a,b,c)
     if p:Dot(p)>q:Dot(q) then p=q end
     return p:Dot(p)<r:Dot(r) and p or r
 end
-
-local axes={Vector3.xAxis,Vector3.yAxis,Vector3.zAxis}
 
 -- Separating axes of an oriented box and a triangle. Return the shallowest
 -- outward support plane in box space or nil as soon as one axis separates.
