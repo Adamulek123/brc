@@ -1,6 +1,6 @@
 /** Run the contributor checks in order from a persistent Node session. */
 import { spawn } from "node:child_process"
-import { closeSync, mkdirSync, mkdtempSync, openSync, renameSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { recordStart } from "./run-state.mjs"
@@ -13,13 +13,19 @@ export function startChecks({ cargo = "cargo", python = "python" } = {}) {
     mkdirSync(runs, { recursive: true })
     const directory = mkdtempSync(join(runs, "checks-"))
     // Let Cargo resolve the binary even if the checkout overrides target-dir.
-    const brc = [cargo, "run", "--quiet", "--release", "--locked", "--bin", "brc", "--"]
+    // The launcher reads the local Git opt-in in a standalone Node process.
+    // Keep an explicit Cargo path, including the REPL's Rustup fallback.
+    const launcher = join(root, "scripts", "agent-cargo.mjs")
+    const release = existsSync(launcher)
+        ? [globalThis.process?.execPath ?? "node", launcher, "--cargo", cargo]
+        : [cargo]
+    const brc = [...release, "run", "--quiet", "--release", "--locked", "--bin", "brc", "--"]
     const gate = ["--scores-only", "--against", "baselines/preview.json", "--json"]
     const checks = [
         ["format", cargo, "fmt", "--check"],
         ["clippy", cargo, "clippy", "--release", "--all-targets", "--locked", "--", "-D", "warnings"],
-        ["tests", cargo, "test", "--release", "--locked"],
-        ["build", cargo, "build", "--release", "--locked", "--bin", "brc"],
+        ["tests", ...release, "test", "--release", "--locked"],
+        ["build", ...release, "build", "--release", "--locked", "--bin", "brc"],
         ["mobile", python, "scripts/test_mobile_suite.py"],
         ["production", python, "scripts/test_production.py"],
         ["focus", ...brc, "--focus", "burst/6", ...gate],
