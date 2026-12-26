@@ -438,7 +438,11 @@ pub(crate) fn fit_profiles(
         }
         if refining {
             row["decisions"]["packet_refit"] = true.into();
-            scratch.geometry.remove(&budget);
+            if job.fit_compact_uv {
+                row["decisions"]["compact_uv"] = true.into();
+            } else {
+                scratch.geometry.remove(&budget);
+            }
         }
         row["actual"] = result["resources"]["actual"].take();
         row["violations"] = result["resources"]["violations"].take();
@@ -497,9 +501,7 @@ pub(crate) fn fit_profiles(
             && let Some(target) = refine::target(&row, cap)
             && source.is_some_and(|s| s.scene.check_size(size / 2).is_ok())
         {
-            // Reuse the rejected profile, including its exact resource limits
-            // and transfer mode. Only the reducer's target changes.
-            job.budget = Some(target);
+            refine::configure(&mut job, &row, target);
             job.name = job.name.map(|n| format!("{n}-refit"));
             pending = Some((job, true));
             packet_refit = None;
