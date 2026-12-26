@@ -277,13 +277,11 @@ pub(super) fn many(line: &str) -> Result<Value> {
             Ok(fit)
         })
         .collect::<Result<Vec<_>>>()?;
-    // Pair whole runs of the same path. Explicit references, budget-only
-    // fits and larger sources keep their sequential execution path.
-    let mut groups = jobs.chunk_by(|x, y| {
-        x.input.as_os_str() == y.input.as_os_str()
-            && x.adaptive == y.adaptive
-            && x.bake_normals == y.bake_normals
-    });
+    // Keep the scheduling boundaries: regrouping can change which small
+    // files use the paired renderer, even for an unrelated later input.
+    let same_source =
+        |x: &Fit, y: &Fit| x.input.as_os_str() == y.input.as_os_str() && x.adaptive == y.adaptive;
+    let mut groups = jobs.chunk_by(|x, y| same_source(x, y) && x.bake_normals == y.bake_normals);
     let mut rows = Vec::with_capacity(jobs.len());
     let run = |jobs: &[Fit], mut group: scene::FitGroup| {
         jobs.iter()
@@ -303,10 +301,10 @@ pub(super) fn many(line: &str) -> Result<Value> {
             break;
         };
         let mut b = scene::FitGroup::default();
+        let pair = &jobs[rows.len()..][..left.len() + right.len()];
         if rayon::current_num_threads() > 1
-            && left
+            && pair
                 .iter()
-                .chain(right)
                 .all(|job| job.reference.is_none() && !job.budget_only)
             && a.prepare_small(&left[0].input)
             && b.prepare_small(&right[0].input)
@@ -321,6 +319,10 @@ pub(super) fn many(line: &str) -> Result<Value> {
             let y = run(right, b);
             rows.extend(run(left, a));
             rows.extend(y);
+        } else if same_source(&left[0], &right[0]) {
+            // Serial fits can share the control and pre-bake geometry.
+            // Normal transfer is per candidate and baked atlases aren't retained.
+            rows.extend(run(pair, a));
         } else {
             rows.extend(run(left, a));
             rows.extend(run(right, b));

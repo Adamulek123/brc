@@ -20,9 +20,25 @@ python scripts/production_suite.py target/release/brc .local/production/saved.js
 python scripts/test_production.py
 ```
 
-Omit `--fetch` for offline asset verification. Add `--collection polyhaven` or `--collection khronos` to test one library. Repeat `--only` to select exact IDs. The runner verifies the selected collection's local inputs before and after timing. It removes temporary scenes, modules and diagnostics after verification. The final command audits the two committed reports offline, without downloads.
+Omit `--fetch` for offline asset verification. Add `--collection polyhaven` or `--collection khronos` to test one library. Repeat `--only` to select exact IDs. The runner verifies the collection manifests and every selected GLB before and after timing. With `--only`, unrelated GLBs can be absent. Omit the filter to check every file in the selected collections. It removes temporary scenes, modules and diagnostics after verification. The final command audits the two committed reports offline, without downloads.
 
 **Exit 1 is expected on this revision** and produces a report with all measured misses. Exit 0 requires every requested row to pass. Invalid evidence, unexpected compiler errors, hash changes and crashes stop the benchmark with exit 2. A completed native pack may report a known unsupported material with job exit 2. The benchmark records that job as `unsupported` and never credits it with a pass. Existing mobile tests still reject these errors.
+
+## Compare recorded statuses
+
+For repeated checks in a persistent Node REPL (Node 20+), load the helper once from the checkout root. It reads both reports afresh each time.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { statusChanges } = await import(pathToFileURL("scripts/report-status.mjs").href)
+const measurements = "docs/measurements/"
+console.log(statusChanges(measurements + "production-v3-windows.json",
+                          measurements + "production-v4-windows.json"))
+```
+
+The example shows three rows changing from `visual` to `passed`. A missing row on either side appears as `null`. For two reports with standard retries, compare those separately with `statusChanges(before, after, "standard_retry")`.
+
+Use complete, trusted JSON reports up to 16 MiB. Check the corpus, budgets and flags before interpreting changes. This compares only recorded status strings. Scores, final selections and packet hashes can change even when the list is empty. Keep the independent checks and release gate.
 
 ## What counts as a pass
 

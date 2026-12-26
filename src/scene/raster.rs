@@ -21,8 +21,12 @@ fn decode(data: &str) -> Result<Vec<(Vec3, Vec3)>> {
         .collect())
 }
 
-fn color(tex: &[u8], n: Vec3, t: Vec3, b: Vec3) -> (Vec3, Vec3, f32) {
-    let c = Vec3::new(tex[0] as f32, tex[1] as f32, tex[2] as f32);
+fn rgb(tex: &[u8]) -> Vec3 {
+    Vec3::new(tex[0] as f32, tex[1] as f32, tex[2] as f32)
+}
+
+fn color(tex: &[u8], n: Vec3, t: Vec3, b: Vec3) -> (Vec3, Vec3) {
+    let c = rgb(tex);
     let bump = Vec3::new(tex[4] as f32, tex[5] as f32, tex[6] as f32) / 127.5 - Vec3::ONE;
     let n = (t * bump.x + b * bump.y + n * bump.z).normalize_or_zero();
     let metal = tex[7] as f32 / 255.;
@@ -33,11 +37,25 @@ fn color(tex: &[u8], n: Vec3, t: Vec3, b: Vec3) -> (Vec3, Vec3, f32) {
     let diffuse = (0.45 + 0.55 * n.dot(l).max(0.)) * (1. - metal * 0.4);
     let shaded = c * diffuse + Vec3::splat(35.).lerp(c, metal) * spec;
     let lit = shaded.lerp(c, tex[9] as f32 / 255.);
-    (c, lit, tex[3] as f32 / 255.)
+    (c, lit)
 }
 
 const W: usize = 256;
 const S: usize = W * 2;
+
+// Up to four million samples are sorted together. Keep the original atlas
+// bytes until blending and use the same owner representation as Buffer.
+// Only lighting and depth need floating point storage.
+#[derive(Clone, Copy)]
+struct Fragment {
+    z: f32,
+    sample: u32,
+    rgba: [u8; 4],
+    lit: Vec3,
+    owner: (u32, u32),
+}
+const _: () = assert!(S * S <= u32::MAX as usize);
+
 // The same independently calibrated Cycles screen-space camera as the original suite.
 // Each 2x2 block holds four actual sample locations, including the filter halo.
 fn location(x: usize, y: usize) -> Vec2 {
@@ -282,14 +300,14 @@ fn render(
                                 let p = ((tex.y as usize).min(side - 1) * side
                                     + (tex.x as usize).min(side - 1))
                                     * 10;
-                                let normal = (na * weights.x + nb * weights.y + nc * weights.z)
-                                    .normalize_or_zero();
-                                let (base, lit, alpha) =
-                                    color(&atlas[p..p + 10], normal, tangent, bitangent);
-                                if alpha == 0. {
+                                let texel = &atlas[p..p + 10];
+                                if texel[3] == 0 {
                                     continue;
                                 }
-                                if alpha < 1. {
+                                let normal = (na * weights.x + nb * weights.y + nc * weights.z)
+                                    .normalize_or_zero();
+                                let (base, lit) = color(texel, normal, tangent, bitangent);
+                                if texel[3] < 255 {
                                     // A second pose may use at most 32K extra
                                     // translucent fragments. Keep the original
                                     // four-million limit for serial rendering.
@@ -300,15 +318,13 @@ fn render(
                                         translucent.len() < 4_000_000,
                                         "too many transparent fragments"
                                     );
-                                    translucent.push((
+                                    translucent.push(Fragment {
                                         z,
-                                        first * S + m,
-                                        base,
+                                        sample: (first * S + m) as u32,
+                                        rgba: texel[..4].try_into().unwrap(),
                                         lit,
-                                        alpha,
-                                        id,
-                                        face,
-                                    ));
+                                        owner: (id as u32, face as u32),
+                                    });
                                     continue;
                                 }
                                 depth[m] = z;
@@ -395,7 +411,7 @@ fn render(
         .enumerate()
         .map(draw)
         .collect::<Result<Vec<_>>>()?;
-    let mut translucent = bands.pop().unwrap();
+    let translucent = bands.pop().unwrap();
     for (_, x, y, z, r) in &stage.particles[frame] {
         let p = project(Vec3::new(*x, *y, *z));
         let radius = r * p.z * W as f32 / 18f32.to_radians().tan();
@@ -418,21 +434,70 @@ fn render(
             }
         }
     }
-    translucent.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    for (z, m, base, lit, alpha, id, face) in translucent {
-        if z > out.z[m] {
+    blend_translucent(&mut out, translucent);
+    Ok(out)
+}
+
+fn blend_translucent(out: &mut Buffer, mut translucent: Vec<Fragment>) {
+    translucent.sort_unstable_by(|a, b| a.z.total_cmp(&b.z));
+    for fragment in translucent {
+        let m = fragment.sample as usize;
+        if fragment.z > out.z[m] {
+            let alpha = fragment.rgba[3] as f32 / 255.;
             let blend = |a: Vec3, b: Vec3| (a.powf(2.2).lerp(b.powf(2.2), alpha)).powf(1. / 2.2);
             if let Some(pixel) = out.base.get_mut(m) {
-                *pixel = blend(*pixel, base);
+                *pixel = blend(*pixel, rgb(&fragment.rgba));
             }
-            out.lit[m] = blend(out.lit[m], lit);
+            out.lit[m] = blend(out.lit[m], fragment.lit);
             if let Some(owner) = out.owner.get_mut(m) {
-                *owner = (id as u32, face as u32);
+                *owner = fragment.owner;
             }
-            out.z[m] = z;
+            out.z[m] = fragment.z;
         }
     }
-    Ok(out)
+}
+
+#[test]
+fn compact_fragments_match_full_precision_blending_and_depth_ties() {
+    assert_eq!(size_of::<Fragment>(), 32);
+    // Equal-depth samples can differ in color and owner. Compare with the
+    // original record type because unstable sorting can depend on its size.
+    let mut full = Vec::new();
+    let mut compact = Vec::new();
+    for i in 0..4096usize {
+        let m = S * S - 1 - i % 31;
+        let z = ((i * 13) % 17 + 1) as f32 / 32.;
+        let rgba = [i as u8, (i / 9) as u8, 255, (i % 254 + 1) as u8];
+        let base = Vec3::new(rgba[0] as f32, rgba[1] as f32, 255.);
+        let lit = base * 0.75;
+        full.push((z, m, base, lit, rgba[3] as f32 / 255., i, i + 1));
+        compact.push(Fragment {
+            z,
+            sample: m as u32,
+            rgba,
+            lit,
+            owner: (i as u32, i as u32 + 1),
+        });
+    }
+    let mut expected = Buffer::new(true, true);
+    full.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    for (z, m, base, lit, alpha, id, face) in full {
+        if z > expected.z[m] {
+            let blend = |a: Vec3, b: Vec3| (a.powf(2.2).lerp(b.powf(2.2), alpha)).powf(1. / 2.2);
+            expected.base[m] = blend(expected.base[m], base);
+            expected.lit[m] = blend(expected.lit[m], lit);
+            expected.owner[m] = (id as u32, face as u32);
+            expected.z[m] = z;
+        }
+    }
+    let mut actual = Buffer::new(true, true);
+    blend_translucent(&mut actual, compact);
+    for i in S * S - 31..S * S {
+        assert_eq!(actual.z[i], expected.z[i]);
+        assert_eq!(actual.base[i], expected.base[i]);
+        assert_eq!(actual.lit[i], expected.lit[i]);
+        assert_eq!(actual.owner[i], expected.owner[i]);
+    }
 }
 
 fn regions(

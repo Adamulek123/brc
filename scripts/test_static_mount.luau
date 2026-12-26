@@ -1,6 +1,7 @@
 -- From the checkout root: lune run scripts/test_static_mount.luau (Lune 0.10.4).
 -- Exercise the shipped player with synthetic packets and counted asset stand-ins.
 local fs,luau,rb=require("@lune/fs"),require("@lune/luau"),require("@lune/roblox")
+local task=require("@lune/task")
 local source={}
 for _,name in {"SurfaceContacts","Contacts","Dynamics","Lamps","Scene"} do
     table.insert(source,fs.readFile("studio/"..name..".luau"))
@@ -80,7 +81,7 @@ local function player(change)
             return api
         end},Instance={new=function(kind) local x=make(kind) x.Destroying=x return x end},
         Enum={AlphaMode={},CollisionFidelity={},CreateContentResult={Success=true},Material={},PartType={}},
-        Content={fromObject=function(x) return x end},task={defer=function() end},
+        Content={fromObject=function(x) return x end},task=task,
         CFrame=rb.CFrame,Vector3=rb.Vector3,Vector2=rb.Vector2,Color3=rb.Color3}
     return luau.load(table.concat(source,"\n"),{environment=env})()
 end
@@ -131,6 +132,8 @@ for _,change in {
     function(s) s.particles[2]={{"p",0,0,0,1}} end,
     function(_,p) p.skin={} end,
     function(_,p) p.mesh_collider=true end,
+    function(_,p) p.poses[5]=p.poses[1] end,
+    function(_,p) p.keys[3]=2 end,
     function(s) local p=triangle() p.poses[2]=string.rep("\0",36) p.keys[2]=2 s.parts[2]=p end,
 } do
     local new=player(change)
@@ -172,28 +175,36 @@ assert(moving.dead and not still.dead)
 right("seek",1)
 clear(right)
 
--- Resume one constructor after another has published a surface or template.
+local function start(new,opts)
+    local result={}
+    result.thread=task.spawn(function() result.ok,result.handle=pcall(new,"new",opts) end)
+    return result
+end
+
+-- A waiting mount reserves the pool before the builder can clear its model.
 for _,method in {"CreateSurfaceAppearanceAsync","CreateMeshPartAsync"} do
     local original=api[method]
-    api[method]=function(...) coroutine.yield("paused") return original(...) end
-    local thread=coroutine.create(function() return create("new",shared) end)
-    local ok,state=coroutine.resume(thread)
-    assert(ok and state=="paused")
+    local worker
+    api[method]=function(...)
+        assert(not worker)
+        worker=coroutine.running()
+        coroutine.yield()
+        return original(...)
+    end
+    local first,waiting=start(create,shared),start(create,shared)
+    assert(worker and first.ok==nil and waiting.ok==nil)
     api[method]=original
-    local transient=create("new",shared)
-    local transientMap=image(transient)
-    transient("clear")
-    -- Only a mount paused at mesh creation already holds a surface reference.
-    assert((transientMap.dead==true)==(method=="CreateSurfaceAppearanceAsync"))
-    local winner=create("new",shared)
-    local success,late=coroutine.resume(thread)
-    assert(success,late)
-    assert(image(late)==image(winner))
-    local first=part(winner).content
-    winner("clear")
-    local nextHandle=create("new",shared)
-    assert(part(nextHandle).content==first and not first.dead)
-    clear(late,nextHandle)
+    local private=create("new")
+    assert(coroutine.resume(worker))
+    assert(first.ok,first.handle)
+    local mesh,map=part(first.handle).content,image(first.handle)
+    assert(mesh~=part(private).content and map~=image(private))
+    first.handle("clear")
+    assert(not mesh.dead and not map.dead)
+    task.wait()
+    assert(waiting.ok,waiting.handle)
+    assert(part(waiting.handle).content==mesh and image(waiting.handle)==map)
+    clear(private,waiting.handle)
 end
 for _,method in {"CreateEditableImage","CreateSurfaceAppearanceAsync","CreateEditableMesh",
     "CreateMeshPartAsync","CreateDataModelContentAsync"} do
@@ -245,38 +256,41 @@ for _,frozenMode in {false,true} do
     clear(owner,rebuilt,cached)
 end
 
--- Pause after staging one source. A competing mount must build both sources
--- itself and retain both cache entries whether the paused mount succeeds or fails.
+-- Cancel the builder after one source. Its private worker finishes the
+-- second allocation for the sibling, or both release the incomplete LOD.
 for _,fail in {false,true} do
-    local count=0
+    local owner=multi("new",{shareStatic=true,level=2})
+    local initial,before,count,worker=live,meshes,0,nil
     function api:CreateMeshPartAsync(content)
         count+=1
         if count==2 then
-            coroutine.yield("paused")
+            worker=coroutine.running()
+            coroutine.yield()
             if fail then error("late failure") end
         end
         return build(self,content)
     end
-    local thread=coroutine.create(function() return multi("new",shared) end)
-    local ok,state=coroutine.resume(thread)
+    local builder,peer=start(multi,shared),start(multi,shared)
     api.CreateMeshPartAsync=build
-    assert(ok and state=="paused")
-    local before=meshes
-    local winner=multi("new",shared)
-    assert(meshes==before+2)
-    local success,late=coroutine.resume(thread)
+    assert(worker and count==2 and builder.ok==nil and peer.ok==nil)
+    task.cancel(builder.thread)
+    assert(coroutine.resume(worker))
+    task.wait()
+    assert(builder.ok==nil and meshes==before+2)
     if fail then
-        assert(not success and late:find("late failure"))
+        assert(peer.ok==false and peer.handle:find("late failure") and live==initial)
+        peer=start(multi,shared)
+        assert(meshes==before+4)
     else
-        assert(success and not part(late).content.dead)
-        late("clear")
+        assert(peer.ok,peer.handle)
     end
+    local winner=peer.handle
     local cached=multi("new",shared)
     for i=1,2 do
         local content=winner("model").children[i].content
         assert(not content.dead and content==cached("model").children[i].content)
     end
-    clear(winner,cached)
+    clear(owner,winner,cached)
 end
 
 -- Cross the 48,000-index chunk boundary. Compare counts, never gate on time.

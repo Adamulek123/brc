@@ -16,6 +16,16 @@ WINDOWS = sys.platform == "win32"
 EXE = "brc.exe" if WINDOWS else "brc"
 LABEL = "windows" if WINDOWS else "linux"
 SUFFIX = ".zip" if WINDOWS else ".tar.gz"
+# Runtime files shared by all managed kit versions, independent of bundled docs.
+BRIDGE_FILES = (
+    "blender/scene_export.py",
+    "blender/scene_dynamics.py",
+    "blender/scene_lamps.py",
+    "blender/scene_materials.py",
+    "blender/material_audit.py",
+    "blender/light_fit.py",
+    "blender/cycles_device.py",
+)
 
 
 def digest(path):
@@ -65,6 +75,15 @@ def download(run_id, folder):
     return kits[0]
 
 
+def check_bridge(folder):
+    for name in BRIDGE_FILES:
+        path = folder / name
+        require(
+            path.is_file() and not path.is_symlink() and path.stat().st_size,
+            f"missing or invalid Blender bridge file: {name}",
+        )
+
+
 def activate(home, key, archive=None):
     require(re.fullmatch("[0-9a-f]{64}", key), "expected a SHA-256 digest")
     dest = home / "kits" / key
@@ -90,6 +109,7 @@ def activate(home, key, archive=None):
                     check=True,
                 )
                 candidate = work / "kit"
+                check_bridge(candidate)
                 (candidate / ".binary-sha256").write_text(
                     digest(candidate / EXE), encoding="ascii"
                 )
@@ -99,6 +119,7 @@ def activate(home, key, archive=None):
         and (dest / ".binary-sha256").read_text("ascii") == digest(dest / EXE),
         "kit is missing or changed",
     )
+    check_bridge(dest)
     version = subprocess.check_output([dest / EXE, "--version"], text=True).strip()
     require(version.startswith("brc "), "unexpected executable")
     launcher.parent.mkdir(parents=True, exist_ok=True)
@@ -131,6 +152,9 @@ def activate(home, key, archive=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--build", action="store_true", help="build and install this source checkout"
+    )
     source.add_argument("--archive", type=Path)
     source.add_argument("--run", type=int, help="successful GitHub Actions kit run ID")
     source.add_argument("--use", help="activate a previously installed archive digest")
@@ -148,7 +172,23 @@ def main():
         bool(args.sha256) == (args.run is not None or args.archive is not None),
         "provide --sha256 for installs only",
     )
-    if args.list:
+    if args.build:
+        root = TOOLS.parent
+        require(
+            (TOOLS / "package.py").is_file() and (root / "Cargo.toml").is_file(),
+            "--build requires a BRC source checkout",
+        )
+        subprocess.run(
+            ["cargo", "build", "--release", "--locked", "--bin", "brc"],
+            cwd=root,
+            stdout=sys.stderr,
+            check=True,
+        )
+        built = json.loads(
+            subprocess.check_output([sys.executable, TOOLS / "package.py"], cwd=root)
+        )
+        result = activate(home, built["sha256"], Path(built["archive"]))
+    elif args.list:
         result = sorted(p.parent.name for p in (home / "kits").glob("*/.binary-sha256"))
     elif args.use is not None:
         result = activate(home, args.use.lower())

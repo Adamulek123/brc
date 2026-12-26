@@ -82,6 +82,42 @@ def chunks(meshes):
         yield block[:count]
 
 
+# Keep the mobile reference implementation frozen for its hash-pinned reports.
+# Production batches use a lower-allocation version with the same edge rules.
+def silhouette(triangles, axes):
+    # Accumulate signed scanline crossings, with all faces wound alike so
+    # overlapping triangles add coverage even on opposite sides of a mesh.
+    crossings = np.zeros((mobile.SIZE, mobile.SIZE), dtype=np.int32)
+    for start in range(0, len(triangles), 4096):
+        xy = triangles[start : start + 4096] @ axes + (mobile.SIZE - 1) / 2
+        u, v = xy[:, 1] - xy[:, 0], xy[:, 2] - xy[:, 0]
+        area = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+        winding = np.sign(area).astype(np.int32)
+        # Reuse each vertex's first scanline for both incident edges.
+        # Gather scalar coordinates only for actual crossings. In particular,
+        # avoid expanding both (x, y) endpoints twice for every covered row.
+        first = np.ceil(xy[:, :, 1]).astype(np.int32)
+        for i in range(3):
+            j = (i + 1) % 3
+            a, b = xy[:, i], xy[:, j]
+            begin = np.minimum(first[:, i], first[:, j])
+            counts = np.abs(first[:, i] - first[:, j])
+            edge = np.repeat(np.arange(len(counts)), counts)
+            if not len(edge):
+                continue
+            rows = np.arange(len(edge)) + (begin + counts - counts.cumsum())[edge]
+            # Always interpolate from the lower endpoint, including when
+            # rounding puts the crossing exactly on an integer column.
+            low = first[:, i] < first[:, j]
+            x = np.where(low, a[:, 0], b[:, 0])[edge]
+            y = np.minimum(a[:, 1], b[:, 1])[edge]
+            dx = np.where(low, b[:, 0] - a[:, 0], a[:, 0] - b[:, 0])[edge]
+            dy = np.abs(b[:, 1] - a[:, 1])[edge]
+            cols = np.ceil(x + (rows - y) * dx / dy).astype(np.int32)
+            np.add.at(crossings, (rows, cols), np.where(low, winding, -winding)[edge])
+    return crossings.cumsum(axis=1, dtype=np.int32) != 0
+
+
 def edge_on(meshes, direction):
     valid = False
     for triangles in chunks(meshes):
@@ -107,7 +143,7 @@ def references(path, digest):
     axes = list(map(mobile.projection, mobile.DIRECTIONS))
     for triangles in chunks(meshes):
         for mask, axis in zip(masks, axes, strict=True):
-            mask |= mobile.silhouette(triangles, axis)
+            mask |= silhouette(triangles, axis)
     views = []
     for direction, backup, mask in zip(
         mobile.DIRECTIONS, mobile.OBLIQUE, masks, strict=True
@@ -117,7 +153,7 @@ def references(path, digest):
                 raise ValueError("empty non-edge-on source silhouette")
             direction = backup
             for triangles in chunks(meshes):
-                mask |= mobile.silhouette(triangles, mobile.projection(direction))
+                mask |= silhouette(triangles, mobile.projection(direction))
             if not mask.any():
                 raise ValueError("empty oblique source silhouette")
         views.append((direction, mask))
@@ -151,7 +187,7 @@ def compare(row):
     packet_sha = check(row, "packet_sha256", key.removeprefix("model/1-"))
     scores = []
     for direction, ref in views:
-        mask = mobile.silhouette(triangles, mobile.projection(direction))
+        mask = silhouette(triangles, mobile.projection(direction))
         scores.append(np.count_nonzero(ref & mask) / np.count_nonzero(ref | mask))
     return {
         "source_sha256": digest,

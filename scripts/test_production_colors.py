@@ -12,6 +12,8 @@ import unittest
 import zlib
 from pathlib import Path
 
+from test_source import encode_glb
+
 ROOT = Path(__file__).resolve().parents[1]
 POSITIONS = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
 UV = [(0, 1), (1, 1), (1, 0), (0, 0)]
@@ -20,7 +22,7 @@ TINT = [0.75, 0.5, 0.25]
 PALETTE = [(250, 16, 30), (10, 240, 40), (20, 30, 200), (210, 205, 225)]
 
 
-def png():
+def png(rgba=False):
     def chunk(name, data):
         return (
             struct.pack(">I", len(data))
@@ -29,11 +31,17 @@ def png():
             + struct.pack(">I", zlib.crc32(name + data))
         )
 
-    texels = b"".join(bytes(t) for t in PALETTE)
+    texels = b"".join(
+        bytes(t) + (bytes([64 * i + 32]) if rgba else b"")
+        for i, t in enumerate(PALETTE)
+    )
+    stride = len(texels) // 2
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(b"\0" + texels[:6] + b"\0" + texels[6:]))
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 6 if rgba else 2, 0, 0, 0))
+        + chunk(
+            b"IDAT", zlib.compress(b"\0" + texels[:stride] + b"\0" + texels[stride:])
+        )
         + chunk(b"IEND", b"")
     )
 
@@ -43,7 +51,7 @@ def glb(mode=""):
         b"".join(struct.pack("<3f", *p) for p in POSITIONS),
         b"".join(struct.pack("<2f", *p) for p in UV),
         struct.pack("<6H", *FACES),
-        png(),
+        png(rgba=mode == "rgba"),
     ]
     data = b"".join(buffers)
     doc = {
@@ -111,17 +119,7 @@ def glb(mode=""):
             extensions={"KHR_materials_transmission": {"transmissionFactor": 0.5}},
         )
         doc["extensionsUsed"].append("KHR_materials_transmission")
-    text = json.dumps(doc).encode()
-    text += b" " * (-len(text) % 4)
-    data += b"\0" * (-len(data) % 4)
-    return (
-        struct.pack(
-            "<4sIII4s", b"glTF", 2, 28 + len(text) + len(data), len(text), b"JSON"
-        )
-        + text
-        + struct.pack("<I4s", len(data), b"BIN\0")
-        + data
-    )
+    return encode_glb(doc, data)
 
 
 def module(path, mode):
@@ -191,9 +189,7 @@ def module(path, mode):
 
 class Controls(unittest.TestCase):
     def test_comparison(self):
-        cache = ROOT / ".local/production/colors27"
-        cache.mkdir(exist_ok=True, parents=True)
-        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             work = Path(tmp)
             source = work / "original.glb"
             source.write_bytes(glb())
@@ -218,7 +214,7 @@ class Controls(unittest.TestCase):
                 )
             for key in ("source_sha256", "module_sha256", "packet_sha256"):
                 jobs.append({**jobs[0], "id": key, key: "0" * 64})
-            for mode in ("external", "glass"):
+            for mode in ("external", "glass", "rgba"):
                 path = work / (mode + ".glb")
                 path.write_bytes(glb(mode))
                 jobs.append({**jobs[0], "id": mode, "source": str(path)})
@@ -254,15 +250,20 @@ class Controls(unittest.TestCase):
                 self.assertGreater(min(bad["colors"]), 0.06)
             self.assertFalse(data[4]["passed"])
             self.assertLess(max(data[4]["ious"]), 0.51)
-            for r in data[5:-3]:
+            for r in data[5:-4]:
                 self.assertFalse(r["passed"])
-                self.assertIn("mismatch", r["error"])
-            self.assertFalse(data[-3]["passed"])
-            self.assertIn("self-contained", data[-3]["error"])
-            self.assertEqual(data[-2]["scope"], "opaque_base_color")
-            self.assertEqual(data[-2]["flags"], ["KHR_materials_transmission", "alpha"])
-            self.assertTrue(data[-2]["passed"], data[-2])
-            self.assertEqual({**good, "id": "repeat"}, data[-1])
+                field = "packet digest" if r["id"] == "bad_digest" else r["id"]
+                self.assertIn(f"{field} mismatch", r["error"])
+            external, glass, rgba, repeat = data[-4:]
+            self.assertFalse(external["passed"])
+            self.assertIn("self-contained", external["error"])
+            self.assertEqual(glass["scope"], "opaque_base_color")
+            self.assertEqual(glass["flags"], ["KHR_materials_transmission", "alpha"])
+            self.assertTrue(glass["passed"], glass)
+            # The opaque comparison must ignore the source's fourth channel.
+            self.assertEqual(rgba["colors"], good["colors"])
+            self.assertEqual(rgba["ious"], good["ious"])
+            self.assertEqual({**good, "id": "repeat"}, repeat)
 
 
 if __name__ == "__main__":

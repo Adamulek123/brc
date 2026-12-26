@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-mod glb;
+pub(crate) mod glb;
 mod verify;
 
 #[derive(Deserialize)]

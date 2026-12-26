@@ -17,7 +17,8 @@ instance("play", 1)
 
 Construction yields during asset creation. Wrap it in pcall and have a lower-detail asset ready for allocation failures. Each handle owns its model, writable resources and Heartbeat connection. Concurrent instances can share decoded input data. The client API leaves the camera and Lighting alone. Parts are anchored visuals with collision, touch and ray queries disabled. Use separate gameplay proxies. The pivot transforms the normalized geometry, lights, particles and returned joint frames. The original Blender units and object hierarchy are not preserved.
 
-- `handle("model")` returns the Model. `handle("clear")` disconnects and destroys it and owned resources. Destroying the model also releases resources. Use clear when removing it from the hierarchy.
+- `handle("model")` returns the Model. The player controls particle visibility. Leave particle parts’ `Transparency` unchanged because seeks skip parts the player already hid.
+- `handle("clear")` disconnects and destroys the model and owned resources. Destroying the model also releases resources. Use clear when removing it from the hierarchy.
 - `handle("seek", seconds)` pauses playback and samples the animation. `handle("play", rate)` loops and `handle("stop")` pauses. A static scene needs no play command. `handle("joint", "Rig/Bone")` returns a world CFrame for the given packet name.
 - The package has been exercised in Studio Edit mode and a standalone local Studio client. Before shipping, check [EditableMesh](https://create.roblox.com/docs/reference/engine/classes/EditableMesh) and [EditableImage](https://create.roblox.com/docs/reference/engine/classes/EditableImage) permissions, device memory limits and actual client performance. A simulated phone viewport still runs on desktop hardware. Server state, multiplayer replication and published games are outside these tests.
 

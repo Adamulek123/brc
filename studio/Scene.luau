@@ -8,26 +8,9 @@ local function decode(data)
     return Encoding:Base64Decode(buffer.fromstring(data))
 end
 
-local function staticPart(source)
-    return #source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider
-end
-
-local function staticScene(scene)
-    if next(scene.bones or {}) or next(scene.obstacles or {}) or next(scene.colliders or {}) then return false end
-    for _,frame in scene.particles do
-        if #frame>0 then return false end
-    end
-    for _,source in scene.parts do
-        if not staticPart(source) or #source.keys~=#scene.times then return false end
-        for _,key in source.keys do
-            if key~=1 then return false end
-        end
-    end
-    return true
-end
-
 -- Instances share the immutable packet while at least one handle is alive.
 local decoded=setmetatable({}, {__mode="v"})
+local particleIndex={} -- Private key distinct from every JSON field.
 local function load(key)
     if decoded[key] then return decoded[key] end
     local src = assert(script:FindFirstChild(key), "Unknown scene")
@@ -41,8 +24,52 @@ local function load(key)
     return scene
 end
 
+-- A cold allocation can yield. Join its result (including failures) instead
+-- of allocating again. Only successes stay cached for subsequent mounts.
+local function sharedValue(entry,create,...)
+    if entry.value then return entry.value end
+    local ok,value
+    if entry.waiters then
+        table.insert(entry.waiters,coroutine.running())
+        ok,value=coroutine.yield()
+    else
+        entry.waiters={}
+        ok,value=pcall(create,...)
+        if ok then entry.value=value end
+        for _,thread in entry.waiters do task.defer(thread,ok,value) end
+        entry.waiters=nil
+    end
+    if not ok then error(value,0) end
+    return value
+end
+
+local function destroyAll(resources)
+    for _,resource in resources do resource:Destroy() end
+end
+
+-- Decoded keys are immutable. Reuse successful scans without keeping packets alive.
+local constantKeys=setmetatable({}, {__mode="k"})
+local function needsPlayback(source,samples)
+    if source.skin or source.cloth or source.mesh_collider or #source.poses~=1 then
+        return true
+    end
+    -- Leave malformed keys on the normal seek path so errors still surface.
+    local keys=source.keys
+    if type(keys)~="table" then return true end
+    if constantKeys[keys]==samples then return false end
+    for i=1,samples do
+        if keys[i]~=1 then return true end
+    end
+    constantKeys[keys]=samples
+    return false
+end
+
 local function player()
-    local active
+    local active,mounting
+    local function abandoned()
+        return mounting and coroutine.status(mounting)=="dead"
+    end
+
     local function stop()
         if active and active.connection then
             active.connection:Disconnect()
@@ -58,13 +85,22 @@ local function player()
             if not external then active.model:Destroy() end
             if active.shared then
                 local shared=active.shared
+                local lod=shared.levels[active.level]
+                lod.count-=1
+                -- A failed or abandoned first mount must not leave a partial
+                -- LOD in the cache just because another level is still live.
+                if lod.count==0 and not lod.ready then
+                    shared.levels[active.level]=nil
+                    destroyAll(lod.resources)
+                end
                 shared.count-=1
                 if shared.count==0 then
                     if active.scene[active.slot]==shared then active.scene[active.slot]=nil end
-                    for _,resource in shared.resources do resource:Destroy() end
+                    for _,level in shared.levels do destroyAll(level.resources) end
+                    destroyAll(shared.resources)
                 end
             end
-            for _, resource in active.resources do resource:Destroy() end
+            destroyAll(active.resources)
             active = nil
         end
     end
@@ -91,15 +127,7 @@ local function player()
         local origin=Vector3.new(table.unpack(fit.origin))
         local x,y=Vector3.new(table.unpack(fit.x)),Vector3.new(table.unpack(fit.y))
         local kernels,lobes=decode(fit.kernels),decode(fit.lobes)
-        local pixels=buffer.create(buffer.len(base))
-        local last
-        local function refresh()
-            local camera=workspace.CurrentCamera
-            if not camera then return end
-            local d=active.pivot:PointToObjectSpace(camera.CFrame.Position)-origin
-            local phase=math.round(math.atan2(d:Dot(y),d:Dot(x))*128/math.pi)%256
-            if phase==last then return end
-            last=phase
+        local function reconstruct(pixels,phase)
             buffer.copy(pixels,0,base)
             for i=0,buffer.len(lobes)-9,9 do
                 local offset=(buffer.readu8(lobes,i+4)-phase)%256
@@ -113,52 +141,121 @@ local function player()
                     end
                 end
             end
-            image:WritePixelsBuffer(Vector2.zero,size,pixels)
+        end
+        local pixels=buffer.create(buffer.len(base))
+        local canAllocate=buffer.len(lobes)>0 and buffer.len(base)<=1024*1024
+        -- The module's decode function is a key no JSON packet can supply.
+        -- Borrow only the last uploaded atlas while its owner holds it.
+        local shared=fit[decode]
+        if not shared then
+            shared=setmetatable({}, {__mode="v"})
+            fit[decode]=shared
+        end
+        local last,previous,spare
+        local function refresh()
+            local camera=workspace.CurrentCamera
+            if not camera then return end
+            local d=active.pivot:PointToObjectSpace(camera.CFrame.Position)-origin
+            local phase=math.round(math.atan2(d:Dot(y),d:Dot(x))*128/math.pi)%256
+            if phase==last then return end
+
+            -- Only a reversal needs a second atlas. Rebuild on the first
+            -- reversal, then swap buffers without copying the current atlas.
+            local hit=phase==previous and spare~=nil
+            if canAllocate and phase==previous then
+                -- Try the optional allocation once, even under memory pressure.
+                canAllocate=false
+                local ok,atlas=pcall(buffer.create,buffer.len(base))
+                if ok then spare=atlas end
+            end
+            local old=last
+            last,previous=nil,nil -- A failed reconstruction or write must retry.
+            local target=spare or pixels
+            if not hit then
+                local source=shared.pixels
+                if source and source~=target and shared.phase==phase then
+                    buffer.copy(target,0,source)
+                else
+                    -- Invalidate before overwriting, even if reconstruction fails.
+                    if source==target then shared.pixels=nil end
+                    reconstruct(target,phase)
+                end
+            end
+            image:WritePixelsBuffer(Vector2.zero,size,target)
+            shared.phase,shared.pixels=phase,target
+            if spare then pixels,spare=spare,pixels end
+            last,previous=phase,old
         end
         refresh()
         active.lightConnection=Run.Heartbeat:Connect(refresh)
     end
 
-    local function acquire(shared)
-        active.shared=shared
-        shared.count+=1
-        return shared.surface
-    end
-
-    local function appearance(scene,opts)
-        -- Native lights already share static parts of mixed scenes. For other
-        -- packets require explicit read-only use, even on a cache hit.
-        local share=not scene.lighting and (scene.rig or (opts.shareStatic==true and not opts.live))
-        if share and scene[active.slot] then return acquire(scene[active.slot]) end
+    local function createSurface(scene)
         local maps = {}
         for name, map in scene.maps do
             local size = Vector2.new(map.size, map.size)
             local image = own(Assets:CreateEditableImage({Size=size}),name)
-            local rgba=decode(map.rgba)
+            local rgba=map.rgba
+            if type(rgba)~="buffer" then rgba=decode(rgba) end
             if scene.lighting and name=="ColorMap" then
                 illuminate(scene.lighting,image,size,rgba)
             else
                 image:WritePixelsBuffer(Vector2.zero,size,rgba)
+                -- After a successful private upload, keep large maps decoded
+                -- in place. Equal strings can share storage, so leave them
+                -- encoded instead of retaining a separate buffer per map.
+                if not scene.rig and map.size>=128 and type(map.rgba)=="string" then
+                    local unique=true
+                    for _,other in scene.maps do
+                        if other~=map and other.rgba==map.rgba then unique=false break end
+                    end
+                    if unique then map.rgba=rgba end
+                end
             end
             -- CreateSurfaceAppearanceAsync requires editable image content.
             maps[name] = Content.fromObject(image)
         end
         local surface = own(Assets:CreateSurfaceAppearanceAsync(maps))
         surface.AlphaMode = Enum.AlphaMode.Transparency
-        if share and (scene.rig or staticScene(scene)) then
-            -- Another mount may have published while surface creation yielded.
-            -- In that case discard only our private maps and surface.
-            if scene[active.slot] then
-                local existing=acquire(scene[active.slot])
-                for _,resource in active.resources do resource:Destroy() end
-                active.resources={}
-                return existing
-            end
-            active.shared={count=1,surface=surface,resources=active.resources,templates={}}
+        if active.shared then
+            -- Transfer the maps and surface only after creation succeeds.
+            active.shared.resources=active.resources
             active.resources={}
-            scene[active.slot]=active.shared
         end
         return surface
+    end
+
+    local function canShare(scene,opts)
+        -- Fitted turntables need private writable textures for each camera.
+        if scene.lighting then return false end
+        if scene.rig then return true end
+        -- Require read-only use even when a sibling already populated the pool.
+        if opts.shareStatic~=true or opts.live then return false end
+        if scene[active.slot] then return true end
+        if next(scene.bones or {}) or next(scene.obstacles or {}) or next(scene.colliders or {}) then return false end
+        for _,frame in scene.particles do
+            if next(frame) then return false end
+        end
+        for _,source in scene.parts do
+            if needsPlayback(source,#scene.times) or next(source.poses,1) or #source.keys~=#scene.times then
+                return false
+            end
+        end
+        return true
+    end
+
+    local function appearance(scene,opts)
+        if not canShare(scene,opts) then return createSurface(scene) end
+        -- Reserve before waiting so even an immediate clear by the builder
+        -- cannot destroy resources still needed by another mount.
+        local shared=scene[active.slot] or {count=0,resources={},levels={}}
+        scene[active.slot]=shared
+        active.shared=shared
+        shared.count+=1
+        local lod=shared.levels[active.level] or {count=0,resources={},templates={}}
+        shared.levels[active.level]=lod
+        lod.count+=1
+        return sharedValue(shared,createSurface,scene)
     end
 
     local function vector(bytes, offset, scale)
@@ -217,28 +314,18 @@ local function player()
         end
     end
 
-    local function build(source, level, surface, pending)
+    local function createTrack(source, level, surface, static)
         local indices = assert(source.levels[level],"Missing LOD")
-        -- Clone static parts that reference the same mesh content. Keep
-        -- their template alive until the last instance releases the scene.
-        local static=staticPart(source)
-        if active.shared and static then
-            local cached=active.shared.templates[level]
-            if cached then
-                local pieces={}
-                for _,template in cached[source] do
-                    local part=template:Clone()
-                    part.CFrame=active.pivot
-                    part.Parent=active.model
-                    table.insert(pieces,{part=part})
-                end
-                return {source=source,pieces=pieces,firstKey=1,lastKey=1}
-            end
-        end
         local skin = not active.sampled and source.skin
         local bind = skin and decode(skin.bind)
         local bytes = not skin and decode(source.poses[1])
-        local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=bytes,last=bytes}
+        -- A sparse pose array can have length 1 and still supply another key.
+        local singlePose = static and next(source.poses,1)==nil
+        -- Native playback moves bones, but cloth and mesh colliders still
+        -- need vertex IDs when the solver starts.
+        local constructionOnly = not active.shared and (singlePose or (skin and not source.cloth and not source.mesh_collider))
+        local initialPose = if constructionOnly then nil else bytes
+        local track = {source=source,pieces={},native=skin~=nil and skin~=false,firstKey=1,lastKey=1,first=initialPose,last=initialPose}
         -- Bound EditableMesh allocations even when simplification preserves many seams.
         for start = 1,#indices,48000 do
             local mesh = own(Assets:CreateEditableMesh(),"EditableMesh "..source.name)
@@ -273,6 +360,7 @@ local function player()
             else
                 content=Content.fromObject(mesh)
             end
+            if constructionOnly then vertices=nil end
             local part = Assets:CreateMeshPartAsync(content,{CollisionFidelity=Enum.CollisionFidelity.Box})
             part.Parent = active.model
             part.Name = source.name
@@ -289,43 +377,49 @@ local function player()
             surface:Clone().Parent = part
             table.insert(track.pieces,{mesh=mesh,vertices=vertices,rig=rig,part=part})
         end
-        if pending and static and not active.shared.templates[level] then
-            -- Keep every source private until the entire mount succeeds.
-            local templates={}
-            for i,piece in track.pieces do
-                local template=own(piece.part:Clone(),"Static mesh template")
-                templates[i]=template
-                pending.resources[template]="template"
-                if piece.mesh then pending.resources[piece.mesh]="mesh" end
-                piece.vertices=nil
-            end
-            pending.templates[source]=templates
-        end
         return track
     end
 
-    local function publish(level,pending)
-        local shared=active.shared
-        local won=not shared.templates[level]
-        local private={}
-        for _,resource in active.resources do
-            local kind=pending.resources[resource]
-            if won and kind then
-                table.insert(shared.resources,resource)
-            elseif kind=="template" then
-                -- Another mount finished while ours yielded. Our visible
-                -- parts still use their meshes, but need no duplicate templates.
-                resource:Destroy()
-            else
-                table.insert(private,resource)
+    local function build(source, level, surface)
+        local static=#source.poses==1 and not source.skin and not source.cloth and not source.mesh_collider
+        if not active.shared or not static then return createTrack(source,level,surface,static) end
+
+        -- Each static source and LOD owns one set of mesh templates.
+        local lod=active.shared.levels[level]
+        lod.templates[source]=lod.templates[source] or {}
+        local track
+        local function createTemplates()
+            -- Keep this source's meshes and clones private until every chunk
+            -- succeeds. A retry can start before failed waiters have unwound.
+            local before=#active.resources
+            track=createTrack(source,level,surface,static)
+            local templates={}
+            for _,piece in track.pieces do
+                table.insert(templates,own(piece.part:Clone(),"Static mesh template"))
+                piece.vertices=nil
             end
+            while #active.resources>before do
+                table.insert(lod.resources,table.remove(active.resources))
+            end
+            return templates
         end
-        active.resources=private
-        if won then shared.templates[level]=pending.templates end
+        local templates=sharedValue(lod.templates[source],createTemplates)
+        if track then return track end
+        local pieces={}
+        for _,template in templates do
+            local part=template:Clone()
+            part.CFrame=active.pivot
+            part.Parent=active.model
+            table.insert(pieces,{part=part})
+        end
+        return {source=source,pieces=pieces,firstKey=1,lastKey=1}
     end
 
     local function particles(a,b,t)
         local pool,frames = active.pool,active.scene.particles
+        local previous = active.visibleParticles or #pool
+        -- If an update fails midway, the next seek must check the whole pool.
+        active.visibleParticles = nil
         local count = 0
         for _, p in frames[a] do
             count += 1
@@ -346,16 +440,31 @@ local function player()
             part.Position = active.pivot*Vector3.new(p[2],p[3],p[4]):Lerp(Vector3.new(q[2],q[3],q[4]),t)
             part.Transparency = 0
         end
-        for i=count+1,#pool do pool[i].Transparency = 1 end
+        for i=count+1,previous do pool[i].Transparency = 1 end
+        active.visibleParticles = count
     end
 
     local function seek(seconds,teleport)
         local scene = active.scene
         local times = scene.times
-        local frame = math.clamp(times[1]+seconds*scene.fps,times[1],times[#times])
-        local a = 1
-        while a < #times and times[a+1] <= frame do a += 1 end
-        local b = math.min(a+1,#times)
+        local n = #times
+        local frame = math.clamp(times[1]+seconds*scene.fps,times[1],times[n])
+        -- Playback usually stays in the current interval or moves one sample.
+        local a = active.a or 1
+        local hi
+        if a < n and times[a+1] <= frame then
+            a += 1
+            if a < n and times[a+1] <= frame then hi = n+1 end
+        elseif a > 1 and not (times[a] <= frame) then
+            a -= 1
+            if not (times[a] <= frame) then hi,a = a,1 end
+        end
+        -- For larger jumps, find the last timestamp <= frame below exclusive hi.
+        while hi and a+1 < hi do
+            local mid = math.floor((a+hi)/2)
+            if times[mid] <= frame then a = mid else hi = mid end
+        end
+        local b = math.min(a+1,n)
         local weight = a==b and 0 or (frame-times[a])/(times[b]-times[a])
         if active.sim then moveShapes(active.sim,a,b,weight,teleport) end
         seekLamps(active,a,b,weight)
@@ -377,31 +486,38 @@ local function player()
         return active.pivot*frameOf(scene,poses[active.a]):Lerp(frameOf(scene,poses[active.b]),active.weight)
     end
 
-    local function mount(key,level,options)
+    local function mount(key,level,options,caller)
         local scene = load(key)
         assert(scene.parts[1].levels[level],"Invalid level")
         clear()
         local opts=options or {}
         assert(not opts.wind or (typeof(opts.wind)=="Vector3" and opts.wind.Magnitude<=100),"Invalid wind")
-        active = {scene=scene,resources={},model=Instance.new("Model"),tracks={},pool={},byId={},
+        active = {scene=scene,level=level,resources={},model=Instance.new("Model"),tracks={},pool={},
             freezeStatic=opts.freezeStatic,slot=opts.freezeStatic and "frozen" or "shared",
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
         local surface = appearance(scene,opts)
+        if coroutine.status(caller)=="dead" then return end
         mountLamps(active,opts)
-        local pending
-        if active.shared and not active.shared.templates[level] then
-            pending={templates={},resources={}}
+        for _,src in scene.parts do
+            table.insert(active.tracks,build(src,level,surface))
+            if coroutine.status(caller)=="dead" then return end
         end
-        for _, src in scene.parts do table.insert(active.tracks,build(src,level,surface,pending)) end
         if opts.live then
             active.sim=clothState(scene,active.tracks,level,opts)
-            assert(#active.sim.points>0 and #active.sim.points<=4096,"Live cloth requires 1..4096 vertices")
-            active.sim.wind=opts.wind or Vector3.zero
+            assert(#active.sim.points>0,"Live cloth requires 1..4096 vertices")
         end
-        for i, frame in scene.particles do
-            active.byId[i] = {}
-            for _,p in frame do active.byId[i][p[1]] = p end
+        local indices = scene[particleIndex]
+        if not indices then
+            indices = table.create(#scene.particles)
+            for i, frame in scene.particles do
+                local row = {}
+                for _,p in frame do row[p[1]] = p end
+                indices[i] = row
+            end
+            -- Publish only after every frame succeeds, so a failed mount can retry.
+            scene[particleIndex] = indices
         end
+        active.byId = indices
         active.model.Name = "CompiledScene"
         local mounted=active
         active.cleanup=active.model.Destroying:Connect(function()
@@ -429,8 +545,19 @@ local function player()
             camera.CFrame = CFrame.new(0,0,8)
             camera.Focus = CFrame.identity
         end
+        -- clothState can attach moving rigid colliders to single-pose parts.
+        -- Keep the remaining updates in their original order.
+        local tracks=active.tracks
+        local count=0
+        for i,track in tracks do
+            if track.collider or needsPlayback(track.source,#scene.times) then
+                count+=1
+                if count~=i then tracks[count]=track end
+            end
+        end
+        for i=#tracks,count+1,-1 do tracks[i]=nil end
         seek(0)
-        if pending then publish(level,pending) end
+        if active.shared then active.shared.levels[level].ready=true end
         return key
     end
 
@@ -471,13 +598,29 @@ local function player()
             end)
             return duration
         end
-        local ok,result = pcall(mount,command,arg or 1,options)
-        if not ok then clear() error(result) end
+        -- Only private workers join sharedValue. Cancelling a public caller
+        -- cannot kill the builder or leave a dead thread in its waiter list.
+        local caller=coroutine.running()
+        local ok,result
+        local waiting=false
+        mounting=caller
+        task.spawn(function()
+            ok,result=pcall(mount,command,arg or 1,options,caller)
+            if not ok or coroutine.status(caller)=="dead" then clear() end
+            mounting=nil
+            if waiting and coroutine.status(caller)=="suspended" then task.spawn(caller) end
+        end)
+        -- A warm mount can complete synchronously inside task.spawn.
+        if ok==nil then
+            waiting=true
+            coroutine.yield()
+        end
+        if not ok then error(result) end
         return result
-    end
+    end,abandoned
 end
 
-local inspect=player()
+local inspect,abandoned=player()
 return function(command,arg)
     if command=="new" then
         local handle=player()
@@ -491,5 +634,8 @@ return function(command,arg)
         end
     end
     assert(not runtimeOnly,"Use new to create a scene instance")
+    -- A retry must not overwrite the cancelled inspector's private resources
+    -- while its worker is still completing an allocation for other callers.
+    if abandoned() then inspect,abandoned=player() end
     return inspect(command,arg)
 end

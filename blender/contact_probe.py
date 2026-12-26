@@ -22,11 +22,20 @@ def material(name, color):
     return mat
 
 
+def make_mesh(name, verts, faces):
+    data = bpy.data.meshes.new(name)
+    data.from_pydata(verts, [], faces)
+    data.update()
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.collection.objects.link(obj)
+    obj.matrix_world = BASIS.inverted()
+    return obj
+
+
 def sheet(name, fold):
     # A single connected strip folds back over a fixed lower panel. Stagger
     # the upper panel so its vertices land inside faces of the lower layer.
     n = 10 if fold else 14
-    rows = []
     if fold:
         rows = [(-1.35 + 2.7 * j / n, 0, 1.05) for j in range(n + 1)]
         rows.append((1.53, 0.21, 0.97))
@@ -38,12 +47,8 @@ def sheet(name, fold):
     ]
     w = n + 1
     faces = [(i, i + 1, i + 1 + w, i + w) for i in range(len(verts) - w) if i % w != n]
-    data = bpy.data.meshes.new(name)
-    data.from_pydata(verts, [], faces)
-    data.update()
-    obj = bpy.data.objects.new(name, data)
-    bpy.context.collection.objects.link(obj)
-    obj.matrix_world = BASIS.inverted()
+    obj = make_mesh(name, verts, faces)
+    data = obj.data
     data.materials.append(material("Cobalt", (0.04, 0.16, 0.68)))
     data.materials.append(material("Gold", (0.98, 0.41, 0.035)))
     for f in data.polygons:
@@ -83,15 +88,14 @@ def obstacle(box):
             p.keyframe_insert(data_path=key, frame=t)
 
 
-for name in (
-    ["fold_contact", "lift_sphere", "turn_box"] if __name__ == "__main__" else []
-):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = bpy.context.scene
-    scene.render.fps = 30
-    scene.frame_end = 37
-    sheet(name, name == "fold_contact")
-    if name != "fold_contact":
-        obstacle(name == "turn_box")
-    scene.frame_set(1)
-    bpy.ops.wm.save_as_mainfile(filepath=str(dest / (name + ".blend")))
+if __name__ == "__main__":
+    for name in ("fold_contact", "lift_sphere", "turn_box"):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        scene = bpy.context.scene
+        scene.render.fps = 30
+        scene.frame_end = 37
+        sheet(name, name == "fold_contact")
+        if name != "fold_contact":
+            obstacle(name == "turn_box")
+        scene.frame_set(1)
+        bpy.ops.wm.save_as_mainfile(filepath=str(dest / (name + ".blend")))

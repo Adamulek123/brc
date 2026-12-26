@@ -51,6 +51,7 @@ def write(path, source):
         lamps = _rows(rows, (8,))
         chunks.append(lamps)
         size += lamps.nbytes
+    faces = 0
     for mesh in meshes:
         v = _rows(mesh["vertices"], (3,))
         t = _rows(mesh["triangles"], (4,), indices=True)
@@ -65,6 +66,9 @@ def write(path, source):
             raise ValueError("binary snapshot exceeds 64 MiB")
         chunks.append(struct.pack("<4I", len(v), len(t), len(c), len(uv)))
         chunks.extend(a for a in (v, t, c, uv) if len(a))
+        faces += len(t)
+    if not faces:
+        raise ValueError("snapshot must contain at least one triangle")
     with Path(path).open("xb") as file:
         for chunk in chunks:
             file.write(chunk)
