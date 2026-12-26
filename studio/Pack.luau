@@ -79,14 +79,27 @@ end
 
 local function update(state, position)
     if position == state.lastPosition then return end
-    -- Only a completed update certifies that every switch is already far.
+    -- Only a completed update certifies that the switches are all far or all near.
     -- Build bounds once, off the mount path, and keep small packs on the simple loop.
-    if state.lastPosition and #state.switches >= 8 and state.stats.farParts == #state.switches then
+    local eligible = state.lastPosition and #state.switches >= 8
+    if eligible and state.stats.farParts == #state.switches then
         if state.bounds == nil then state.bounds = pivotBounds(state.switches) end
         if state.bounds and position.Magnitude < math.huge then
             local gap = (position - state.bounds.hi):Max(state.bounds.lo - position)
             -- The outer limit leaves hysteresis slack. Tiny gaps can square to zero in float32.
             if math.max(gap.X, gap.Y, gap.Z) > math.max(state.distance, 1e-18) then
+                state.lastPosition = position
+                return
+            end
+        end
+    elseif eligible and state.stats.farParts == 0 then
+        if state.bounds == nil then state.bounds = pivotBounds(state.switches) end
+        local bounds = state.bounds
+        if bounds and position.Magnitude < math.huge then
+            -- The larger signed offset on each axis gives the farthest corner.
+            -- Use the scan's Vector3 magnitude so float32 overflow also falls through.
+            local corner = (bounds.hi - position):Max(position - bounds.lo)
+            if corner.Magnitude < state.distance then
                 state.lastPosition = position
                 return
             end
