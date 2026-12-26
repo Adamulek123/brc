@@ -18,7 +18,9 @@ From your asset project, run
 brc optimize prop.glb --target roblox-mobile --json
 ```
 
-Import the `Scene.rbxmx` at `result.selected.module` into [Roblox Studio](docs/runtime.md). For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
+On Windows, preview the path in `result.selected.module` with `brc-studio.ps1 path/to/Scene.rbxmx -Open`. Press **F5** in Studio. Keep the [original module](docs/runtime.md) for your game.
+
+For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
 
 Add `--fast` for a draft. It keeps the same resource limits and skips visual checks. Use the default mode for review, especially for fine details and glass.
 
@@ -28,4 +30,4 @@ Add `--fast` for a draft. It keeps the same resource limits and skips visual che
 
 Each workflow produces four Roblox modules. Blender and gltfpack simplify the originals before BRC packages them. Peak RAM measures the build process on Windows.
 
-[Installed five-view comparison](docs/verify-asset.md#installed-kit) · [Agent guide](docs/agents.md) · [Documentation](docs/README.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
+[Installed five-view comparison](docs/verify-asset.md#installed-kit) · [Agent guide](docs/agents.md) · [Documentation](docs/README.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE) · [Credits](THIRD_PARTY_NOTICES.md)

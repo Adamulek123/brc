@@ -60,6 +60,13 @@ def check(dist, work):
         )
         assert (single_home / "archives" / f"{digest}.zip").read_bytes() == kit.read_bytes()
         first_conversion(single_home, single_home / "bin/brc.cmd", single_env)
+        module, = (single_home / "first asset/runs").glob("*/Scene.rbxmx")
+        preview = single_home / "bin/brc-studio.ps1"
+        subprocess.run(
+            [*ps, "-File", preview, module, "-FreezeStatic"],
+            cwd=work, env=single_env, check=True, capture_output=True, timeout=90,
+        )
+        assert b"local freezeStatic = true" in module.with_suffix(".rbxlx").read_bytes()
 
         # A digest alone cannot ensure the ZIP can be extracted. Fail cleanly
         # and permit a retry with a valid kit at the same portable destination.

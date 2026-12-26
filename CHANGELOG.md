@@ -6,6 +6,7 @@
 - Inspect, plan, optimize and verify assets through the CLI. Use JSON Lines or MCP for repeated agent tasks.
 - Use the mobile preset with an existing project policy and follow the [agent guide](docs/agents.md).
 - Install the Windows x64 kit with one PowerShell file and switch back to the previous managed version offline.
+- Preview a verified scene or pack in a disposable Studio place on Windows. Inspect transparent surfaces manually. Clock glass can appear opaque.
 - See the failed view or measured budget overrun when BRC cannot deliver a fit.
 - Support glTF specular materials through a roughness approximation and test [30 more production props](docs/production-props.md).
 - Build shared scene packs, compare reduced results with source renders and report failed views.

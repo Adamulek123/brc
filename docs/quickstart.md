@@ -47,3 +47,7 @@ Keep brc --worker running and send one line at a time. Use trusted local files. 
 ```
 
 An MCP client can also launch `brc mcp --root /absolute/workspace` and call `brc_fit` with the inner object and relative GLB paths. Fits write under `runs`. The server never contacts Roblox and can coexist with a separate Studio connection. Use a trusted root because the server runs with your filesystem permissions.
+
+## Preview on Windows
+
+Run `brc-studio.ps1 path/to/Scene.rbxmx -Open` with the selected module, then press **F5**. See [preview controls and runtime integration](runtime.md).

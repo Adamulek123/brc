@@ -76,7 +76,7 @@ def notes(repo, tag, kits):
 
 For trusted static props. Review transparency, fine lettering and engraving in
 [known limitations](https://github.com/{repo}/blob/{tag}/docs/release-readiness.md).
-The stained-glass lamp still loses fine metalwork.
+The stained-glass lamp still loses fine metalwork. Clock glass can appear opaque in Studio.
 Studio simulations do not establish physical phone performance.
 
 From PowerShell on Windows x64, run the [installer]({base}/get.ps1)
@@ -85,6 +85,9 @@ if you trust this public release. No Python, Rust or administrator rights requir
 ```powershell
 irm {base}/get.ps1 | iex
 ```
+
+Build with `brc optimize prop.glb --target roblox-mobile --json`.
+Pass the selected module to `brc-studio.ps1 path/to/Scene.rbxmx -Open` and press F5.
 
 For offline use download [brc-setup.ps1]({base}/brc-setup.ps1) and run
 `./brc-setup.ps1`. It includes the kit. To switch back after an update,

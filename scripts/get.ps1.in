@@ -18,6 +18,8 @@
     $bin = Join-Path $root 'bin'
     $launcher = Join-Path $bin 'brc.cmd'
     $undo = Join-Path $bin 'brc-rollback.ps1'
+    $studio = Join-Path $bin 'brc-studio.ps1'
+    $studioHeader = '# BRC managed Studio launcher'
     $kits = Join-Path $root 'kits'
     $cache = Join-Path $root 'archives'
     $marker = '@rem BRC managed launcher'
@@ -47,6 +49,13 @@
         $key = $previous
     } else {
         $key = '@SHA256@'
+        if (Test-Path -LiteralPath $studio) {
+            $item = Get-Item -LiteralPath $studio -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Get-Content -LiteralPath $studio -TotalCount 1) -cne $studioHeader) {
+                throw "Refusing to replace unmanaged Studio launcher $studio"
+            }
+        }
         if (Test-Path -LiteralPath $undo) {
             $item = Get-Item -LiteralPath $undo -Force
             if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -114,6 +123,21 @@
             $body = $MyInvocation.MyCommand.ScriptBlock.ToString()
             [IO.File]::WriteAllText($helper, "$header`r`n& {$body} -offline", [Text.Encoding]::ASCII)
             Publish-File $helper $undo
+            # Follow the same active kit as brc.cmd across updates and rollbacks.
+            $dispatch = @'
+$ErrorActionPreference = 'Stop'
+$lines = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'brc.cmd'))
+if ($lines[0] -cne '@rem BRC managed launcher' -or
+    $lines[-1] -cnotmatch '^@"%~dp0\.\.\\kits\\([0-9a-f]{64})\\brc\.exe" %\*$') {
+    throw 'Cannot identify the active BRC kit.'
+}
+$tool = Join-Path (Split-Path -Parent $PSScriptRoot) "kits\$($Matches[1])\brc-studio.ps1"
+if (![IO.File]::Exists($tool)) { throw 'The active kit has no Studio preview. Update BRC first.' }
+& $tool @args
+'@
+            $preview = Join-Path $tmp 'preview.ps1'
+            [IO.File]::WriteAllText($preview, "$studioHeader`r`n$dispatch", [Text.Encoding]::ASCII)
+            Publish-File $preview $studio
         }
         # The target and rollback pointer change in one atomic replacement.
         if ($active -and $active -ne $key) { $previous = $active }
