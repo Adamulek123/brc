@@ -27,7 +27,23 @@ For repeated drafts, keep one `brc --worker` process open in the asset project. 
 
 Start with `brc doctor --json` and `brc --capabilities --json`. Check `result.optimize.targets["roblox-mobile"]` for the shortcut and its fallback limits. Use [inspect, repair, explain, verify and compare](automation.md) for individual assets. Use [a reviewed project budget](project.md) across builds. Choose [pack](pack.md) for several props sharing one scene budget.
 
-From a source checkout, compare a selected static native module against the original GLB with [the independent verifier](verify-asset.md). Add `--lit` for six controlled Cycles comparisons. This catches changes to shadows, roughness and normal response that a single internal fit view can miss. An exit 1 warrants a review of the saved images before delivery.
+After verification, compare a self-contained static GLB and its module with the [kit image comparison](verify-asset.md). A source checkout also supports `--lit` with the full verifier for six controlled Cycles comparisons. Review the saved images before delivery.
+
+For explicit GLB limits use [fit](fit-glb.md). In PowerShell, save the native exit immediately. Reading a file or printing JSON afterward can hide a rejection from the caller. With the fit arguments in `$fitArgs` including `--json`, a script can preserve the status and summarize a packet refusal this way.
+
+```powershell
+$raw = & .\BRC\brc.exe fit @fitArgs
+$status = $LASTEXITCODE
+$raw | Set-Content -Encoding utf8 fit-result.json
+$reply = $raw | ConvertFrom-Json
+if ($status -eq 1) {
+    $reply.result.candidates | Where-Object { $_.violations -contains 'packet_bytes' } |
+        Sort-Object { $_.actual.packet_bytes } | Select-Object -First 1 actual, violations, visual_passed
+}
+exit $status
+```
+
+Report the smallest observed packet, its overrun and any other violations. A null `visual_passed` means unmeasured. An automatic control can exist even if no candidate reached scoring.
 
 | Request | Command or request | What to verify |
 |---|---|---|
