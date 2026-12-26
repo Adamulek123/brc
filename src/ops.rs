@@ -104,6 +104,7 @@ pub(super) enum Tool {
     Init,
     /// Fit a trusted GLB or saved Blender frame to a project profile or target.
     Optimize {
+        #[arg(value_name = "FILE.glb|FILE.blend")]
         input: PathBuf,
         /// Profile in brc.json (default: standard).
         #[arg(long)]
@@ -326,21 +327,29 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
             Ok(_) => policy["source"] = json!("brc.json"),
         }
     }
-    let bytes =
-        read(path).context("run brc init in the project directory and review the limits")?;
-    let raw = parse(&bytes)?;
+    let bytes = read(path).with_context(|| {
+        if path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            if job.op == "optimize" && job.profile.is_none() {
+                "No brc.json in this directory. Run from the project directory. For a new project, use --target roblox-mobile for built-in limits or run brc init to define your own"
+            } else {
+                "No brc.json in this directory. Run from the project directory or run brc init and define the requested profile"
+            }
+        } else {
+            "Check that brc.json is a readable policy file"
+        }
+    })?;
+    let raw = parse(&bytes).context("invalid JSON in brc.json")?;
     ensure!(
         raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
             && p.iter()
                 .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
         "expected named profiles in brc.json"
     );
-    let mut cfg: Policy = serde_json::from_value(raw)?;
+    let mut cfg: Policy = serde_json::from_value(raw).context("invalid policy in brc.json")?;
     ensure!(cfg.version == 1, "unsupported brc.json version");
-    let limits = cfg
-        .profiles
-        .remove(profile)
-        .context("unknown profile in brc.json")?;
+    let limits = cfg.profiles.remove(profile).with_context(|| {
+        format!("unknown profile {profile:?} in brc.json. Check the names under profiles")
+    })?;
     policy["sha256"] = json!(hash(&bytes));
     if let Some((_, ceiling)) = preset {
         ensure!(
@@ -368,7 +377,7 @@ fn policy(request: &Value) -> Result<Value> {
     );
     ensure!(
         !job.fast || job.reference.is_none(),
-        "fast conflicts with reference"
+        "fast conflicts with reference. Remove --fast to score the supplied reference"
     );
     spec["plan"] = json!(estimate || job.plan);
     ensure!(

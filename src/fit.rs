@@ -127,7 +127,8 @@ impl Fit {
         );
         ensure!(
             direct || self.has_extension("blend"),
-            "fit expects .glb or .blend"
+            "fit expects .glb or .blend, got {:?}. Export a static binary glTF (.glb) with embedded assets or save the Blender scene as .blend",
+            self.input
         );
         let maximum = if self.automatic { 16000 } else { 6000 };
         ensure!(

@@ -423,6 +423,8 @@ pub(crate) const PLAYER: &str = concat!(
     include_str!("../../studio/Scene.luau")
 );
 
+const BLENDER_LAUNCH: &str = "Could not start Blender. Set BLENDER to the Blender 4.5 executable and check with brc doctor --json. Static .glb files can be optimized without Blender";
+
 pub(crate) fn blender_command() -> Result<Command> {
     let exe = std::env::current_exe()?;
     let base = exe.parent().context("missing executable directory")?;
@@ -444,7 +446,7 @@ pub(crate) fn blender_command() -> Result<Command> {
     let script = std::path::absolute(root.join("blender/scene_export.py"))?;
     ensure!(
         script.is_file(),
-        "missing Blender bridge, install the blender directory next to brc or set BRC_ROOT to a trusted kit"
+        "missing Blender bridge. Install the blender directory next to brc or set BRC_ROOT to a trusted kit containing blender/scene_export.py. Check with brc doctor --json"
     );
     let bin = std::env::var_os("BLENDER")
         .map(std::path::PathBuf::from)
@@ -540,7 +542,7 @@ fn extract(
         .stdout(log.try_clone()?)
         .stderr(log)
         .status()
-        .context("set BLENDER to the Blender 4.5 executable")?;
+        .context(BLENDER_LAUNCH)?;
     let errors = dir.join("material-blockers.json");
     if !status.success() && errors.exists() {
         let blockers: Vec<String> = serde_json::from_slice(&fs::read(errors)?)?;
@@ -1796,7 +1798,8 @@ impl Blender {
                     .arg("--stream")
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
-                    .spawn()?,
+                    .spawn()
+                    .context(BLENDER_LAUNCH)?,
             );
         }
         let mut session = std::mem::take(self);
@@ -1927,7 +1930,7 @@ pub fn extract_batch(
             .stdout(log.try_clone()?)
             .stderr(log)
             .status()
-            .context("set BLENDER to the Blender 4.5 executable")?;
+            .context(BLENDER_LAUNCH)?;
         ensure!(
             status.success(),
             "Blender batch failed, see {}/blender.log",

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -67,7 +68,19 @@ def check_mobile_target(exe, work):
     caps = optimize["targets"][mobile]
     assert optimize["fast"]["visual"] == "disabled"
     assert caps["profile"] == "standard"
-    run("optimize", "prop.glb", code=2)
+    missing_input = run("optimize", "--target", mobile, code=2)
+    assert ".glb" in missing_input["error"] and ".blend" in missing_input["error"]
+    missing_policy = run("optimize", "prop.glb", code=2)
+    assert "--target roblox-mobile" in missing_policy["error"]
+    named = run("optimize", "prop.glb", "--profile", "tight", code=2)
+    assert "brc init" in named["error"] and "--target" not in named["error"]
+    for path, hint in [
+        ("lost file.glb", "project directory"),
+        ("prop.gltf", "binary glTF"),
+    ]:
+        failure = run("optimize", path, "--target", mobile, "--plan", code=2)
+        assert set(failure) == {"exit", "error"}
+        assert path in failure["error"] and hint in failure["error"]
     run(*args, "--profile", "standard", code=2)
     run(*args, "--target", mobile, code=2)
     run(*args, "--triangles", "42", code=2)
@@ -173,6 +186,11 @@ def check_mobile_target(exe, work):
     rejected = run(*args, "--brief", code=1)
     assert rejected["selected"] is None and not rejected["resource_passed"]
     assert rejected["limits"]["texture_rgba_bytes"] == 0
+    last = rejected["candidates"][-1]
+    measured = last["actual"]["texture_rgba_bytes"]
+    assert measured > 0
+    assert f"texture_rgba_bytes was {measured} against a limit of 0" in rejected["next"]
+    assert "increase" not in rejected["next"].lower()
     assert rejected["policy"] == dict(
         plan["policy"], source="brc.json", sha256=hashlib.sha256(data).hexdigest()
     )
@@ -182,8 +200,28 @@ def check_mobile_target(exe, work):
     del policy["profiles"]["standard"]
     for bad in [json.dumps(policy), "not json"]:
         config.write_text(bad)
-        run(*args, code=2)
+        failure = run(*args, code=2)
+        assert "brc.json" in failure["error"] and "--target" not in failure["error"]
         assert config.read_text() == bad
+
+
+def check_blender_errors(exe, work):
+    (work / "prop.blend").touch()
+    bridge = work / "blender" / "scene_export.py"
+    for variable in ("BRC_ROOT", "BLENDER"):
+        if variable == "BLENDER":
+            bridge.parent.mkdir()
+            bridge.touch()
+        proc = subprocess.run(
+            [exe, "optimize", "prop.blend", "--target", "roblox-mobile", "--json"],
+            cwd=work,
+            env=dict(os.environ, BRC_ROOT=str(work), BLENDER=str(work / "absent.exe")),
+            capture_output=True,
+            timeout=30,
+        )
+        reply = json.loads(proc.stdout)
+        assert proc.returncode == reply["exit"] == 2 and "result" not in reply
+        assert variable in reply["error"] and "brc doctor --json" in reply["error"]
 
 
 def check(exe, work):
@@ -196,7 +234,8 @@ def check(exe, work):
     assert result["policy"] == json.loads(data)
     run("init", code=2)
     assert config.read_bytes() == data
-    run("optimize", "prop.glb", "--profile", "unknown", code=2)
+    unknown = run("optimize", "prop.glb", "--profile", "typo", code=2)
+    assert "typo" in unknown["error"] and "profiles" in unknown["error"]
     spec = {"op": "estimate", "input": "prop.glb", "profile": "tight"}
     estimate = run("-", request=spec)
     assert estimate["estimates"][0]["max_full_maps"] == 2
@@ -253,7 +292,7 @@ def check(exe, work):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
-    for test in (check, check_mobile_target):
+    for test in (check, check_mobile_target, check_blender_errors):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:

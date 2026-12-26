@@ -519,20 +519,88 @@ pub(crate) fn fit_profiles(
         report["gate_passed"] = (!selected.is_null()).into();
     }
     if selected.is_null() {
-        report["next"] = json!(if eligible {
-            "Inspect failed comparisons in the candidate manifests. Try a higher budget or split the asset."
-        } else {
-            "Inspect violations. Consolidate materials or split the mesh before increasing limits."
-        });
+        report["next"] = rejection_hint(eligible, &report["limits"], &candidates).into();
     }
     report["selected"] = selected;
     report["candidates"] = Value::Array(candidates);
     Ok(())
 }
 
+// Cite one actual rejection. Minima across trials may describe a nonexistent fit.
+fn rejection_hint(eligible: bool, limits: &Value, candidates: &[Value]) -> String {
+    use crate::automation::advice;
+
+    if eligible {
+        for (index, row) in candidates.iter().enumerate() {
+            if row["visual_passed"] != false {
+                continue;
+            }
+            let failed_view = row["multi_angle"]["views"]
+                .as_array()
+                .and_then(|views| views.iter().find(|view| view["passed"] == false));
+            let (view, metrics) = match failed_view {
+                Some(angle) => (format!("direction {}", angle["direction"]), angle),
+                None => ("first view".to_owned(), &row["metrics"]),
+            };
+            let cause = if metrics["iou"].as_f64().is_some_and(|x| x < FIT_IOU) {
+                format!("IoU {} below {FIT_IOU}. {}", metrics["iou"], advice("iou"))
+            } else if metrics["color"].as_f64().is_some_and(|x| x > FIT_COLOR) {
+                format!(
+                    "color error {} above {FIT_COLOR}. {}",
+                    metrics["color"],
+                    advice("color")
+                )
+            } else {
+                continue;
+            };
+            return format!(
+                "No candidate passed visual checks within budget. Inspect candidates[{index}] {view}, {cause}"
+            );
+        }
+        return "Inspect the failed visual comparisons in the candidate manifests.".into();
+    }
+
+    // Smaller atlases can fail before measurement. Prefer a measured overrun.
+    for (index, row) in candidates.iter().enumerate().rev() {
+        if let Some(code) = row["violations"][0].as_str()
+            && let Some(actual) = row["actual"][code].as_u64()
+            && let Some(limit) = limits[code].as_u64()
+        {
+            return format!(
+                "No candidate met all caps. In candidates[{index}], {code} was {actual} against a limit of {limit}. {}",
+                advice(code)
+            );
+        }
+    }
+    format!(
+        "Too many materials for the available atlas sizes. {}",
+        advice("atlas_too_small")
+    )
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn rejection_hint_uses_failed_angle_instead_of_passing_first_view() {
+        let row = json!({"visual_passed":false, "metrics":{"iou":1,"color":0},
+            "multi_angle":{"views":[{"passed":true},{"passed":false,
+                "direction":[0,1,0],"iou":1,"color":0.2}]}});
+        let hint = rejection_hint(true, &Value::Null, &[row]);
+        assert!(hint.contains("direction [0,1,0]") && hint.contains("color error 0.2"));
+    }
+
+    #[test]
+    fn rejection_hint_skips_unmeasured_atlas_attempts() {
+        let row = json!({"actual":{"mesh_parts":3},"violations":["mesh_parts"]});
+        let skipped = json!({"violations":["atlas_too_small"]});
+        let hint = rejection_hint(false, &json!({"mesh_parts":2}), &[row, skipped]);
+        assert!(
+            hint.contains("candidates[0]")
+                && hint.contains("mesh_parts was 3 against a limit of 2")
+        );
+    }
 
     pub(in crate::scene) fn triangle(material: usize, double_sided: bool, tag: u8) -> Part {
         Part {

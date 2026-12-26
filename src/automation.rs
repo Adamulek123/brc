@@ -156,7 +156,7 @@ fn doctor() -> Value {
         "blender_executable_found":found,"blender_executed":false,"blender_advice":issue})
 }
 
-fn advice(code: &str) -> &'static str {
+pub(crate) fn advice(code: &str) -> &'static str {
     match code {
         "atlas_too_small" => "Consolidate materials or split the scene into smaller groups.",
         "triangles" => "Remove hidden surfaces or reduce dense geometry in the source.",
