@@ -1659,9 +1659,20 @@ fn geometry(
                 {
                     let mut rows: Vec<_> = ids.iter().map(|&i| bind[i]).collect();
                     reduced_normals(&mut rows, &levels[0]);
-                    if coated
+                    // Shared atlas rectangles cannot receive per-material
+                    // normal maps. Preserve the authored field on the mesh
+                    // instead, with the same bounded search as clearcoat.
+                    let shared_chart = adaptive
+                        && tile.double_sided
+                        && !tile.constant
+                        && stage
+                            .tiles
+                            .iter()
+                            .filter(|t| t.rect == tile.rect)
+                            .nth(1)
+                            .is_some();
+                    if (shared_chart || (coated && (tile.glossy_coat > 0. || tile.clear_sheet)))
                         && !redistribute
-                        && (tile.glossy_coat > 0. || tile.clear_sheet)
                         && !anchored
                         && is_static(obj)
                         && let Some(n) = gloss::fit_bounded(
