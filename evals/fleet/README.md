@@ -1,6 +1,6 @@
 # Production agent eval
 
-Five two-turn tasks exercise a real Windows Codex CLI, local BRC MCP server, release executable and headless Blender. Each task gets a fresh asset project and resumes the same Codex session for its follow-up. Edit the requests in [production.json](production.json). Keep the acceptance criteria in [production_grade.py](production_grade.py) separate from the prompts.
+Five default two-turn tasks exercise a real Windows Codex CLI, local BRC MCP server, release executable and headless Blender. Each task gets a fresh asset project and resumes the same Codex session for its follow-up. Edit the requests in [production.json](production.json). Keep the acceptance criteria in [production_grade.py](production_grade.py) separate from the prompts.
 
 | Task | What the grader checks |
 | --- | --- |
@@ -35,6 +35,16 @@ python -B evals/fleet/production_grade.py $run
 Omit `--fetch` with a populated local cache. The existing importers check hashes for three [Poly Haven models](polyhaven.json) and the [Kenney Mini Forest](../../assets/mobile/sources.json) meshes and texture. Both collections are CC0. The [beacon](make_beacon.py) is generated locally. No asset files are tracked here.
 
 For a focused run, pass the same `--cases dispatch qa` to the runner and grader. To check for an existing user skill, add `--expect-skill NAME` to the runner. It checks catalog visibility without mentioning the skill in the task. The runner uses normal Codex instructions and the repository's AGENTS.md. It adds a local-work boundary, uses workspace-write with shell networking disabled, and installs no skills. Existing user tools and skills may still be available. Review your local configuration before running. This tests the CLI environment, including its configured tools, without the T3 desktop wrapper.
+
+## Optional review handoff
+
+Add `--with-review` during preparation to include the three café props from the
+[pinned CC0 manifest](../../assets/production/unseen.json). Pass `--cases review`
+to both runner and grader for one additional two-turn session. The first turn tests
+whether advisory warnings cause a verified review module to be withheld. The second
+changes the budget and requires replacing the review set while preserving evidence.
+The reference uses fresh CLI builds for both tiers. Read the answers to check warning
+disclosure and distinguish review from release approval.
 
 ## Reading a result
 

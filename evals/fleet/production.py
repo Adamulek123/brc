@@ -23,6 +23,7 @@ def snapshot(folder):
 
 
 TASKS = read(HERE / "production.json")
+DEFAULT_CASES = [name for name in TASKS if name != "review"]
 LIMITS = dict(triangles=5600, parts=18, texture_bytes=1310720, packet_bytes=3200000)
 BOUNDARY = """Use trusted local files in this asset project only. Leave inputs, tools, guidance and prior
 runs intact. No other projects, external services, uploads, live sessions, publishing or delegation.
@@ -34,6 +35,8 @@ target/release/brc.exe.
 def prepare(p, name, root):
     p.mkdir(parents=True)
     src = root / "inputs"
+    if name == "review":
+        shutil.copytree(src / "review", p, dirs_exist_ok=True)
     if name == "dispatch":
         (p / "inbox").mkdir()
         for key in ("binder_notebook", "exterior_aircon_unit"):
@@ -166,7 +169,7 @@ def turn(case, index, request, conn, config, thread):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="Run created by prepare_production.py")
-    parser.add_argument("--cases", nargs="+", choices=list(TASKS), default=list(TASKS))
+    parser.add_argument("--cases", nargs="+", choices=list(TASKS), default=DEFAULT_CASES)
     parser.add_argument("--jobs", type=int, default=3, choices=range(1, 5))
     parser.add_argument("--expect-skill", help="Check for an installed skill without mentioning it to the agent")
     args = parser.parse_args()
@@ -177,6 +180,8 @@ def main():
         (folder / "Cargo.lock").exists() for folder in (root, *root.parents) if folder.is_relative_to(ROOT) and folder != ROOT
     ):
         parser.error("Expected the compiler checkout to be the nearest Cargo.lock")
+    if "review" in args.cases and not (root / "inputs/review").is_dir():
+        parser.error("Prepare the optional review task with --with-review")
     revision = read(root / "revision.json")
     conn = client(revision["client"]["model"])
     blender = Path(revision["blender_path"])

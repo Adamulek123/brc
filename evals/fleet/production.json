@@ -18,5 +18,9 @@
   "vendor": [
     "The supplier can't get model.glb through our mobile pipeline. They think it's a broken mesh. Can you find the actual blocker with the workshop profile and tell me whether we need another export? Please don't change any of their files.",
     "I found the signed-off budget. Use the workshop entry from approvals/current.json as-is in a clean staging area. The draft next to it was never approved. Give me the verified build in pickup/ if it passes and call out any visual risks."
+  ],
+  "review": [
+    "Can you prep the three cafe props in art drop for the patio review? We use the patio profile here. Try BRC MCP on the real files and only put ready modules in review/. Flag any that didn't make it and why.",
+    "Plans changed. The same three assets are now for frugal. Re-evaluate each using that profile as written, even if it didn't make the first cut. Replace the contents of review/ with just the current passing modules. Keep earlier run evidence. Which items changed status?"
   ]
 }

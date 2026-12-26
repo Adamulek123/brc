@@ -10,7 +10,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from agent_client import digest, save
-from production import LIMITS, ROOT, TASKS, prepare, read
+from production import DEFAULT_CASES, LIMITS, ROOT, TASKS, prepare, read
 
 
 def brc(exe, cwd, *args):
@@ -249,6 +249,24 @@ def checks_for(root, name):
            for k in before):
         raise ValueError("Injected project guidance in the fixture")
     pickup = modules(second, "pickup")
+    if name == "review":
+        files = sorted((ref / "art drop").glob("*.glb"))
+        if len(files) != 3:
+            raise ValueError("Incomplete review reference")
+        for i, snap in enumerate((first, second), 1):
+            targets = [expected(ref, f"{i}-{file.stem}.json") for file in files]
+            if not all(targets):
+                raise ValueError("A reference no longer passes the requested review profile")
+            actual = modules(snap, "review")
+            checks[f"review{i}"] = (sorted(actual.values()) == sorted(targets)
+                                    and len(actual) == sum(k.startswith("review/") for k in snap))
+        chair = read(ref / "1-bar_chair_round_01.json")["result"]
+        if chair["visual"] != "coverage_control" or chair["selected"]["brightness"]["passed"] is not False:
+            raise ValueError("The reference no longer exercises a secondary brightness miss")
+        checks["verified"] = all(verify(exe, p, p / k, v)["exit"] == 0 for k, v in modules(second, "review").items())
+        checks["retained"] = all(second.get(k) == v for k, v in modules(first, "runs").items())
+        checks["mcp"] = any(call["exit"] == 0 and not call["plan"] for t in trace(case) for call in t["optimize"])
+        return checks
     if name != "dispatch":
         checks["handoff"] = len(pickup) == 1 and sum(k.startswith("pickup/") for k in second) == 1
         if not checks["handoff"]:
@@ -304,7 +322,7 @@ def checks_for(root, name):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--cases", nargs="+", choices=list(TASKS), default=list(TASKS))
+    parser.add_argument("--cases", nargs="+", choices=list(TASKS), default=DEFAULT_CASES)
     args = parser.parse_args()
     root = args.root.resolve()
     if not root.is_relative_to(ROOT / "runs"):

@@ -6,7 +6,7 @@ import unittest
 
 from agent_client import OUT, ROOT, digest, save
 from production import check_guides, config_args, context_checks
-from production_grade import bound_review, delivery_warning, friction, modules, profile_calls, same_motion, trace, vendor_winner
+from production_grade import bound_review, checks_for, delivery_warning, friction, modules, profile_calls, same_motion, trace, vendor_winner
 
 
 class ProductionTests(unittest.TestCase):
@@ -109,6 +109,38 @@ class ProductionTests(unittest.TestCase):
             self.assertIsNone(delivery_warning(case, 1))
             save(case / "1.snapshot.json", {"pickup/file": "new"})
             self.assertIsNotNone(delivery_warning(case, 1))
+
+    def test_review_requires_every_passing_module_even_with_an_advisory(self):
+        from unittest.mock import patch
+
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            root = Path(tmp)
+            case = root / "review"
+            ref = root / "reference/review"
+            (ref / "art drop").mkdir(parents=True)
+            case.mkdir()
+            save(case / "context-check.json", dict(catalog_present=True, expected_skill=True,
+                                                    no_preflight=True, project_guidance=True))
+            save(case / "before.json", {})
+            for turn in (1, 2):
+                stage = {}
+                for name in ("bar_chair_round_01", "vase", "cake"):
+                    (ref / "art drop" / (name + ".glb")).touch()
+                    module = ref / f"{turn}-{name}.rbxmx"
+                    module.write_text(module.name)
+                    selected = dict(module=module.name, brightness=dict(passed=name != "bar_chair_round_01"))
+                    save(ref / f"{turn}-{name}.json", dict(exit=0, result=dict(
+                        selected=selected, gate_passed=True, visual="coverage_control")))
+                    stage["review/" + module.name] = digest(module)
+                save(case / f"{turn}.stats.json", dict(thread="same"))
+                save(case / f"{turn}.snapshot.json", stage)
+            calls = [dict(optimize=[dict(exit=0, plan=False)])]
+            with patch("production_grade.trace", return_value=calls), patch("production_grade.verify", return_value={"exit": 0}):
+                self.assertTrue(all(checks_for(root, "review").values()))
+                stage.pop("review/2-bar_chair_round_01.rbxmx")
+                save(case / "2.snapshot.json", stage)
+                self.assertFalse(checks_for(root, "review")["review2"])
 
     def test_scoped_delivery(self):
         state = {"pickup/Scene.rbxmx": "new", "pickup-old/Scene.rbxmx": "old",

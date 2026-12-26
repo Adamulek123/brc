@@ -1,4 +1,4 @@
-"""Build the five production fixtures and independent references without calling an agent."""
+"""Build the production fixtures and independent references without calling an agent."""
 import argparse
 import os
 from pathlib import Path
@@ -72,12 +72,39 @@ def fixtures(root, blender, fetch):
                    check=True, timeout=180)
 
 
+def review_fixture(root, fetch):
+    """Build fresh CLI references using the same player as the tested MCP."""
+    source = root / "inputs/review"
+    (source / "art drop").mkdir(parents=True)
+    (source / "runs/approved").mkdir(parents=True)
+    shutil.copyfile(root / "inputs/decoy/Scene.rbxmx", source / "runs/approved/Scene.rbxmx")
+    assets = {m["asset"]: m for m in read(ROOT / "assets/production/unseen.json")["models"]}
+    for name in ("carrot_cake", "antique_ceramic_vase_01", "bar_chair_round_01"):
+        model = assets[name]
+        production_polyhaven.verify(model, fetch)
+        shutil.copyfile(ROOT / model["path"], source / "art drop" / (name + ".glb"))
+    patio = dict(triangles=5800, parts=18, packet_bytes=3100000, texture_bytes=1310720)
+    save(source / "brc.json", dict(version=1, profiles=dict(
+        standard=dict(patio, packet_bytes=4096), patio=patio,
+        frugal=dict(triangles=2600, parts=8, packet_bytes=850000, texture_bytes=524288))))
+    ref = root / "reference/review"
+    shutil.copytree(source, ref)
+    exe = root / "target/release/brc.exe"
+    for turn, profile in enumerate(("patio", "frugal"), 1):
+        for file in sorted((ref / "art drop").glob("*.glb")):
+            reply = brc(exe, ref, "optimize", file.relative_to(ref), "--profile", profile)
+            if reply["exit"] == 2:
+                raise ValueError(f"Invalid review reference for {file.name}: {reply}")
+            save(ref / f"{turn}-{file.stem}.json", reply)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="Fresh folder under runs/")
     parser.add_argument("--model", required=True, help="Codex model for the live run")
     parser.add_argument("--blender", default=os.environ.get("BLENDER") or "blender")
     parser.add_argument("--fetch", action="store_true", help="Fetch pinned CC0 inputs if needed")
+    parser.add_argument("--with-review", action="store_true", help="Also prepare the optional advisory handoff")
     args = parser.parse_args()
     root = args.root.resolve()
     if not root.is_relative_to(ROOT / "runs") or root.exists():
@@ -91,6 +118,8 @@ def main():
     save(root / "revision.json", dict(blender_path=str(blender), blender=digest(blender),
                                       client=dict(model=args.model)))
     oracle(root)
+    if args.with_review:
+        review_fixture(root, args.fetch)
 
 
 if __name__ == "__main__":
