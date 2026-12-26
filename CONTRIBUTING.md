@@ -43,7 +43,7 @@ console.log(tests.log)
 
 Review the diff or do independent work while the command runs. Keep its inputs stable. Read `tests.status()` for current progress and `await tests.done` when you need the outcome. Only `status: "passed"` indicates a successful command. The rest of the local checks still apply.
 
-Each job writes combined output to its own `runs/job-*/output.log` and publishes `result.json` on completion. Missing results are inconclusive. Keep the session open and check for a surviving process after an interruption. This runner has no interactive stdin, shell expansion or background notification after a session reset.
+Each job writes combined output to its own `runs/job-*/output.log` and publishes `result.json` on completion. Keep the session open and save `tests.directory`. After a reset, call `brc.readRun(directory)` or import `readRun` from the same module. It reports `interrupted` if the original process is gone and `incomplete` if it cannot verify the result or process. Check for a surviving child before retrying in a fresh directory. Recovery never restarts the command. This runner has no interactive stdin or shell expansion.
 
 ### Inspect recent diagnostics
 

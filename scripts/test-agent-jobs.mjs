@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import childProcess from "node:child_process"
 import { EventEmitter } from "node:events"
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -6,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { test } from "node:test"
-import { run } from "./agent-jobs.mjs"
+import { readRun, run } from "./agent-jobs.mjs"
 
 function start(t, ...args) {
     const job = run(...args)
@@ -23,6 +24,7 @@ test("nonblocking progress, literal arguments, logs and a durable final result",
     assert.equal(answer.code, 0)
     assert.match(readFileSync(job.log, "utf8"), /a & b\r?\ndone/)
     assert.deepEqual(JSON.parse(readFileSync(join(job.directory, "result.json"))), answer)
+    assert.deepEqual(readRun(job.directory), answer)
     answer.status = "modified"
     assert.equal(job.status().status, "passed")
 })
@@ -52,6 +54,7 @@ async function withLauncher(t) {
     mkdirSync("runs", { recursive: true })
     const dir = mkdtempSync(resolve("runs", "job fixture-"))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
+    copyFileSync(new URL("./run-state.mjs", import.meta.url), join(dir, "run-state.mjs"))
     const script = join(dir, "agent-jobs.mjs")
     copyFileSync(new URL("./agent-jobs.mjs", import.meta.url), script)
     writeFileSync(join(dir, "agent-cargo.mjs"),
@@ -94,4 +97,31 @@ test("Cargo retries preserve the original arguments and ignore program flags for
     assert.equal((await job.done).status, "passed")
     assert.deepEqual(calls[0], ["cargo", "run", "--", "--release"])
     assert.deepEqual(calls[1].slice(1), calls[0].slice(1))
+})
+
+test("a lost session leaves a recoverable, non-passing record", async t => {
+    const module = new URL("./agent-jobs.mjs", import.meta.url)
+    // End the owner before it can handle the child's close event.
+    const parent = spawnSync(process.execPath, ["--input-type=module", "-e", `
+        import { run } from ${JSON.stringify(module.href)}
+        import { writeSync } from "node:fs"
+        const job = run(process.execPath, ["-e", "void 0"])
+        writeSync(1, job.directory)
+        process.exit(0)
+    `], { encoding: "utf8", timeout: 10000 })
+    assert.equal(parent.status, 0, parent.stderr)
+    const directory = parent.stdout
+    t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5 }))
+    const state = readRun(directory)
+    assert.equal(state.status, "interrupted")
+    assert.equal(state.log, join(directory, "output.log"))
+    assert.equal(state.owner, parent.pid)
+    writeFileSync(join(directory, "result.json.tmp"), '{"status":"passed","code":0}')
+    assert.equal(readRun(directory).status, "interrupted")
+    writeFileSync(join(directory, "result.json"), "{")
+    assert.equal(readRun(directory).status, "incomplete")
+    const retry = start(t, process.execPath, ["-e", "void 0"])
+    assert.notEqual(retry.directory, directory)
+    assert.equal((await retry.done).status, "passed")
+    assert.equal(readRun(directory).status, "incomplete")
 })

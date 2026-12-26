@@ -1,5 +1,7 @@
 /** Run one trusted, noninteractive command while the agent does other work. */
 import { spawn } from "node:child_process"
+import { recordStart } from "./run-state.mjs"
+export { readRun } from "./run-state.mjs"
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, renameSync, writeFileSync } from "node:fs"
 import { homedir, platform } from "node:os"
 import { resolve, join } from "node:path"
@@ -26,6 +28,7 @@ export function run(file, args = []) {
     const directory = mkdtempSync(join(runs, "job-"))
     const log = join(directory, "output.log")
     const started = Date.now()
+    recordStart(directory, log)
     let result
     const elapsed = () => Date.now() - started
     const start = (command, mode) => new Promise((resolve, reject) => {
