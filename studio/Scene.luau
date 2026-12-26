@@ -42,6 +42,66 @@ local function needsPlayback(track,samples)
     return false
 end
 
+-- Only adjacent samples interpolate. For a rolling window of unique IDs,
+-- check the entire overlap and ensure no new ID matches a dropped slot.
+local function particleShift(previous,current,seen)
+    local offset = 0
+    if #previous>0 and #current>0 then
+        local first = table.find(previous,current[1])
+        if not first then return nil end
+        offset = first-1
+    end
+    local overlap = math.min(#previous-offset,#current)
+    for j=1,overlap do
+        if previous[j+offset]~=current[j] then return nil end
+    end
+    for j=overlap+1,#current do
+        local id = current[j]
+        if seen[id] then return nil end
+        seen[id] = true
+    end
+    for j=1,offset do seen[previous[j]] = nil end
+    for j=offset+overlap+1,#previous do seen[previous[j]] = nil end
+    return -offset
+end
+
+local function indexParticles(frames)
+    local indices = table.create(#frames)
+    local previous,current,seen = {},{},{}
+    for i,frame in frames do
+        -- Keep the final hash for both the preceding interval and self-seeks.
+        if not previous or i==#frames then
+            local row = {}
+            for _,p in frame do row[p[1]] = p end
+            indices[i] = row
+            continue
+        end
+        if #previous==0 and next(frame)==nil then
+            indices[i] = 0
+            continue
+        end
+        -- Reuse the two ID arrays without clearing a peak-sized buffer on every frame.
+        if #current>#frame then current = {} end
+        for j,p in frame do current[j] = p[1] end
+        local shift
+        -- Compiler IDs are strings. Dense numeric keys already have cheap array lookups.
+        if #current==#frame and (#frame==0 or type(current[1])=="string") then
+            shift = particleShift(previous,current,seen)
+        end
+        if shift then
+            indices[i] = shift
+            previous,current = current,previous
+        else
+            -- Stop speculating on unordered data. Reuse the IDs already read.
+            local row = {}
+            for j,p in frame do row[current[j]] = p end
+            indices[i] = row
+            previous = nil
+        end
+    end
+    return indices
+end
+
 local function player()
     local active
     local function stop()
@@ -357,9 +417,13 @@ local function player()
     local function particles(a,b,t)
         local pool,frames = active.pool,active.scene.particles
         local previous = active.visibleParticles or #pool
+        if previous==0 and #frames[a]==0 then return end
         -- If an update fails midway, the next seek must check the whole pool.
         active.visibleParticles = nil
         local count = 0
+        local row = active.byId[b]
+        local shift = if type(row)=="number" then row else nil
+        local target = frames[b]
         for _, p in frames[a] do
             count += 1
             local part = pool[count]
@@ -374,7 +438,7 @@ local function player()
                 part.Parent = active.model
                 pool[count] = part
             end
-            local q = active.byId[b][p[1]] or p
+            local q = (if shift then target[count+shift] else row[p[1]]) or p
             part.Size = Vector3.one * math.max(0.001,2*(p[5]+(q[5]-p[5])*t))
             part.Position = active.pivot*Vector3.new(p[2],p[3],p[4]):Lerp(Vector3.new(q[2],q[3],q[4]),t)
             part.Transparency = 0
@@ -444,12 +508,7 @@ local function player()
         end
         local indices = scene[particleIndex]
         if not indices then
-            indices = table.create(#scene.particles)
-            for i, frame in scene.particles do
-                local row = {}
-                for _,p in frame do row[p[1]] = p end
-                indices[i] = row
-            end
+            indices = indexParticles(scene.particles)
             -- Publish only after every frame succeeds, so a failed mount can retry.
             scene[particleIndex] = indices
         end
