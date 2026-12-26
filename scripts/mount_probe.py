@@ -6,7 +6,7 @@ import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from edge_client import assemble, require, run, sha, suite
+from edge_client import assemble, checked_probe, require, run, sha, suite
 
 
 def replace(text, old, new):
@@ -95,15 +95,13 @@ def prepare(work, dest, first, settle):
 
 
 def score(work, dest):
-    rows = suite(work)
-    probe = json.loads((dest / "probe.json").read_bytes())
+    rows, probe = checked_probe(
+        work, dest, require_frozen=True, message="invalid mount evidence"
+    )
     order = probe["order"]
     trials = json.loads((dest / "default.json").read_bytes())
     require(
-        probe["place_sha256"] == sha(dest / "ClientProbe.rbxlx")
-        and probe["modules"] == {k: v["module_sha256"] for k, v in rows.items()}
-        and probe["freezeStatic"] is True
-        and len(trials) == len(order) == len(rows)
+        len(trials) == len(order) == len(rows)
         and set(order) == rows.keys() == {t["scene"] for t in trials},
         "invalid mount evidence",
     )
@@ -158,5 +156,5 @@ if __name__ == "__main__":
                 else prepare(args.work, args.dest, args.first, args.settle or 0)
             )
         )
-    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError, OverflowError) as exc:
         parser.error(str(exc))

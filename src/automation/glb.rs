@@ -33,8 +33,13 @@ fn validate(doc: &Document, len: usize) -> Result<usize> {
             "invalid buffer view"
         );
     }
+    validate_accessors(doc, "expected a dense accessor")?;
+    Ok(bytes)
+}
+
+pub(crate) fn validate_accessors(doc: &Document, missing_view: &'static str) -> Result<()> {
     for a in doc.accessors() {
-        let v = a.view().context("expected a dense accessor")?;
+        let v = a.view().context(missing_view)?;
         let stride = v.stride().unwrap_or(a.size());
         ensure!(
             a.sparse().is_none()
@@ -48,7 +53,29 @@ fn validate(doc: &Document, len: usize) -> Result<usize> {
             "invalid or sparse accessor"
         );
     }
-    Ok(bytes)
+    Ok(())
+}
+
+pub(crate) fn valid_uv(a: &gltf::Accessor<'_>) -> bool {
+    a.dimensions() == D::Vec2
+        && matches!(
+            (a.data_type(), a.normalized()),
+            (T::F32, false) | (T::U8 | T::U16, true)
+        )
+}
+
+pub(crate) fn valid_indices(a: &gltf::Accessor<'_>) -> bool {
+    a.dimensions() == D::Scalar
+        && matches!(a.data_type(), T::U8 | T::U16 | T::U32)
+        && !a.normalized()
+}
+
+pub(crate) fn valid_image_uri(uri: &str) -> bool {
+    uri.split('/').all(|s| {
+        !matches!(s, "" | "." | "..")
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._- ".contains(&c))
+    })
 }
 
 fn texture_size(data: &[u8]) -> Result<(usize, usize)> {
@@ -61,6 +88,24 @@ fn texture_size(data: &[u8]) -> Result<(usize, usize)> {
         jpeg.decode_headers()?;
         jpeg.dimensions().context("missing image dimensions")
     }
+}
+
+fn image_path_issue(kind: std::io::ErrorKind) -> &'static str {
+    if kind == std::io::ErrorKind::NotFound {
+        "missing_image"
+    } else {
+        "inaccessible_image"
+    }
+}
+
+#[test]
+fn only_absent_images_are_missing() {
+    use std::io::ErrorKind;
+    assert_eq!(image_path_issue(ErrorKind::NotFound), "missing_image");
+    assert_eq!(
+        image_path_issue(ErrorKind::PermissionDenied),
+        "inaccessible_image"
+    );
 }
 
 fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result<Value> {
@@ -79,18 +124,13 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
                 &bin[view.offset()..view.offset() + view.length()]
             }
             gltf::image::Source::Uri { uri, .. } => {
-                let allowed = uri.split('/').all(|s| {
-                    !matches!(s, "" | "." | "..")
-                        && s.bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"._- ".contains(&c))
-                });
-                ensure!(allowed, "expected a relative local image path");
+                ensure!(valid_image_uri(uri), "expected a relative local image path");
                 let path = dir.join(uri);
                 let target = match path.canonicalize() {
                     Ok(p) => p,
-                    Err(_) => {
+                    Err(error) => {
                         unreadable += 1;
-                        report.add("missing_image", 1);
+                        report.add(image_path_issue(error.kind()), 1);
                         continue;
                     }
                 };
@@ -165,6 +205,7 @@ impl Report {
                         "Use the evaluated Blender route."
                     }
                     "oversized_texture" => "Downsample maps above 4096 pixels per side.",
+                    "inaccessible_image" => "Check the image path and directory permissions.",
                     "missing_image" | "unsupported_image" => {
                         "Supply a readable local PNG or JPEG under the asset directory."
                     }
@@ -233,8 +274,11 @@ struct Geometry {
 
 fn read_geometry(p: gltf::Primitive<'_>, bin: &[u8], report: &mut Report) -> Result<Geometry> {
     let pos = p.get(&Semantic::Positions).context("missing positions")?;
-    report.vertices += pos.count().min(VERTEX_LIMIT + 1);
-    ensure!(report.vertices <= VERTEX_LIMIT, "too many vertices");
+    ensure!(
+        pos.count() <= VERTEX_LIMIT - report.vertices,
+        "too many vertices"
+    );
+    report.vertices += pos.count();
     for a in [Some(pos.clone()), p.get(&Semantic::Normals)]
         .into_iter()
         .flatten()
@@ -258,22 +302,12 @@ fn read_geometry(p: gltf::Primitive<'_>, bin: &[u8], report: &mut Report) -> Res
     }
     if let Some(uv) = p.get(&Semantic::TexCoords(0)) {
         ensure!(
-            uv.count() == pos.count()
-                && uv.dimensions() == D::Vec2
-                && matches!(
-                    (uv.data_type(), uv.normalized()),
-                    (T::F32, false) | (T::U8 | T::U16, true)
-                ),
+            uv.count() == pos.count() && valid_uv(&uv),
             "invalid UV accessor"
         );
     }
     let count = if let Some(a) = p.indices() {
-        ensure!(
-            a.dimensions() == D::Scalar
-                && matches!(a.data_type(), T::U8 | T::U16 | T::U32)
-                && !a.normalized(),
-            "invalid index accessor"
-        );
+        ensure!(valid_indices(&a), "invalid index accessor");
         a.count()
     } else {
         pos.count()
@@ -417,7 +451,8 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
         report.add("animated", 1);
         report.repair_blocked = true;
     }
-    let mut builder = repair.then(|| Builder::new(raw.clone(), &bin[..size]));
+    // Inspection needs only the JSON. Copy the original buffer only for a repair.
+    let mut builder = Builder::new(raw, if repair { &bin[..size] } else { &[] });
     let mut materials = BTreeMap::new();
     for mesh in doc.meshes() {
         let mi = mesh.index();
@@ -436,11 +471,11 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
             if p.get(&Semantic::Colors(0)).is_some() {
                 report.add("vertex_colors", 1);
             }
-            let obj = &raw["meshes"][mi]["primitives"][pi];
+            let obj = &builder.doc["meshes"][mi]["primitives"][pi];
             if let Some(index) = p.material().index() {
                 let required = materials.entry(index).or_insert_with(|| {
                     let mut sets = BTreeSet::new();
-                    texcoords(&raw["materials"][index], &mut sets);
+                    texcoords(&builder.doc["materials"][index], &mut sets);
                     sets
                 });
                 if required
@@ -456,27 +491,27 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
             }) && obj.get("extensions").is_none();
             let g = read_geometry(p, bin, &mut report)?;
             report.scene_triangles += (g.indices.len() / 3) * counts[mi];
-            if classify(&g, &mut report, can_edit)
-                && let Some(out) = builder.as_mut()
-            {
+            if classify(&g, &mut report, can_edit) && repair {
                 ensure!(
                     !report.repair_blocked,
                     "cannot safely repair mesh {mi} primitive {pi} with this structure"
                 );
-                out.rebuild(mi, pi, &g)?;
+                builder.rebuild(mi, pi, &g)?;
                 report.changed += 1;
             }
         }
     }
     ensure!(report.instances != 0, "empty scene");
-    if repair {
+    let output = if repair {
         ensure!(
             !report.repair_blocked,
             "repair requires static triangle geometry"
         );
         ensure!(report.changed > 0, "no supported repairs necessary");
-    }
-    let output = builder.map(Builder::finish).transpose()?;
+        Some(builder.finish()?)
+    } else {
+        None
+    };
     let summary = json!({"op":if repair{"repair"}else{"inspect"},"source_sha256":hash(bytes),"source_bytes":bytes.len(),
        "triangles":report.scene_triangles,"stored_triangles":report.triangles,"vertices":report.vertices,
        "mesh_instances":report.instances,"meshes":doc.meshes().len(),"primitives":report.primitives,

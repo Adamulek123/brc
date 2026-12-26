@@ -17,9 +17,12 @@ for case in report["cases"]:
         continue
     keys = sorted((k for k in frames if k.startswith(name+"/")), key=lambda k:int(k.split("/")[1]))
     data = [base64.b64encode((root / (k+"-compare.png")).read_bytes()).decode() for k in keys]
+    first = case["first_failure"]
+    if first is None and case.get("regressions"):
+        first = case["regressions"][0]
     items.append(dict(name=name, ok=case["status"]=="PASS", worst=case["worst"], images=data,
                       measured_motion=len(keys) > 1 or name in with_context,
-                      frames=[int(k.split("/")[1]) for k in keys], first=case["first_failure"]))
+                      frames=[int(k.split("/")[1]) for k in keys], first=first))
 if not items or include - {item["name"] for item in items}:
     raise SystemExit("Unknown or empty review selection")
 page = (Path(__file__).parent / "review.html").read_text(encoding="utf-8")

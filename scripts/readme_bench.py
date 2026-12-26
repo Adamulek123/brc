@@ -8,63 +8,46 @@ import tempfile
 import time
 from pathlib import Path
 
-from mobile_compare import BLENDER, PACK, ROOT, install_pack
+from bench import process_memory
+from mobile_compare import BLENDER, PACK, ROOT, install_pack, reducer_command
 from mobile_suite import packet_cost, require, sha
 from production_suite import verify_geometry
+from quality_fit import render_job
+
+
+def launch(cmd, cwd, out, err=None):
+    with subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=err) as proc:
+        try:
+            raw, _ = proc.communicate(timeout=300)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, cmd, output=raw)
+        return raw, process_memory(proc).peak_ws
 
 
 def build(exe, work, case, method):
     source = ROOT / case["source"]["path"]
     count = case["source_triangles"]
-    path = source if method == "direct" else work / "reduced.glb"
-    if method == "blender":
-        prep = [
-            BLENDER,
-            "-b",
-            "--factory-startup",
-            "--disable-autoexec",
-            "--python-exit-code",
-            "1",
-            "--python",
-            ROOT / "blender/mobile_decimate.py",
-            "--",
-            source,
-            path,
-            str(count),
-            "6000",
-        ]
-    elif method == "gltfpack":
-        prep = [
-            PACK,
-            "-i",
-            source,
-            "-o",
-            path,
-            "-noq",
-            "-si",
-            str(6000 / count),
-            "-se",
-            "0.02",
-        ]
+    direct = method in ("direct", "fast")
+    path = source if direct else work / "reduced.glb"
+    if not direct:
+        prep = reducer_command(method, source, path, count, target=6000)
     cmd = [exe, "optimize", path, "--target", "roblox-mobile", "--brief", "--json"]
+    if method == "fast":
+        cmd.append("--fast")
     with (work / "preprocess.log").open("wb") as log:
         start = time.perf_counter_ns()
-        if method != "direct":
-            subprocess.run(
-                prep,
-                cwd=work,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                check=True,
-                timeout=300,
-            )
-        proc = subprocess.run(
-            cmd, cwd=work, stdout=subprocess.PIPE, timeout=300, check=False
-        )
+        prep_peak = 0
+        if not direct:
+            _, prep_peak = launch(prep, work, log, subprocess.STDOUT)
+        raw, brc_peak = launch(cmd, work, subprocess.PIPE)
         elapsed = (time.perf_counter_ns() - start) / 1e6
-    reply = json.loads(proc.stdout)
+    reply = json.loads(raw)
     require(
-        reply["exit"] == proc.returncode == 0,
+        reply["exit"] == 0,
         f"{case['id']} {method} failed: {reply.get('error')}",
     )
     selected = reply["result"]["selected"]
@@ -72,7 +55,7 @@ def build(exe, work, case, method):
     actual, packet = packet_cost(module)
     require(
         actual == selected["actual"]
-        and selected["visual_passed"]
+        and selected["visual_passed"] is (None if method == "fast" else True)
         and not selected["violations"],
         "invalid selection",
     )
@@ -81,6 +64,7 @@ def build(exe, work, case, method):
         require(digest == case["module"]["sha256"], "direct module changed")
     return (
         elapsed,
+        max(prep_peak, brc_peak),
         module,
         {
             "actual": actual,
@@ -96,43 +80,34 @@ def run(exe, grid, output):
     output.mkdir()
     rows = {}
     jobs = []
-    methods = ["direct", "blender", "gltfpack"]
+    methods = ["direct", "fast", "blender", "gltfpack"]
     cases = json.loads((grid / "data.json").read_bytes())["cases"]
-    for trial in range(3):
+    for trial in range(len(methods)):
         for i, case in enumerate(cases):
             source = ROOT / case["source"]["path"]
             require(sha(source) == case["source"]["sha256"], "changed GLB")
-            start = (i + trial) % 3
+            start = (i + trial) % len(methods)
             for method in methods[start:] + methods[:start]:
                 key = case["id"] + "-" + method
                 with tempfile.TemporaryDirectory(dir=output) as temp:
-                    elapsed, module, result = build(exe, Path(temp), case, method)
+                    elapsed, peak, module, result = build(exe, Path(temp), case, method)
                     print(key, round(elapsed), flush=True)
                     if trial == 0:
                         saved = output / (key + ".rbxmx")
                         saved.write_bytes(module.read_bytes())
-                        jobs.append(
-                            {
-                                "id": key,
-                                "source": str(source),
-                                "module": str(saved),
-                                **{
-                                    k: v
-                                    for k, v in result.items()
-                                    if k.endswith("sha256")
-                                },
-                            }
-                        )
+                        jobs.append(render_job(key, source, saved, result))
                         rows[key] = {
                             **result,
                             "source_triangles": case["source_triangles"],
                             "status": "compiled",
                             "ms": [],
+                            "peak_bytes": [],
                         }
                     require(
                         all(rows[key][k] == v for k, v in result.items()),
                         "unstable build",
                     )
+                    rows[key]["peak_bytes"].append(peak)
                     rows[key]["ms"].append(round(elapsed, 3))
     for row in rows.values():
         row["median_ms"] = statistics.median(row["ms"])

@@ -34,7 +34,12 @@ def gltf_features(source):
 
 
 def audit(source, materials, issues):
-    blockers = gltf_features(source)
+    return audit_issues(source_blockers(source, materials), issues)
+
+
+def audit_issues(blockers, issues):
+    """Merge a profile's diagnostics without modifying the shared source audit."""
+    blockers = set(blockers)
     for issue in issues:
         if issue["code"] in {
             "fallback_surface",
@@ -47,6 +52,11 @@ def audit(source, materials, issues):
             "uv_clamped",
         }:
             blockers.add(issue["code"] + " " + issue.get("channel", ""))
+    return sorted(b.strip() for b in blockers)
+
+
+def source_blockers(source, materials):
+    blockers = gltf_features(source)
     for m in materials:
         if not m or not m.use_nodes:
             continue
@@ -54,7 +64,9 @@ def audit(source, materials, issues):
         if not node:
             blockers.add(m.name + " missing surface")
             continue
-        if node.type != "BSDF_PRINCIPLED":
+        if node.mute:
+            blockers.add(m.name + " muted " + node.type)
+        elif node.type != "BSDF_PRINCIPLED":
             blockers.add(m.name + " " + node.type)
         else:
             for label, default in [
@@ -115,4 +127,4 @@ def audit(source, materials, issues):
                     }:
                         blockers.add(m.name + " " + link.from_socket.name)
                     stack.append(link.from_node)
-    return sorted(b.strip() for b in blockers)
+    return blockers

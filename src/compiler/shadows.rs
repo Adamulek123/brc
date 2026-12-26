@@ -1,7 +1,6 @@
 //! Median-split bounding volume hierarchy for shadow segments.
 //! Ray direction is the whole segment from a point on a face to a light sample.
 use super::{Mesh, Point, cross, dot, sub};
-use anyhow::{Result, ensure};
 
 type Triangle = [Point; 3];
 pub(super) struct Tree {
@@ -14,19 +13,15 @@ enum Node {
     Fork(Box<[Tree; 2]>),
 }
 impl Tree {
-    pub(super) fn new(meshes: &[Mesh]) -> Result<Self> {
+    // compile validates all face indices and rejects empty packets before shading.
+    pub(super) fn new(meshes: &[Mesh]) -> Self {
         let mut faces = Vec::new();
         for m in meshes {
             for &[a, b, c, _] in &m.triangles {
-                ensure!(
-                    a.max(b).max(c) < m.vertices.len(),
-                    "invalid shadow triangle"
-                );
                 faces.push([a, b, c].map(|i| m.vertices[i]));
             }
         }
-        ensure!(!faces.is_empty(), "no lit surfaces");
-        Ok(Self::build(&mut faces))
+        Self::build(&mut faces)
     }
     fn build(faces: &mut [Triangle]) -> Self {
         let mut min = [f32::INFINITY; 3];
@@ -255,6 +250,7 @@ fn disk_bundle_matches_exhaustive_segment_tests() {
         })
         .collect();
     let tree = Tree::build(&mut triangles);
+    let mut partial_shadow = false;
     for _ in 0..24 {
         let from = [random(), random(), random()];
         let target = [random(), random(), random()];
@@ -292,6 +288,10 @@ fn disk_bundle_matches_exhaustive_segment_tests() {
             // SAFETY: checked the CPU feature immediately above.
             assert_eq!(expected, unsafe { visibility(from, &samples, &candidates) });
         }
-        assert_eq!(expected >> super::COUNT, 0);
+        partial_shadow |= (1..super::COUNT).contains(&(expected.count_ones() as usize));
     }
+    assert!(
+        partial_shadow,
+        "exercise both blocked and visible rays on one disk"
+    );
 }

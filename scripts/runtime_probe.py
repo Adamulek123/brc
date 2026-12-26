@@ -23,24 +23,34 @@ def assemble(preview, cloth, rig, dest, contacts=False, extras=()):
     assemble_modules(preview, dest, [*sources, *extras])
 
 
+def load_module(source, label, prefix):
+    module = ET.parse(source / "Scene.rbxmx").find("Item")
+    if (
+        module is None
+        or module.get("class") != "ModuleScript"
+        or not module.findtext("./Properties/ProtectedString", "").startswith(
+            "local runtimeOnly=true"
+        )
+    ):
+        raise ValueError(f"Expected a runtime-only ModuleScript in {source}")
+    module.find("./Properties/string[@name='Name']").text = label
+    for index, item in enumerate(module.iter("Item")):
+        item.set("referent", prefix + str(index))
+    return module
+
+
 def assemble_modules(preview, dest, sources):
     dest.mkdir()
     # Only insert the emitted runtime modules. Never copy a place into a game.
     # Preserve the compiler's CDATA bytes for managed renderer verification.
     place = (preview / "Benchmark.rbxlx").read_bytes()
     suffix = b"</Item></roblox>"
-    assert place.endswith(suffix)
-    modules = []
-    for source, label in sources:
-        package = ET.parse(source / "Scene.rbxmx").find("./Item")
-        assert package.get("class") == "ModuleScript"
-        assert package.find("./Properties/ProtectedString").text.startswith(
-            "local runtimeOnly=true"
-        )
-        package.find("./Properties/string[@name='Name']").text = label
-        for index, item in enumerate(package.iter("Item")):
-            item.set("referent", label + str(index))
-        modules.append(ET.tostring(package, encoding="utf-8"))
+    if not place.endswith(suffix):
+        raise ValueError("Invalid benchmark place suffix")
+    modules = [
+        ET.tostring(load_module(source, label, label), encoding="utf-8")
+        for source, label in sources
+    ]
     (dest / "Benchmark.rbxlx").write_bytes(
         place[: -len(suffix)] + b"".join(modules) + suffix
     )
@@ -49,7 +59,8 @@ def assemble_modules(preview, dest, sources):
         shutil.copyfile(preview / filename, dest / filename)
     report = json.loads((dest / "manifest.json").read_text())
     report["game_module"] = str(preview / "Scene.rbxmx")
-    assert report["studio_key"].startswith("model/1-")
+    if not report["studio_key"].startswith("model/1-"):
+        raise ValueError("Unexpected Studio key")
     report.update(
         evidence=str(dest),
         runtime_sources=list(

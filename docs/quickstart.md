@@ -1,15 +1,15 @@
 # Optimize a model for Roblox mobile
 
-Use the extracted brc executable in a writable workspace. Keep its blender folder beside it. This folder contains bridge scripts only. Install Blender separately for independent comparisons. There is no setup step for supported static GLBs. For a trusted .blend scene, install Blender 4.5 and set BLENDER to the executable if needed. The saved frame is evaluated with auto-execution disabled.
+[Install the prebuilt kit](distribution.md) or extract the archive and keep the `blender` folder next to the executable. Compiling supported static GLBs needs no other software. Keep the `review` folder for optional five-view comparisons. For a trusted `.blend` scene, install Blender 4.5 and set `BLENDER` to its executable if needed. The saved frame is evaluated with auto-execution disabled.
 
-For side-by-side upgrades, run `python update/kit.py --archive PATH --sha256 DIGEST` from the kit with Python 3.11+ and a trusted digest. Use `--list` and `--use DIGEST` to switch back. Add the reported launcher directory to PATH once. See [installation](distribution.md).
-
-Use `./brc` on Linux and macOS or `.\brc.exe` in PowerShell unless already on PATH. Run in the directory containing the asset project's policy, if any.
+Use `~/.brc/bin/brc` on Linux or `& "$HOME\.brc\bin\brc.cmd"` in PowerShell if the launcher is outside PATH. For manual extraction use the executable inside the extracted folder. Run from the asset project so BRC reads its `brc.json`.
 
 ```sh
 brc --capabilities --json
 brc optimize prop.glb --target roblox-mobile --json
 ```
+
+For a quick draft, add `--fast` to `optimize`. This skips visual scoring, adaptive allocation and normal transfer. Resource limits still apply. Run the default mode before approving the asset.
 
 The target uses the current directory's `brc.json` standard profile. Without that file, it uses example limits of 6,000 triangles, 1,310,720 decoded texture bytes, 3,200,000 packet bytes and 24 mesh parts. It creates no project file. Check `result.policy.source` and `result.limits`. An invalid file or missing standard profile stops the build.
 
@@ -38,7 +38,7 @@ Inspect the five source, module and difference strips in `review-01`, especially
 
 ## Agents
 
-To [install the portable skill](agents.md#install-the-brc-skill), copy [the brc skill](../skills/brc/SKILL.md) with its containing folder to your agent's skill directory. Keep the executable on PATH. Start with `brc doctor --json` and `brc inspect prop.glb --json`. See [automation](automation.md) for repairs and verification, or [scene packs](pack.md) for shared resources. Use MCP `tools/list` for the complete schema. The optional `brc_fit_blend` tool can launch Blender and resolve linked data outside the root. Only open trusted scenes.
+See the [documentation index](README.md) and [agent workflow](agents.md). Keep the executable on PATH. Start with `brc doctor --json` and `brc inspect prop.glb --json`. See [automation](automation.md) for repairs and verification, or [scene packs](pack.md) for shared resources. Use MCP `tools/list` for the complete schema. The optional `brc_fit_blend` tool can launch Blender and resolve linked data outside the root. Only open trusted scenes.
 
 Keep brc --worker running and send one line at a time. Use trusted local files. The worker preserves no source cache across requests.
 

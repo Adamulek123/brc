@@ -35,19 +35,30 @@ def check(exe, work):
     after, hits = run(exe, work, 'incremental', '--against', clean / 'scores.json')
     count = len(json.loads((clean / 'scores.json').read_bytes())['frames'])
     assert hits == count - 1
+
+    def artifacts(folder):
+        return {p.relative_to(folder) for p in folder.rglob('*') if p.is_file()} - {
+            Path('report.json'), Path('index.html')
+        }
+
+    expected = artifacts(clean)
+    actual = artifacts(after)
+    assert actual == expected, actual ^ expected
     changed = set()
-    for path in clean.rglob('*'):
-        if path.is_file() and path.name not in ('report.json', 'index.html'):
-            rel = path.relative_to(clean)
-            assert path.read_bytes() == (after / rel).read_bytes(), rel
-            if (before / rel).read_bytes() != path.read_bytes():
-                changed.add(rel)
+    for rel in sorted(expected):
+        data = (clean / rel).read_bytes()
+        assert data == (after / rel).read_bytes(), rel
+        if data != (before / rel).read_bytes():
+            changed.add(rel)
+        del data
     assert changed == {frame, frame.with_suffix('.png'), frame.with_name('16-compare.png'),
                        Path('Benchmark.rbxlx'), Path('scores.json')}, changed
     print(f'One changed frame, {hits} reused, every output matches clean generation')
 
 
 if __name__ == '__main__':
+    if not __debug__:
+        raise RuntimeError("Enable assertions for incremental checks")
     Path('.local').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=Path('.local').resolve()) as temp:
         check(Path(sys.argv[1]).resolve(), Path(temp))

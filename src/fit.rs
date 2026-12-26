@@ -53,7 +53,8 @@ pub(super) struct Fit {
     pub brief: bool,
 }
 
-fn optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+// Accept an omitted field with serde(default), but reject an explicit null.
+pub(crate) fn optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
@@ -93,10 +94,15 @@ pub(super) fn schema(mcp: bool) -> Value {
 }
 
 impl Fit {
+    fn has_extension(&self, ext: &str) -> bool {
+        self.input
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+    }
+
     fn validate(&self) -> Result<bool> {
         ensure!(self.input.to_str().is_some(), "input path must be UTF-8");
-        let ext = self.input.extension().unwrap_or_default();
-        let direct = ext.eq_ignore_ascii_case("glb");
+        let direct = self.has_extension("glb");
         ensure!(
             !self.bake_normals || self.adaptive,
             "bake_normals requires adaptive"
@@ -106,7 +112,7 @@ impl Fit {
             "adaptive allocation requires a static GLB"
         );
         ensure!(
-            direct || ext.eq_ignore_ascii_case("blend"),
+            direct || self.has_extension("blend"),
             "fit expects .glb or .blend"
         );
         ensure!(
@@ -124,10 +130,11 @@ impl Fit {
         Ok(direct)
     }
 
-    pub fn optimize(mut self, brief: bool) -> Result<Value> {
+    pub fn optimize(mut self, brief: bool, fast: bool) -> Result<Value> {
         self.automatic = true;
-        self.coverage_control = self.reference.is_none();
-        self.adaptive = self.validate()?;
+        self.budget_only = fast;
+        self.coverage_control = !fast && self.reference.is_none();
+        self.adaptive = !fast && self.has_extension("glb");
         self.bake_normals = self.adaptive;
         self.run(brief)
     }
@@ -192,7 +199,7 @@ impl Fit {
         for budget in budgets {
             for size in [256, 128, 64, 32] {
                 // Retry a rejected transfer at the same resolution before dropping detail.
-                for retry in 0..=usize::from(self.automatic && direct) {
+                for retry in 0..=usize::from(self.automatic && self.bake_normals) {
                     let suffix = if retry == 0 { "" } else { "-original" };
                     jobs.push(Args {
                         input: Some(self.input.clone()),
@@ -219,11 +226,14 @@ impl Fit {
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
         if self.automatic {
             report["optimization"] = json!({
-                "layout": if direct {"adaptive"} else {"blender"},
-                "normals": if direct {"transfer_if_reduced_and_unique"} else {"source"},
-                "retry_without_transfer": direct,
+                "layout": if self.adaptive {"adaptive"} else if direct {"standard"} else {"blender"},
+                "normals": if self.bake_normals {"transfer_if_reduced_and_unique"} else {"source"},
+                "retry_without_transfer": self.bake_normals,
                 "control": report["visual"],
             });
+            if self.budget_only {
+                report["optimization"]["fast"] = true.into();
+            }
         }
         if self.adaptive {
             report["adaptive"] = true.into();
@@ -235,7 +245,7 @@ impl Fit {
             report["plan"] = plan;
             report["plan"]["source_evaluations"] = json!(1);
             report["plan"]["control"] = json!(control);
-            if self.automatic && direct {
+            if self.automatic && self.bake_normals {
                 for retry in report["plan"]["jobs"]
                     .as_array_mut()
                     .context("missing planned jobs")?
@@ -263,13 +273,21 @@ pub(super) fn many(line: &str) -> Result<Value> {
     let started = Instant::now();
     let raw: agent::Jobs<&serde_json::value::RawValue> = serde_json::from_str(line)?;
     ensure!(!raw.0.is_empty(), "expected 1..64 fit jobs");
-    let jobs = raw
-        .0
-        .iter()
+    let jobs = raw.0.iter().enumerate().map(|(i, row)| -> Result<Fit> {
+        ensure!(row.get().starts_with('{'), "fit {i} requires an object");
+        serde_json::from_str(row.get()).with_context(|| format!("fit {i}"))
+    });
+    run_batch(jobs, started)
+}
+
+pub(super) fn run_batch(
+    jobs: impl Iterator<Item = Result<Fit>>,
+    started: Instant,
+) -> Result<Value> {
+    let jobs = jobs
         .enumerate()
-        .map(|(i, row)| -> Result<Fit> {
-            ensure!(row.get().starts_with('{'), "fit {i} requires an object");
-            let fit: Fit = serde_json::from_str(row.get()).with_context(|| format!("fit {i}"))?;
+        .map(|(i, job)| {
+            let fit = job?;
             ensure!(
                 fit.validate().with_context(|| format!("fit {i}"))? && !fit.plan,
                 "fit {i} requires a GLB build"
@@ -277,13 +295,11 @@ pub(super) fn many(line: &str) -> Result<Value> {
             Ok(fit)
         })
         .collect::<Result<Vec<_>>>()?;
-    // Pair whole runs of the same path. Explicit references, budget-only
-    // fits and larger sources keep their sequential execution path.
-    let mut groups = jobs.chunk_by(|x, y| {
-        x.input.as_os_str() == y.input.as_os_str()
-            && x.adaptive == y.adaptive
-            && x.bake_normals == y.bake_normals
-    });
+    // Keep the scheduling boundaries: regrouping can change which small
+    // files use the paired renderer, even for an unrelated later input.
+    let same_source =
+        |x: &Fit, y: &Fit| x.input.as_os_str() == y.input.as_os_str() && x.adaptive == y.adaptive;
+    let mut groups = jobs.chunk_by(|x, y| same_source(x, y) && x.bake_normals == y.bake_normals);
     let mut rows = Vec::with_capacity(jobs.len());
     let run = |jobs: &[Fit], mut group: scene::FitGroup| {
         jobs.iter()
@@ -303,10 +319,10 @@ pub(super) fn many(line: &str) -> Result<Value> {
             break;
         };
         let mut b = scene::FitGroup::default();
+        let pair = &jobs[rows.len()..][..left.len() + right.len()];
         if rayon::current_num_threads() > 1
-            && left
+            && pair
                 .iter()
-                .chain(right)
                 .all(|job| job.reference.is_none() && !job.budget_only)
             && a.prepare_small(&left[0].input)
             && b.prepare_small(&right[0].input)
@@ -321,6 +337,10 @@ pub(super) fn many(line: &str) -> Result<Value> {
             let y = run(right, b);
             rows.extend(run(left, a));
             rows.extend(y);
+        } else if same_source(&left[0], &right[0]) {
+            // Serial fits can share the control and pre-bake geometry.
+            // Normal transfer is per candidate and baked atlases aren't retained.
+            rows.extend(run(pair, a));
         } else {
             rows.extend(run(left, a));
             rows.extend(run(right, b));

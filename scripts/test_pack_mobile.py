@@ -5,13 +5,12 @@ import base64
 import collections
 import hashlib
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 
 from mobile_assets import MANIFEST, ROOT, verify_family
 from test_pack import payload
-from test_worker import ask
+from test_worker import ask, text_worker
 
 BUDGET = {
     "triangles": 150_000,
@@ -30,22 +29,11 @@ def check_family(exe, work, models):
         for i, row in enumerate(models)
     ]
     spec = {"op": "pack", "assets": assets, "lod_distance": 30, **BUDGET}
-    with subprocess.Popen(
-        [exe, "--worker"],
-        cwd=work,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    ) as worker:
-        try:
-            result = ask(worker, spec)
-            selected = result["selected"]
-            assert result["gate_passed"] and result["resource_passed"]
-            checked = ask(worker, {"op": "verify", "input": selected["module"]})
-        finally:
-            worker.stdin.close()
-    assert worker.returncode == 0
+    with text_worker(exe, cwd=work) as worker:
+        result = ask(worker, spec)
+        selected = result["selected"]
+        assert result["gate_passed"] and result["resource_passed"]
+        checked = ask(worker, {"op": "verify", "input": selected["module"]})
     packet, n = payload(work / selected["module"])
     assert [g["placements"] for g in packet["groups"]] == [
         a["placements"] for a in assets
@@ -111,11 +99,16 @@ def main():
     args = parser.parse_args()
     exe = args.executable.resolve(strict=True)
     catalog = json.loads(MANIFEST.read_bytes())
+    rows = catalog["models"]
+    assert len(catalog["sources"]) == 6 and len(rows) == 200
+    assert {row["family"] for row in rows} == set(catalog["sources"])
+    for key in ("id", "path", "sha256"):
+        assert len({row[key] for row in rows}) == len(rows), key
     scratch = ROOT / ".local" / "pack28"
     scratch.mkdir(parents=True, exist_ok=True)
     results = {}
     for family, source in catalog["sources"].items():
-        models = [row for row in catalog["models"] if row["family"] == family]
+        models = [row for row in rows if row["family"] == family]
         verify_family(family, source, models, False)
         with tempfile.TemporaryDirectory(dir=scratch) as work:
             results[family] = check_family(exe, Path(work), models)

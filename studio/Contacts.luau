@@ -1,19 +1,29 @@
 -- Narrow phase in normalized scene space. Static v1 packets have only spheres.
+-- Decoded obstacles are immutable. Only live solvers keep their private key data alive.
+local obstacleKeys=setmetatable({}, {__mode="kv"})
 local function collisionShapes(scene)
     local shapes={}
-    for _,source in scene.obstacles or {} do
-        local keys={}
-        for i,k in source.keys do
-            keys[i]={frame=CFrame.new(k[1],k[2],k[3],k[5],k[6],k[7],k[4]),
-                half=Vector3.new(k[8],k[9],k[10])}
+    local cached=obstacleKeys[scene]
+    local shared=cached or {}
+    for i,source in scene.obstacles or {} do
+        if not cached then
+            local keys=if type(source.keys)=="table" then table.create(#source.keys) else {}
+            for j,k in source.keys do
+                keys[j]={frame=CFrame.new(k[1],k[2],k[3],k[5],k[6],k[7],k[4]),
+                    half=Vector3.new(k[8],k[9],k[10])}
+            end
+            local rigid=true
+            for _,k in keys do
+                if (k.half-keys[1].half).Magnitude>1e-5 then rigid=false end
+            end
+            shared[i]=table.freeze({keys=table.freeze(keys),rigid=rigid})
         end
-        local rigid=true
-        for _,k in keys do
-            if (k.half-keys[1].half).Magnitude>1e-5 then rigid=false end
-        end
-        table.insert(shapes,{name=source.name,box=source.shape=="box",keys=keys,rigid=rigid,
-            frame=keys[1].frame,half=keys[1].half,previous=keys[1].frame})
+        local keys=shared[i].keys
+        table.insert(shapes,{name=source.name,box=source.shape=="box",keys=keys,rigid=shared[i].rigid,
+            frame=keys[1].frame,half=keys[1].half,previous=keys[1].frame,shared=shared})
     end
+    -- Publish only after every obstacle converted successfully.
+    if not cached and #shapes>0 then obstacleKeys[scene]=table.freeze(shared) end
     if #shapes==0 then
         for _,k in scene.colliders do
             local frame=CFrame.new(k[1],k[2],k[3])
@@ -55,18 +65,19 @@ end
 
 local function boxDepth(d,h)
     local depth=h-d:Abs()
+    -- Both callers only use positive depth. Avoid building a normal on misses.
+    if depth.X<=0 or depth.Y<=0 or depth.Z<=0 then return 0 end
     if depth.X<=depth.Y and depth.X<=depth.Z then return depth.X,Vector3.xAxis*(d.X<0 and -1 or 1) end
     if depth.Y<=depth.Z then return depth.Y,Vector3.yAxis*(d.Y<0 and -1 or 1) end
     return depth.Z,Vector3.zAxis*(d.Z<0 and -1 or 1)
 end
 
-local function sphereCorrection(s,p,sweep)
-    local radius=s.half.X+0.012
-    local d=p.x-s.frame.Position
-    if sweep then
+local function sphereCorrection(p,center,previous,radius)
+    local d=p.x-center
+    if previous then
         -- Relative segment vs sphere. Keep a fast moving sphere from passing
         -- through a stationary vertex between two solver steps.
-        local start=p.old-s.previous.Position
+        local start=p.old-previous
         local v=d-start
         local dot=start:Dot(v)
         local c=start:Dot(start)-radius*radius
@@ -86,15 +97,16 @@ local function sphereCorrection(s,p,sweep)
     if length<radius then return (length>1e-7 and d.Unit or Vector3.yAxis)*(radius-length) end
 end
 
-local function boxCorrection(s,p,sweep)
-    local h=s.half+Vector3.one*0.012
-    local d=s.frame:PointToObjectSpace(p.x)
-    if sweep then
-        local start=s.previous:PointToObjectSpace(p.old)
+local axes={Vector3.xAxis,Vector3.yAxis,Vector3.zAxis}
+
+local function boxCorrection(p,frame,previous,h)
+    local d=frame:PointToObjectSpace(p.x)
+    if previous then
+        local start=previous:PointToObjectSpace(p.old)
         local v=d-start
         local enter,leave,normal=0,1,nil
         -- Segment in the moving box's local frame, linear between endpoints.
-        for _,axis in {Vector3.xAxis,Vector3.yAxis,Vector3.zAxis} do
+        for _,axis in axes do
             local speed=axis:Dot(v)
             local pos=axis:Dot(start)
             local extent=axis:Dot(h)
@@ -111,33 +123,30 @@ local function boxCorrection(s,p,sweep)
                 if enter>leave then return nil end
             end
         end
-        if normal then return s.frame:VectorToWorldSpace(normal*(-normal:Dot(v)*(1-enter))) end
+        if normal then return frame:VectorToWorldSpace(normal*(-normal:Dot(v)*(1-enter))) end
     end
     local depth,normal=boxDepth(d,h)
-    if depth>0 then return s.frame:VectorToWorldSpace(normal*depth) end
+    if depth>0 then return frame:VectorToWorldSpace(normal*depth) end
 end
 
 local function pointContacts(sim,s,sweep)
-    local correction=s.box and boxCorrection or sphereCorrection
+    -- Shape transforms and padded extents stay fixed during this pass.
+    local correction,pose,extent,previous
+    if s.box then
+        correction,pose,extent=boxCorrection,s.frame,s.half+Vector3.one*0.012
+        if sweep then previous=s.previous end
+    else
+        correction,pose,extent=sphereCorrection,s.frame.Position,s.half.X+0.012
+        if sweep then previous=s.previous.Position end
+    end
     for _,p in sim.points do
         if p.pin==1 then continue end
-        local delta=correction(s,p,sweep)
+        local delta=correction(p,pose,previous,extent)
         if delta then
             p.x+=delta
             sim.contacts+=1
         end
     end
-end
-
-local function penetration(p,shapes)
-    local maximum=0
-    for _,s in shapes do
-        local depth
-        if s.box then depth=boxDepth(s.frame:PointToObjectSpace(p.x),s.half)
-        else depth=s.half.X-(p.x-s.frame.Position).Magnitude end
-        maximum=math.max(maximum,depth)
-    end
-    return maximum
 end
 
 local function segment(a,b)
@@ -158,8 +167,6 @@ local function closest(a,b,c)
     if p:Dot(p)>q:Dot(q) then p=q end
     return p:Dot(p)<r:Dot(r) and p or r
 end
-
-local axes={Vector3.xAxis,Vector3.yAxis,Vector3.zAxis}
 
 -- Separating axes of an oriented box and a triangle. Return the shallowest
 -- outward support plane in box space or nil as soon as one axis separates.
@@ -202,7 +209,15 @@ local function faceContacts(sim,s)
             if not normal then continue end
         else
             local d=closest(a,b,c)
-            if d.Magnitude>=h.X or d.Magnitude<1e-8 then continue end
+            if d.Magnitude>=h.X then continue end
+            if d.Magnitude<1e-8 then
+                -- At the center there is no radial direction. Preserve
+                -- the previous side, using winding for a coplanar start.
+                d=(b-a):Cross(c-a)
+                if d:Dot(d)<=1e-14 then continue end
+                local x,y,z=face[1].old,face[2].old,face[3].old
+                if (x-s.previous.Position):Dot((y-x):Cross(z-x))<0 then d=-d end
+            end
             normal,extent=d.Unit,h.X
         end
         for _,p in face do
@@ -277,6 +292,27 @@ local function separated(s,bounds,sweep,faces)
         h=Vector3.one*(s.half.X+boundsSkin+(sweep and scale*0.01 or 0))
     end
     return lo.X>h.X or lo.Y>h.Y or lo.Z>h.Z or hi.X< -h.X or hi.Y< -h.Y or hi.Z< -h.Z
+end
+
+-- Stats never move vertices, so both lists can share one current bound.
+local function penetration(points,shapes,bounds)
+    local maximum=0
+    for _,s in shapes do
+        if bounds and separated(s,bounds,false,false) then continue end
+        if s.box then
+            local frame,h=s.frame,s.half
+            for _,p in points do
+                local d=h-frame:PointToObjectSpace(p.x):Abs()
+                maximum=math.max(maximum,math.min(d.X,d.Y,d.Z))
+            end
+        else
+            local center,radius=s.frame.Position,s.half.X
+            for _,p in points do
+                maximum=math.max(maximum,radius-(p.x-center).Magnitude)
+            end
+        end
+    end
+    return maximum
 end
 
 local function primitives(sim,shapes,sweep,resolve)
@@ -366,8 +402,18 @@ local function selfCollide(sim)
         local hi=(a.x:Max(b.x,c.x)+pad)/cell
         local size=hi-lo
         if size.X>12 or size.Y>12 or size.Z>12 then
-            -- Bound grid traversal for an unusually stretched triangle.
-            for _,p in sim.points do separate(sim,p,a,b,c,u,v,n,old) end
+            -- Group membership is fixed after welding. Index once on the first
+            -- oversized face, preserving point order for in-place corrections.
+            if not a.group.points then
+                for _,p in sim.points do
+                    local group=p.group
+                    if group then
+                        group.points=group.points or {}
+                        table.insert(group.points,p)
+                    end
+                end
+            end
+            for _,p in a.group.points do separate(sim,p,a,b,c,u,v,n,old) end
             continue
         end
         for i=math.floor(lo.X),math.floor(hi.X) do

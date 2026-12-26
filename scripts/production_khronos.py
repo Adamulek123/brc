@@ -6,8 +6,8 @@ import json
 import re
 import struct
 import tempfile
-import urllib.parse
 import urllib.request
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +20,7 @@ def check(ok, reason):
         raise ValueError(reason)
 
 
-def pack_glb(read, name):
+def pack_glb(read, name, *, jpeg_only=False):
     """Wrap one pinned glTF buffer and its original PNG/JPEG streams."""
     doc = json.loads(read(name + ".gltf"))
     (buffer,) = doc["buffers"]
@@ -31,9 +31,15 @@ def pack_glb(read, name):
         payload = read(uri)
         data.extend(b"\0" * (-len(data) % 4))
         image["bufferView"] = len(doc["bufferViews"])
-        image["mimeType"] = {".png": "image/png", ".jpg": "image/jpeg"}[
-            Path(uri).suffix.lower()
-        ]
+        if jpeg_only:
+            check(
+                image["mimeType"] == "image/jpeg" and payload.startswith(b"\xff\xd8"),
+                "Expected JPEG source",
+            )
+        else:
+            image["mimeType"] = {".png": "image/png", ".jpg": "image/jpeg"}[
+                Path(uri).suffix.lower()
+            ]
         doc["bufferViews"].append(
             {"buffer": 0, "byteOffset": len(data), "byteLength": len(payload)}
         )
@@ -48,6 +54,28 @@ def pack_glb(read, name):
         "<4sIII4s", b"glTF", 2, 28 + len(body) + len(data), len(body), b"JSON"
     )
     return b"".join([header, body, struct.pack("<I4s", len(data), b"BIN\0"), data])
+
+
+def scene_triangles(doc, *, reject_instancing=False):
+    """Count triangle instances in the active scene, including nested nodes."""
+    total = 0
+    pending = list(doc["scenes"][doc.get("scene", 0)]["nodes"])
+    while pending:
+        node = doc["nodes"][pending.pop()]
+        pending.extend(node.get("children", []))
+        if reject_instancing and "EXT_mesh_gpu_instancing" in node.get(
+            "extensions", {}
+        ):
+            raise ValueError("Unsupported instancing")
+        if "mesh" not in node:
+            continue
+        for prim in doc["meshes"][node["mesh"]]["primitives"]:
+            check(prim.get("mode", 4) == 4, "expected triangles")
+            idx = prim.get("indices", prim["attributes"]["POSITION"])
+            count = doc["accessors"][idx]["count"]
+            check(count % 3 == 0, "incomplete triangle")
+            total += count // 3
+    return total
 
 
 def inspect_glb(raw):
@@ -65,21 +93,8 @@ def inspect_glb(raw):
         "external or missing image",
     )
 
-    def triangles(node_id):
-        node = doc["nodes"][node_id]
-        total = sum(triangles(i) for i in node.get("children", []))
-        if "mesh" in node:
-            for prim in doc["meshes"][node["mesh"]]["primitives"]:
-                check(prim.get("mode", 4) == 4, "expected triangles")
-                idx = prim.get("indices", prim["attributes"]["POSITION"])
-                count = doc["accessors"][idx]["count"]
-                check(count % 3 == 0, "incomplete triangle")
-                total += count // 3
-        return total
-
-    roots = doc["scenes"][doc.get("scene", 0)]["nodes"]
     return {
-        "triangles": sum(triangles(i) for i in roots),
+        "triangles": scene_triangles(doc),
         "materials": len(doc["materials"]),
         "images": len(doc["images"]),
         "formats": sorted({i["mimeType"] for i in doc["images"]}),
@@ -112,11 +127,32 @@ def acquire(revision, row):
             re.fullmatch(r"[a-zA-Z0-9._-]+", uri) and uri not in (".", ".."),
             "invalid component",
         )
-        return download(
-            f"{base}/glTF/{urllib.parse.quote(uri)}", row["components"][uri]
-        )
+        return download(f"{base}/glTF/{uri}", row["components"][uri])
 
     return pack_glb(read, name)
+
+
+def check_metadata(row, raw):
+    for field, value in inspect_glb(raw).items():
+        check(value == row[field], f"Metadata mismatch for {row['id']} field {field}")
+
+
+def verify_cached(path, row, fetch, rebuild, validate=check_metadata):
+    if path.is_file() and path.stat().st_size == row["bytes"]:
+        raw = path.read_bytes()
+        if matches(raw, row):
+            validate(row, raw)
+            return
+        del raw
+    check(fetch, f"Missing or modified {path}. Run with --fetch")
+    raw = rebuild(row)
+    check(matches(raw, row), f"Packed hash mismatch for {row['id']}")
+    validate(row, raw)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        staged = Path(temp) / path.name
+        staged.write_bytes(raw)
+        staged.replace(path)
 
 
 def verify(fetch=False):
@@ -143,25 +179,7 @@ def verify(fetch=False):
             and row["id"] == identifier,
             "invalid metadata",
         )
-        raw = (
-            path.read_bytes()
-            if path.is_file() and path.stat().st_size == row["bytes"]
-            else b""
-        )
-        replace = not matches(raw, row)
-        if replace:
-            check(fetch, f"Missing or modified {path}. Run with --fetch")
-            raw = acquire(revision, row)
-            check(matches(raw, row), f"Packed hash mismatch for {name}")
-        for k, v in inspect_glb(raw).items():
-            check(v == row[k], f"Metadata mismatch for {name} field {k}")
-        if replace:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=path.parent) as temp:
-                staged = Path(temp) / path.name
-                staged.write_bytes(raw)
-                staged.replace(path)
-        del raw
+        verify_cached(path, row, fetch, partial(acquire, revision))
     return rows
 
 

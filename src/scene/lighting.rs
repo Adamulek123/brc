@@ -24,6 +24,7 @@ fn inverse(target: u8) -> u8 {
 const COUNT: usize = 32;
 const WIDTHS: usize = 19;
 const BINS: usize = 256;
+const STEP: usize = BINS / COUNT;
 type Table = [[u8; BINS]; WIDTHS];
 type Lobes = [[u8; 5]; 3];
 
@@ -64,17 +65,17 @@ fn solve(colors: [[u8; 3]; COUNT], visible: &[usize], table: &Table) -> ([u8; 3]
     // overlapping glints don't add excess energy to a broad reflection.
     for refine in [false, true] {
         for lobe in &mut lobes {
-            let adjust = |residual: &mut [[f32; 3]; COUNT],
-                          [phase, w, r, g, b]: [u8; 5],
-                          sign: f32| {
-                for &j in visible {
-                    let k = table[w as usize][(phase as usize + 256 - j * 8) % BINS] as f32 * sign
-                        / 255.;
-                    for (x, gain) in residual[j].iter_mut().zip([r, g, b]) {
-                        *x += k * gain as f32;
+            let adjust =
+                |residual: &mut [[f32; 3]; COUNT], [phase, w, r, g, b]: [u8; 5], sign: f32| {
+                    for &j in visible {
+                        let k = table[w as usize][(phase as usize + BINS - j * STEP) % BINS] as f32
+                            * sign
+                            / 255.;
+                        for (x, gain) in residual[j].iter_mut().zip([r, g, b]) {
+                            *x += k * gain as f32;
+                        }
                     }
-                }
-            };
+                };
             if refine {
                 if lobe[2..] == [0; 3] {
                     continue;
@@ -82,8 +83,7 @@ fn solve(colors: [[u8; 3]; COUNT], visible: &[usize], table: &Table) -> ([u8; 3]
                 adjust(&mut residual, *lobe, 1.);
             }
             let intensity = |j: usize| residual[j].iter().map(|&x| x.max(0.) as u32).sum::<u32>();
-            let peak = *visible.iter().max_by_key(|&&j| intensity(j)).unwrap();
-            if intensity(peak) < 36 {
+            if visible.iter().copied().map(intensity).max().unwrap() < 36 {
                 if refine {
                     *lobe = [0; 5];
                     continue;
@@ -96,7 +96,7 @@ fn solve(colors: [[u8; 3]; COUNT], visible: &[usize], table: &Table) -> ([u8; 3]
                     let mut norm = 0.;
                     let mut dot = [0.; 3];
                     for &j in visible {
-                        let k = kernel[(phase - j * 8) % BINS] as f32 / 255.;
+                        let k = kernel[(phase - j * STEP) % BINS] as f32 / 255.;
                         norm += k * k;
                         for (d, x) in dot.iter_mut().zip(residual[j]) {
                             *d += k * x;
@@ -117,11 +117,11 @@ fn solve(colors: [[u8; 3]; COUNT], visible: &[usize], table: &Table) -> ([u8; 3]
             };
             if !refine {
                 for &j in visible {
-                    trial(j * 8 + 256, &mut best, lobe);
+                    trial(j * STEP + BINS, &mut best, lobe);
                 }
             }
-            let center = lobe[0] as usize + 256;
-            for phase in center - 4..=center + 4 {
+            let center = lobe[0] as usize + BINS;
+            for phase in center - STEP / 2..=center + STEP / 2 {
                 if phase != center || refine {
                     trial(phase, &mut best, lobe);
                 }
@@ -300,5 +300,5 @@ fn recover_glossy_reflection_across_orbit_seam() {
     let [angle, width, r, g, b] = lobes[0];
     assert_eq!((angle, width), (255, 4));
     assert!(r >= 253 && (125..=129).contains(&g) && b == 0);
-    assert_eq!(lobes[1], [0; 5]);
+    assert_eq!(lobes[1..], [[0; 5]; 2]);
 }

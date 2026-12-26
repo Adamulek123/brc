@@ -34,7 +34,6 @@ struct Request {
     assets: Vec<Entry>,
     #[serde(flatten)]
     limits: Costs,
-    #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     plan: bool,
@@ -44,7 +43,6 @@ struct Request {
     budget_only: bool,
     #[serde(default)]
     collision_boxes: bool,
-    #[serde(default)]
     lod_distance: Option<f32>,
 }
 
@@ -128,7 +126,7 @@ fn plan(req: &Request) -> Result<(Vec<Source>, Vec<Group>)> {
         let mut placements = Vec::new();
         for p in &entry.placements {
             ensure!(
-                (3..=4).contains(&p.len()) && p.iter().all(|v| v.abs() <= 1_000_000.),
+                p.iter().all(|v| v.abs() <= 1_000_000.),
                 "assets[{i}] expects finite [x,y,z] or [x,y,z,yawDegrees] in range"
             );
             placements.push([p[0], p[1], p[2], p.get(3).copied().unwrap_or(0.)]);
@@ -256,7 +254,7 @@ fn rebalance(req: &Request, sources: &[Source], demand: &[Costs], actual: Costs)
         .iter()
         .enumerate()
         .map(|(i, s)| Costs {
-            triangles: (triangles[i] / s.copies).clamp(16, 6000),
+            triangles: (triangles[i] / s.copies).clamp(16, PROFILE.triangles),
             parts: (parts[i] / s.copies).min(PROFILE.parts),
             texture_bytes: textures[i].min(PROFILE.texture_bytes),
             packet_bytes: packets[i].min(PROFILE.packet_bytes),
@@ -296,8 +294,7 @@ fn build(
                 "resource_passed":result["resource_passed"],"gate_passed":result["gate_passed"],
                 "selected":result["selected"].take()});
             if !row["selected"].is_null() {
-                let selected = &row["selected"];
-                let actual = &selected["actual"];
+                let actual = &row["selected"]["actual"];
                 let demand = Costs {
                     triangles: actual["triangles"].as_u64().context("missing triangles")?,
                     parts: actual["mesh_parts"].as_u64().context("missing parts")?,
@@ -329,9 +326,9 @@ fn build(
             report["next"] = json!(
                 "Inspect the failed asset fits. Repair, split, or change the scene allocation explicitly."
             );
-            if !visual {
+            if resources && !visual {
                 // A failed visual candidate has no packet for cross-asset resource measurement.
-                report["resource_passed"] = if resources { Value::Null } else { json!(false) };
+                report["resource_passed"] = Value::Null;
             }
             break;
         }
@@ -368,7 +365,6 @@ fn build(
 
 pub(crate) fn run(request: &Value) -> Result<Value> {
     let start = Instant::now();
-    ensure!(request.is_object(), "pack requires an object");
     let entries = request["assets"]
         .as_array()
         .context("pack requires assets")?;
@@ -409,7 +405,7 @@ pub(crate) fn run(request: &Value) -> Result<Value> {
     if req.plan {
         report["plan"] = json!({"assets":sources.iter().enumerate().map(|(i,s)|json!({
             "asset":i+1,"input":s.input,"copies":s.copies,"weight":s.weight})).collect::<Vec<_>>(),
-            "max_fits":2*sources.len(),"profile":"mobile","max_triangles_per_asset":6000});
+            "max_fits":2*sources.len(),"profile":"mobile","max_triangles_per_asset":PROFILE.triangles});
         return Ok(report);
     }
     let dir = output_dir(req.name.clone())?;

@@ -16,6 +16,16 @@ The compiler transfers shading from the original mesh to eligible opaque texels 
 
 Adaptive glass can report `glass_specular_proxy`. For eligible transmitting surfaces this uses the metalness channel to approximate the share of light reflected instead of diffusely scattered. The generated value is a rendering approximation. Do not interpret it as the source metalness or accurate refraction.
 
+## Review adaptive decisions
+
+The mobile optimizer makes these decisions from the source geometry and materials. The independent camera views and reference images are used only for evaluation.
+
+- **Cutout glass.** `reflective_cutout` reserves alpha for the holes in a masked sheet. The surviving pixels reflect light and can hide objects behind the pane. Check against a background that matters to the scene. Clear sheets and tinted volumes use separate approximations for reflected light and absorption. Curved glass can still look too bright.
+- **Hollow glass.** `selected.decisions.hollow_glass` and the `hollow_glass_proxy` issue identify a clear, round vessel with separate inner and outer wall shading. This changes tint and opacity through the cavity and foot while retaining the geometry. Inspect the rim from above, look through the side at an object behind the glass and check the foot against light and dark backgrounds. Refraction and internal reflections remain approximations.
+- **Repeated fabric.** `periodic_texture` preserves the phase of a repeated pattern across triangle edges. An eligible single-material opaque sheen mesh can also report `periodic_surface_fit` when the optimizer redistributes triangles over the surface. Ambiguous overlapping charts skip the surface fit. Check `sheen_roughness_only` and `ignored_occlusion` for lost layer color or an independently mapped occlusion texture.
+- **Coated metal.** The optimizer redistributes some colored metal response to approximate the neutral coat reflection. It can soften unresolved normal detail. A single roughness value cannot reproduce both highlights independently.
+- **Small attachments.** The reducer compares projected area loss before accepting extra anchors. Raised labels and their backing faces keep dedicated constraints because even a small change in depth can hide lettering. Check those details close up.
+
 Static GLBs also support [adaptive fitting and independent quality search](quality-search.md). Use these when preserving small features matters more than a single fast conversion.
 
 Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The deliverable is an insertable Roblox module. Use a glTF optimizer if you need a smaller GLB. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.

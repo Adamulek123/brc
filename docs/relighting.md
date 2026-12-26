@@ -102,7 +102,9 @@ text(await profile({studio_id:ownedId,session:runId,root,run:"phone",
     presets:["samsung_galaxy_a06","iphone_17_pro","amazon_fire_hd10_2023","default"]}))
 ```
 
-The helper checks the owned file and hash, starts and stops Play per preset, saves raw JSON and restores the default simulator. Always close the owned session in a finally block with `pwsh -File scripts/client-session.ps1 Stop -RunId <id>`. Run `python scripts/score_relight_client.py phone lighting` to produce `client-scores.json`. To test a subset, pass the same preset names after the two run names. All exports in the source plan must be present.
+The helper checks the owned file and hash, starts and stops Play per preset, saves the raw trials with the preset and place SHA-256, and restores the default simulator. Always close the owned session in a finally block with `pwsh -File scripts/client-session.ps1 Stop -RunId <id>`.
+
+Run `python scripts/score_relight_client.py phone lighting` to produce `client-scores.json`. To test a subset, pass the same preset names after the two run names. All exports in the source plan must be present. Older captures lack the preset and place hash. Rebuild the probe with `client_probe.py --relight` under a fresh name and recapture those trials.
 
 Each measurement mounts the package twice, removes the first copy and moves the camera through a full orbit while seeking the clip. After 30 warmup frames, 120 PreRender intervals measure frame pacing. The step timer covers camera assignment and scene seeking only. The gate requires every p95 interval to fit 30 fps and the p95 script step to fit 60 Hz. Review cold and repeat mount time separately. Startup and initialization order can dominate the first mount. Process memory snapshots include unrelated allocations and garbage collection.
 

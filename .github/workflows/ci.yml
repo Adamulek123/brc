@@ -61,17 +61,26 @@ jobs:
           echo 'CARGO_PROFILE_RELEASE_LTO=off' >> "$GITHUB_ENV"
           echo 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> "$GITHUB_ENV"
           echo 'CARGO_PROFILE_RELEASE_OPT_LEVEL=0' >> "$GITHUB_ENV"
+          # Speed up fixture hashing and PNG round trips in smoke tests.
+          mkdir -p .cargo
+          for crate in sha2 png fdeflate flate2 miniz_oxide zlib-rs; do
+            printf '\n[profile.release.package.%s]\nopt-level = 2\n' "$crate" >> .cargo/config.toml
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            echo 'CARGO_PROFILE_RELEASE_INCREMENTAL=true' >> "$GITHUB_ENV"
+          fi
       - name: Validate release tag against Cargo version
         if: startsWith(github.ref, 'refs/tags/v')
         run: python -c "import os, sys; sys.path.insert(0, 'scripts'); from release import TAG; sys.exit(0 if TAG == os.environ['GITHUB_REF_NAME'] else 'Expected ' + TAG)"
       - name: Install Rust and run offline Python checks in parallel
         shell: bash
         run: |
-          # Only the detail review needs NumPy and Pillow. Allow the other
+          # Install NumPy and Pillow for the image checks. Allow the other
           # fixture checks to run while pip and rustup download their inputs.
           (
             set -e
             python -m pip install --disable-pip-version-check --no-compile numpy pillow
+            python scripts/test_generators.py
             python scripts/test_detail_review.py
           ) &
           details=$!
@@ -80,24 +89,57 @@ jobs:
             python scripts/test_mobile_suite.py
             python scripts/test_production.py
             python scripts/test_quality_fit.py
+            python scripts/test_unseen_suite.py
             python scripts/test_edge_client.py
             python scripts/test_phone_probe.py
             python scripts/showcase_page.py --check
           ) &
           checks=$!
           status=0
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --no-self-update || status=$?
+          install_rust() {
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --no-self-update || return 1
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              cargo clippy --version && "$(rustup which clippy-driver)" --version
+            fi
+          }
+          if ! install_rust; then
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              # An interrupted extraction can leave rustup reporting success with
+              # missing Clippy binaries. Retry only setup in a clean toolchain home.
+              echo "::warning::Incomplete Rust installation. Retrying once in a fresh directory."
+              RUSTUP_HOME=$(mktemp -d "$RUNNER_TEMP/rustup.XXXXXXXX")
+              export RUSTUP_HOME
+              echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+              install_rust || status=$?
+            else
+              status=1
+            fi
+          fi
           wait "$checks" || status=$?
           wait "$details" || status=$?
           exit "$status"
       - run: cargo fmt --check
+        shell: bash
+      # Keep one rustc snapshot per Windows smoke profile and dependency set.
+      # rustc checks source changes. Cargo still builds and links the kit here.
+      - name: Cache Windows incremental compilation on main
+        if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: &incremental-cache
+          key: incremental-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
+          path: target/release/incremental
+      - name: Restore Windows incremental compilation without writing a branch cache
+        if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name != 'push'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: *incremental-cache
       # Populate only after a green main smoke run. Keep BRC outputs and kits out.
       - name: Cache smoke dependencies on main
         if: env.FULL != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with: &smoke-cache
-          key: smoke-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
-          path: |
+        with:
+          # A main cache is immutable. Rotate it when the smoke-only Cargo overrides change.
+          key: &smoke-key smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
+          path: &smoke-paths |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
             target/release/build
@@ -109,11 +151,35 @@ jobs:
       - name: Reuse smoke dependencies without writing a branch cache
         if: env.FULL != 'true' && github.event_name != 'push'
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with: *smoke-cache
+        with:
+          key: *smoke-key
+          path: *smoke-paths
+          # Let locked Cargo reuse unchanged crates on a miss. Only main writes,
+          # and it still builds each new dependency set from an empty target.
+          restore-keys: smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-
       - run: cargo clippy --release --all-targets --locked -- -D warnings
+        shell: bash
       - run: cargo test --release --locked
-      - run: cargo build --release --locked --bin brc
-      - run: python scripts/package.py
+        shell: bash
+      - run: python scripts/test_bench.py
+      - run: python scripts/test_drivers.py
+      - run: python scripts/test_gallery.py
+      - run: python scripts/test_lighting.py
+      - run: python scripts/test_pages.py
+      - run: python scripts/test_capture_cache.py
+      - run: node tests/test-managed.js
+      - name: Test Windows session ownership with simulated Studio processes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'session-test'
+          New-Item -ItemType File -Force "$env:LOCALAPPDATA/Roblox/Versions/stub/RobloxStudioBeta.exe" | Out-Null
+          ./tests/test-session.ps1
+      - name: Test source install and keep its target/dist kit for installer and release checks
+        shell: bash
+        run: python scripts/test_first_run.py
+      - name: Install prebuilt kit without developer tools and convert a GLB
+        run: python scripts/test_bootstrap.py target/dist
       - name: Install Windows ZIP
         if: runner.os == 'Windows'
         run: |
@@ -172,6 +238,10 @@ jobs:
         if: env.FULL == 'true'
         shell: bash
         run: '"$BLENDER" --background --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_production_views.py'
+      - name: Check Blender export and material regressions
+        if: env.FULL == 'true'
+        shell: bash
+        run: '"$BLENDER" -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_blender_export.py'
       - name: Check installed bridge and native import against Blender
         if: env.FULL == 'true'
         run: python scripts/test_blend.py ${{ matrix.exe }} --stress
@@ -200,7 +270,14 @@ jobs:
           python scripts/production_khronos.py --fetch
           python scripts/production_polyhaven.py --fetch
           python scripts/edge_suite.py ${{ matrix.exe }} target/production --automatic --production > target/production.log || { tail -50 target/production.log; exit 1; }
-          python scripts/check_visual_release.py target/production/report.json
+          "$BLENDER" -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/edge_render.py -- target/production target/details --size 768 --samples 48 --only ph-drill-press-01 khronos-stainedglasslamp > target/details.log || { tail -50 target/details.log; exit 1; }
+          python scripts/check_visual_release.py target/production/report.json --details target/details
+      - name: Check 30 additional production props against reviewed failures
+        if: env.FULL == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/unseen_suite.py ${{ matrix.exe }} target/props --fetch --regression > target/props.log || { tail -50 target/props.log; exit 1; }
+          tail -10 target/props.log
       - name: Save benchmark reports including measured failures
         if: always() && env.FULL == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -212,6 +289,8 @@ jobs:
             target/mobile.json
             target/automatic.json
             target/production/report.json
+            target/props/report.json
+            target/details/regions.json
           if-no-files-found: warn
           retention-days: 7
       - name: Save unsigned test kit
