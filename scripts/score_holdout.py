@@ -4,11 +4,11 @@ import argparse
 import hashlib
 import json
 import re
-import subprocess
 import time
 from pathlib import Path
 
 from holdout import directory, prepare
+from test_worker import text_worker
 
 
 def verify(folder, source):
@@ -75,14 +75,7 @@ def score(split, name, prefix, binary, fresh=False, direct_glb=False, hybrid=Fal
     started = time.monotonic()
     errors, failures, metrics = [], [], []
     retries = 0
-    with subprocess.Popen(
-        [str(Path(binary).resolve()), "--worker"],
-        cwd=work,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        encoding="utf8",
-    ) as p:
+    with text_worker(binary, cwd=work) as p:
         for i in range(len(sources)):
             folder = root / str(i)
             if not verify(folder, sources[i]):
@@ -111,9 +104,6 @@ def score(split, name, prefix, binary, fresh=False, direct_glb=False, hybrid=Fal
                 metrics.append(result["comparison"]["metrics"])
                 if row["exit"]:
                     failures.append([i, metrics[-1]])
-        p.stdin.close()
-        if p.wait():
-            raise RuntimeError("worker failed")
     summary = {
         "pool": "fresh" if fresh else "original",
         "input": "hybrid" if hybrid else "glb" if direct_glb else "stage",

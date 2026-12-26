@@ -11,7 +11,7 @@ import numpy as np
 from angles import capture, check_sources, matte, reference_image
 from runtime_probe import assemble_modules, run
 from test_scene import verify
-from test_worker import ask
+from test_worker import ask, text_worker
 
 SUN = {
     "soft": [12, 72, 0.5],
@@ -93,86 +93,75 @@ def build(name, models, direct=False, direct_blend=False):
         sources.append(path)
     modules = []
     jobs = []
-    with subprocess.Popen(
-        [str(Path("target/release/brc").resolve()), "--worker"],
-        text=True,
-        encoding="utf-8",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as w:
-        try:
-            requests = []
-            for i, path in enumerate(sources):
-                for tier in TIERS:
-                    label = f"R{i}{tier}"
-                    req = {
-                        "input": str(path),
-                        "name": name + "-" + label,
-                        "relightable": True,
-                        "mobile": tier == "mobile",
-                    }
-                    if i == 0:
-                        req["frames"] = "1:25:24"
-                        if direct_blend:
-                            req["direct_blend"] = True
-                    elif direct:
-                        req["direct_glb"] = True
-                    requests.append(req)
-            if direct:
-                compiled = []
-                for start in range(0, len(requests), 64):
-                    group = requests[start : start + 64]
-                    batch = src / f"R{start // 2}-batch.json"
-                    payload = (
-                        {"profiles": group[:2], "direct_glbs": group[2:]}
-                        if start == 0
-                        else group
-                    )
-                    batch.write_text(json.dumps(payload))
-                    response = ask(w, {"batch": str(batch)})
-                    assert response["shared_evaluation"] == (start == 0)
-                    assert len(response["jobs"]) == len(group)
-                    compiled.extend(response["jobs"])
-            for i, path in enumerate(sources):
-                pair = slice(2 * i, 2 * i + 2)
-                results = (
-                    compiled[pair]
-                    if direct
-                    else [ask(w, req) for req in requests[pair]]
+    with text_worker("target/release/brc") as w:
+        requests = []
+        for i, path in enumerate(sources):
+            for tier in TIERS:
+                label = f"R{i}{tier}"
+                req = {
+                    "input": str(path),
+                    "name": name + "-" + label,
+                    "relightable": True,
+                    "mobile": tier == "mobile",
+                }
+                if i == 0:
+                    req["frames"] = "1:25:24"
+                    if direct_blend:
+                        req["direct_blend"] = True
+                elif direct:
+                    req["direct_glb"] = True
+                requests.append(req)
+        if direct:
+            compiled = []
+            for start in range(0, len(requests), 64):
+                group = requests[start : start + 64]
+                batch = src / f"R{start // 2}-batch.json"
+                payload = (
+                    {"profiles": group[:2], "direct_glbs": group[2:]}
+                    if start == 0
+                    else group
                 )
-                for tier, result in zip(TIERS, results, strict=True):
-                    label = f"R{i}{tier}"
-                    folder, packet = verify(result)
-                    assert (
-                        "lighting" not in packet
-                        and result["light_probes"] == 0
-                        and result["lamps"] == (4 if i == 0 else 0)
-                    )
-                    assert result["profile"] == (
-                        "mobile" if tier == "mobile" else "relightable"
-                    )
-                    stage = json.loads((folder / "stage/scene.brcstage").read_bytes())
-                    pivot = (
-                        np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
-                        @ np.array(stage["basis"])[:3, :3].T
-                    )
-                    modules.append((folder, label))
-                    jobs.append(
-                        {
-                            "module": label,
-                            "key": result["studio_key"],
-                            "pivot": pivot.flatten().tolist(),
-                            "tier": tier,
-                            "model": path.stem,
-                            "rig": i == 0,
-                            "scale": stage["scale"] if i == 0 else 1,
-                            "steps": steps_for(i == 0),
-                        }
-                    )
-        finally:
-            w.stdin.close()
-    if w.returncode:
-        raise RuntimeError(f"worker exited with {w.returncode}")
+                batch.write_text(json.dumps(payload))
+                response = ask(w, {"batch": str(batch)})
+                assert response["shared_evaluation"] == (start == 0)
+                assert len(response["jobs"]) == len(group)
+                compiled.extend(response["jobs"])
+        for i, path in enumerate(sources):
+            pair = slice(2 * i, 2 * i + 2)
+            results = (
+                compiled[pair]
+                if direct
+                else [ask(w, req) for req in requests[pair]]
+            )
+            for tier, result in zip(TIERS, results, strict=True):
+                label = f"R{i}{tier}"
+                folder, packet = verify(result)
+                assert (
+                    "lighting" not in packet
+                    and result["light_probes"] == 0
+                    and result["lamps"] == (4 if i == 0 else 0)
+                )
+                assert result["profile"] == (
+                    "mobile" if tier == "mobile" else "relightable"
+                )
+                stage = json.loads((folder / "stage/scene.brcstage").read_bytes())
+                pivot = (
+                    np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]])
+                    @ np.array(stage["basis"])[:3, :3].T
+                )
+                modules.append((folder, label))
+                jobs.append(
+                    {
+                        "module": label,
+                        "key": result["studio_key"],
+                        "pivot": pivot.flatten().tolist(),
+                        "tier": tier,
+                        "model": path.stem,
+                        "rig": i == 0,
+                        "scale": stage["scale"] if i == 0 else 1,
+                        "steps": steps_for(i == 0),
+                    }
+                )
     assemble_modules(modules[0][0], out, modules)
     place = out / "Benchmark.rbxlx"
     place.write_bytes(
