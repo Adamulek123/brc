@@ -4,26 +4,30 @@
 
 The top row shows the original GLBs. The bottom row reconstructs each Roblox module in Blender Cycles using the same camera, scale and lights. Look at the helmet plaque, hydrant chains and drill controls. The large shapes survive the reduction better than the small details.
 
-| Model | Source triangles | BRC triangles | Direct BRC | Blender then BRC | gltfpack then BRC |
-|---|---:|---:|---:|---:|---:|
-| Flight helmet | 94,722 | 5,993 | **802 ms** | 3,151 ms | 945 ms |
-| Hydrants | 86,316 | 5,826 | **438 ms** | 2,073 ms | 461 ms |
-| Strawberry cake | 27,054 | 5,994 | **267 ms** | 1,441 ms | 379 ms |
-| Drill press | 58,526 | 5,978 | 847 ms | 1,635 ms | **377 ms** |
-
-Each direct build used 1 MiB of decoded RGBA maps. This excludes mipmaps, geometry and runtime overhead. The shared policy allowed 6,000 triangles, 24 mesh parts, 1,310,720 texture bytes and 3,200,000 packet bytes.
+The helmet plaque loses its lettering and parts of the hydrant chains disappear. These details occupy too few pixels to dominate a whole-model comparison.
 
 ### Timing
 
-We timed three fresh Windows process runs per workflow and model, rotating the order. The table shows medians. Direct BRC was 1.93× to 5.40× faster than running Blender Decimate first. On the drill press, preprocessing with gltfpack made the whole workflow 2.24× faster than direct BRC. These numbers compare complete module workflows. Every route uses BRC to produce the final module.
+![Build times, peak memory and output triangles for four workflows](workflows.svg)
 
-The clock includes startup, optional simplification to a 6,000-triangle target and GLB export, then `brc optimize MODEL.glb --target roblox-mobile --brief --json` through process exit. The OS file cache and host load were uncontrolled. Each build uses its own working directory. We checked module hashes across trials and separately scored all 12 against the original inputs. All passed five independent silhouette and base-color views. Only the four direct builds shown above had their lighting checked here. [Samples, hashes and view scores](../measurements/readme-windows.json).
+| Model | Original triangles | BRC triangles | BRC | BRC fast draft | gltfpack + BRC | Blender Decimate + BRC |
+|---|---:|---:|---:|---:|---:|---:|
+| Flight helmet | 94,722 | 5,993 | 987 ms | 970 ms | 1,146 ms | 3,729 ms |
+| Hydrants | 86,316 | 5,678 | 574 ms | 405 ms | 564 ms | 2,365 ms |
+| Strawberry cake | 27,054 | 5,994 | 330 ms | 251 ms | 435 ms | 1,872 ms |
+| Drill press | 58,526 | 5,993 | 876 ms | 741 ms | 499 ms | 2,292 ms |
+
+On these four assets, fast mode cut the sum of median times by 14.5%. The helmet saved only 17 ms. For the drill press, preprocessing with gltfpack was faster than either direct conversion. The extra stage includes a GLB export. Every workflow ends with a BRC module.
+
+Each default build used 1 MiB of decoded RGBA maps. The common limits were 6,000 triangles, 24 mesh parts, 1,310,720 decoded map bytes and 3,200,000 packet bytes per model.
+
+We ran each combination four times on Windows, rotating the order. The clock includes fresh process startup, optional simplification toward 6,000 triangles, file I/O and BRC optimization through exit. Each run had a fresh working directory. We did not control the OS file cache or host load. The chart sums the four per-model medians and the four module triangle counts. Peak RAM is the highest individual process working set observed across all trials and stages. It excludes the Python driver and does not measure phone or Roblox memory.
 
 ### Visual checks
 
-Of [30 automatic builds](../measurements/automatic-production-windows.json), 22 passed five silhouette views, five base-color views and six relit views. An independently checked standard retry recovered A Beautiful Game and the spinning wheel. Only the offline benchmark performs this second selection. The fast CLI checks one compiler view. To choose a verified module for your own static GLB, run the [three-way quality search](../quality-search.md).
+The direct route uses `brc optimize MODEL.glb --target roblox-mobile --brief --json`. Fast mode adds `--fast`, skips the control render, adaptive layout and normal transfer, and reports no visual verdict. The two preprocessing routes use default BRC settings after reduction. The module bytes were stable across repeated builds of each variant. All 16 passed separate five-view silhouette and base-color comparisons against the original GLBs. Only the four default direct builds had their lighting checked for this comparison. [Samples, hashes and view scores](../measurements/readme-windows.json)
 
-The stained-glass lamp, car, broken window, vase and amber missed lighting checks. Sheen Cloth lost its repeated pattern. None has a verified selection. Straight alpha cannot reproduce optical refraction. Scores require at least 0.95 overlap and at most 0.06 color error on each applicable view. These checks cover Blender reconstructions. Test runtime appearance and memory separately in Roblox.
+The broader [production check](../release-readiness.md) verified 27 of 30 default builds. Bright glass on the car, vase and lamp remains a limitation. Inspect lettering and small attachments independently, then check the result in Studio.
 
 ### Reproduce
 
@@ -38,7 +42,7 @@ python scripts/readme_grid.py .local/props .local/grid
 python scripts/readme_bench.py target/release/brc.exe .local/grid .local/times
 ```
 
-The grid is written to `.local/grid/grid.png`. Use `--channel msedge` with installed Edge. The timing report is `.local/times/timings.json`.
+The grid is written to `.local/grid/grid.png`. Use `--channel msedge` with installed Edge. The timing report is `.local/times/timings.json`. After reviewing the data, copy that report to `docs/measurements/readme-windows.json` and run `python scripts/readme_chart.py` to regenerate the chart.
 
 ### Credits
 
