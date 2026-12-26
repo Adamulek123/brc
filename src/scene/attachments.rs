@@ -579,16 +579,6 @@ fn balance(
         }
     }
     if !affected.is_empty() {
-        let flags: Vec<_> = locked
-            .iter()
-            .map(|&v| {
-                if v {
-                    SimplifyVertex::Lock
-                } else {
-                    SimplifyVertex::None
-                }
-            })
-            .collect();
         for t in source.chunks_exact(3) {
             if let Some(f) = affected.get_mut(&component[t[0] as usize]) {
                 f.extend_from_slice(t);
@@ -605,7 +595,7 @@ fn balance(
                 uv.as_flattened(),
                 &[0.25, 0.25],
                 8,
-                &flags,
+                locked,
                 target * 3,
                 0.04,
                 meshopt::SimplifyOptions::Permissive | meshopt::SimplifyOptions::PreserveFolds,

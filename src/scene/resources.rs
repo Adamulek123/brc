@@ -155,13 +155,20 @@ impl<'a> Report<'a> {
 
 #[test]
 fn policy_requires_named_unique_limits() {
-    for raw in [
-        r#"{"triangles":2,"triangles":1}"#,
-        r#"{"triangles":null}"#,
-        "[1,2,3,4]",
-        r#"{"triangles":1} []"#,
+    for (raw, expected) in [
+        (
+            r#"{"triangles":2,"triangles":1}"#,
+            "duplicate field `triangles`",
+        ),
+        (r#"{"triangles":null}"#, "invalid type: null, expected u64"),
+        (
+            "[1,2,3,4]",
+            "invalid type: sequence, expected a resource_limits object",
+        ),
+        (r#"{"triangles":1} []"#, "trailing characters"),
     ] {
-        assert!(raw.parse::<Limits>().is_err(), "{raw}");
+        let error = raw.parse::<Limits>().unwrap_err();
+        assert!(error.to_string().starts_with(expected), "{raw}: {error}");
     }
 }
 
@@ -171,14 +178,22 @@ fn runtime_splits_each_part() {
         [0, 15999, 16000, 16001, 32000, 32001].map(|n| pieces(n * 3)),
         [0, 1, 1, 2, 2, 3]
     );
-    let mut parts = [0, 1].map(|i| super::search::tests::triangle(i, false, 1));
-    parts[1].levels[0] = [0, 1, 2].repeat(15_999);
     let limits = Limits {
         mesh_parts: Some(1),
         ..Limits::default()
     };
+    // Match the player mounts in scripts/test_player.py at the split and one triangle over.
+    for (triangles, expected) in [(16_000, 1), (16_001, 2)] {
+        let mut part = super::search::tests::triangle(0, false, 1);
+        part.levels[0] = [0, 1, 2].repeat(triangles);
+        let report = Report::geometry(&limits, &[part], &[triangles]);
+        assert_eq!(report.mesh_parts_by_lod, [expected]);
+        assert_eq!(report.passed, expected == 1);
+    }
+    let mut parts = [0, 1].map(|i| super::search::tests::triangle(i, false, 1));
+    parts[1].levels[0] = [0, 1, 2].repeat(15_999);
     let report = Report::geometry(&limits, &parts, &[16_000]);
     assert_eq!(report.mesh_parts_by_lod, [2]);
     assert!(!report.passed);
-    assert!(include_str!("../../studio/Scene.luau").contains("for start = 1,#indices,48000 do"));
+    assert_eq!(report.violations, ["mesh_parts"]);
 }

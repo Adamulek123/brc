@@ -91,9 +91,17 @@ function services:CreateEditableImage()
     image.WritePixelsBuffer=function() end
     return image
 end
+local faceCounts={}
 function services:CreateEditableMesh()
     meshes+=1
-    return setmetatable(resource(function() meshes-=1 end),{__index=function() return function() return 1 end end})
+    local mesh=resource(function() meshes-=1 end)
+    local index=#faceCounts+1
+    faceCounts[index]=0
+    function mesh:AddTriangle()
+        faceCounts[index]+=1
+        return faceCounts[index]
+    end
+    return setmetatable(mesh,{__index=function() return function() return 1 end end})
 end
 function services:CreateSurfaceAppearanceAsync()
     pause("surface")
@@ -245,10 +253,32 @@ base.handle("clear")
 released()
 scene.parts[2]=nil
 
--- Fail the second chunk's Clone while another level holds the cache.
+-- Match the resource report at the split and one triangle over.
 local small=part.levels[2]
-part.levels[2]=table.create(48003)
-for i=1,48003 do part.levels[2][i]=(i-1)%3 end
+local function indices(count)
+    local result=table.create(count)
+    for i=1,count do result[i]=(i-1)%3 end
+    return result
+end
+local function checkSplit(level,expected)
+    part.levels[2]=level
+    table.clear(faceCounts)
+    local result=mount(2)
+    finish("surface")
+    for i,faces in expected do
+        assert(faceCounts[i]==faces,"wrong triangle count for chunk "..i)
+        finish("mesh")
+    end
+    assert(result.ok and meshes==#expected and templates==#expected,"wrong split for "..#level.." indices")
+    result.handle("clear")
+    released()
+    part.levels[2]=small
+end
+checkSplit(indices(48000),{16000})
+checkSplit(indices(48003),{16000,1})
+
+-- Fail the second chunk's Clone while another level holds the cache.
+part.levels[2]=indices(48003)
 for _,throws in {false,true} do
     local keep=mount(1)
     finish("surface")

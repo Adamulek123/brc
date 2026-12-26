@@ -2,13 +2,10 @@
 
 import argparse
 import base64
-import hashlib
-import io
 import json
 import math
 import struct
 import sys
-import xml.etree.ElementTree as ET
 import zlib
 from functools import lru_cache
 from pathlib import Path
@@ -326,18 +323,13 @@ def reference(path, digest):
 
 
 def parts(packet, texture):
-    for part in packet["parts"]:
-        (pose,) = part["poses"]
-        points = np.frombuffer(
-            base64.b64decode(pose, validate=True), dtype="<i2"
-        ).reshape(-1, 6)
-        indices = np.asarray(part["levels"][0]).reshape(-1, 3)
+    for part, points, indices in geometry.static_meshes(packet):
         uv = np.asarray(part["uv"], dtype=float)
         if uv.shape != (len(points), 2) or not np.all((uv >= 0) & (uv <= 1)):
             raise ValueError("invalid module UVs")
         # Module UVs and the packed map both start at the top.
         yield (
-            points[:, :3] / 16383.0,
+            points,
             indices,
             uv[indices],
             texture,
@@ -376,15 +368,7 @@ def compare(row, folder):
     source, module = geometry.job_paths(row)
     digest = geometry.check(row, "source_sha256", geometry.sha(source))
     count, directions, refs, notes = reference(source, digest)
-    data = module.read_bytes()
-    module_sha = geometry.check(row, "module_sha256", hashlib.sha256(data).hexdigest())
-    # Existing packet reader checks the signed mesh layout, chunk order and checksum.
-    n = len(mobile.candidate(io.BytesIO(data)))
-    packet = mobile.packet(io.BytesIO(data))
-    key = ET.fromstring(data).findtext(
-        "./Item[@class='ModuleScript']/Item[@class='StringValue']/Properties/string[@name='Name']"
-    )
-    packet_sha = geometry.check(row, "packet_sha256", key.removeprefix("model/1-"))
+    module_sha, packet_sha, packet = geometry.read_module(row, module)
     color = packet["maps"]["ColorMap"]
     size = color["size"]
     if type(size) is not int or not 1 <= size <= 1024:
@@ -413,7 +397,7 @@ def compare(row, folder):
         "module_sha256": module_sha,
         "packet_sha256": packet_sha,
         "source_triangles": count,
-        "module_triangles": n,
+        "module_triangles": sum(len(p["levels"][0]) // 3 for p in packet["parts"]),
         "directions": directions,
         "scope": "opaque_base_color",
         "flags": notes,

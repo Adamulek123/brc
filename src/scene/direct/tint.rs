@@ -388,19 +388,43 @@ mod tests {
         assert!(uniform.stage.tiles[1].constant);
         let white = load([[255; 4]; 3]);
         assert_eq!(white.stage.tiles.len(), 1);
-        assert!(read_scene(Path::new("."), &triangle(false, rgb), 16).is_err());
+    }
+
+    #[test]
+    fn reject_unnormalized_colors_and_varying_opacity() {
+        let rgb = [[255, 0, 0, 128], [0, 255, 0, 128], [0, 0, 255, 128]];
         let mut mixed = rgb;
         mixed[0][3] = 0;
-        assert!(read_scene(Path::new("."), &triangle(true, mixed), 16).is_err());
+        for (bytes, expected) in [
+            (triangle(false, rgb), "invalid COLOR_0 accessor"),
+            (
+                triangle(true, mixed),
+                "varying COLOR_0 opacity requires Blender",
+            ),
+        ] {
+            let Err(error) = read_scene(Path::new("."), &bytes, 16) else {
+                panic!("expected {expected}");
+            };
+            assert_eq!(error.to_string(), expected);
+        }
     }
 
     #[test]
     fn reject_overlap_degeneracy_and_excess_work() {
         let uv = [[0., 0.], [1., 0.], [0., 1.], [0., 0.]];
         let colors = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE];
-        assert!(bake(&colors, &uv, &[0, 1, 2, 3, 1, 2], 16, 8, false, &mut 1000).is_err());
-        assert!(bake(&colors, &uv, &[0, 3, 1], 16, 8, false, &mut 1000).is_err());
-        assert!(bake(&colors, &uv, &[0, 1, 2], 16, 8, false, &mut 1).is_err());
+        for (indices, mut budget, expected) in [
+            (
+                &[0, 1, 2, 3, 1, 2][..],
+                1000,
+                "conflicting COLOR_0 on overlapping UVs",
+            ),
+            (&[0, 3, 1], 1000, "varying COLOR_0 on degenerate UVs"),
+            (&[0, 1, 2], 1, "COLOR_0 raster budget exceeded"),
+        ] {
+            let error = bake(&colors, &uv, indices, 16, 8, false, &mut budget).unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
         let a = bake(&colors, &uv, &[0, 1, 2], 16, 8, false, &mut 128).unwrap();
         let b = bake(&colors, &uv, &[0, 2, 1], 16, 8, false, &mut 128).unwrap();
         for (u, v) in a.iter().zip(b) {
@@ -413,7 +437,8 @@ mod tests {
         let uv = [[0.5; 2]; 6];
         let colors = [Vec3::X, Vec3::X, Vec3::X, Vec3::Z, Vec3::Z, Vec3::Z];
         for idx in [[0, 1, 2, 3, 4, 5], [3, 4, 5, 0, 1, 2]] {
-            assert!(bake(&colors, &uv, &idx, 8, 8, false, &mut 1000).is_err());
+            let error = bake(&colors, &uv, &idx, 8, 8, false, &mut 1000).unwrap_err();
+            assert_eq!(error.to_string(), "conflicting COLOR_0 on degenerate UVs");
             assert!(bake(&[Vec3::X; 6], &uv, &idx, 8, 8, false, &mut 1000).is_ok());
         }
     }
@@ -426,7 +451,11 @@ mod tests {
         let mut idx = [0, 0, 0, 1, 1, 1, 2, 2, 2];
         unwrap(&mut pos, &mut uv, &mut colors, &mut idx).unwrap();
         for (w, h) in [(8, 16), (16, 8)] {
-            assert!(bake(&colors, &uv, &idx, w, h, true, &mut 1000).is_err());
+            let error = bake(&colors, &uv, &idx, w, h, true, &mut 1000).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "increase atlas size to separate generated COLOR_0 islands"
+            );
         }
         let tile = bake(&colors, &uv, &idx, 10, 10, true, &mut 1000).unwrap();
         assert_eq!(tile[24], Vec3::X);

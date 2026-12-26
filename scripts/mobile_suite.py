@@ -79,7 +79,7 @@ def check_coverage(candidate):
     )
 
 
-def read_packet(module):
+def read_packet(module, *, require_maps=True):
     xml = ET.parse(module)
     (script,) = xml.findall("./Item[@class='ModuleScript']")
     (first,) = script.findall("./Item[@class='StringValue']")
@@ -93,7 +93,7 @@ def read_packet(module):
     key = hashlib.sha256(raw).hexdigest()
     require(first.findtext(name) == "model/1-" + key, "packet digest mismatch")
     packet = json.loads(raw)
-    require(packet["parts"] and packet["maps"], "empty module")
+    require(packet["parts"] and (not require_maps or packet["maps"]), "empty module")
     return raw, packet, key
 
 

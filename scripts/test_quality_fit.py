@@ -347,9 +347,9 @@ class ReleaseGate(unittest.TestCase):
             v for v in views if v["pitch"] == 35 and v["light_scale"] == 0.25
         )
         self.assertTrue(recovered["passed"])
-        recovered["color"] = 0.061
-        with self.assertRaisesRegex(ValueError, "lost lighting color"):
-            release.check_views(key, row, prior)
+        with patch.dict(recovered, color=0.061):
+            with self.assertRaisesRegex(ValueError, "lost lighting color"):
+                release.check_views(key, row, prior)
         for view in views:
             view["iou"] = 0.94
         with self.assertRaisesRegex(ValueError, "lost lighting coverage"):

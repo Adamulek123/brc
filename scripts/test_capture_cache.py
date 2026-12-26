@@ -44,11 +44,11 @@ def test():
         image = io.BytesIO()
         Image.new("RGB", (512, 256)).save(image, "PNG")
         for run, version, profile, expected in [
-            ("first", "1", "high", 0), ("second", "1", "high", 1),
-            ("version", "2", "high", 0), ("settings", "1", "low", 0),
-            ("partial", "1", "high", 0),
-            ("renderer", "1", "high", 0), ("adapter", "1", "high", 0),
-            ("corrupt", "1", "high", 0),
+            ("first", "1", "high", []), ("second", "1", "high", ["case/1"]),
+            ("version", "2", "high", []), ("settings", "1", "low", []),
+            ("partial", "1", "high", []),
+            ("renderer", "1", "high", []), ("adapter", "1", "high", []),
+            ("corrupt", "1", "high", []),
         ]:
             root = cache.folder(run)
             root.mkdir(parents=True)
@@ -69,7 +69,10 @@ def test():
                                    reuse=None if run == "first" else "first",
                                    only="Mixed" if run == "partial" else None)
             cache.main(args)
-            assert len(list((root / "captures").rglob("*.b64"))) == expected, run
+            captures = root / "captures"
+            assert json.loads((captures / "plan.json").read_bytes())["hits"] == expected, run
+            copied = {path.relative_to(captures).as_posix() for path in captures.rglob("*.b64")}
+            assert copied == {f"{key}-{frames[key]['packet']}.b64" for key in expected}, (run, copied)
             for key, frame in frames.items():
                 if args.only and not key.startswith(args.only + "/"):
                     continue
@@ -79,6 +82,9 @@ def test():
                     target.write_bytes(base64.b64encode(image.getvalue()))
             args.action = "finish"
             cache.main(args)
+            verified = json.loads((captures / "verified.json").read_bytes())["frames"]
+            sources = {key: frame["from"] for key, frame in verified.items() if "from" in frame}
+            assert sources == {key: "first" for key in expected}, (run, sources)
             if run == "partial":
                 check_ingest(scripts, root, next((root / "captures/Mixed").glob("3-*.b64")))
     print("Capture cache tests passed")

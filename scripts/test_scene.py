@@ -101,7 +101,21 @@ def check(worker, dest):
         1,
     )
     assert bad["studio_key"] == result["studio_key"]
-    assert any(cell["target"] for cell in bad["comparison"]["regions"])
+    # Particle peaks can lack a mesh owner. Check each attributed peak against
+    # the actual frame's LOD 0 geometry, independent of how regions rank.
+    targets = [
+        cell["target"]
+        for cell in bad["comparison"]["regions"]
+        if cell["target"] is not None
+    ]
+    assert targets
+    for target in targets:
+        index, face = target["part"], target["triangle"]
+        assert type(index) is int and 0 <= index < len(packet["parts"]), target
+        part = packet["parts"][index]
+        assert type(face) is int and 0 <= face < len(part["levels"][0]) // 3, target
+        assert target["object"] == part["name"], target
+        assert target["material"] == packet["tiles"][part["material"]]["name"], target
     gltf = ask(
         worker,
         {
