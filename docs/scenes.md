@@ -10,6 +10,8 @@ target/release/brc --input models/drape.blend --frames 1:48:2 --name motion
 python scripts/test_scene.py target/release/brc.exe
 ```
 
+The scene test removes its temporary outputs on success or failure. Add `--keep-runs` to retain the named runs for Studio inspection.
+
 All names must be fresh. The worker accepts the same options in snake_case. A single import returns the manifest as JSON. The default frame is the scene's current frame. The range is inclusive with positive step and at most 600 samples. Simulation evaluation advances through intervening frames even when exporting a sparse range. For one armature with a single-slot action use `--clip Walk`, for example. Discover action names in `clips`. The active action or NLA stack otherwise controls each animated object.
 
 ## Reading the result
@@ -58,7 +60,7 @@ python scripts/holdout.py private --name validation
 python scripts/score_holdout.py private validation validation-check
 ```
 
-The seeded split orders distinct source hashes by HMAC. There are 60 development models and 609 private models. The private command requires a complete batch and emits aggregate metrics in `runs/<prefix>/summary.json`. The split is local workflow isolation. Agents with filesystem access can read individual artifacts. For strict blind review run private jobs on a separate coordinator checkout with its own key and expose only summaries. Repeated evaluation on one split reduces its value as an independent test.
+The seeded split orders distinct source hashes by HMAC. There are 60 development models and 609 private models. The private command requires a complete batch and emits aggregate metrics in `runs/<prefix>/summary.json`. Individual case outputs stay under `results/<prefix>/runs/` in the prepared local source directory. The split is local workflow isolation. Agents with filesystem access can read individual artifacts. For strict blind review run private jobs on a separate coordinator checkout with its own key and expose only summaries. Repeated evaluation on one split reduces its value as an independent test.
 
 The batch runs one Blender process, resets between imports, and renders the original unsimplified surface with Cycles. Reference and prediction share framing and source evaluation. Cycles uses emission for base color and transparent mixes for alpha. The reference explicitly culls backfaces because emission ignores the viewport flag. Coincident reversed sheets receive one shading surface per side. The Rust rasterizer separately applies winding and the project's calibrated camera offsets. The scorer verifies source assignment and stage, atlas and reference digests before each worker request. It records all missing and failed cases. Timings reported by the scorer exclude Blender generation.
 

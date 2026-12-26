@@ -77,4 +77,12 @@ To investigate a failure from the edge suite, rerender its original and verified
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_noise.py -- .local/edge-run MODEL_ID .local/noise
 ```
 
-The diagnostics never overwrite the screening result. Large errors at 256 samples point to differences beyond ordinary sampling noise.
+The `source_16_vs_256` records compare the two source renders at the same seed for each camera and light level. They estimate sensitivity to sampling without changing the model. The diagnostics never overwrite the screening result. Large errors at 256 samples point to differences beyond ordinary sampling noise.
+
+To investigate every automatic miss in a completed production run, replace `MODEL_ID` with `--misses` and use a fresh destination. The script checks source and module hashes against the run report, records the original verdict and writes a separate `summary.json`. It repeats the source at the original seed and three independent seeds, and compares source and module at 16 and 256 samples. A nonidentical same-seed control still fails the diagnostic after saving the results. Inspect `same_seed_exact` and `renders.16-source-7` before using small differences. Neither a noisy source nor a passing high-sample render clears a failed release view.
+
+If GPU renders vary at the same seed, append the Cycles device override for a separate CPU control. Keep the two sets of measurements separate.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/lighting_noise.py -- .local/visual --misses .local/noise-cpu --cycles-device CPU
+```

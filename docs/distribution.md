@@ -1,36 +1,51 @@
-# Build and install BRC on Windows and Linux
+# Install BRC
 
-The Windows alpha build and CI use Rust 1.97.1. To reproduce the toolchain, run `rustup toolchain install 1.97.1 --profile minimal --component rustfmt,clippy` and set `$env:RUSTUP_TOOLCHAIN = "1.97.1"` in PowerShell. Newer Clippy versions can introduce additional warnings.
+**Windows x64 · unsigned alpha**. Linux x64 test kits are also available to testers. Review the [known limitations](release-readiness.md). Static GLBs only need the prebuilt kit. To import a trusted Blender scene, install Blender 4.5 too.
 
-**This alpha targets Windows x64 only and is unsigned.** It runs the CLI, JSON Lines worker and MCP server from one kit. Linux users can [test a local build](#test-a-local-linux-build) from source. Review the [known limitations](release-readiness.md) before approving models.
+## Private and offline installs
 
-## Install, upgrade or roll back
+Obtain the files from the maintainer or download the matching `brc-windows-x86_64` or `brc-linux-x86_64` artifact from a successful full [CI run](../.github/workflows/ci.yml) while signed in. Extract the outer artifact. Keep the two files below together and leave the inner archive packed.
 
-Use Python 3.11+ with PowerShell 7 on Windows or `sh`, `tar` and `sha256sum` on Linux. Get a trusted archive digest from the maintainer. On a private repo, sign into GitHub CLI and choose a completed full kit run. Run **one** install command from the checkout. The equivalent helper inside an extracted kit is `update/kit.py`.
+| Platform | Files | Run in that folder |
+| --- | --- | --- |
+| Windows x64 | `get.ps1` and `brc-0.1.0-windows-x86_64.zip` | `.\get.ps1` in Windows PowerShell 5.1 or PowerShell 7 |
+| Linux x64 | `get.sh` and `brc-0.1.0-linux-x86_64.tar.gz` | `sh get.sh` |
+
+Run as a regular user. Review the installer first. It checks the archive against the SHA-256 built into the script, tests the executable and activates it under `~/.brc/bin`. It keeps older versions. The checksum detects a mismatched archive. It cannot authenticate the installer itself.
+
+Windows adds the launcher to your user PATH and the current PowerShell session. For Linux, add this line to your shell profile and run it once in the current terminal.
 
 ```sh
-python scripts/kit.py --run RUN_ID --sha256 TRUSTED_SHA256
-python scripts/kit.py --archive PATH_TO_ARCHIVE --sha256 TRUSTED_SHA256
+export PATH="$HOME/.brc/bin:$PATH"
 ```
 
-Add the reported launcher directory (`~/.brc/bin`) to PATH once. For an MCP host use the absolute native executable path from the JSON response. A host pinned to that path will stay on that version until explicitly reconfigured. An update installs beside existing kits and replaces only the managed launcher after validation. Run `python scripts/kit.py --list` and `python scripts/kit.py --use PREVIOUS_SHA256` for offline rollback. Use `--home PATH` consistently for an alternate location. Keep this directory private. Checksums do not authenticate a publisher. BRC never checks for updates during conversion, modifies PATH or deletes older kits.
+Check the installation with `brc doctor --json`, then [convert your first model](quickstart.md). An MCP host can use the absolute native executable path the installer prints. That path stays on the same version across upgrades.
 
-## Install from a release
+**Updates and rollback** work the same way. Run the desired release's installer again with its matching archive. No automatic downloads occur during conversion. Set `BRC_HOME` to an absolute, private folder for a separate installation. With a custom folder Windows leaves the persistent PATH alone.
 
-Once a maintainer shares a release, download the ZIP and review `install.ps1`. For private releases, download both manually while signed in. Verify the SHA-256 against a digest you trust. A checksum distributed with the ZIP detects accidental corruption but does not authenticate the publisher.
+**Manual install** if scripts are restricted or you prefer a portable copy. Verify the archive against an independently trusted SHA-256 with `Get-FileHash` or `sha256sum`, extract it into a new directory and run `.\brc.exe` or `./brc` there. Keep the whole directory together. The offline guide is `START.md`.
 
-From PowerShell in a writable folder with the downloaded files, replace the placeholder with the expected digest. The destination must be new.
+## Public release commands
+
+These URLs require a published, public release. Use the private instructions above until then. Run downloaded code only if you trust the release. You can also save and inspect the script before running it.
 
 ```powershell
-./install.ps1 ./brc-0.1.0-windows-x86_64.zip '<64-digit SHA-256>'
-./brc-kit/brc.exe doctor --json
+irm https://github.com/Adamulek123/brc/releases/download/v0.1.0-alpha/get.ps1 | iex
 ```
 
-The installer accepts a local file or public HTTPS URL, checks its digest, extracts it into `brc-kit` and runs `brc --version`. Supply a third argument to choose a different directory. Follow local script execution policy. If scripts are restricted, use `Get-FileHash -Algorithm SHA256`, compare with the trusted digest and extract manually.
+For a published Linux test kit, use `curl` with the standard Ubuntu shell tools, GNU tar, gzip, diff and sha256sum.
 
-Open `brc-kit/START.md`. Keep the executable, `blender/` bridge and offline guides together. Use the absolute executable path from your asset workspace or add the kit to PATH yourself. The [agent guide](agents.md#install-the-brc-skill) covers the optional bundled skill.
+```sh
+curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.1.0-alpha/get.sh | sh
+```
 
-Supported static GLBs need no other software. For trusted Blender scenes, install Blender 4.5 and set `BLENDER` to its executable if discovery fails. A custom build or DLL host can set `BRC_ROOT` to a trusted kit or checkout containing `blender/scene_export.py`. Avoid pointing it to an input folder. Studio validation is separate.
+## Install from source
+
+From a trusted checkout on Windows or Linux x64, run `python scripts/kit.py --build` with Python 3.11+, Cargo and a C++ toolchain. Use `python3` on Linux if needed. The first build downloads locked dependencies. Windows also needs PowerShell 7. Linux needs `sh`, `tar` and `sha256sum`.
+
+The command builds, packages and installs a versioned kit. Run the returned launcher directly or add its parent directory (`~/.brc/bin` by default) to PATH once. Run `brc doctor --json` from the asset project. To update, check out a reviewed revision and repeat the command. Use `--home PATH` for an isolated install. The locally computed digest checks the archive during installation and identifies the rollback version. It cannot authenticate the checkout.
+
+The optional developer helper also supports `python scripts/kit.py --list` and `python scripts/kit.py --use PREVIOUS_SHA256` for installed versions. A custom build or DLL host can set `BRC_ROOT` to a trusted kit or checkout containing `blender/scene_export.py`. Avoid pointing it to an input folder.
 
 ## Test a local Linux build
 
@@ -41,6 +56,7 @@ set -eu
 export CARGO_TARGET_DIR="$PWD/target/linux-check"
 cargo build --locked --release --bin brc
 python3 scripts/package.py
+python3 scripts/test_bootstrap.py "$CARGO_TARGET_DIR/dist"
 kit="$CARGO_TARGET_DIR/dist/brc-0.1.0-linux-x86_64.tar.gz"
 sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")" brc-kit
 python3 scripts/test_distribution.py brc-kit
@@ -57,6 +73,7 @@ Use a Windows x64 machine with stable Rust, Cargo, MSVC C++ build tools, Python 
 ```powershell
 cargo build --release --locked --bin brc
 python scripts/package.py
+python scripts/test_bootstrap.py target/dist
 $kit = 'target/dist/brc-0.1.0-windows-x86_64.zip'
 $hash = (Get-Content "$kit.sha256").Split(' ')[0]
 ./scripts/install.ps1 $kit $hash
@@ -65,9 +82,9 @@ python scripts/test_distribution.py brc-kit
 python scripts/release.py target/dist --repo Adamulek123/brc
 ```
 
-Rebuild after source changes. The packager checks the executable version against Cargo and derives the CPU label from the binary. It writes the ZIP and its checksum and prints JSON with the archive path, SHA-256 and size. Fixed metadata and sorted entries avoid changing the ZIP just because source timestamps differ. This does not guarantee bit-identical compiler builds.
+Rebuild after source changes. The packager checks the executable version against Cargo and derives the CPU label from the binary. It writes the ZIP, checksum and digest-pinned installer and prints JSON with the archive path, SHA-256 and size. Fixed metadata and sorted entries avoid changing the ZIP just because source timestamps differ. This does not guarantee bit-identical compiler builds.
 
-Kits include the MIT [license](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md), the complete `notices/` directory and [portable skill](../skills/brc/SKILL.md). The allowlist excludes fixtures, local assets, caches, captures, benchmark runs, host DLLs and development scripts. Packaged guides label checkout-only references.
+Kits include the MIT [license](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md), the complete `notices/` directory and offline documentation. The allowlist excludes fixtures, local assets, caches, captures, benchmark runs, host DLLs and development scripts. Packaged guides label checkout-only references.
 
 ## Release process
 
@@ -78,6 +95,6 @@ The [workflow](../.github/workflows/ci.yml) runs with read-only repository permi
 3. Check both jobs. Full runs add all preview fixtures, worker and pack tests, pinned Blender 4.5.17, native import and retention checks, library inputs and both manual and automatic 600-build mobile matrices. Linux runs the more expensive [30-prop visual checks](showcase/mobile.md#visual-checks) once. A missing input, changed selection or new unsupported prop blocks approval. Six known failures remain visible. Inspect their metrics before approval. Run the independent suite locally with `--require-all` to reject any missed selection.
 4. Save the reports, archive digests and installer files before artifacts expire in seven days. Only promote a fully successful workflow. A single platform can finish while the other is still running. Treat Linux as a test kit during the Windows alpha. Studio and phone validation remain separate.
 
-`scripts/release.py` checks the exact Windows x64 ZIP and checksum pair, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout. The proposed tag is `v0.1.0-alpha` for Cargo version `0.1.0`. The URLs are placeholders until an owner creates that release. The workflow never creates tags, drafts or releases.
+`scripts/release.py` checks the exact Windows x64 ZIP, checksum and generated installer, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout. The proposed tag is `v0.1.0-alpha` for Cargo version `0.1.0`. The URLs are placeholders until an owner creates that release. The workflow never creates tags, drafts or releases.
 
-Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm a clean install from the Windows ZIP. Attach that ZIP, its checksum and `scripts/install.ps1` from the tested commit, then review the generated notes and download access. Keep the release marked as a prerelease.
+Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm a clean install from the Windows ZIP. Attach that ZIP, its checksum, the matching generated `target/dist/get.ps1` and `scripts/install.ps1` from the tested commit, then review the generated notes and download access. Keep the release marked as a prerelease.
