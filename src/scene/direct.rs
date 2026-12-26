@@ -1594,11 +1594,9 @@ impl Scene {
                     continue;
                 }
                 let Some(base) = m.color else { continue };
-                let mut users = objects.iter().filter(|o| o.groups[0].material == id);
-                let Some(object) = users.next() else { continue };
-                if users.next().is_some() {
+                let Some(object) = super::sole_material_user(&objects, id) else {
                     continue;
-                }
+                };
                 let color = Sample::new(base, &images, &[]);
                 let emissive = m.emissive.map(|map| Sample::new(map, &images, &[]));
                 let decode = decode_table();
@@ -1694,11 +1692,9 @@ impl Scene {
                 {
                     continue;
                 }
-                let mut users = objects.iter().filter(|o| o.groups[0].material == id);
-                let Some(obj) = users.next() else { continue };
-                if users.next().is_some() {
+                let Some(obj) = super::sole_material_user(&objects, id) else {
                     continue;
-                }
+                };
                 let raw: Vec<_> = obj
                     .uv
                     .iter()

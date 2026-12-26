@@ -139,9 +139,10 @@ pub(super) fn apply(
         {
             continue;
         }
-        let mut users = stage.objects.iter().filter(|o| o.groups[0].material == id);
-        let Some(obj) = users.next() else { continue };
-        if users.next().is_some() || obj.groups[0].indices.len() <= part.levels[0].len() {
+        let Some(obj) = super::sole_material_user(&stage.objects, id) else {
+            continue;
+        };
+        if obj.groups[0].indices.len() <= part.levels[0].len() {
             continue;
         }
         let high = Mesh {

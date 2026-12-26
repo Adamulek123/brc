@@ -92,6 +92,13 @@ struct Object {
     uv: Vec<[f32; 2]>,
     samples: Vec<[usize; 2]>,
 }
+
+fn sole_material_user(objects: &[Object], id: usize) -> Option<&Object> {
+    let mut users = objects.iter().filter(|o| o.groups[0].material == id);
+    let first = users.next()?;
+    users.next().is_none().then_some(first)
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Skin {
     names: Vec<String>,
