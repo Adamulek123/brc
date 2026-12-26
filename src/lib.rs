@@ -114,6 +114,9 @@ struct Args {
     /// Inclusive Blender frame range START:END[:STEP].
     #[arg(long, requires = "input")]
     frames: Option<String>,
+    /// Assert the native .blend frame rate. Omit to inherit it automatically. Never retimes.
+    #[arg(long, requires = "input")]
+    fps: Option<f32>,
     /// Select an armature action by name.
     #[arg(long, requires = "input")]
     clip: Option<String>,

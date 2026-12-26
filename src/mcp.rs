@@ -36,8 +36,13 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "optimize",
-        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first.",
+        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first. Read decision.status for the active gate. Report advisories separately. Verify selected.module before handoff.",
         false,
+    ),
+    (
+        "timeline",
+        "Read the saved pose frame, range, step and native FPS of a trusted local .blend. Returns the frame range for export. Timing is inherited automatically.",
+        true,
     ),
     (
         "inspect",
@@ -56,7 +61,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "verify",
-        "Check a compiled scene packet, embedded player and optional whole-file SHA-256.",
+        "Verify one compiled module and optional SHA-256. For a manifest or multiple signed modules use brc_handoff.",
         true,
     ),
     (
@@ -64,10 +69,20 @@ const TOOLS: &[(&str, &str, bool)] = &[
         "Explain a fit response or manifest and suggest a next step.",
         true,
     ),
+    (
+        "handoff",
+        "Batch verify a module manifest by SKU, path and SHA-256. Audit exact paths by default. Optionally save verdicts to a new file, or search approved directories and stage verified copies. Exit 1 still returns per-item results.",
+        false,
+    ),
+    (
+        "pack_diff",
+        "Compare two pack specification files without building. Check the pack name, ordered placements, yaw, LOD distance, collision settings and caps before revising a scene.",
+        true,
+    ),
     ("doctor", "Check this local compiler installation.", true),
     (
         "pack",
-        "Fit one scene containing repeated placements of trusted static GLBs to a shared budget.",
+        "Fit one scene of repeated static GLBs to a shared budget. Use brc_pack_diff for revisions to saved specifications.",
         false,
     ),
     (
@@ -88,7 +103,7 @@ pub(super) fn tool_names() -> impl Iterator<Item = String> {
 
 fn tools() -> Value {
     Value::Array(TOOLS.iter().zip(tool_names()).map(|(&(op,description,read_only),name)|{
-        let schema=match op{
+        let mut schema=match op{
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
@@ -106,6 +121,10 @@ fn tools() -> Value {
                 }
                 schema
             }
+            "handoff"=>automation::handoff::schema(),
+            "pack_diff"=>json!({"type":"object","additionalProperties":false,"required":["input","against"],
+                "properties":{"input":{"type":"string","description":"Revised pack JSON path"},
+                  "against":{"type":"string","description":"Earlier pack JSON path"}}}),
             "pack"=>pack::schema(),
             "fit_batch"=>{
                 let mut spec=fit::schema(true);
@@ -115,6 +134,9 @@ fn tools() -> Value {
             }
             _=>automation::schema(op)
         };
+        if matches!(op,"fit"|"fit_blend"|"optimize") {
+            schema["properties"]["full_plan"]=json!({"type":"boolean","description":"With plan=true, include every candidate job instead of just the count."});
+        }
         json!({"name":name,"description":description,"inputSchema":schema,
           "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"idempotentHint":read_only,"openWorldHint":false}})
     }).collect())
@@ -125,6 +147,47 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
         args.get("op").is_none(),
         "tool name already specifies the operation"
     );
+    if matches!(op, "fit" | "fit_blend" | "optimize") && args.contains_key("full_plan") {
+        ensure!(
+            args.get("plan") == Some(&Value::Bool(true)),
+            "full_plan requires plan=true"
+        );
+        let mut request = args.clone();
+        let full = request
+            .remove("full_plan")
+            .and_then(|v| v.as_bool())
+            .context("full_plan must be boolean")?;
+        return build_plan(root, op, &request, full);
+    }
+    build_plan(root, op, args, false)
+}
+
+fn build_plan(
+    root: &Path,
+    op: &str,
+    args: &serde_json::Map<String, Value>,
+    full: bool,
+) -> Result<Value> {
+    let mut result = execute(root, op, args)?;
+    if let Some(plan) = result.get_mut("plan").and_then(Value::as_object_mut)
+        && let Some(jobs) = plan.get("jobs").and_then(Value::as_array)
+    {
+        let count = jobs.len();
+        let route = jobs.first().context("missing plan jobs")?["route"].clone();
+        plan.insert("route".into(), route);
+        plan.insert("job_count".into(), json!(count));
+        plan.insert(
+            "pending".into(),
+            json!(["import", "build", "resource_checks", "verification"]),
+        );
+        if !full {
+            plan.remove("jobs");
+        }
+    }
+    Ok(result)
+}
+
+fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<Value> {
     match op {
         "optimize" => {
             ensure!(
@@ -172,6 +235,29 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
             }
             spec.run(true)
         }
+        "handoff" => automation::handoff::mcp(root, &Value::Object(args.clone())),
+        "pack_diff" => {
+            ensure!(args.len() == 2, "expected input and against");
+            let plan = |key: &str| -> Result<Value> {
+                let path = Path::new(
+                    args.get(key)
+                        .and_then(Value::as_str)
+                        .context("expected input and against paths")?,
+                );
+                local(root, path, "json")?;
+                let mut spec = ops::pack_spec(path)?;
+                spec["plan"] = json!(true);
+                // Reuse pack's MCP root checks for every nested GLB.
+                execute(root, "pack", spec.as_object().unwrap())
+            };
+            let old = plan("against")?;
+            let new = plan("input")?;
+            Ok(json!({"op":"pack_diff","diff":pack::diff(&old,&new),
+                "name":new["name"],"limits":new["limits"],"collision_boxes":new["collision_boxes"],
+                "lod_distance":new["lod_distance"],"visual":new["visual"],
+                "placement_columns":new["plan"]["placement_columns"],"placements":new["placements"],
+                "required_collision_parts":new["required_collision_parts"],"part_blocker":new["part_blocker"]}))
+        }
         "fit_batch" => {
             let jobs = args
                 .get("jobs")
@@ -215,6 +301,66 @@ fn call(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<
                 automation::run(&request, Some(root))
             }
         }
+    }
+}
+
+/// Summarize the existing verdict, never rescore a candidate or infer approval from exit 0.
+fn build_decision(report: &Value) -> Value {
+    let selected = &report["selected"];
+    let mut blockers = Vec::new();
+    if report["resource_passed"] == false {
+        blockers.push("resources");
+    }
+    if report["gate_passed"] == false {
+        blockers.push("visual");
+    }
+    let status = if !blockers.is_empty() {
+        "blocked"
+    } else if report["plan"].is_object() {
+        "planned"
+    } else if report["gate_passed"] == true
+        && report["resource_passed"] == true
+        && selected["module"].is_string()
+    {
+        "passed"
+    } else {
+        "unscored"
+    };
+
+    let mut advisories = Vec::new();
+    if report["visual"] == "coverage_control" && selected["brightness"]["passed"] == false {
+        advisories.push("brightness_failed");
+    }
+    for flag in [
+        "review_fine_detail",
+        "review_other_angles",
+        "review_transparency",
+    ] {
+        if selected["decisions"][flag] == true {
+            advisories.push(flag);
+        }
+    }
+    json!({"status": status, "active_visual": report["visual"],
+           "blockers": blockers, "advisories": advisories})
+}
+
+fn summarize_build(op: &str, reply: &mut Value) {
+    // Invalid requests keep the original exit-2 error without a fabricated result.
+    let Some(report) = reply.get_mut("result") else {
+        return;
+    };
+    match op {
+        "fit" | "fit_blend" | "optimize" | "pack" => {
+            report["decision"] = build_decision(report);
+        }
+        "fit_batch" => {
+            if let Some(rows) = report["fits"].as_array_mut() {
+                for row in rows {
+                    summarize_build("fit", row);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -300,7 +446,8 @@ fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Reply> {
             let Some(args) = args.as_object() else {
                 return Some(error(id, -32602, "Expected named arguments"));
             };
-            let reply = envelope(call(root, op, args));
+            let mut reply = envelope(call(root, op, args));
+            summarize_build(op, &mut reply);
             json!({"isError":reply["exit"]!=0,"structuredContent":reply,
                 "content":[{"type":"text","text":reply.to_string()}]})
         }
@@ -345,4 +492,53 @@ pub(super) fn serve(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coverage_pass_keeps_brightness_and_review_flags_advisory() {
+        let mut report = json!({
+            "visual": "coverage_control", "resource_passed": true, "gate_passed": true,
+            "selected": {"module": "Scene.rbxmx", "brightness": {"passed": false},
+                "decisions": {"review_fine_detail": true, "review_other_angles": false,
+                              "review_transparency": true, "normal_transfer": true}},
+            "candidates": [{"violations": ["triangles"], "visual_passed": false}]
+        });
+        assert_eq!(
+            build_decision(&report),
+            json!({
+                "status":"passed", "active_visual":"coverage_control", "blockers":[],
+                "advisories":["brightness_failed","review_fine_detail","review_transparency"]
+            })
+        );
+        report["selected"]["brightness"]["passed"] = Value::Null;
+        assert_eq!(
+            build_decision(&report)["advisories"],
+            json!(["review_fine_detail", "review_transparency"])
+        );
+    }
+
+    #[test]
+    fn failed_candidates_do_not_override_the_active_gate() {
+        let mut report = json!({
+            "visual":"compiler_control","resource_passed":true,"gate_passed":false,
+            "selected":null, "candidates":[{"brightness":{"passed":false}}]
+        });
+        assert_eq!(
+            build_decision(&report),
+            json!({
+                "status":"blocked","active_visual":"compiler_control","blockers":["visual"],"advisories":[]
+            })
+        );
+        report["resource_passed"] = json!(false);
+        assert_eq!(
+            build_decision(&report)["blockers"],
+            json!(["resources", "visual"])
+        );
+        report["gate_passed"] = Value::Null;
+        assert_eq!(build_decision(&report)["blockers"], json!(["resources"]));
+    }
 }

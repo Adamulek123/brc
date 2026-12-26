@@ -137,6 +137,9 @@ def check_worker(root, w):
     planned = ask(w, dict(req, plan=True))
     assert planned["resource_passed"] is None and planned["gate_passed"] is None
     assert planned["placements"] == 4 and planned["distinct_inputs"] == 2
+    assert sum(len(group["placements"]) for group in planned["plan"]["groups"]) == 4
+    blocked = ask(w, dict(req, parts=3, collision_boxes=True, plan=True))
+    assert blocked["part_blocker"]["minimum_excess"] == 1
     assert not (root / "runs").exists()
     result = ask(w, dict(req, name="station"))
     assert result["gate_passed"] and result["resource_passed"]
@@ -160,6 +163,7 @@ def check_worker(root, w):
             for value, target in zip(actual, expected, strict=True):
                 assert math.isclose(value, target, abs_tol=1e-6), (actual, expected)
     cost = selected["actual"]
+    assert result["remaining"]["parts"] == result["limits"]["parts"] - cost["parts"]
     assert cost == {
         "triangles": 4,
         "parts": 8,
@@ -241,6 +245,31 @@ def check_mcp(exe, root, spec, expected):
                 "tools/call", {"name": "brc_pack", "arguments": dict(spec, **kw)}
             )["structuredContent"]
 
+        def compare(**args):
+            return rpc("tools/call", {"name": "brc_pack_diff", "arguments": args})["structuredContent"]
+
+        initial = set((root / "runs").iterdir())
+        compared = compare(input="next.json", against="spec.json")
+        assert compared["result"]["diff"]["placements"][0]["after"]["pose"] == [4, 0, 0, 45]
+        assert compared["result"]["name"] == "revised"
+        assert compared["result"]["limits"]["parts"] == 3
+        assert compared["result"]["diff"]["name"] == {"before": None, "after": "revised"}
+        removed = compare(input="spec.json", against="next.json")
+        assert removed["result"]["diff"]["name"] == {"before": "revised", "after": None}
+        assert "name" not in compare(input="next.json", against="next.json")["result"]["diff"]
+        renamed = dict(spec, name="renamed", parts=3)
+        renamed["assets"] = json.loads((root / "next.json").read_text())["assets"]
+        (root / "rename.json").write_text(json.dumps(renamed))
+        assert compare(input="rename.json", against="next.json")["result"]["diff"] == {
+            "placements": [], "name": {"before": "revised", "after": "renamed"}
+        }
+        assert compared["result"]["part_blocker"]["minimum_excess"] == 1
+        assert compare(input="../next.json", against="spec.json")["exit"] == 2
+        assert compare(input="next.json", against="spec.json", plan=False)["exit"] == 2
+        invalid = dict(spec, assets=[{"input": str(root / "A/tile.glb")}])
+        (root / "outside.json").write_text(json.dumps(invalid))
+        assert compare(input="next.json", against="outside.json")["exit"] == 2
+        assert set((root / "runs").iterdir()) == initial
         schema = next(
             t for t in rpc("tools/list")["tools"] if t["name"] == "brc_pack"
         )["inputSchema"]
@@ -250,11 +279,14 @@ def check_mcp(exe, root, spec, expected):
         traversal = call(assets=[{"input": "A/../A/tile.glb"}], plan=True)
         assert traversal["exit"] == 2 and "parent traversal" in traversal["error"]
         planned = call(plan=True, name="mcp")
+        assert planned["result"]["decision"]["status"] == "planned"
         assert planned["result"]["placements"] == 4
         assert not (root / "runs" / "mcp").exists()
         rejected = call(parts=7, name="mcp-miss")
         assert rejected["exit"] == 1 and rejected["result"]["selected"] is None
+        assert rejected["result"]["decision"]["blockers"] == ["resources"]
         emitted = call(name="mcp")
+        assert emitted["result"]["decision"]["status"] == "passed"
         assert (
             emitted["exit"] == 0
             and emitted["result"]["selected"]["studio_key"] == expected
@@ -281,6 +313,26 @@ def main():
         )
         selected = json.loads(cli.stdout)["result"]["selected"]
         assert selected["actual"]["parts"] == 8
+        changed = json.loads(json.dumps(req))
+        changed["assets"][0]["placements"][1][3] = 45
+        changed["parts"] = 3
+        changed["name"] = "revised"
+        (root / "next.json").write_text(json.dumps(changed), encoding="utf-8")
+        preview = subprocess.check_output(
+            [exe, "pack", "next.json", "--plan", "--against", "spec.json", "--json"], cwd=root
+        )
+        diff = json.loads(preview)["result"]["plan"]["diff"]
+        assert diff["name"] == {"before": None, "after": "revised"}
+        assert diff["limits"]["after"]["parts"] == 3
+        change, = diff["placements"]
+        assert (change["group"], change["instance"]) == (1, 2)
+        assert change["before"]["pose"] == [4, 0, 0, 90]
+        assert change["after"]["pose"] == [4, 0, 0, 45]
+        built = subprocess.run(
+            [exe, "pack", "next.json", "--against", "spec.json", "--json"], cwd=root, capture_output=True
+        )
+        result = json.loads(built.stdout)["result"]
+        assert built.returncode == 1 and result["selected"] is None and result["diff"] == diff
         check_mcp(exe, root, req, selected["studio_key"])
     print(
         "Scene pack planning, weighted fit, sharing, LODs, bounds, rejection and recovery passed"

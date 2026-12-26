@@ -2,7 +2,9 @@
 
 ## Deliver a mobile asset
 
-Start with the [documentation index](docs/README.md) for installation, budgets and runtime examples. Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`.
+If BRC MCP is connected, search its tool catalog for the task before opening a shell. Use `brc_handoff` for approved file hashes (`manifest`, optional `verdicts_out` or `search` and `stage`), `brc_pack_diff` for a revision (`input` and `against`) and `brc_timeline` for Blender frame timing (`input`). The CLI equivalents below also work offline.
+
+Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`. Use the native operations below before writing verification loops or Blender probes. See the [documentation index](docs/README.md) for installation, budgets and runtime examples.
 
 | Request | Action |
 |---|---|
@@ -10,13 +12,18 @@ Start with the [documentation index](docs/README.md) for installation, budgets a
 | Named project budget | Replace the target with `--profile NAME` |
 | Explicit limits | Use [fit](docs/fit-glb.md) with the actual triangle, part, decoded texture and packet caps |
 | Quick draft | Add `--fast` only when an unchecked draft is wanted. Keep every cap. |
-| Motion or effects | Use [scene export](docs/scenes.md) for playback or [snapshots](docs/brcmesh.md) to compare frames |
+| Check file hashes or save a verdict per SKU | [`brc_handoff`](docs/automation.md#verify-a-manifest) or `brc handoff MANIFEST --verdicts-out REPORT.json --json`. Omit the output for read-only checks. Exit 1 still includes verdicts. |
+| Recover modules by SHA-256 | `brc handoff MANIFEST --search DIR --stage DEST --json` verifies copies. Repeat `--search` for allowed roots. Use `--exclude SKU` or `--revoke SHA256` for restrictions. |
+| Revise placements, LOD or scene limits | Keep both specs. Build with [`brc pack NEW --against OLD --json`](docs/pack.md) to check the diff. For comparison only, add `--plan` or call `brc_pack_diff`. |
+| Motion or effects | Read `brc_timeline` or `brc timeline FILE.blend --json`. [Export](docs/scenes.md) with `brc --input FILE.blend --frames START:END:STEP --name RUN --json`. Native FPS is automatic. Use step 1 for every frame or [snapshots](docs/brcmesh.md) to compare frames |
 
 Check `brc --capabilities --json` for supported options. Add `--plan` before building to check the resolved limits without writing files. For repeated requests use [JSON Lines or MCP](docs/agents.md). Use `--brief` in loops.
 
 - **Exit 0** · For a build, verify `result.selected.module` with `brc verify PATH --json`. Report the module, actual costs against limits, warnings and what was checked. Read `selected.decisions`. A plan has no module and a null score means unmeasured.
 - **Exit 1** · Report the failed check and measured cost. Keep the limits and scoring mode. Never deliver a rejected fit.
 - **Exit 2** · Preserve the diagnostic and fix the input or invocation. Never infer success from partial files or directory timestamps.
+
+For review builds, stage every selected module that passes the requested gates and verification. Report advisories alongside it so reviewers know what to inspect. Withhold a module if a requested check fails, required evidence is missing, or you observe a defect. Review builds do not establish release approval. Before reporting a handoff, check the destination and name what you copied or withheld. Distinguish delivery folders from Git staging.
 
 ## Review quality
 

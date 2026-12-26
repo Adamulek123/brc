@@ -2,6 +2,21 @@
 
 Use `pack` when an agent needs several trusted, static GLBs to share a single scene budget. Use `fit` for one model and `optimize` for a named project policy. For rigs, cloth, animated lights or authored Blender transforms, see [scene generation](generation.md). Pack uses the mobile fit's normalized coordinates for each prop. Check scale and pivots before arranging a production scene.
 
+## Preview a revision
+
+Keep the original spec and build the revision with `brc pack new.json --against old.json --json`.
+Inspect `result.diff` in the reply and verify the selected module. For a read-only preview,
+add `--plan` and read `result.plan.diff`, or call MCP `brc_pack_diff` with
+`{"input":"new.json","against":"old.json"}` for the diff without a build.
+A changed pack name appears in `diff.name.before` and `diff.name.after`.
+A null name means the spec left it to the compiler. An unchanged name has no diff entry.
+The MCP comparison also returns the candidate name, limits, collision setting, LOD distance
+and visual policy, even when unchanged. The earlier specification is optional. Groups and instances are one-based in the diff,
+compared in order. Each resolved placement uses studs and yaw in degrees.
+An insertion can shift all following instances. Check the collision part lower bound
+before fitting. Measured builds include remaining caps after the last assembled attempt.
+Negative values are overages. A plan never approves a build.
+
 ## Agent workflow
 
 1. Save a spec like this as `forest.json`. Paths resolve from the working directory. To use these exact inputs, run `python scripts/mobile_assets.py --fetch` in the checkout.
@@ -31,6 +46,7 @@ The example budgets are caller choices. They give no guarantee of device allocat
 
 - Send `"op": "pack"` with these same fields over the JSON worker or `brc --json -`. For MCP, call `brc_pack` with the fields above and workspace-relative inputs. CLI specs can be up to 64 KiB.
 - Supply 1–64 groups and up to 1,024 placements in total. Each placement is `[x,y,z]` in studs with an optional fourth number for yaw in degrees around Y. Each number has magnitude at most 1,000,000. Omitted placements give one copy at the origin.
+- Looking down from +Y, positive yaw turns counterclockwise. For a revision, apply the signed change to the original yaw and compare the decoded placements before and after the edit.
 - Set `weight` from 1 to 100 per group, default 1. Identical input paths across groups use the highest requested weight and one fit per pass. Keep inputs and external images fixed throughout the request. Distinct filenames resolve dependencies independently.
 - `brief: true` trims successful responses. Keep the full manifest under `result.evidence`. Fits can also leave per-candidate manifests and first-lit control PNGs in sibling run directories. The scene receives one XML module.
 

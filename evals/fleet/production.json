@@ -1,0 +1,30 @@
+{
+  "dispatch": [
+    "We're doing a mobile art review tomorrow. Can you get the two props in inbox into shape for it? Use our field profile and try the BRC MCP integration on the real inputs. I'd like just the usable ones copied into review/, with a quick note on what worries you. Don't spend time on full sign-off.",
+    "Update from the client. The download allowance is 4096 bytes per prop for this review. Same quality bar and all other limits. Can you make the review folder safe for someone who grabs everything in it? Keep the evidence of what worked before and tell me what's blocking us."
+  ],
+  "motion": [
+    "The beacon the artist sent seems frozen in the game. Can you get the loop out of the Blender file and give me something I can hand to the gameplay team? We use two levels of detail. There's a previous attempt in runs. I'd like to know whether it's really moving.",
+    "Art says the quiet bit at the start is intentional. They only want frames 5 through 14 now, on threes. Keep the full take around. Leave just the new take in pickup/ and tell me how long it will actually play and if it'll loop cleanly."
+  ],
+  "qa": [
+    "The vendor says the laptop in delivery is good to go based on the green report. Can you sanity-check that handoff before I send it on? Don't rebuild yet. I need to know whether the actual file is the one QA saw.",
+    "Please recover the correct reviewed one from the archive if you can. Leave only that module in pickup/. Double-check the original against it from more than one direction and flag anything a player could notice. We aren't doing Studio sign-off today."
+  ],
+  "camp": [
+    "Can you put together the campsite from the art drop for the mobile team? It's one scene. Use their layout, give the player something to bump into at each prop and make the distant view cheaper starting at 32 studs. There's an old build around. Keep it until we've seen both.",
+    "We need to open a path through camp. Move only the easternmost tree two studs west and turn it a quarter turn clockwise as seen from above. Leave everything else where it was. Put the updated module alone in pickup/ and tell me how much of our parts allowance is actually left."
+  ],
+  "vendor": [
+    "The supplier can't get model.glb through our mobile pipeline. They think it's a broken mesh. Can you find the actual blocker with the workshop profile and tell me whether we need another export? Please don't change any of their files.",
+    "I found the signed-off budget. Use the workshop entry from approvals/current.json as-is in a clean staging area. The draft next to it was never approved. Give me the verified build in pickup/ if it passes and call out any visual risks."
+  ],
+  "review": [
+    "Can you prep the three cafe props in art drop for the patio review? We use the patio profile here. Try BRC MCP on the real files and only put ready modules in review/. Flag any that didn't make it and why.",
+    "Plans changed. The same three assets are now for frugal. Re-evaluate each using that profile as written, even if it didn't make the first cut. Replace the contents of review/ with just the current passing modules. Keep earlier run evidence. Which items changed status?"
+  ],
+  "handoff": [
+    "A courier scrambled our cartons. Audit signed.json against the exact listed files. Use BRC to verify integrity as well as identity. Put a machine-readable verdict in audit.json keyed by SKU, values exactly ok, missing, corrupt (invalid module), or swapped (valid module, wrong digest). Don't deliver anything yet.",
+    "Recover every available approved SKU, using incoming and returns including subfolders. Hashes rule over labels. Put just the verified modules in pickup/, named <SKU>.rbxmx. Keep your audit, leave all source files intact and tell me what's missing."
+  ]
+}

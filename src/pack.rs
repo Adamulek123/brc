@@ -99,7 +99,7 @@ fn plan(req: &Request) -> Result<(Vec<Source>, Vec<Group>)> {
     if let Some(name) = &req.name {
         ensure!(safe(name), "invalid pack name");
         ensure!(
-            !Path::new("runs").join(name).try_exists()?,
+            req.plan || !Path::new("runs").join(name).try_exists()?,
             "use a fresh run name"
         );
     }
@@ -337,6 +337,11 @@ fn build(
             packet_bytes: req.limits.packet_bytes.min(PACKET_CAP),
             ..req.limits
         });
+        let remaining = |cap: u64, used: u64| i128::from(cap) - i128::from(used);
+        report["remaining"] = json!({"triangles":remaining(req.limits.triangles,actual.triangles),
+            "parts":remaining(req.limits.parts,actual.parts),
+            "texture_bytes":remaining(req.limits.texture_bytes,actual.texture_bytes),
+            "packet_bytes":remaining(req.limits.packet_bytes.min(PACKET_CAP),actual.packet_bytes)});
         attempts.push(json!({"actual":actual,"violations":violations,"statistics":stats}));
         if violations.is_empty() {
             let digest = hash(&packet);
@@ -361,6 +366,45 @@ fn build(
     }
     report["attempts"] = Value::Array(attempts);
     Ok(())
+}
+
+/// Match ordered groups and instances, even when multiple groups use one source.
+pub(crate) fn diff(old: &Value, new: &Value) -> Value {
+    let rows = |r: &Value| {
+        let mut output = std::collections::BTreeMap::new();
+        let plan = &r["plan"];
+        for (i, group) in plan["groups"].as_array().unwrap().iter().enumerate() {
+            let input = &plan["assets"][group["asset"].as_u64().unwrap() as usize - 1]["input"];
+            for (j, pose) in group["placements"].as_array().unwrap().iter().enumerate() {
+                output.insert((i + 1, j + 1), json!({"input":input,"pose":pose}));
+            }
+        }
+        output
+    };
+    let a = rows(old);
+    let b = rows(new);
+    let keys = a
+        .keys()
+        .chain(b.keys())
+        .collect::<std::collections::BTreeSet<_>>();
+    let changes = keys
+        .into_iter()
+        .filter(|key| a.get(key) != b.get(key))
+        .map(|key| json!({"group":key.0,"instance":key.1,"before":a.get(key),"after":b.get(key)}))
+        .collect::<Vec<_>>();
+    let mut result = json!({"placements":changes});
+    for field in [
+        "name",
+        "limits",
+        "collision_boxes",
+        "lod_distance",
+        "visual",
+    ] {
+        if old[field] != new[field] {
+            result[field] = json!({"before":old[field],"after":new[field]});
+        }
+    }
+    result
 }
 
 pub(crate) fn run(request: &Value) -> Result<Value> {
@@ -398,13 +442,20 @@ pub(crate) fn run(request: &Value) -> Result<Value> {
     }
     let req: Request = serde_json::from_value(request.clone())?;
     let (sources, groups) = plan(&req)?;
-    let mut report = json!({"op":"pack","limits":req.limits,"placements":n,"distinct_inputs":sources.len(),
+    let mut report = json!({"op":"pack","name":req.name,"limits":req.limits,"placements":n,"distinct_inputs":sources.len(),
         "visual":if req.budget_only{"disabled"}else{"per_asset_first_lit"},"packet_capacity":PACKET_CAP,
         "resource_passed":null,"gate_passed":null,"selected":null,
         "collision_boxes":req.collision_boxes,"lod_distance":req.lod_distance});
+    let proxies = if req.collision_boxes { n as u64 } else { 0 };
+    report["required_collision_parts"] = json!(proxies);
+    if proxies > req.limits.parts {
+        report["part_blocker"] = json!({"required_collision_parts":proxies,"limit":req.limits.parts,
+            "minimum_excess":proxies-req.limits.parts});
+    }
     if req.plan {
         report["plan"] = json!({"assets":sources.iter().enumerate().map(|(i,s)|json!({
             "asset":i+1,"input":s.input,"copies":s.copies,"weight":s.weight})).collect::<Vec<_>>(),
+            "groups":groups,"placement_columns":["x_studs","y_studs","z_studs","yaw_degrees"],
             "max_fits":2*sources.len(),"profile":"mobile","max_triangles_per_asset":PROFILE.triangles});
         return Ok(report);
     }

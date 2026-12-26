@@ -66,8 +66,17 @@ def check(worker, dest):
         "budget": 1000,
     }
     ask(worker, dict(req, frames="0:900", name=prefix + "-invalid"), 2)
+    timing = ask(worker, {"op": "timeline", "input": req["input"]})
+    assert timing["export"]["all_frames"] == f"{timing['frame_start']}:{timing['frame_end']}:1"
+    req["fps"] = timing["fps"]
+    ask(worker, dict(req, fps=0), 2, error="positive finite")
     result = ask(worker, req)
     root, packet = verify(result)
+    assert abs(packet["fps"] - req["fps"]) < 1e-4
+    mismatch = prefix + "-mismatch"
+    ask(worker, dict(req, name=mismatch, fps=req["fps"] + 1), 2, error="native FPS is")
+    assert not (Path("runs") / mismatch / "Scene.rbxmx").exists()
+    req.pop("fps")
     assert any(v["code"] == "cycles_bake" for v in result["issues"])
     assert len(set(result["particles"])) > 5
     assert (

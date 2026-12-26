@@ -9,12 +9,16 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) mod glb;
+pub(crate) mod handoff;
 mod verify;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Doctor {},
+    Timeline {
+        input: PathBuf,
+    },
     Inspect {
         input: PathBuf,
     },
@@ -50,6 +54,7 @@ pub(crate) fn schema(op: &str) -> Value {
         props["input"] = json!({"type":"string","minLength":1,"description":match op{
             "compare"=>"Reference opaque 256px PNG on black",
             "explain"=>"Fit response or scene manifest JSON",
+            "timeline"=>"Trusted local Blender file (.blend)",
             "verify"=>"Scene.rbxmx produced by this compiler version",
             _=>"Static GLB with one embedded buffer",
         }});
@@ -262,6 +267,37 @@ fn explain(p: &Path) -> Result<Value> {
 pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {
     match serde_json::from_value(request.clone())? {
         Request::Doctor {} => Ok(doctor()),
+        Request::Timeline { input } => {
+            let input = path(root, &input, "blend", false)?;
+            let output = crate::scene::blender_command()?
+                .arg("--timeline")
+                .arg(input)
+                .output()
+                .context("start Blender for timeline")?;
+            ensure!(
+                output.status.success(),
+                "Blender timeline failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let line = stdout
+                .lines()
+                .rev()
+                .find_map(|s| s.strip_prefix("BRC_TIMELINE "))
+                .context("missing Blender timeline response")?;
+            let mut result: Value = serde_json::from_str(line)?;
+            let start = result["frame_start"]
+                .as_i64()
+                .context("missing frame start")?;
+            let end = result["frame_end"].as_i64().context("missing frame end")?;
+            result["export"] = json!({
+                "all_frames":(start <= end && end - start < 600).then(|| format!("{start}:{end}:1")),
+                "max_samples":600,
+                "usage":"brc --input FILE.blend --frames START:END:STEP --name RUN --json",
+                "timing":"Native FPS is automatic. Step changes sampling only."
+            });
+            Ok(result)
+        }
         Request::Inspect { input } => glb::analyze(&path(root, &input, "glb", false)?, None),
         Request::Repair { input, output } => {
             let input = path(root, &input, "glb", false)?;

@@ -114,6 +114,7 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
     let mut unique = BTreeSet::new();
     let mut duplicate = 0;
     let mut unreadable = 0;
+    let mut failures = Vec::new();
     let mut external = 0;
     let mut scanned = 0;
     ensure!(doc.images().len() <= 2048, "too many images");
@@ -130,7 +131,9 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
                     Ok(p) => p,
                     Err(error) => {
                         unreadable += 1;
-                        report.add(image_path_issue(error.kind()), 1);
+                        let code = image_path_issue(error.kind());
+                        report.add(code, 1);
+                        failures.push(json!({"index":image.index(),"uri":uri,"code":code}));
                         continue;
                     }
                 };
@@ -160,11 +163,14 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
         } else {
             unreadable += 1;
             report.add("unsupported_image", 1);
+            if let gltf::image::Source::Uri { uri, .. } = image.source() {
+                failures.push(json!({"index":image.index(),"uri":uri,"code":"unsupported_image"}));
+            }
         }
     }
     report.add("duplicate_image", duplicate);
     Ok(
-        json!({"images":doc.images().len(),"external_read":external,"max_dimension":pixels,
+        json!({"images":doc.images().len(),"external_failures":failures,"external_read":external,"max_dimension":pixels,
            "rgba_bytes":(unreadable==0).then_some(rgba),"known_rgba_bytes":rgba,"unreadable":unreadable}),
     )
 }

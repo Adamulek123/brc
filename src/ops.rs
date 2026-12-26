@@ -65,25 +65,41 @@ pub(super) enum Tool {
     Doctor,
     /// Inspect a GLB before conversion without writing files.
     Inspect { input: PathBuf },
+    /// Read the timeline of a trusted .blend without exporting or running its scripts.
+    Timeline { input: PathBuf },
     /// Write a conservative repair to a new GLB next to the original.
     Repair {
         input: PathBuf,
         #[arg(long)]
         output: PathBuf,
     },
-    /// Verify a local Roblox module against the embedded runtime and optional hash.
+    /// Verify a Roblox module against the embedded runtime and optional hash.
+    /// For a manifest of approved files, use brc handoff instead.
     Verify {
         input: PathBuf,
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         sha256: Option<String>,
     },
+    /// Batch verify SKU paths and SHA-256 hashes, save verdicts or recover approved files.
+    #[command(
+        after_help = "Audit: brc handoff MANIFEST --verdicts-out REPORT.json --json\nRecover: brc handoff MANIFEST --search DIR --stage DEST --json\nExit 1 includes per-SKU verdicts. Inspect the result before retrying."
+    )]
+    Handoff(automation::handoff::Options),
     /// Compare a reference PNG and a candidate PNG.
     Compare { input: PathBuf, other: PathBuf },
     /// Diagnose an existing fit response or manifest.
     Explain { input: PathBuf },
-    /// Build a mobile scene using a JSON pack specification.
-    Pack { input: PathBuf },
+    /// Build a packed scene. Use --against OLD.json to check changes in a revision.
+    Pack {
+        input: PathBuf,
+        /// Preview resolved placements without building.
+        #[arg(long)]
+        plan: bool,
+        /// Compare placements with the previous specification, with or without --plan.
+        #[arg(long)]
+        against: Option<PathBuf>,
+    },
     /// Create an editable brc.json policy in this directory.
     Init,
     /// Fit a trusted GLB or saved Blender frame to a project profile or target.
@@ -134,17 +150,48 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     ensure!(bytes.len() <= 65536, "maximum 64 KiB");
     Ok(bytes)
 }
+pub(super) fn pack_spec(input: &Path) -> Result<Value> {
+    let mut req = parse(&read(input)?)?;
+    ensure!(
+        req.is_object() && req.get("op").is_none_or(|v| v == "pack"),
+        "expected a pack specification"
+    );
+    req["op"] = json!("pack");
+    Ok(req)
+}
+
 impl Tool {
     pub fn execute(self) -> Result<Value> {
         match self {
-            Self::Pack { input } => {
-                let mut req = parse(&read(&input)?)?;
-                ensure!(
-                    req.is_object() && req.get("op").is_none_or(|v| v == "pack"),
-                    "expected a pack specification"
-                );
-                req["op"] = json!("pack");
-                pack::run(&req)
+            Self::Handoff(options) => options.run(),
+            Self::Pack {
+                input,
+                plan,
+                against,
+            } => {
+                let mut req = pack_spec(&input)?;
+                if plan {
+                    req["plan"] = json!(true);
+                }
+                let Some(path) = against else {
+                    return pack::run(&req);
+                };
+                // Validate both specifications before any build writes files.
+                let mut before = pack_spec(&path)?;
+                before["plan"] = json!(true);
+                let old = pack::run(&before)?;
+                let preview = req["plan"] == true;
+                let mut planned = req.clone();
+                planned["plan"] = json!(true);
+                let mut result = pack::run(&planned)?;
+                let diff = pack::diff(&old, &result);
+                if preview {
+                    result["plan"]["diff"] = diff;
+                } else {
+                    result = pack::run(&req)?;
+                    result["diff"] = diff;
+                }
+                Ok(result)
             }
             Self::Clean { days, apply } => clean(days, apply),
             _ => run(&serde_json::to_value(self)?),

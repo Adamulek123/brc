@@ -2,6 +2,16 @@
 
 Give your agent the path to the executable and the asset project. For example, ask it to “Fit `prop.glb` to our mobile budget, verify the module and report the triangle count and decoded texture bytes.” Keep the whole kit together. The same [commands](README.md) work in a terminal.
 
+## Plan and deliver
+
+MCP fit and optimization plans return the route, job count, limits, and outstanding work.
+Set `full_plan: true` together with `plan: true` for the individual candidate jobs.
+A plan checks paths and options. Import, rendering and verification can still fail.
+
+- For animation, use `brc_timeline` or `brc timeline shot.blend --json` before [scene export](scenes.md).
+- Use `brc_pack_diff` to compare layouts or `brc pack next.json --against old.json --json` to build and compare. See [pack](pack.md).
+- For approved hashes, use [`brc_handoff`](automation.md#verify-a-manifest) with a manifest. Set `verdicts_out` to save the per-SKU verdicts or `search` and `stage` to recover copies.
+
 ## Install the BRC skill
 
 The source checkout and offline kit both include [skills/brc/SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` folder into your agent's skill directory, then reload skills. For a host that reads `~/.agents/skills`, the installed path is `~/.agents/skills/brc/SKILL.md`. Review any existing copy before replacing it. The skill contains instructions. Keep the executable on PATH and its `blender` folder beside it.
@@ -139,17 +149,38 @@ Register BRC alongside the [Roblox Studio MCP server](https://create.roblox.com/
 {"mcpServers":{"brc":{"command":"/path/to/brc","args":["mcp","--root","/path/to/asset-workspace"]}}}
 ```
 
-For a static GLB, call `brc_optimize` with `{"input":"props/chair.glb","plan":true}`, then remove `plan` to build. To use the [`tight` profile](project.md) from the server root's `brc.json`, include `"profile":"tight"` in both calls. Omit `profile` to use the standard budget or, if the file is absent, built-in limits.
+For a static GLB, call `brc_optimize` with `{"input":"props/chair.glb","plan":true}`, then remove `plan` to build. To use the [`tight` profile](project.md) from the server root's `brc.json`, include `"profile":"tight"` in both calls. An explicit profile must exist in that file. Check the resolved limits before building. Omit `profile` to use the standard budget or, if the file is absent, built-in limits.
 
 For an explicit draft, pass `"fast":true` to skip visual checks and keep the caps. An optional `reference` is a relative PNG and conflicts with fast mode. For caller-defined caps, use `brc_fit`.
 
+On servers whose schema lacks `profile`, run `brc optimize props/chair.glb --profile tight --plan --json` in the project directory and remove `--plan` to build. This preserves the [automatic search](project.md).
+
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 
-Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_compare`, `brc_pack`, `brc_fit_batch` and `brc_fit_blend`. The last tool can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
+Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. The last two tools can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
 
 BRC writes builds under `runs` and repairs beside the source. It cannot upload, publish or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
 
 Use one release binary per checkout. A worker runs locally with the caller's filesystem permissions. Only send it trusted local input. Start a new worker after updating the binary.
+
+### Read a build decision
+
+For `brc_optimize`, `brc_fit`, `brc_fit_blend` and `brc_pack`, read `result.decision` in the MCP response. For `brc_fit_batch`, read each job's `result.decision` inside `result.fits`. Invalid requests keep their exit-2 error. Read the error before looking for a result.
+
+| Status | Meaning |
+| --- | --- |
+| `planned` | Preflight only. Import, resource usage and visual quality remain unmeasured. |
+| `unscored` | No measured visual verdict. A budget-only draft still needs its quality checks. |
+| `blocked` | The active resource or visual check failed. Read `blockers` and the attempt details. Do not deliver a rejected fit. |
+| `passed` | The selected module passed the requested resource and visual checks. Verify the module before handoff. |
+
+For example, a dark asset can pass coverage control while a brightness threshold misses its silhouette.
+
+```json
+{"status":"passed","active_visual":"coverage_control","blockers":[],"advisories":["brightness_failed","review_fine_detail"]}
+```
+
+For a request to hand off every passing build, include this verified module and disclose both advisories. The brightness diagnostic is secondary only under coverage control. Read `selected.brightness` for its measurement and `selected.decisions` for review flags. A missing brightness measurement is unknown. A fit pass does not establish independent visual review or Studio sign-off. For packs, inspect individual assets for additional review notes.
 
 ## Plan a build and limit the reply
 

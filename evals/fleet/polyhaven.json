@@ -1,0 +1,180 @@
+{
+  "license": "CC0-1.0",
+  "license_url": "https://polyhaven.com/license",
+  "models": [
+    {
+      "id": "ph-binder-notebook",
+      "asset": "binder_notebook",
+      "path": ".local/production/polyhaven/binder_notebook.glb",
+      "sha256": "ced54585dc9dd88725180998ba8a0f4040130715a44276d12e3e3be273746f90",
+      "bytes": 1888132,
+      "triangles": 18077,
+      "resolution": "1k",
+      "authors": [
+        "DaDrood"
+      ],
+      "source": "https://polyhaven.com/a/binder_notebook",
+      "files": {
+        "model.gltf": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/binder_notebook/binder_notebook_1k.gltf",
+          "sha256": "714596552fad383ae3ca76d42038b03a20b6864d6ef5bc6d12620ac21fef1b1e",
+          "bytes": 4309
+        },
+        "textures/binder_notebook_nor_gl_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/binder_notebook/binder_notebook_nor_gl_1k.jpg",
+          "sha256": "24b18d9792c3816337d7d09b30aed400a887747ea6beb04b23612b6e1210a29e",
+          "bytes": 319694
+        },
+        "textures/binder_notebook_diff_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/binder_notebook/binder_notebook_diff_1k.jpg",
+          "sha256": "8591cce815138bd737c252dc12a4d9bf41bceb499ace7dbfef0725e64dadda2d",
+          "bytes": 533256
+        },
+        "textures/binder_notebook_arm_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/binder_notebook/binder_notebook_arm_1k.jpg",
+          "sha256": "c0bc38cd13e5ada9552c3a9b60f88c36acf9e672011d97d066a6c0148f01898a",
+          "bytes": 507028
+        },
+        "binder_notebook.bin": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/binder_notebook/binder_notebook.bin",
+          "sha256": "68e28e6fac708a6e172230c42debd990e48819566fa07f222415467b1034b9c0",
+          "bytes": 525488
+        }
+      },
+      "images": 3,
+      "meshes": 2,
+      "materials": 1
+    },
+    {
+      "id": "ph-classic-laptop",
+      "asset": "classic_laptop",
+      "path": ".local/production/polyhaven/classic_laptop.glb",
+      "sha256": "793366df487bf2ca1b105a546d683144a4a3e490b243ebbd6c9a592aa07e8021",
+      "bytes": 2181136,
+      "triangles": 14450,
+      "resolution": "1k",
+      "authors": [
+        "Arrangemonk"
+      ],
+      "source": "https://polyhaven.com/a/classic_laptop",
+      "files": {
+        "model.gltf": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/classic_laptop/classic_laptop_1k.gltf",
+          "sha256": "c78867ed92356fe03fd90b56438f3b141b5f8654672da52c6df7868eb820cf78",
+          "bytes": 7496
+        },
+        "textures/classic_laptop_nor_gl_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/classic_laptop/classic_laptop_nor_gl_1k.jpg",
+          "sha256": "9e47604dc75d7ffe4f1e2265b76f9b5c4cb1c7e98d72e16e4656fecc44e5d1dd",
+          "bytes": 445971
+        },
+        "textures/classic_laptop_diff_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/classic_laptop/classic_laptop_diff_1k.jpg",
+          "sha256": "0b0d4a2a991f8ee45effdb0c038af7348c6c731bc9a251e09095abde6cd34974",
+          "bytes": 524918
+        },
+        "textures/classic_laptop_arm_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/classic_laptop/classic_laptop_arm_1k.jpg",
+          "sha256": "e7d74932e0d40bf91fa9ef11f441cc94d9597b5c72721572b49b03109d0fe171",
+          "bytes": 697150
+        },
+        "classic_laptop.bin": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/classic_laptop/classic_laptop.bin",
+          "sha256": "0f1602f2fe856fd330e95df44af0fd9986aeac873343307c70e036041e789fb9",
+          "bytes": 508524
+        }
+      },
+      "images": 3,
+      "meshes": 3,
+      "materials": 2
+    },
+    {
+      "id": "ph-exterior-aircon-unit",
+      "asset": "exterior_aircon_unit",
+      "path": ".local/production/polyhaven/exterior_aircon_unit.glb",
+      "sha256": "ce2e206df8e43a19e5a187eb31aa4b01e93c6916420d4e16511d636d1ed04e6c",
+      "bytes": 7664508,
+      "triangles": 18986,
+      "resolution": "1k",
+      "authors": [
+        "Monsta3D"
+      ],
+      "source": "https://polyhaven.com/a/exterior_aircon_unit",
+      "files": {
+        "model.gltf": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/exterior_aircon_unit/exterior_aircon_unit_1k.gltf",
+          "sha256": "f19d85c76948903047c2846068aeaa376d5e956a410675268cb6cb6aac5d97c2",
+          "bytes": 9634
+        },
+        "textures/exterior_aircon_unit_01_nor_gl_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_01_nor_gl_1k.jpg",
+          "sha256": "e5a6f3c135b942d6efe62a24496c575d03f6a4316188efe65079035d7faf1c38",
+          "bytes": 472088
+        },
+        "textures/exterior_aircon_unit_01_opacity_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_01_opacity_1k.jpg",
+          "sha256": "c19feb434c2b01923fbb3e16ace3aa6d9cb16b05c2a5c479ad237759b2d331d6",
+          "bytes": 333675
+        },
+        "textures/exterior_aircon_unit_rusted_01_arm_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_rusted_01_arm_1k.jpg",
+          "sha256": "51c103926b118bf00b902826001db802b15755c6eefa12b00afa24c60d7b341b",
+          "bytes": 673246
+        },
+        "textures/exterior_aircon_unit_01_arm_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_01_arm_1k.jpg",
+          "sha256": "14671920f716691dc3b8940432f7aba5c469e3b466441ff8ad500de92d3178fb",
+          "bytes": 651293
+        },
+        "textures/exterior_aircon_unit_02_arm_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_02_arm_1k.jpg",
+          "sha256": "1cdfa2d1c938c3af61a5f06510b0d94aeddddd4bdc1832008b3826240dd1535d",
+          "bytes": 484026
+        },
+        "textures/exterior_aircon_unit_rusted_02_arm_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_rusted_02_arm_1k.jpg",
+          "sha256": "6ac4cfca6a8d8bec6ef1ff756652eb1f36b780d1ff7d70d9cb3e0f7fe1faf271",
+          "bytes": 605557
+        },
+        "exterior_aircon_unit.bin": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/exterior_aircon_unit/exterior_aircon_unit.bin",
+          "sha256": "b4b9ad082bdaa8f8b437bc14d9981caeaf318334499d4bf65d616fb2ec0c5ca8",
+          "bytes": 494784
+        },
+        "textures/exterior_aircon_unit_02_nor_gl_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_02_nor_gl_1k.jpg",
+          "sha256": "864c0fb1e55aff910d826a8c1f6a2ad459f7db0124b5846445d466cabf0cadf5",
+          "bytes": 942230
+        },
+        "textures/exterior_aircon_unit_rusted_01_nor_gl_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_rusted_01_nor_gl_1k.jpg",
+          "sha256": "14f105cda9172290be2e8b23b8e895099b65e222619850af3b13105901d922e2",
+          "bytes": 583620
+        },
+        "textures/exterior_aircon_unit_rusted_01_diff_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_rusted_01_diff_1k.jpg",
+          "sha256": "a8771db98ed7f3d46ce48fd70867f58a74a2530666c339f8dcc14f3e5de86d0b",
+          "bytes": 606076
+        },
+        "textures/exterior_aircon_unit_01_diff_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_01_diff_1k.jpg",
+          "sha256": "2ae5005b4836d2c91d1e712d9acf425c7dcc4973b7c0fc6f23da9afaa6381da6",
+          "bytes": 506664
+        },
+        "textures/exterior_aircon_unit_rusted_02_opacity_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_rusted_02_opacity_1k.jpg",
+          "sha256": "a86bcaf9c4858cf250fd67c9a0ee362504454b9972ff6e1ac44e38bac3213421",
+          "bytes": 357558
+        },
+        "textures/exterior_aircon_unit_rusted_02_nor_gl_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/exterior_aircon_unit/exterior_aircon_unit_rusted_02_nor_gl_1k.jpg",
+          "sha256": "3af4716b42812b742577594c7a0a342accd79925f02037c152b1da1c5831bb78",
+          "bytes": 947477
+        }
+      },
+      "images": 12,
+      "meshes": 2,
+      "materials": 4
+    }
+  ]
+}
