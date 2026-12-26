@@ -1,77 +1,27 @@
 # Automate BRC
 
-Give your agent the path to the executable and the asset project. For example, ask it to “Fit `prop.glb` to our mobile budget, verify the module and report the triangle count and decoded texture bytes.” Keep the whole kit together. The same [commands](README.md) work in a terminal.
+Give the agent the executable path, asset project and delivery requirements. Keep the kit together. Run from the project directory so BRC reads its `brc.json`.
 
-## Plan and deliver
+## First conversion
 
-MCP fit and optimization plans return the route, job count, limits, and outstanding work.
-Set `full_plan: true` together with `plan: true` for the individual candidate jobs.
-A plan checks paths and options. Import, rendering and verification can still fail.
+Follow the [quick start](quickstart.md) for a mobile build. Report the verified module, actual costs against limits, warnings and views checked. Use `brc preview PATH --json` to create a [local Studio place](runtime.md) when requested.
 
-- For animation, use `brc_timeline` or `brc timeline shot.blend --json` before [scene export](scenes.md).
-- Use `brc_pack_diff` to compare layouts or `brc pack next.json --against old.json --json` to build and compare. See [pack](pack.md).
-- For approved hashes, use [`brc_handoff`](automation.md#verify-a-manifest) with a manifest. Set `verdicts_out` to save the per-SKU verdicts or `search` and `stage` to recover copies.
+Use [project profiles](project.md) for named budgets and [fit](fit-glb.md) for explicit caps. For automatic detail selection, review the [project ceilings](project.md#choose-detail) first. Without a project, `roblox-auto` can exceed the mobile target's 6,000 triangles.
+
+Plans check paths and options without importing, rendering or verifying. For individual MCP candidate jobs set both `plan` and `full_plan` to true. A plan or a passing alternative in `candidates` has no deliverable module.
+
+For static GLBs, `--multi-angle` adds [five source views](fit-glb.md#check-five-source-views). JSON and MCP accept `"multi_angle":true`. Inspect `selected.multi_angle.views` or the last measured view on rejected candidates. Keep the requested checks and limits on retries. For a [packet refit](project.md#packet-limits), inspect `selected.decisions.packet_choice`.
+
+## Related operations
+
+- [Inspect, repair, explain, verify and compare](automation.md) individual assets.
+- Check [scene timing](scenes.md) with `brc_timeline` before exporting motion.
+- Use `brc_pack_diff` to [compare layouts](pack.md) or `brc pack NEW --against OLD --json` to build the revision.
+- Use [`brc_handoff`](automation.md#verify-a-manifest) to verify or recover approved files.
 
 ## Install the BRC skill
 
 The source checkout and offline kit both include [skills/brc/SKILL.md](../skills/brc/SKILL.md). Copy the entire `skills/brc` folder into your agent's skill directory, then reload skills. For a host that reads `~/.agents/skills`, the installed path is `~/.agents/skills/brc/SKILL.md`. Review any existing copy before replacing it. The skill contains instructions. Keep the executable on PATH and its `blender` folder beside it.
-
-Ask the agent to “Use $brc to plan a Roblox mobile fit for prop.glb and show the limits.” A plan reports the resolved budget without writing a module.
-
-## First conversion
-
-Run from the asset project so BRC reads the right `brc.json`.
-
-```sh
-brc optimize prop.glb --target roblox-mobile --plan --json
-brc optimize prop.glb --target roblox-mobile --json
-```
-
-On exit 0 from the build, run `brc verify PATH --json` with `result.selected.module` as PATH. Return the path, `result.selected.actual`, limits, warnings and which views you checked. Plans never produce modules. For an explicitly requested draft, add `--fast` and report visual quality as unmeasured.
-
-For static GLBs, add `--multi-angle` to both commands to require [five additional source views](fit-glb.md#check-five-source-views). JSON and MCP optimize and fit requests accept `"multi_angle":true`. Inspect `selected.multi_angle.views` on success or the last measured view on each rejected candidate. Keep the option enabled on retries.
-
-For a [packet-limited GLB](project.md#packet-limits), `plan.packet_refit` allows one conditional trial. Check `selected.decisions.packet_choice` and inspect other angles if it is present. A passing alternative in `candidates` has no module.
-
-On exit 1, report the failed checks and keep the requested limits. On exit 2, read the diagnostic and fix the input or command. Never pick up an old module by searching the output directory.
-
-For repeated drafts, keep one `brc --worker` process open in the asset project. Send one JSON object per line and read one reply before sending the next. This avoids launching the compiler for each model.
-
-## Choose the shortest route
-
-Start with `brc doctor --json` and `brc --capabilities --json`. Check `result.optimize.targets["roblox-mobile"]` for the shortcut and its fallback limits. Use [inspect, repair, explain, verify and compare](automation.md) for individual assets. Use [a reviewed project budget](project.md) across builds. Choose [pack](pack.md) for several props sharing one scene budget.
-
-After verification, compare a self-contained static GLB and its module with the [kit image comparison](verify-asset.md). A source checkout also supports `--lit` with the full verifier for six controlled Cycles comparisons. Review the saved images before delivery.
-
-For explicit GLB limits use [fit](fit-glb.md). In PowerShell, save the native exit immediately. Reading a file or printing JSON afterward can hide a rejection from the caller. With the fit arguments in `$fitArgs` including `--json`, a script can preserve the status and summarize a packet refusal this way.
-
-```powershell
-$raw = & .\BRC\brc.exe fit @fitArgs
-$status = $LASTEXITCODE
-$raw | Set-Content -Encoding utf8 fit-result.json
-$reply = $raw | ConvertFrom-Json
-if ($status -eq 1) {
-    $reply.result.candidates | Where-Object { $_.violations -contains 'packet_bytes' } |
-        Sort-Object { $_.actual.packet_bytes } | Select-Object -First 1 actual, violations, visual_passed
-}
-exit $status
-```
-
-Report the smallest observed packet, its overrun and any other violations. A null `visual_passed` means unmeasured. An automatic control can exist even if no candidate reached scoring.
-
-| Request | Command or request | What to verify |
-|---|---|---|
-| Find the first passing detail tier | `brc optimize prop.glb --target roblox-auto --json` | Use MCP `brc_optimize` with `target="roblox-auto"` or the same JSON field. Read [project ceilings](project.md#choose-detail) first. Without a project this can exceed 6,000 triangles. |
-| General mobile fit | `brc optimize prop.glb --target roblox-mobile --json` | Read `result.policy.source` and `result.limits`. The current directory's standard profile takes precedence. Only a missing `brc.json` allows the built-in defaults. |
-| Static GLB or saved Blender frame under hard limits | `brc fit INPUT --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --json` | Substitute project limits. Check `result.selected`, warnings and visual status. |
-| Known settings, skip the search | `brc --input prop.glb --direct-glb --mobile --module-only --atlas-size 128 --budget 3000 --json` | A budget alone is a target. Add `resource_limits` for hard caps. |
-| Rig or cloth over time | `brc --input cape.blend --frames 1:24:2 --mobile --json` | Inspect skinned and cloth part counts, sampled fallback issues, pins, contacts and time stepping in Studio. |
-| Animated feathers and lightning | Evaluate explicit poses, then use [binary snapshots](brcmesh.md) or JSON and compare each frame | Plume and wingbeat are procedural mesh motion. Thunder and chain change arc geometry. Changing topology requires snapshots. No automatic feather system or Beam conversion is implied. |
-| Particles | Use the Blender bridge with a frame range for supported particles. Use snapshots for evaluated trails and shards. | Check per-frame counts and playback. The comet fixture includes a Blender emitter. The vortex is procedural. Neither validates a native ParticleEmitter. |
-| Relightable materials | `--relightable` or `--mobile` | Review approximations and test other angles. Reserve static baking for a fixed lighting requirement. |
-| Fast diagnosis | `--focus burst/6 --scores-only --against baselines/preview.json --json` from the checkout | Inspect first mismatch, motion and predecessor context. Drop scores-only to see images. |
-
-Honor the game's limits over the examples. Choose either `--target` or `--profile` with `optimize`. Use [fit](fit-glb.md) for explicit numbers. A mobile profile on a desktop is a resource policy. Only measurements on the device establish memory headroom or frame time.
 
 ## Machine interface
 

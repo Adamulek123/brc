@@ -323,6 +323,10 @@ def main():
         )
         selected = json.loads(cli.stdout)["result"]["selected"]
         assert selected["actual"]["parts"] == 8
+        command = [exe, "preview", selected["module"], "--json"]
+        assert subprocess.run(command + ["--freeze-static"], cwd=root, capture_output=True).returncode == 2
+        place = json.loads(subprocess.check_output(command, cwd=root))["result"]
+        assert place["kind"] == "pack" and (root / place["output"]).is_file()
         changed = json.loads(json.dumps(req))
         changed["assets"][0]["placements"][1][3] = 45
         changed["parts"] = 3

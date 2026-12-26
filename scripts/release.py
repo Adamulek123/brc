@@ -87,7 +87,8 @@ irm {base}/get.ps1 | iex
 ```
 
 Build with `brc optimize prop.glb --target roblox-mobile --json`.
-Pass the selected module to `brc-studio.ps1 path/to/Scene.rbxmx -Open` and press F5.
+Run `brc preview PATH --json` with the path from `result.selected.module`.
+Open the new place in Studio and press F5.
 
 For offline use download [brc-setup.ps1]({base}/brc-setup.ps1) and run
 `./brc-setup.ps1`. It includes the kit. To switch back after an update,

@@ -1,4 +1,4 @@
-//! Small, local building blocks for agent workflows. Only repair writes.
+//! Small, local building blocks for agent workflows. Repair and local preview write new files.
 use crate::{agent, hash, pixels, scene};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
@@ -10,7 +10,9 @@ use std::path::{Component, Path, PathBuf};
 
 pub(crate) mod glb;
 pub(crate) mod handoff;
+mod place;
 mod verify;
+pub(crate) use place::preview;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]

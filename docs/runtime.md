@@ -1,16 +1,16 @@
 # Using a compiled scene
 
-## Preview a model on Windows
+## Preview a module
 
-After a successful build, use the actual `result.selected.module` path. Run this in PowerShell with a trusted scene or pack.
+Use a trusted scene or pack. Replace `PATH` with the module path from the build.
 
-```powershell
-brc-studio.ps1 ".\runs\example\Scene.rbxmx" -Open
+```sh
+brc preview PATH --json
 ```
 
-Press **F5** in Studio. Drag to orbit, scroll to zoom and press **R** to reset. The preview creates a new local place beside the module. Omit `-Open` to create the file only. Pass `-OutputPath another.rbxlx` to repeat the check. Portable users can run `.\brc-studio.ps1` from the kit folder.
+The command verifies the module and writes a local `.rbxlx` beside it without opening Studio. It never replaces a file. Use `--output NAME.rbxlx` to choose another destination. On Windows, the optional PowerShell helper `brc-studio.ps1 PATH -Open` creates and opens the place in one step.
 
-The wrapper verifies the module before writing. If a static scene runs out of editable mesh memory, try `-FreezeStatic` with a fresh output name. Check Output for permission errors. Inspect the result closely, especially glass that may look opaque in Studio. Close the preview without publishing it.
+Open the place in Studio and press **F5**. Drag to orbit, scroll to zoom and press **R** to reset. Check Output for permission errors. If a static scene runs out of editable mesh memory, try `--freeze-static` with a fresh output name. Packs do not support this option. Inspect glass for unexpected opacity. Close the preview without publishing it.
 
 ## Use the module in a game
 

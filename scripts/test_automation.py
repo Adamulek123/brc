@@ -252,6 +252,15 @@ def exercise(exe, root):
         pin = sha(path)
         entry = dict(path=full["game_module"], sha256=pin.upper())
         (root / "bad.rbxmx").write_bytes(b"broken")
+        place = root / "preview [1].rbxlx"
+        made = cli("preview", path, "--output", place, "--freeze-static")
+        assert made["module_sha256"] == pin and not made["studio_opened"]
+        assert b"local freezeStatic = true" in place.read_bytes()
+        assert path.read_bytes()[len(b'<roblox version="4">'):-len(b"</roblox>")] in place.read_bytes()
+        existing = sha(place)
+        cli("preview", path, "--output", place, code=2)
+        cli("preview", "bad.rbxmx", code=2)
+        assert not (root / "bad.rbxlx").exists() and sha(place) == existing
         manifest = root / "approved.json"
         manifest.write_text(json.dumps(dict(
             good=entry, missing=dict(entry, path="lost.rbxmx"),

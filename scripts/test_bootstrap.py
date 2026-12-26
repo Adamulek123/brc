@@ -36,6 +36,7 @@ def check_portable(ps, stage, env, digest):
     guide = folder / "START.md"
     guide.write_bytes(b"keep")
     assert run(digest).returncode and guide.read_bytes() == b"keep"
+    return folder / "brc.exe"
 
 
 def check(dist, work):
@@ -73,7 +74,7 @@ def check(dist, work):
             "-NoProfile",
             "-NonInteractive",
         ]
-        check_portable(ps, stage, env, digest)
+        portable_exe = check_portable(ps, stage, env, digest)
         local = [*ps, "-File", script]
         standalone = work / "brc-setup.ps1"
         standalone.write_bytes(windows_setup(dist, digest, repo))
@@ -85,8 +86,7 @@ def check(dist, work):
         )
         assert (single_home / "archives" / f"{digest}.zip").read_bytes() == kit.read_bytes()
         assert b"result.selected.module" in setup.stdout
-        assert b"brc-studio.ps1 path/to/Scene.rbxmx -Open" in setup.stdout
-        assert b"Omit -Open" in setup.stdout
+        assert b"brc preview PATH --json" in setup.stdout
         first_conversion(single_home, single_home / "bin/brc.cmd", single_env)
         module, = (single_home / "first asset/runs").glob("*/Scene.rbxmx")
         preview = single_home / "bin/brc-studio.ps1"
@@ -95,6 +95,23 @@ def check(dist, work):
             cwd=work, env=single_env, check=True, capture_output=True, timeout=90,
         )
         assert b"local freezeStatic = true" in module.with_suffix(".rbxlx").read_bytes()
+
+        # A locked machine has only the ZIP, a trusted digest and native tools.
+        # Match the wrapper's output byte for byte without loading any scripts.
+        locked = work / "locked preview.rbxlx"
+        subprocess.run(
+            [
+                *ps, "-ExecutionPolicy", "Restricted", "-Command", r"""
+                $ErrorActionPreference = 'Stop'
+                if ((Get-ExecutionPolicy) -ne 'Restricted') { throw 'Expected Restricted' }
+                & $env:TEST_EXE preview $env:TEST_MODULE --output $env:TEST_PLACE --freeze-static --json
+                exit $LASTEXITCODE
+                """,
+            ],
+            cwd=work, check=True, capture_output=True, timeout=90,
+            env=dict(env, TEST_EXE=str(portable_exe), TEST_MODULE=str(module), TEST_PLACE=str(locked)),
+        )
+        assert locked.read_bytes() == module.with_suffix(".rbxlx").read_bytes()
 
         # A digest alone cannot ensure the ZIP can be extracted. Fail cleanly
         # and permit a retry with a valid kit at the same portable destination.
@@ -239,7 +256,7 @@ cp "$TEST_KIT" "$8"
         run(rollback=True, error=b"Installed kit changed")
         assert launcher.read_bytes() == updated
         bridge.write_bytes(source)
-        run(rollback=True)
+        assert b"brc preview" not in run(rollback=True)
         assert digest.encode() in launcher.read_bytes().splitlines()[-1]
         run(rollback=True)
         assert launcher.read_bytes() == updated
