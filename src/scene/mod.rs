@@ -3,6 +3,7 @@ mod attachments;
 mod blend;
 mod charts;
 mod components;
+mod crossbars;
 mod extent;
 mod fittings;
 mod glazing;
@@ -1499,6 +1500,25 @@ fn geometry(
                 let mut anchored = false;
                 if adaptive
                     && !redistribute
+                    && opens.is_empty()
+                    && lods == 1
+                    && batch == 1
+                    && !sheet
+                    && !tile.constant
+                    && tile.panel.is_none()
+                    && tile.strips.is_none()
+                    && tile.relief.is_none()
+                    && is_static(obj)
+                    && levels[0].len() <= goal * 3
+                    && let Some(improved) = crossbars::refine(&good, &bind, &obj.uv, &levels[0])
+                {
+                    levels[0] = improved;
+                    anchored = true;
+                    stage.issues.push(json!({"code":"crossbar_geometry","object":obj.name,"material":group.material}));
+                }
+                if adaptive
+                    && !anchored
+                    && !redistribute
                     && lods == 1
                     && !tile.constant
                     && tile.panel.is_none()
@@ -2303,6 +2323,7 @@ fn compile_profile(
     } = options(&args, input)?;
     let mut native = None;
     let mut pattern = None;
+    let mut surface = None;
     let mut source_digest = None;
     let mut external_images = Vec::new();
     let (output, batch_extract_ms, decoded, start) = match prepared {
@@ -2333,6 +2354,9 @@ fn compile_profile(
             external_images = source.external_images;
             if args.fit_search && args.fit_adaptive {
                 pattern = direct::pattern::Plan::detect(&source.scene);
+                if size == 256 && !args.fit_baseline && pattern.is_none() {
+                    surface = Some(direct::surface::Filter::new(&source.scene));
+                }
             }
             let import = source.scene.paint_with_layout(
                 size,
@@ -2568,11 +2592,14 @@ fn compile_profile(
             }
         }
     }
-    let repeated = if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
-        plan.apply(&mut stage, &mut parts, atlas, static_fit)
-    } else {
-        false
-    };
+    let repeated =
+        if static_fit && let (Some(filter), Some(atlas)) = (surface, direct_atlas.as_mut()) {
+            filter.apply(&mut stage, &mut parts, atlas, budget)
+        } else if let (Some(plan), Some(atlas)) = (pattern, direct_atlas.as_mut()) {
+            plan.apply(&mut stage, &mut parts, atlas, static_fit)
+        } else {
+            false
+        };
     let mut baked = false;
     if static_fit
         && !repeated
