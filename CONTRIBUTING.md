@@ -2,6 +2,8 @@
 
 Use a small, reproducible example. For a fit failure include the exact CLI or JSON request, budget, exit code, version, OS, and the first unexpected measurement. Remove personal paths and private assets. See [security reporting](SECURITY.md) for sensitive reports.
 
+See the [preview benchmark guide](docs/preview-benchmarks.md) for case families, metrics, evidence and rebuilding references.
+
 ## Local checks
 
 Use stable Rust with Cargo, a C++ compiler and Python 3.11+. Run from the checkout root.
@@ -27,7 +29,7 @@ python scripts/test_production.py
 
 Use a new run name for retries. Before changing the compiler, capture a baseline with the same inputs and backend. Keep scoring, camera and baseline changes separate from implementation changes. The compiler must never select an output using fixture names or reference pixels. See [workflow](docs/workflow.md) for the full procedure.
 
-Keep generated runs, downloaded models and local build artifacts out of commits. Include source URL, digest, author, license and changes for any new third-party fixture. Update the dependency inventory and notices when changing Cargo.lock. For interface changes test the installed archive and update the [agent skill](skills/brc/SKILL.md).
+Keep generated runs, downloaded models and local build artifacts out of commits. Include source URL, digest, author, license and changes for any new third-party fixture. Update the dependency inventory and notices when changing Cargo.lock. For interface changes test the installed archive and update the [agent guide](docs/agents.md) and [documentation index](docs/README.md).
 
 Explain the measured improvement and remaining failures in the pull request. Label preview, Blender and Studio results separately. Contributions to the original project code use the [MIT license](LICENSE).
 
