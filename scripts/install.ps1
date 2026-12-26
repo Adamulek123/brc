@@ -6,7 +6,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath $Destination) { throw "Choose a new directory" }
-$archive = Join-Path (Get-Location) (".brc-" + [guid]::NewGuid().ToString("N") + ".zip")
+$target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination).TrimEnd('\', '/')
+$parent = [IO.Path]::GetDirectoryName($target)
+$tmp = Join-Path $parent (".brc-" + [guid]::NewGuid().ToString("N"))
+[void][IO.Directory]::CreateDirectory($tmp)
+$archive = Join-Path $tmp 'source.zip'
 try {
     if ($Source -match '^https://') {
         Invoke-WebRequest -Uri $Source -OutFile $archive -UseBasicParsing
@@ -18,11 +22,19 @@ try {
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $Sha256) {
         throw "SHA-256 mismatch"
     }
-    $folder = New-Item -ItemType Directory -Path $Destination
-    Expand-Archive -LiteralPath $archive -DestinationPath $folder.FullName
-    & (Join-Path $folder.FullName 'brc.exe') --version
-    if ($LASTEXITCODE -ne 0) { throw "brc failed its version check" }
-    Write-Output "Open $(Join-Path $folder.FullName 'START.md') to get started."
+    # Keep a failed extraction or version check out of the requested folder.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $stage = Join-Path $tmp 'kit'
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $stage)
+    $version = & (Join-Path $stage 'brc.exe') --version
+    if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '^brc \d+\.\d+\.\d+$') {
+        throw "brc failed its version check"
+    }
+    [IO.Directory]::Move($stage, $target)
+    Write-Output "Installed $version at $target"
+    Write-Output "Open $(Join-Path $target 'START.md') to get started."
 } finally {
-    if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive }
+    if ([IO.Path]::GetDirectoryName($tmp) -eq $parent) {
+        Remove-Item -LiteralPath $tmp -Recurse -Force
+    }
 }

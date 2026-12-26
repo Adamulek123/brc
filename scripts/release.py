@@ -1,6 +1,7 @@
 """Audit one Windows x64 alpha and print draft notes. No network or tag writes."""
 
 import argparse
+import base64
 import hashlib
 import os
 import zipfile
@@ -61,6 +62,13 @@ def verify(tag, directory, executable=None, repo=REPO):
     return {kit.name: digest}
 
 
+def windows_setup(directory, digest, repo):
+    """Combine the reviewed installer and its pinned archive for offline use."""
+    _, script = bootstrap(ARCHIVE, digest, repo)
+    payload = base64.b64encode((directory / ARCHIVE).read_bytes())
+    return script.rstrip() + b" -payload '" + payload + b"'\n"
+
+
 def notes(repo, tag, kits):
     base = release_base(repo, tag)
     digest = kits[ARCHIVE]
@@ -78,8 +86,9 @@ if you trust this public release. No Python, Rust or administrator rights requir
 irm {base}/get.ps1 | iex
 ```
 
-For private or offline use, save get.ps1 alongside the ZIP and run
-`./get.ps1`. For manual verification, download and review
+For offline use download [brc-setup.ps1]({base}/brc-setup.ps1) and run
+`./brc-setup.ps1`. It includes the kit. To switch back after an update,
+run `brc-rollback.ps1`. For manual verification, download and review
 [install.ps1]({base}/install.ps1) and use a fresh destination.
 
 ```powershell
@@ -99,8 +108,16 @@ if __name__ == "__main__":
         "--exe", type=Path, help="Override the local release build path"
     )
     parser.add_argument("--tag", default=TAG)
+    parser.add_argument("--setup", type=Path, help="Write a new offline Windows installer outside the kit folder")
     args = parser.parse_args()
     if not args.repo:
         parser.error("Provide --repo OWNER/REPOSITORY or GITHUB_REPOSITORY")
     exe = args.exe or args.directory.parent / "release" / "brc.exe"
-    print(notes(args.repo, args.tag, verify(args.tag, args.directory, exe, args.repo)))
+    kits = verify(args.tag, args.directory, exe, args.repo)
+    if args.setup:
+        if args.setup.resolve().is_relative_to(args.directory.resolve()):
+            parser.error("--setup must be outside the kit folder")
+        setup = windows_setup(args.directory, kits[ARCHIVE], args.repo)
+        with args.setup.open("xb") as file:
+            file.write(setup)
+    print(notes(args.repo, args.tag, kits))
