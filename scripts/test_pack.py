@@ -17,9 +17,12 @@ from test_worker import ask, mcp_server, text_worker
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def grid(n):
+def grid(n, *, thin_corner=False):
     """Planar indexed mesh with enough internal edges for an alternate LOD."""
     xyz = [(x / n, y / n, 0.0) for y in range(n + 1) for x in range(n + 1)]
+    if thin_corner:
+        # Only the first face uses vertex 0. Its height rounds to zero on the wire.
+        xyz[n + 1] = (0.0, 0.000001, 0.0)
     indices = []
     for y in range(n):
         for x in range(n):
@@ -235,6 +238,13 @@ def check_worker(root, w):
     assert 0 < s["triangles"][1] < s["triangles"][0] <= 400
     assert s["mesh_templates"] > s["unique_meshes"]
     ask(w, {"op": "verify", "input": planes["selected"]["module"]})
+    (root / "thin.glb").write_bytes(grid(1, thin_corner=True))
+    thin = ask(w, dict(req, assets=[{"input": "thin.glb", "placements": [[0, 0, 0, 0]]}]))
+    module = thin["selected"]["module"]
+    packed, _ = payload(root / module)
+    mesh, = packed["meshes"]
+    assert len(mesh["uv"]) == 3 and sorted(mesh["indices"]) == [0, 1, 2]
+    ask(w, {"op": "verify", "input": module})
     return req
 
 

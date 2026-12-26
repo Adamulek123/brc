@@ -218,6 +218,13 @@ fn scene_packet(data: &str) -> Result<Value> {
             triangles[i] += indices.len() / 3;
             pieces[i] += scene::resources::pieces(indices.len());
         }
+        if part.keys.len() == 1 {
+            let mut used = vec![false; n];
+            for &id in part.levels.iter().flatten() {
+                used[id as usize] = true;
+            }
+            ensure!(used.into_iter().all(|v| v), "unused static vertex");
+        }
     }
     let mut rgba = 0;
     const REQUIRED: [&str; 4] = ["ColorMap", "NormalMap", "MetalnessMap", "RoughnessMap"];
@@ -253,6 +260,16 @@ fn scene_requires_named_records_and_typed_part_fields() {
     let scene = json!({"version":1,"times":[0],"parts":[part],"fps":24,
         "maps":{"ColorMap":map,"MetalnessMap":map,"RoughnessMap":map,"NormalMap":map}});
     scene_packet(&scene.to_string()).unwrap();
+
+    let mut sparse = scene.clone();
+    sparse["parts"][0]["uv"] = json!([[0, 0], [1, 0], [0, 1], [1, 1]]);
+    sparse["parts"][0]["poses"] = json!([BASE64_STANDARD.encode([0; 48])]);
+    assert_eq!(
+        scene_packet(&sparse.to_string()).unwrap_err().to_string(),
+        "unused static vertex"
+    );
+    sparse["parts"][0]["levels"] = json!([[0, 1, 2], [1, 2, 3]]);
+    scene_packet(&sparse.to_string()).unwrap();
 
     let mut motion = scene.clone();
     motion["fps"] = json!(23.976);
