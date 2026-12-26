@@ -93,7 +93,7 @@ impl Limits {
 
 // Scene.luau splits each part independently at each level, even when two
 // short tails would fit into a single EditableMesh.
-fn pieces(indices: usize) -> usize {
+pub(crate) fn pieces(indices: usize) -> usize {
     indices.div_ceil(48_000)
 }
 

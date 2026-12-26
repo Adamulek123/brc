@@ -7,6 +7,8 @@ use std::{
     sync::mpsc::Receiver,
 };
 
+pub(crate) const CHUNK_SIZE: usize = 180_000;
+
 // Only names and hashes cross the channel. The writer streams closed files
 // in the same lexical order as scores.json, regardless of render order.
 pub fn pipeline(
@@ -103,7 +105,6 @@ fn package<'a>(
         )?;
     }
     let mut id = 2;
-    const CHUNK_SIZE: usize = 180_000;
     let mut buffer = Vec::new();
     for (key, digest) in packets {
         let digest = digest.as_ref();
