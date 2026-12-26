@@ -230,15 +230,20 @@ local function player()
         local function reconstruct(pixels,phase)
             buffer.copy(pixels,0,base)
             for i=0,buffer.len(lobes)-9,9 do
-                local offset=(buffer.readu8(lobes,i+4)-phase)%256
-                local k=buffer.readu8(kernels,buffer.readu8(lobes,i+5)*256+offset)
+                -- The low byte is the center phase. Wrap within the high byte's kernel row.
+                local key=buffer.readu16(lobes,i+4)
+                local offset=key-phase
+                if bit32.band(key,255)<phase then offset+=256 end
+                local k=buffer.readu8(kernels,offset)
                 if k>0 then
                     local index=buffer.readu32(lobes,i)
-                    for j=0,2 do
-                        local gain=buffer.readu8(lobes,i+6+j)
-                        local v=buffer.readu8(pixels,index+j)+math.round(k*gain/255)
-                        buffer.writeu8(pixels,index+j,math.min(255,v))
-                    end
+                    local scale=k/255
+                    local r=buffer.readu8(pixels,index)+math.round(scale*buffer.readu8(lobes,i+6))
+                    buffer.writeu8(pixels,index,math.min(255,r))
+                    local g=buffer.readu8(pixels,index+1)+math.round(scale*buffer.readu8(lobes,i+7))
+                    buffer.writeu8(pixels,index+1,math.min(255,g))
+                    local b=buffer.readu8(pixels,index+2)+math.round(scale*buffer.readu8(lobes,i+8))
+                    buffer.writeu8(pixels,index+2,math.min(255,b))
                 end
             end
         end
