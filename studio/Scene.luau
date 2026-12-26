@@ -10,6 +10,7 @@ end
 
 -- Instances share the immutable packet while at least one handle is alive.
 local decoded=setmetatable({}, {__mode="v"})
+local particleIndex={} -- Private key distinct from every JSON field.
 local function load(key)
     if decoded[key] then return decoded[key] end
     local src = assert(script:FindFirstChild(key), "Unknown scene")
@@ -421,7 +422,7 @@ local function player()
         clear()
         local opts=options or {}
         assert(not opts.wind or (typeof(opts.wind)=="Vector3" and opts.wind.Magnitude<=100),"Invalid wind")
-        active = {scene=scene,level=level,resources={},model=Instance.new("Model"),tracks={},pool={},byId={},
+        active = {scene=scene,level=level,resources={},model=Instance.new("Model"),tracks={},pool={},
             freezeStatic=opts.freezeStatic,slot=opts.freezeStatic and "frozen" or "shared",
             sampled=opts.sampled,pivot=opts.pivot or CFrame.identity}
         local surface = appearance(scene)
@@ -435,10 +436,18 @@ local function player()
             active.sim=clothState(scene,active.tracks,level,opts)
             assert(#active.sim.points>0,"Live cloth requires 1..4096 vertices")
         end
-        for i, frame in scene.particles do
-            active.byId[i] = {}
-            for _,p in frame do active.byId[i][p[1]] = p end
+        local indices = scene[particleIndex]
+        if not indices then
+            indices = table.create(#scene.particles)
+            for i, frame in scene.particles do
+                local row = {}
+                for _,p in frame do row[p[1]] = p end
+                indices[i] = row
+            end
+            -- Publish only after every frame succeeds, so a failed mount can retry.
+            scene[particleIndex] = indices
         end
+        active.byId = indices
         active.model.Name = "CompiledScene"
         local mounted=active
         active.cleanup=active.model.Destroying:Connect(function()
