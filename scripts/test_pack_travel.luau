@@ -21,7 +21,10 @@ local function mount(distance, last, fixed)
     local function clone()
         world.clones += 1
         assert(world.clones ~= world.failAt, "clone failed")
-        return {Destroy = function() world.swaps += 1 end}
+        return {Destroy = function()
+            world.swaps += 1
+            if world.onDestroy then world.onDestroy() end
+        end}
     end
     local services = {
         RunService = world,
@@ -88,6 +91,29 @@ assert(scene("update", far.Position) == 16 and world.swaps == swaps + 1)
 assert(scene("update", V.new(0/0, 0, 500)) == 0)
 assert(scene("update", far.Position) == 16)
 scene("clear")
+
+-- A Destroying callback can change parts already visited by the outer scan.
+local nested, events = mount(30, V.zero)
+events.onDestroy = function()
+    if events.swaps == 16 then
+        events.onDestroy = nil
+        assert(nested("update", V.zero) == 0)
+    end
+end
+assert(nested("update", far.Position) == 1 and events.swaps == 31)
+swaps = events.swaps
+assert(nested("update", -far.Position) == 16 and events.swaps == swaps + 15)
+-- A later clone failure must not leave the nested call's position cached either.
+events.onDestroy = function()
+    events.onDestroy = nil
+    assert(nested("update", far.Position) == 16)
+end
+events.failAt = events.clones + 2
+ok, err = pcall(nested, "update", V.zero)
+assert(not ok and string.find(err, "clone failed"))
+swaps = events.swaps
+assert(nested("update", far.Position) == 16 and events.swaps == swaps + 1)
+nested("clear")
 
 local tiny = mount(1e-30, V.zero)
 assert(tiny("update", far.Position) == 16)

@@ -96,16 +96,30 @@ local function update(state, position)
     end
     -- A failed swap can leave only some pieces updated. Retry even at the old position.
     state.lastPosition = nil
+    local scan = (state.scan or 0) + 1
+    state.scan = scan
     local distant = 0
     for _, piece in state.switches do
         -- Retain the current detail across a ten percent hysteresis band.
         local limit = state.distance * (piece.far and 0.9 or 1)
         local far = (piece.pivot.Position - position).Magnitude > limit
-        if piece.far ~= far then display(state.model, piece, far) end
+        if piece.far ~= far then
+            display(state.model, piece, far)
+            -- A synchronous callback may have cached a position before this swap finished.
+            state.lastPosition = nil
+        end
         if far then distant += 1 end
     end
+    if state.scan == scan then
+        state.lastPosition = position
+    else
+        -- A nested update could have changed earlier pieces. Neither position is current.
+        distant = 0
+        for _, piece in state.switches do
+            if piece.far then distant += 1 end
+        end
+    end
     state.stats.farParts = distant
-    state.lastPosition = position
 end
 
 local function build(state, options)
