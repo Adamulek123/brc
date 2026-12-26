@@ -91,7 +91,19 @@ local function player()
     local function illuminate(fit,image,size,base)
         local origin=Vector3.new(table.unpack(fit.origin))
         local x,y=Vector3.new(table.unpack(fit.x)),Vector3.new(table.unpack(fit.y))
-        local kernels,lobes=decode(fit.kernels),decode(fit.lobes)
+        -- The module's decode function is a key no JSON packet can supply.
+        -- Each immutable fit has one color map. Only live refresh callbacks
+        -- keep its decoded inputs alive. Writable pixels stay per image.
+        local shared=fit[decode]
+        if not shared then
+            shared=setmetatable({}, {__mode="v"})
+            fit[decode]=shared
+        end
+        if type(base)~="buffer" then base=shared.base or decode(base) end
+        local kernels=shared.kernels or decode(fit.kernels)
+        local lobes=shared.lobes or decode(fit.lobes)
+        shared.base,shared.kernels,shared.lobes=base,kernels,lobes
+
         local function reconstruct(pixels,phase)
             buffer.copy(pixels,0,base)
             for i=0,buffer.len(lobes)-9,9 do
@@ -109,13 +121,6 @@ local function player()
         end
         local pixels=buffer.create(buffer.len(base))
         local canAllocate=buffer.len(lobes)>0 and buffer.len(base)<=1024*1024
-        -- The module's decode function is a key no JSON packet can supply.
-        -- Borrow only the last uploaded atlas while its owner holds it.
-        local shared=fit[decode]
-        if not shared then
-            shared=setmetatable({}, {__mode="v"})
-            fit[decode]=shared
-        end
         local last,previous,spare
         local function refresh()
             local camera=workspace.CurrentCamera
@@ -168,10 +173,10 @@ local function player()
             local size = Vector2.new(map.size, map.size)
             local image = own(Assets:CreateEditableImage({Size=size}),name)
             local rgba=map.rgba
-            if type(rgba)~="buffer" then rgba=decode(rgba) end
             if scene.lighting and name=="ColorMap" then
                 illuminate(scene.lighting,image,size,rgba)
             else
+                if type(rgba)~="buffer" then rgba=decode(rgba) end
                 image:WritePixelsBuffer(Vector2.zero,size,rgba)
                 -- After a successful private upload, keep large maps decoded
                 -- in place. Equal strings can share storage, so leave them
