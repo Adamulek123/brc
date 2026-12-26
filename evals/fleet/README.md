@@ -36,6 +36,52 @@ Omit `--fetch` with a populated local cache. The existing importers check hashes
 
 For a focused run, pass the same `--cases dispatch qa` to the runner and grader. To check for an existing user skill, add `--expect-skill NAME` to the runner. It checks catalog visibility without mentioning the skill in the task. The runner uses normal Codex instructions and the repository's AGENTS.md. It adds a local-work boundary, uses workspace-write with shell networking disabled, and installs no skills. Existing user tools and skills may still be available. Review your local configuration before running. This tests the CLI environment, including its configured tools, without the T3 desktop wrapper.
 
+## Concurrency and timing
+
+Normal runs share two worker slots across participating Windows processes and
+checkouts in the same login session. Each worker holds a named mutex from project
+preparation through both turns and cleanup. `--jobs 1` limits a runner to one
+slot. The default `--jobs 2` lets it use either or both free slots. Queue time,
+slot number, mode and start and finish timestamps are in `CASE.worker.json`.
+
+For a deliberate load test, prepare a separate fresh run and use
+`python -B evals/fleet/production.py $stressRun --stress --jobs 4`.
+Stress mode allows up to eight concurrent workers in the login session. Keep
+stress tests separate from reliability runs so they do not compete for resources.
+The earlier four-per-build workload takes two stress runners with four jobs each.
+
+To measure shell waits, grade on the same machine while Codex still retains the
+matching session logs. Set the path below to the sessions directory under your
+Codex home if it differs.
+
+```powershell
+python -B evals/fleet/production_grade.py $run --sessions "$env:USERPROFILE/.codex/sessions"
+```
+
+- `trace.json` reports `friction.provider_capacity`, `friction.provider_rate_limits`,
+  shell errors and shell permission diagnostics independently. A completed command
+  can return a nonzero exit for an expected rejection.
+- `execution.shell_waits` counts shell-containing Codex exec cells that were still
+  running at their first response after at least 30 seconds. A cell can also
+  contain other work. Check its trace before attributing the delay to a tool.
+  `execution.first_tool_seconds` includes the initial model response.
+- `execution.operations` lists completed shell commands and direct BRC MCP calls
+  with Codex start and end times in Unix milliseconds and a flag for recorded
+  output. A missing completion has no entry. Codex aggregates shell output, so
+  these timestamps cannot establish the first byte or the start of a compiler
+  process within a command.
+- `after_output_seconds` measures the time between the last JSONL write and the CLI
+  returning. This can reveal long shutdown delays. It is separate from slot queue
+  time, tool execution time and provider retries.
+
+The optional reader matches the saved session ID and working directory. It only
+records timing and counts. Omitted, missing or incomplete rollout evidence is
+unknown (`execution: null`). Never count an unknown turn as stall-free.
+If a write appears stuck, inspect existing output before retrying. Keep failed
+deliveries in the original score and use fresh folders for retries. When
+diagnosing a live stall, compare a read-only shell probe and a direct read-only
+BRC MCP call in the same time window. Keep probes out of scored tasks.
+
 ## Optional manifest recovery
 
 Pass `--cases handoff` to the runner and grader on a normally prepared root.
