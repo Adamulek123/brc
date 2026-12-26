@@ -36,6 +36,34 @@ local function edgeContacts(sim)
     local grid=sim.edgeGrid
     local buckets=sim.buckets
     local long=sim.long
+    -- clothState fixes edge order and group ownership. Only split at
+    -- boundaries if each group occurs in one contiguous run.
+    local starts=sim.edgeStarts
+    if not starts then
+        starts={}
+        local seen,bySize={},{}
+        local first=1
+        while first<=#edges do
+            local group=edges[first][1].group
+            if seen[group] then starts={} break end
+            seen[group]=true
+            local last=first
+            while last<#edges and edges[last+1][1].group==group do last+=1 end
+            -- Share scratch only between equally sized runs. A large grid
+            -- should not have to be cleared for every small panel.
+            local size=last-first+1
+            if first==1 then
+                bySize[size]={grid=grid,buckets=buckets}
+            else
+                local pool=bySize[size] or {grid={},buckets={}}
+                bySize[size]=pool
+                starts[first]=pool
+            end
+            first=last+1
+        end
+        sim.edgeStarts=starts
+    end
+    local first,firstLong=1,1
     table.clear(grid)
     table.clear(long)
     local used=0
@@ -46,6 +74,12 @@ local function edgeContacts(sim)
     end
     for i,e in edges do
         local a,b=e[1],e[2]
+        local pool=starts[i]
+        if pool then
+            grid,buckets,used=pool.grid,pool.buckets,0
+            table.clear(grid)
+            first,firstLong=i,#long+1
+        end
         local pad=Vector3.one*(a.group.distance*.5)
         local lo=a.x:Min(a.old,b.x,b.old)-pad
         local hi=a.x:Max(a.old,b.x,b.old)+pad
@@ -54,11 +88,11 @@ local function edgeContacts(sim)
         local x,y,z=math.floor(lo.X/cell),math.floor(lo.Y/cell),math.floor(lo.Z/cell)
         local u,v,w=math.floor(hi.X/cell),math.floor(hi.Y/cell),math.floor(hi.Z/cell)
         if (u-x+1)*(v-y+1)*(w-z+1)>64 then
-            for j=1,i-1 do test(e,edges[j]) end
+            for j=first,i-1 do test(e,edges[j]) end
             table.insert(long,e)
             continue
         end
-        for _,f in long do test(e,f) end
+        for j=firstLong,#long do test(e,long[j]) end
         for j=x,u do
             for k=y,v do
                 local row=j*16777216+k*4096
