@@ -61,6 +61,11 @@ jobs:
           echo 'CARGO_PROFILE_RELEASE_LTO=off' >> "$GITHUB_ENV"
           echo 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> "$GITHUB_ENV"
           echo 'CARGO_PROFILE_RELEASE_OPT_LEVEL=0' >> "$GITHUB_ENV"
+          # Speed up fixture hashing and PNG round trips in smoke tests.
+          mkdir -p .cargo
+          for crate in sha2 png fdeflate flate2 miniz_oxide zlib-rs; do
+            printf '\n[profile.release.package.%s]\nopt-level = 2\n' "$crate" >> .cargo/config.toml
+          done
           if [[ "$RUNNER_OS" == Windows ]]; then
             echo 'CARGO_PROFILE_RELEASE_INCREMENTAL=true' >> "$GITHUB_ENV"
           fi
@@ -119,7 +124,7 @@ jobs:
         if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with: &incremental-cache
-          key: incremental-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          key: incremental-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
           path: target/release/incremental
       - name: Restore Windows incremental compilation without writing a branch cache
         if: env.FULL != 'true' && runner.os == 'Windows' && github.event_name != 'push'
@@ -131,7 +136,7 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           # A main cache is immutable. Rotate it when the smoke-only Cargo overrides change.
-          key: &smoke-key smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          key: &smoke-key smoke-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-opt${{ env.CARGO_PROFILE_RELEASE_OPT_LEVEL }}-lto${{ env.CARGO_PROFILE_RELEASE_LTO }}-cgu${{ env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
           path: &smoke-paths |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
