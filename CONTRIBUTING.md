@@ -30,3 +30,15 @@ Use a new run name for retries. Before changing the compiler, capture a baseline
 Keep generated runs, downloaded models and local build artifacts out of commits. Include source URL, digest, author, license and changes for any new third-party fixture. Update the dependency inventory and notices when changing Cargo.lock. For interface changes test the installed archive and update the [agent skill](skills/brc/SKILL.md).
 
 Explain the measured improvement and remaining failures in the pull request. Label preview, Blender and Studio results separately. Contributions to the original project code use the [MIT license](LICENSE).
+
+### Inspect recent diagnostics
+
+To check a saved UTF-8 log repeatedly in a persistent Node 20+ REPL, load the helper once from the checkout root. Substitute your actual log path.
+
+```js
+const { pathToFileURL } = await import("node:url")
+const { logMatches } = await import(pathToFileURL("scripts/log-matches.mjs").href)
+console.log(await logMatches("runs/check.log", /^error|^test result:/i, { last: 3, context: 1 }))
+```
+
+Each query counts matching lines in the current file and returns the last matches in order with one-based line numbers and neighboring lines. With a live writer the final line may be incomplete. Confirm the command's exit and review the complete log before sign-off. Use a JavaScript regex without `g` or `y`. The helper accepts files up to 8 MiB and returns at most 32,768 characters of line text. Use a streaming search for larger logs.
