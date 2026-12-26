@@ -22,6 +22,8 @@ For a single static prop, start with `brc optimize prop.glb --target roblox-mobi
 
 Check the source and build from the same camera. Look at the underside, lettering, chain links and transparent surfaces. If you used `--fast`, rerun without it first. The default optimizer checks one lit view against a compiler-generated control. For static GLBs use the [independent verifier](verify-asset.md) or [compare several fits](quality-search.md) before approving a difficult model.
 
+To find missing wires, blurred labels or color changes that whole-view averages can hide, [scan the five base-color review images](local-detail.md).
+
 ## Development
 
 [Build pipeline](generation.md) · [Benchmarks](mobile-benchmark.md) · [Production props](production-props.md) · [Contributing](../CONTRIBUTING.md)
