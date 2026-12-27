@@ -109,6 +109,46 @@ local animated = single(moving)
 assert(animated("seek",2)==2 and current=="moving")
 animated("clear")
 
+-- A failed upload must invalidate both the requested pose and the previous
+-- one. A retry or rewind must repair every partially updated vertex.
+local clip = part("retry")
+clip.poses[2] = string.rep(string.char(255,63,0,0,0,0,255,127,0,0,0,0),3)
+clip.keys[3] = 2
+for _,method in {"SetPosition","SetNormal"} do
+    for _,target in {2,0} do
+        local retry = single(clip)
+        local m = parts[#parts].mesh
+        local writes = 0
+        local original = m[method]
+        m[method] = function(...)
+            writes+=1
+            if writes==2 then error("upload failed") end
+            original(...)
+        end
+        local ok,err = pcall(retry,"seek",2)
+        assert(not ok and string.find(err,"upload failed"))
+        assert(retry("seek",target)==target)
+        for _,p in m.positions do assert(p.X==target/2,method) end
+        if target==2 then
+            retry("seek",target)
+            assert(writes==5,"retry once, then reuse the successful upload")
+        end
+        retry("clear")
+    end
+end
+
+-- A synchronous Destroying listener can clear the same handle again.
+local closing = single(moving)
+local model = closing("model")
+local destroys,releases = 0,0
+parts[#parts].mesh.Destroy = function() releases+=1 end
+function model:Destroy()
+    destroys+=1
+    if destroys==1 then closing("clear") end
+end
+closing("clear")
+assert(destroys==1 and releases==1 and not pcall(closing,"model"))
+
 -- A bad key outside the first interval must still fail when reached.
 for _,keys in {{1,1,2},{1,1}} do
     local bad = part("broken")

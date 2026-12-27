@@ -117,7 +117,7 @@ class ProbeInputs(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("runtime-only ModuleScript", result.stderr)
 
-    def test_mount_timing_overflow(self):
+    def test_mount_capture_identity_and_timing(self):
         report = SCRIPTS.parent / "docs/measurements/edge-adaptive-windows.json"
         rows = json.loads(report.read_bytes())["rows"]
         (self.root / "report.json").write_text(json.dumps({"rows": rows}))
@@ -133,12 +133,20 @@ class ProbeInputs(unittest.TestCase):
             result = dict(order=i, studio=True, running=True, touch=False, freezeStatic=True,
                           meshes=meshes, opaqueMeshes=meshes, mountMs=spans, loadMs=7, repeatLoadMs=1)
             trials.append(dict(scene=name, ok=True, result=result))
-        for value, expected in [(1, 0), (10**399, 2)]:
-            trials[0]["result"]["mountMs"]["packet"] = value
-            (self.probe / "default.json").write_text(json.dumps(trials))
+
+        def check(capture, expected):
+            (self.probe / "default.json").write_text(json.dumps(capture))
             result = self.command(SCRIPTS / "mount_probe.py", ".", "probe", "--score")
             self.assertEqual(result.returncode, expected, result.stderr)
             self.assertNotIn("Traceback", result.stderr)
+
+        capture = dict(preset="default", place_sha256=sha(place), trials=trials)
+        check(trials, 2)
+        check(dict(capture, preset="other"), 2)
+        check(dict(capture, place_sha256="0" * 64), 2)
+        check(capture, 0)
+        trials[0]["result"]["mountMs"]["packet"] = 10**399
+        check(capture, 2)
 
 
 if __name__ == "__main__":

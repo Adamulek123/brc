@@ -99,7 +99,15 @@ def score(work, dest):
         work, dest, require_frozen=True, message="invalid mount evidence"
     )
     order = probe["order"]
-    trials = json.loads((dest / "default.json").read_bytes())
+    capture = json.loads((dest / "default.json").read_bytes())
+    require(
+        isinstance(capture, dict)
+        and capture.get("preset") == "default"
+        and capture.get("place_sha256") == probe["place_sha256"]
+        and isinstance(capture.get("trials"), list),
+        "wrong preset or probe, recapture with the current recorder",
+    )
+    trials = capture["trials"]
     require(
         len(trials) == len(order) == len(rows)
         and set(order) == rows.keys() == {t["scene"] for t in trials},
