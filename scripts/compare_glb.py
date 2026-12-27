@@ -71,14 +71,14 @@ def validate(report, job):
 
 
 @contextmanager
-def workspace(parent):
+def workspace(parent, *, prefix=None):
     if os.name != "nt":
-        with tempfile.TemporaryDirectory(dir=parent) as temp:
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=parent) as temp:
             yield Path(temp).resolve()
         return
     # Windows TemporaryDirectory applies an owner-only ACL that excludes
     # restricted tokens. Inherit the trusted project's permissions instead.
-    work = parent.resolve() / (".brc-review-" + secrets.token_hex(16))
+    work = parent.resolve() / ((prefix or ".brc-review-") + secrets.token_hex(16))
     work.mkdir()
     try:
         yield work

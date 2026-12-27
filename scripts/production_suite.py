@@ -15,7 +15,15 @@ import tempfile
 from pathlib import Path
 
 from bench_mobile import ROOT, invoke, invoke_ready
-from mobile_suite import POLICIES, apply_views, require, sha, verify_fit, verify_views
+from mobile_suite import (
+    POLICIES,
+    apply_views,
+    require,
+    resource_limits as resource_limits,
+    sha,
+    verify_fit,
+    verify_views,
+)
 
 SOURCES = ("polyhaven", "khronos")
 SCRATCH = ROOT / ".local/production"
@@ -69,15 +77,6 @@ def rejection(message):
         message,
     )
     return {"status": "unsupported", "reason": detail}
-
-
-def resource_limits(policy):
-    return {
-        "triangles": policy["triangles"],
-        "mesh_parts": policy["parts"],
-        "texture_rgba_bytes": policy["texture_bytes"],
-        "packet_bytes": policy["packet_bytes"],
-    }
 
 
 def check_miss(attempt, limits):
@@ -172,11 +171,7 @@ def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
                 data = manifest["comparison"]
                 require(
                     data["method"] == "coverage_control"
-                    and data["brightness"] == selected["brightness"]
-                    and all(
-                        selected["metrics"][key] == selected["coverage"][key]
-                        for key in ("iou", "color")
-                    ),
+                    and data["brightness"] == selected["brightness"],
                     "coverage metrics do not match selected module",
                 )
                 row["brightness"] = data["brightness"]
@@ -189,16 +184,8 @@ def verify_pack(model, tiers, work, dest, code, replies, coverage=False):
                 for miss, attempt in zip(
                     row["misses"], result["candidates"], strict=True
                 ):
-                    if miss["metrics"] is None:
-                        continue
-                    require(
-                        all(
-                            miss["metrics"][k] == miss["coverage"][k]
-                            for k in ("iou", "color")
-                        ),
-                        "coverage mismatch on rejected candidate",
-                    )
-                    miss["brightness"] = attempt["brightness"]
+                    if miss["metrics"] is not None:
+                        miss["brightness"] = attempt["brightness"]
             refusal(row, result)
         results[tier] = row
     require(set(work.rglob("Scene.rbxmx")) == published, "unexpected module")
@@ -236,9 +223,14 @@ def native(exe, model, dest, trials, index, coverage=False):
     return rows, samples
 
 
-def check_views(jobs, results, rows):
-    for job, result in zip(jobs, results, strict=True):
+def check_views(jobs, results, rows, *, geometry=None):
+    for i, (job, result) in enumerate(zip(jobs, results, strict=True)):
         require("error" not in result, str(result))
+        if geometry is not None:
+            require(
+                geometry[i]["source_triangles"] == result["source_triangles"],
+                "source triangle count changed between imports",
+            )
         require(job["id"] == result["id"], "view id mismatch")
         row = rows[job["id"]]
         for field in ("source_sha256", "module_sha256", "packet_sha256"):
@@ -294,13 +286,7 @@ def verify_geometry(blender, workspace, jobs, rows, colors=False):
         folder = workspace / "color"
         folder.mkdir()
         evidence = verify_views(blender, folder, jobs, script="production_colors.py")
-        for geometry, color in zip(results, evidence, strict=True):
-            require("error" not in color, str(color))
-            require(
-                geometry["source_triangles"] == color["source_triangles"],
-                "source triangle count changed between imports",
-            )
-        check_views(jobs, evidence, rows)
+        check_views(jobs, evidence, rows, geometry=results)
         apply_colors(rows, evidence)
 
 

@@ -48,10 +48,6 @@ def download_bytes(source, timeout):
     return data
 
 
-def download(source):
-    return zipfile.ZipFile(io.BytesIO(download_bytes(source, 60)))
-
-
 def family_files(family, source, models):
     """Validate kit metadata without touching the asset directory."""
     if source["url"] != f"{SITE}/assets/{family}":
@@ -91,7 +87,7 @@ def verify_family(family, source, models, fetch):
 
     if missing:
         print(f"Fetching {source['title']}...", flush=True)
-        with download(source) as archive:
+        with zipfile.ZipFile(io.BytesIO(download_bytes(source, 60))) as archive:
             for path, member, digest in missing:
                 data = archive.read(member)
                 check(data, digest, member)
