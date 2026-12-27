@@ -226,12 +226,12 @@ pub(super) fn apply(
                 atlas[start..start + data.len() * 10].copy_from_slice(data.as_flattened());
             }
             let start = lo + period * (num.as_vec2() * 0.5).floor();
-            let sample = |map: Option<Map>, q| {
-                map.map(|t| Sample::new(t, &plan.images, &[]).rgb(q, None, None))
-            };
+            let image = |map: Option<Map>| map.map(|t| Sample::new(t, &plan.images, &[]));
+            let mr = image(m.mr);
+            let normal = image(m.normal);
             // The grille may alternate between black and white within one
             // texel. Average its footprint in linear light to preserve energy.
-            let color = Sample::new(m.color.unwrap(), &plan.images, &[]);
+            let color = image(m.color).unwrap();
             let lut = super::super::decode_table();
             let step = period / size / dim;
             for j in 0..size.y as usize + 4 {
@@ -243,8 +243,12 @@ pub(super) fn apply(
                         linear += color.rgb(q + delta * step * 0.5, Some(lut), None);
                     }
                     let c = Vec3::from_array((linear * 0.25).to_array().map(srgb));
-                    let mr = sample(m.mr, q).unwrap_or(Vec3::ONE);
-                    let n = packed_normal(sample(m.normal, q), m.strength);
+                    let mr = mr.map_or(Vec3::ONE, |t| t.rgb(q, None, None));
+                    let metal = m.metal * mr.z;
+                    let rough =
+                        m.layers
+                            .specular_width(m.rough * mr.y, metal, q, None, &image, lut);
+                    let n = packed_normal(normal.map(|t| t.rgb(q, None, None)), m.strength);
                     let k = ((y + top + 2 + j) * 256 + x - 2 + i) * 10;
                     atlas[k..k + 10].copy_from_slice(&[
                         byte(c.x),
@@ -254,8 +258,8 @@ pub(super) fn apply(
                         byte(n.x),
                         byte(n.y),
                         byte(n.z),
-                        byte(m.metal * mr.z),
-                        byte(m.rough * mr.y),
+                        byte(metal),
+                        byte(rough),
                         0,
                     ]);
                 }
@@ -325,8 +329,13 @@ fn periodic_probe_requires_contrast_in_both_directions() {
 #[test]
 fn repeated_quad_requires_spare_triangles_and_consistent_winding() {
     use crate::scene::{direct::optics_tests::material, triangle_stage};
-    let mut m = material(json!({"alphaMode":"BLEND",
-        "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}))
+    let mut m = material(json!({
+        "alphaMode":"BLEND",
+        "pbrMetallicRoughness":{
+            "baseColorTexture":{"index":0},"metallicFactor":0,"roughnessFactor":0.5
+        },
+        "extensions":{"KHR_materials_specular":{"specularFactor":0}}
+    }))
     .unwrap();
     m.min = Vec2::ZERO;
     m.max = Vec2::ONE;
@@ -390,4 +399,10 @@ fn repeated_quad_requires_spare_triangles_and_consistent_winding() {
     assert_eq!(part.levels[0].len(), 50 * 3);
     assert_eq!(&part.uv[4..8], &part.uv[8..12]);
     assert!(atlas.chunks_exact(10).any(|p| p[0] > 240));
+    // Both the original tile and the repeated swatch suppress the dielectric highlight.
+    let [x, y, _] = stage.tiles[0].rect;
+    for row in [y, y + stage.tiles[0].height() - 1] {
+        let k = (row * 256 + x) * 10;
+        assert_eq!(&atlas[k + 7..k + 9], &[0, 255]);
+    }
 }
