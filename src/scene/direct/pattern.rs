@@ -145,7 +145,7 @@ impl Plan {
                 if fit {
                     v
                 } else {
-                    super::super::atlas_uv(v, tile.rect, size)
+                    super::super::rect_uv(v, tile.rect, tile.rect[2], size)
                 }
             })
             .collect();

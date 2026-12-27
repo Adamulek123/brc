@@ -16,9 +16,7 @@ const SLOT: usize = 128;
 fn printed(tex: &Pixels, lo: Vec2, hi: Vec2) -> bool {
     let dim = Vec2::new(tex.width as f32, tex.height as f32);
     let span = (hi - lo) * dim;
-    if span.min_element() < 48. || span.max_element() > 192. {
-        return false;
-    }
+    debug_assert!(span.min_element() >= 48. && span.max_element() <= 192.);
     let [x, y] = (lo * dim).as_usizevec2().to_array();
     let [w, h] = span.as_usizevec2().to_array();
     let mut brightness = 0;

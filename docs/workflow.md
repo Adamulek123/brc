@@ -43,27 +43,13 @@ Keep the REPL alive and save `checks.directory`. After a reset, import `readRun`
 
 ## Read source ranges during an investigation
 
-On Windows, starting PowerShell for each small read can take longer than reading the file. If your agent provides a persistent Node REPL, run this once from the checkout root. The line numbers are one-based and inclusive.
-
-If your REPL doesn't provide `nodeRepl.write`, replace it with `console.log` in both examples.
+In a persistent Node REPL at the checkout root, use the [agent helpers](../scripts/agent.mjs) to read small UTF-8 files. Line numbers are one-based and inclusive. Each call reads the current file, up to 2 MiB. Use a streaming reader for large logs.
 
 ```js
-const brcFS = await import("node:fs")
-function lines(file, first, last) {
-  const text = brcFS.readFileSync(file, "utf8")
-  return text.split(/\r?\n/).slice(first - 1, last).join("\n")
-}
-nodeRepl.write(lines("src/scene/direct.rs", 423, 482))
+var brc = (await import((await import("node:url")).pathToFileURL("scripts/agent.mjs").href)).default
+console.log(brc.lines("src/scene/direct.rs", 423, 482))
+console.log(brc.lines("src/scene/mod.rs", 1708, 1763))
 ```
-
-Reuse the helper for subsequent reads. Each call opens the current file so edits are visible immediately. For example, compare two locations in one tool call.
-
-```js
-nodeRepl.write(lines("src/scene/direct.rs", 423, 482))
-nodeRepl.write(lines("src/scene/mod.rs", 1708, 1763))
-```
-
-Use this for small UTF-8 source files. It reads the whole file into memory. For large logs, generated modules or binaries, use a streaming reader or a targeted search. The REPL is optional. In a shell, group independent reads into one invocation to share startup time.
 
 ## Search specific files and read live logs
 

@@ -722,37 +722,29 @@ pub(super) fn refine(
         flags[i] = SimplifyVertex::Lock
     }
     let attr = super::attributes(verts, uv);
-    let mut candidate = meshopt::simplify_with_attributes_and_locks_decoder(
-        source,
-        &pos,
-        &attr,
-        &[0.02, 0.02, 0.02, 0.15, 0.15],
-        20,
-        &flags,
-        baseline.len(),
-        0.02,
-        meshopt::SimplifyOptions::RegularizeLight,
-        None,
-    );
+    let simplify = |error, options| {
+        meshopt::simplify_with_attributes_and_locks_decoder(
+            source,
+            &pos,
+            &attr,
+            &[0.02, 0.02, 0.02, 0.15, 0.15],
+            20,
+            &flags,
+            baseline.len(),
+            error,
+            options | meshopt::SimplifyOptions::RegularizeLight,
+            None,
+        )
+    };
+    let mut candidate = simplify(0.02, meshopt::SimplifyOptions::empty());
 
     if candidate.len() > baseline.len() {
         // Match the existing fit policy. Relax seams only in redistribution mode.
         candidate = if redistribute {
             super::relax_seams(&mut flags);
-            super::reduce_preserving_folds(source, &pos, &attr, &flags, baseline.len())
+            super::reduce_preserving_folds(source, &pos, &attr, &flags, baseline.len(), 0.015)
         } else {
-            meshopt::simplify_with_attributes_and_locks_decoder(
-                source,
-                &pos,
-                &attr,
-                &[0.02, 0.02, 0.02, 0.15, 0.15],
-                20,
-                &flags,
-                baseline.len(),
-                0.06,
-                meshopt::SimplifyOptions::Permissive | meshopt::SimplifyOptions::RegularizeLight,
-                None,
-            )
+            simplify(0.06, meshopt::SimplifyOptions::Permissive)
         };
     }
     if candidate.len() > baseline.len() || candidate.is_empty() {

@@ -22,10 +22,7 @@ install_brc() (
     tmp=$(mktemp -d "$root/kits/.install.XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     archive="$tmp/$name"
-    case "$0" in
-        */*) sibling=$(dirname "$0")/"$name";;
-        *) sibling=./"$name";;
-    esac
+    sibling=$(dirname -- "$0")/"$name"
     if [ -f "$sibling" ]; then
         cp -- "$sibling" "$archive"
     else

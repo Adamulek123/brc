@@ -753,12 +753,13 @@ fn reduce_preserving_folds(
     attr: &[f32],
     flags: &[meshopt::SimplifyVertex],
     target: usize,
+    normal_weight: f32,
 ) -> Vec<u32> {
     meshopt::simplify_with_attributes_and_locks_decoder(
         idx,
         pos,
         attr,
-        &[0.015, 0.015, 0.015, 0.15, 0.15],
+        &[normal_weight, normal_weight, normal_weight, 0.15, 0.15],
         20,
         flags,
         target,
@@ -779,7 +780,7 @@ fn rail_trim(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]], budget: usize) ->
     let pos: Vec<[f32; 3]> = verts.iter().map(|v| [v[0], v[1], v[2]]).collect();
     let flags = attachments::rails(idx, &pos, budget)?;
     let attr = attributes(verts, uv);
-    let reduced = reduce_preserving_folds(idx, &pos, &attr, &flags, budget * 3);
+    let reduced = reduce_preserving_folds(idx, &pos, &attr, &flags, budget * 3, 0.015);
     if !reduced.is_empty() && reduced.len() <= budget * 3 && !loses_extent(&pos, idx, &reduced) {
         return Some(meshopt::optimize_vertex_cache(&reduced, verts.len()));
     }
@@ -824,20 +825,7 @@ fn optimize(
         for index in bounds {
             flags[index] = meshopt::SimplifyVertex::Lock;
         }
-        let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
-            idx,
-            &pos,
-            &attr,
-            &[0.01, 0.01, 0.01, 0.15, 0.15],
-            20,
-            &flags,
-            budget * 3,
-            0.075,
-            meshopt::SimplifyOptions::Permissive
-                | meshopt::SimplifyOptions::ErrorClamped
-                | meshopt::SimplifyOptions::PreserveFolds,
-            None,
-        );
+        let reduced = reduce_preserving_folds(idx, &pos, &attr, &flags, budget * 3, 0.01);
         if !reduced.is_empty() && !loses_extent(&pos, idx, &reduced) {
             return vec![meshopt::optimize_vertex_cache(&reduced, verts.len())];
         }
@@ -942,7 +930,7 @@ fn optimize(
                 let mut priority = seams.get_or_insert_with(|| seam_flags(&pos, uv)).clone();
                 relax_seams(&mut priority);
                 let reduce = |flags: &[meshopt::SimplifyVertex]| {
-                    reduce_preserving_folds(idx, &pos, &attr, flags, target)
+                    reduce_preserving_folds(idx, &pos, &attr, flags, target, 0.015)
                 };
                 let mut retry = reduce(&priority);
                 if mode == Reduction::AdaptiveRedistribute
@@ -1018,10 +1006,6 @@ fn reduced_normals_respect_splits_and_preserve_aligned_sources() {
 
 fn pack(verts: &[[f32; 6]], ids: &[usize]) -> String {
     pack_rows(ids.iter().map(|&id| &verts[id]))
-}
-
-fn pack_all(verts: &[[f32; 6]]) -> String {
-    pack_rows(verts.iter())
 }
 
 fn pack_rows<'a>(rows: impl ExactSizeIterator<Item = &'a [f32; 6]>) -> String {
@@ -1188,10 +1172,6 @@ impl Tile {
     fn small_outline(&self) -> bool {
         self.rect[2].max(self.height()) <= 32
     }
-}
-
-fn atlas_uv(uv: [f32; 2], rect: [usize; 3], size: usize) -> [f32; 2] {
-    rect_uv(uv, rect, rect[2], size)
 }
 
 fn rect_uv(uv: [f32; 2], [x, y, w]: [usize; 3], h: usize, size: usize) -> [f32; 2] {
@@ -1556,10 +1536,8 @@ fn geometry(
                 let mut anchored = false;
                 if adaptive
                     && !redistribute
-                    && opens.is_empty()
                     && lods == 1
                     && batch == 1
-                    && !sheet
                     && !tile.constant
                     && tile.panel.is_none()
                     && tile.strips.is_none()
@@ -1732,7 +1710,7 @@ fn geometry(
                             stage.issues.push(json!({"code":"reprojected_uv","object":obj.name,"triangles":count}));
                         }
                     }
-                    pack_all(&rows)
+                    pack_rows(rows.iter())
                 } else {
                     pack(adjusted.as_deref().unwrap_or(&bind), &ids)
                 };

@@ -152,7 +152,7 @@ pub(super) fn split(
     if faces.len() < MIN_OUTLINES * FAN.len() || faces.len() > freed || freed >= baseline.len() {
         return None;
     }
-    let pose = super::pack_all(&rows);
+    let pose = super::pack_rows(rows.iter());
     baseline.retain(|&i| !selected[labels[i as usize]]);
     Some(Part {
         name: name.to_owned(),
