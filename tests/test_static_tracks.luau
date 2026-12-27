@@ -33,9 +33,11 @@ local function instance(kind)
     return obj
 end
 local function mesh()
-    local m = {Destroy=noop, AddNormal=one, AddUV=one, AddTriangle=one, AddBone=one,
+    local m = {Destroy=noop, AddUV=one, AddTriangle=one, AddBone=one,
         SetFaceNormals=noop, SetFaceUVs=noop, SetVertexBones=noop, SetVertexBoneWeights=noop,
-        SetNormal=noop, positions={}}
+        normals={}, positions={}}
+    function m:AddNormal(n) table.insert(self.normals,n) return #self.normals end
+    function m:SetNormal(id,n) self.normals[id]=n end
     function m:AddVertex(v) table.insert(self.positions,v) return #self.positions end
     function m:GetPosition(i) return self.positions[i] end
     function m:SetPosition(i,v) self.positions[i]=v end
@@ -129,10 +131,12 @@ for _,method in {"SetPosition","SetNormal"} do
         assert(not ok and string.find(err,"upload failed"))
         assert(retry("seek",target)==target)
         for _,p in m.positions do assert(p.X==target/2,method) end
-        if target==2 then
-            retry("seek",target)
-            assert(writes==5,"retry once, then reuse the successful upload")
-        end
+        -- Rewinding to zero normals must restore the mount fallback even
+        -- when the failed upload already wrote a different normal.
+        local expected = if target==2 then V.xAxis else V.yAxis
+        for _,n in m.normals do assert(n==expected,"stale normal after failed "..method) end
+        retry("seek",target)
+        assert(writes==5,"retry once, then reuse the successful upload")
         retry("clear")
     end
 end

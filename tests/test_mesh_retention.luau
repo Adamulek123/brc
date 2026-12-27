@@ -45,7 +45,7 @@ local function check(kind,shared)
         end,
         AddUV=one,AddNormal=one,AddTriangle=one,SetFaceUVs=noop,SetFaceNormals=noop,
         SetVertexBones=noop,SetVertexBoneWeights=noop,
-        SetPosition=function() writes+=1 end,Destroy=noop,
+        SetPosition=function() writes+=1 end,SetNormal=noop,Destroy=noop,
     }
     local services = {
         JSONDecode=function() return scene end,

@@ -410,7 +410,9 @@ local function player(opts)
                     end
                     if track.surface then v.x=p end
                     piece.mesh:SetPosition(v.id,p)
-                    if n.Magnitude > 0 then piece.mesh:SetNormal(v.normal,n.Unit) end
+                    -- Opposite normals can cancel. Match AddNormal instead of
+                    -- retaining a normal from a partially uploaded pose.
+                    piece.mesh:SetNormal(v.normal,if n.Magnitude > 0 then n.Unit else Vector3.yAxis)
                 end
             end
         end
