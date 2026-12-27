@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,12 +26,23 @@ POLICY = {
 }
 
 
+def _open_pinned(url):
+    for attempt in range(3):
+        try:
+            return urllib.request.urlopen(url, timeout=60)
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code not in (500, 502, 503, 504) or attempt == 2:
+                raise
+            time.sleep(2**attempt)
+
+
 def source(row, revision, fetch):
     name = row["name"]
     path = ROOT / ".local/library/glb" / (name + ".glb")
     if not path.exists() and fetch:
         url = f"https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/{revision}/Models/{name}/glTF-Binary/{name}.glb"
-        with urllib.request.urlopen(url, timeout=60) as f:
+        with _open_pinned(url) as f:
             data = f.read(32 * 1024 * 1024)
         if hashlib.sha256(data).hexdigest() != row["sha256"]:
             raise ValueError(f"{name} download hash mismatch")
