@@ -14,6 +14,28 @@ brc explain fit.json --json
 
 Only deliver the path in **result.selected.module** from a successful build. Run `brc verify PATH --json` on that module and validate it in an isolated client. A successful plan has no module. Read the exit code before using redirected output. If a repair is indicated, use [repair on a separate copy](automation.md) and rerun inspection on the new GLB.
 
+## Fit a directory
+
+Run from the asset project. Use a directory of trusted static GLBs when you want independent modules under a shared budget. For placements, LODs or one packet with shared maps, use [pack](pack.md).
+
+```sh
+brc optimize ./assets --target roblox-mobile --plan --json
+brc optimize ./assets --target roblox-mobile --json
+brc optimize ./assets --target roblox-mobile --combined totals.json --json
+```
+
+The resolved profile caps **each model and the sum of all paths**. With the built-in mobile target the shared triangle limit is 6,000. To change only the shared limits, pass a JSON file like this. All four totals are required. Optional weights are integers from 1 to 100, default 1, keyed by exact slash-separated paths relative to the input directory.
+
+```json
+{"triangles":9000,"parts":36,"texture_bytes":2097152,"packet_bytes":4800000,"weights":{"vehicles/cab.glb":3}}
+```
+
+Discovery sorts paths recursively, skips `.git` and `runs` directories and rejects links, special files and parent traversal. Keep files stable. Limits are 10,000 entries and 64 models, 256 MiB per GLB with 8 MiB of JSON, and up to 256 local images totaling 256 MiB per model (64 MiB each). All declared external images must be present. Blender scenes and animated, skinned or morph GLBs require manual review. Supply a reference only for a single file.
+
+Plans check paths and dependencies without writing files or measuring costs. Builds run one fit at a time. When the measured sum exceeds a limit, BRC divides the contested resources by weight, returns unused shares to larger models and retries affected fits once. It checks every final sum again. A rejection can mean this bounded search found no fit. Equal GLB and local image hashes at equal limits can reuse a successful module. Each path still pays its full cost, including decoded maps and packet bytes.
+
+Check the exit and `result.status` before using any module. Only `ready` means the whole directory passed the active resource and visual checks. A `draft` skips visual scoring. A `blocked` project can contain individually passing rows. Exit 1 covers rejection or outstanding manual inputs. Exit 2 covers invalid inputs and execution errors. Read `assets[].status`, `decision.advisories`, `fit.selected` and `rounds`. Verify each final module separately. Earlier selections are evidence only. For JSON requests use the same `optimize` operation with a directory `input` and optional `combined` file path.
+
 ## Choose detail
 
 For a static GLB with no fixed triangle target, try `brc optimize prop.glb --target roblox-auto --json`. This tries increasing triangle ceilings and stops at the first passing candidate. It checks the lit view and five additional opaque views. Inspect the module in Studio for lost lettering, reflections or thin parts. A passing score can miss those details.
@@ -86,7 +108,7 @@ Use `brc --json -` with one object on stdin or `brc --worker` with one object pe
 {"op":"optimize","input":"prop.glb","profile":"tight","brief":true}
 ```
 
-For several assets sharing one budget, pass an explicit [scene pack](pack.md). For individual limits across a batch, see [agent requests](agents.md).
+For one packet with placements, pass an explicit [scene pack](pack.md). For individual limits across a batch, see [agent requests](agents.md).
 
 ## Clean old rejections
 

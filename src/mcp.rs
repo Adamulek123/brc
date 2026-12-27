@@ -16,7 +16,7 @@ fn check_fit(root: &Path, spec: &fit::Fit, ext: &str) -> Result<()> {
     }
     Ok(())
 }
-fn outputs(root: &Path) -> Result<()> {
+pub(crate) fn outputs(root: &Path) -> Result<()> {
     let runs = root.join("runs");
     match fs::symlink_metadata(&runs) {
         Ok(meta) => ensure!(
@@ -172,6 +172,11 @@ fn build_plan(
     full: bool,
 ) -> Result<Value> {
     let mut result = execute(root, op, args)?;
+    summarize_plan(&mut result, full)?;
+    Ok(result)
+}
+
+pub(crate) fn summarize_plan(result: &mut Value, full: bool) -> Result<()> {
     if let Some(plan) = result.get_mut("plan").and_then(Value::as_object_mut)
         && let Some(jobs) = plan.get("jobs").and_then(Value::as_array)
     {
@@ -187,7 +192,7 @@ fn build_plan(
             plan.remove("jobs");
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Result<Value> {
@@ -318,7 +323,7 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
 }
 
 /// Summarize the existing verdict, never rescore a candidate or infer approval from exit 0.
-fn build_decision(report: &Value) -> Value {
+pub(crate) fn build_decision(report: &Value) -> Value {
     let selected = &report["selected"];
     let mut blockers = Vec::new();
     if report["resource_passed"] == false {

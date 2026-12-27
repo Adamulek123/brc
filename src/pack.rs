@@ -6,7 +6,8 @@ pub(crate) const PLAYER: &str = include_str!("../studio/Pack.luau");
 
 use crate::{fit::Fit, hash, output_dir, safe, scene, studio};
 use anyhow::{Context, Result, ensure};
-use packet::{Assembly, Costs, Group};
+pub(crate) use packet::Costs;
+use packet::{Assembly, Group};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -175,6 +176,31 @@ fn allocate(total: u64, demand: &[u64], weights: &[u64]) -> Vec<u64> {
     out
 }
 
+// Never starve a lower-weight placement when all placements can
+// afford the minimum request. Preserve the weighted split otherwise.
+pub(crate) fn allocate_reserved(
+    cap: u64,
+    needs: &[u64],
+    weights: &[u64],
+    minimum: &[u64],
+) -> Vec<u64> {
+    let limits = allocate(cap, needs, weights);
+    let reserved = minimum.iter().sum::<u64>();
+    if reserved <= cap && limits.iter().zip(minimum).any(|(a, b)| a < b) {
+        let extra = needs
+            .iter()
+            .zip(minimum)
+            .map(|(n, m)| n - m)
+            .collect::<Vec<_>>();
+        return allocate(cap - reserved, &extra, weights)
+            .into_iter()
+            .zip(minimum)
+            .map(|(n, m)| n + m)
+            .collect();
+    }
+    limits
+}
+
 fn rebalance(req: &Request, sources: &[Source], demand: &[Costs], actual: Costs) -> Vec<Costs> {
     let resident = sources.iter().map(|s| s.weight).collect::<Vec<_>>();
     let visible = sources
@@ -190,30 +216,12 @@ fn rebalance(req: &Request, sources: &[Source], demand: &[Costs], actual: Costs)
             .zip(sources)
             .map(|(d, s)| get(d) * if floor > 0 { s.copies } else { 1 })
             .collect::<Vec<_>>();
-        let limits = allocate(cap, &needs, weights);
-        // Never starve a lower-weight placement when all placements can
-        // afford the minimum request. Preserve the weighted split otherwise.
-        if floor > 0 {
-            let minimum = needs
-                .iter()
-                .zip(sources)
-                .map(|(&n, s)| n.min(floor * s.copies))
-                .collect::<Vec<_>>();
-            let reserved = minimum.iter().sum::<u64>();
-            if reserved <= cap && limits.iter().zip(&minimum).any(|(a, b)| a < b) {
-                let extra = needs
-                    .iter()
-                    .zip(&minimum)
-                    .map(|(n, m)| n - m)
-                    .collect::<Vec<_>>();
-                return allocate(cap - reserved, &extra, weights)
-                    .into_iter()
-                    .zip(minimum)
-                    .map(|(n, m)| n + m)
-                    .collect();
-            }
-        }
-        limits
+        let minimum = needs
+            .iter()
+            .zip(sources)
+            .map(|(&n, s)| n.min(floor * s.copies))
+            .collect::<Vec<_>>();
+        allocate_reserved(cap, &needs, weights, &minimum)
     };
     let caps = req.limits;
     let triangles = share(

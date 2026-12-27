@@ -34,6 +34,8 @@ for (const [name, output, reason = /Invalid BRC reply/] of [
     ["error on measured miss", '{"exit":1,"error":"bad"}\n'],
     ["result and error", '{"exit":0,"result":{},"error":"bad"}\n'],
     ["missing error", '{"exit":2,"result":{}}\n'],
+    ["contradictory project exit", '{"exit":0,"result":{"project":true,"project_exit":2,"status":"blocked","assets":[{"status":"failed","error":"bad"}]}}\n'],
+    ["missing asset error", '{"exit":2,"result":{"project":true,"project_exit":2,"status":"blocked","assets":[{"status":"failed"}]}}\n'],
     ["contradictory batch exit", '{"exit":0,"result":{"fits":[{"exit":2,"error":"bad"}]}}\n'],
     ["invalid UTF-8", Buffer.concat([Buffer.from('{"exit":2,"error":"'), Buffer.of(255), Buffer.from('"}\n')]), /encoded data/],
 ]) {
@@ -82,6 +84,26 @@ test("after termination a fresh worker drains a pending fit batch on close", asy
     assert.equal(reply.result.fits[0].exit, 2)
     assert.ok(reply.result.fits[0].error)
     await assert.rejects(worker.request({ list: true }), /closed/)
+})
+
+test("a directory input error preserves the other rows and the worker", async t => {
+    mkdirSync("runs", { recursive: true })
+    const dir = mkdtempSync(join("runs", "worker-project-"))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, "bad.glb"), "invalid")
+    writeFileSync(join(dir, "scene.blend"), "")
+    const worker = startWorker(resolve(binary), dir)
+    try {
+        const reply = await worker.request({ op: "optimize", input: ".", target: "roblox-mobile", plan: true })
+        assert.equal(reply.exit, 2)
+        const [bad, scene] = reply.result.assets
+        assert.equal(bad.path, "bad.glb")
+        assert.ok(bad.error)
+        assert.equal(scene.status, "manual_review")
+        assert.equal((await worker.request({ capabilities: true })).exit, 0)
+    } finally {
+        await worker.close()
+    }
 })
 
 test("a missing executable rejects the request and shutdown", async () => {

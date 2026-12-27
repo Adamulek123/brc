@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Costs {
+pub(crate) struct Costs {
     pub triangles: u64,
     pub parts: u64,
     pub texture_bytes: u64,

@@ -1,0 +1,390 @@
+//! Independent modules for a directory, with a shared deployment budget.
+use super::{Budget, Job, parse, read};
+use crate::{
+    automation::glb,
+    hash, mcp,
+    pack::{self, Costs},
+    scene,
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Component, Path, PathBuf},
+    time::Instant,
+};
+
+const MAX_MODELS: usize = 64;
+const MAX_ENTRIES: usize = 10_000;
+
+pub(super) fn capabilities() -> Value {
+    json!({"models":["glb"],"manual_review":["blend"],"recursive":true,
+        "max_glb_bytes":256 << 20,"max_json_bytes":8 << 20,"max_external_images":256,"max_external_bytes":256 << 20,
+        "max_models":MAX_MODELS,"max_entries":MAX_ENTRIES,"concurrent_fits":1,"max_rounds":2,
+        "combined":{"default":"one resolved profile across all paths","file":"JSON",
+            "required":["triangles","texture_bytes","packet_bytes","parts"],
+            "weights":"optional map of relative/path.glb to 1..100"},
+        "accounting":"sum per path including reused modules","conflicts":["reference"]})
+}
+
+// Walk prefixes in order. Even an in-tree link is ambiguous for relative images.
+pub(super) fn regular(path: &Path) -> Result<fs::Metadata> {
+    let meta = path.symlink_metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(
+            meta.file_attributes() & 0x400 == 0,
+            "reparse point: {}",
+            path.display()
+        );
+    }
+    ensure!(
+        meta.is_dir() || meta.is_file(),
+        "link or special file: {}",
+        path.display()
+    );
+    Ok(meta)
+}
+
+fn check_path(path: &Path) -> Result<()> {
+    for parent in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        if matches!(parent.components().next_back(), Some(Component::Normal(_))) {
+            regular(parent).with_context(|| format!("check {}", parent.display()))?;
+        }
+        ensure!(
+            !matches!(parent.components().next_back(), Some(Component::ParentDir)),
+            "parent traversal in {}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    check_path(root)?;
+    let mut pending = vec![root.to_owned()];
+    let mut models = BTreeMap::new();
+    let mut count = 0;
+    while let Some(dir) = pending.pop() {
+        for item in fs::read_dir(&dir)? {
+            count += 1;
+            ensure!(
+                count <= MAX_ENTRIES,
+                "directory exceeds {MAX_ENTRIES} entries"
+            );
+            let path = item?.path();
+            if regular(&path)?.is_dir() {
+                let name = path.file_name().unwrap();
+                let excluded = [".git", "runs"].iter().any(|&dir| {
+                    if cfg!(windows) {
+                        name.eq_ignore_ascii_case(dir)
+                    } else {
+                        name == dir
+                    }
+                });
+                if !excluded {
+                    pending.push(path);
+                }
+            } else if path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("glb") || x.eq_ignore_ascii_case("blend"))
+            {
+                let name = path
+                    .strip_prefix(root)?
+                    .to_str()
+                    .context("expected UTF-8 model path")?
+                    .replace(std::path::MAIN_SEPARATOR, "/");
+                models.insert(name, path);
+                ensure!(
+                    models.len() <= MAX_MODELS,
+                    "directory exceeds {MAX_MODELS} models"
+                );
+            }
+        }
+    }
+    ensure!(
+        !models.is_empty(),
+        "expected .glb or .blend models in directory"
+    );
+    Ok(models)
+}
+
+fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
+    if path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("blend"))
+    {
+        row["next"] = json!("Evaluate this trusted Blender scene individually.");
+        return Ok(None);
+    }
+    ensure!(path.metadata()?.len() <= 256 << 20, "GLB exceeds 256 MiB");
+    let bytes = fs::read(path)?;
+    let container = gltf::binary::Glb::from_slice(&bytes)?;
+    ensure!(container.json.len() <= 8 << 20, "JSON chunk exceeds 8 MiB");
+    let doc = gltf::Document::from_json(gltf::json::deserialize::from_slice(&container.json)?)?;
+    ensure!(
+        container.bin.is_some()
+            && doc.buffers().len() == 1
+            && doc
+                .buffers()
+                .all(|b| matches!(b.source(), gltf::buffer::Source::Bin)),
+        "expected one embedded GLB buffer"
+    );
+    let digest = hash(&bytes);
+    row["source_sha256"] = json!(digest);
+    let mut images = BTreeMap::new();
+    let mut image_bytes = 0;
+    for image in doc.images() {
+        if let gltf::image::Source::Uri { uri, .. } = image.source() {
+            ensure!(glb::valid_image_uri(uri), "unsafe external image {uri:?}");
+            if !images.contains_key(uri) {
+                let file = path.parent().context("missing GLB directory")?.join(uri);
+                check_path(&file)?;
+                ensure!(
+                    file.is_file() && file.metadata()?.len() <= 64 << 20,
+                    "invalid or oversized image {uri}"
+                );
+                image_bytes += file.metadata()?.len();
+                ensure!(
+                    image_bytes <= 256 << 20 && images.len() < 256,
+                    "external images exceed 256 MiB or 256 files"
+                );
+                images.insert(uri, scene::digest_file(&file)?);
+            }
+        }
+    }
+    row["external_images"] = json!(images);
+    if doc.animations().len() > 0
+        || doc.skins().len() > 0
+        || doc
+            .meshes()
+            .any(|m| m.primitives().any(|p| p.morph_targets().len() > 0))
+    {
+        row["next"] = json!("Evaluate animation, skin or morph targets separately in Blender.");
+        return Ok(None);
+    }
+    Ok(Some(hash(&serde_json::to_vec(&(digest, images))?)))
+}
+
+fn measured(row: &Value) -> Result<Costs> {
+    let actual = &row["fit"]["selected"]["actual"];
+    Ok(Costs {
+        triangles: actual["triangles"].as_u64().context("missing triangles")?,
+        parts: actual["mesh_parts"].as_u64().context("missing parts")?,
+        texture_bytes: actual["texture_rgba_bytes"]
+            .as_u64()
+            .context("missing texture cost")?,
+        packet_bytes: actual["packet_bytes"]
+            .as_u64()
+            .context("missing packet cost")?,
+    })
+}
+
+fn total(costs: &[Costs]) -> Costs {
+    // At most 64 measured modules, each bounded by the mobile transport.
+    Costs {
+        triangles: costs.iter().map(|c| c.triangles).sum(),
+        parts: costs.iter().map(|c| c.parts).sum(),
+        texture_bytes: costs.iter().map(|c| c.texture_bytes).sum(),
+        packet_bytes: costs.iter().map(|c| c.packet_bytes).sum(),
+    }
+}
+
+fn allocate(cap: Costs, limits: Budget, demand: &[Costs], weights: &[u64]) -> Vec<Budget> {
+    let share = |cap, max, floor, get: fn(&Costs) -> u64| {
+        let needs: Vec<_> = demand.iter().map(get).collect();
+        if needs.iter().sum::<u64>() <= cap {
+            return vec![max; needs.len()];
+        }
+        let minimum: Vec<_> = needs.iter().map(|&n| n.min(floor)).collect();
+        pack::allocate_reserved(cap, &needs, weights, &minimum)
+    };
+    let triangles = share(cap.triangles, limits.triangles.into(), 16, |c| c.triangles);
+    let parts = share(cap.parts, limits.parts, 1, |c| c.parts);
+    let textures = share(cap.texture_bytes, limits.texture_bytes, 0, |c| {
+        c.texture_bytes
+    });
+    let packets = share(cap.packet_bytes, limits.packet_bytes, 0, |c| c.packet_bytes);
+    demand
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            // A tiny measured mesh can cost less than the minimum request.
+            // Leave passing fits alone. Recheck all totals after any change.
+            let mut b = limits;
+            if triangles[i] < d.triangles {
+                b.triangles = triangles[i].max(16) as u32;
+            }
+            if parts[i] < d.parts {
+                b.parts = parts[i];
+            }
+            if textures[i] < d.texture_bytes {
+                b.texture_bytes = textures[i];
+            }
+            if packets[i] < d.packet_bytes {
+                b.packet_bytes = packets[i];
+            }
+            b
+        })
+        .collect()
+}
+
+pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value> {
+    let start = Instant::now();
+    ensure!(job.reference.is_none(), "reference requires a single model");
+    ensure!(
+        (16..=16000).contains(&limits.triangles),
+        "triangles must be in 16..16000"
+    );
+    mcp::outputs(&std::env::current_dir()?.canonicalize()?)?;
+    let models = discover(&job.input)?;
+    let mut priorities: BTreeMap<String, u64> = BTreeMap::new();
+    let combined: Costs = if let Some(path) = &job.combined {
+        check_path(path)?;
+        let bytes = read(path)?;
+        let mut raw = parse(&bytes)?;
+        if let Some(value) = raw
+            .as_object_mut()
+            .context("expected combined limits object")?
+            .remove("weights")
+        {
+            priorities = serde_json::from_value(value)?;
+            for (name, weight) in &priorities {
+                ensure!(
+                    models.contains_key(name) && (1..=100).contains(weight),
+                    "expected discovered path and weight 1..100: {name}"
+                );
+            }
+        }
+        policy["combined"] = json!({"file":path,"sha256":hash(&bytes)});
+        serde_json::from_value(raw)?
+    } else {
+        serde_json::from_value(serde_json::to_value(limits)?)?
+    };
+    let weights: Vec<_> = models
+        .keys()
+        .map(|name| priorities.get(name).copied().unwrap_or(1))
+        .collect();
+    let mut budgets = vec![limits; models.len()];
+    let mut rows = vec![Value::Null; models.len()];
+    let mut rounds = Vec::new();
+    let mut sources: BTreeMap<String, String> = BTreeMap::new();
+    let mut actual = None;
+    let mut passed = None;
+    let mut calls = 0;
+    for round in 0..2 {
+        let mut cache: BTreeMap<(String, Budget), usize> = BTreeMap::new();
+        for (i, (name, path)) in models.iter().enumerate() {
+            let budget = budgets[i];
+            if round > 0 && budget == limits {
+                continue;
+            }
+            let mut row = json!({"path":name,"input":path,"weight":weights[i],"limits":budget});
+            let mut attempt = || -> Result<&'static str> {
+                let Some(key) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    identify(path, &mut row)
+                }))
+                .map_err(|_| anyhow::anyhow!("invalid GLB structure"))??
+                else {
+                    return Ok("manual_review");
+                };
+                let first = sources.entry(key.clone()).or_insert_with(|| name.clone());
+                if first.as_str() != name {
+                    row["duplicate_of"] = json!(first);
+                }
+                if let Some(&j) = cache.get(&(key.clone(), budget)) {
+                    row["reused_from"] = rows[j]["path"].clone();
+                    row["fit"] = rows[j]["fit"].clone();
+                } else {
+                    calls += 1;
+                    row["fit"] = job.fit(path, budget)?;
+                    if job.plan {
+                        mcp::summarize_plan(&mut row["fit"], false)?;
+                        return Ok("planned");
+                    }
+                    if row["fit"]["selected"].is_null() {
+                        return Ok("failed");
+                    }
+                    cache.insert((key, budget), i);
+                }
+                row["decision"] = mcp::build_decision(&row["fit"]);
+                Ok(if job.fast { "draft" } else { "ready" })
+            };
+            let status = match attempt() {
+                Ok(status) => status,
+                Err(e) => {
+                    row["error"] = json!(format!("{e:#}"));
+                    "failed"
+                }
+            };
+            row["status"] = json!(status);
+            if round > 0 {
+                row["initial"] = rows[i]["fit"]["selected"].take();
+            }
+            rows[i] = row;
+        }
+        if job.plan || rows.iter().any(|r| r["fit"]["selected"].is_null()) {
+            break;
+        }
+        let demand = rows.iter().map(measured).collect::<Result<Vec<_>>>()?;
+        let used = total(&demand);
+        let violations = used.violations(combined);
+        actual = Some(used);
+        passed = Some(violations.is_empty());
+        rounds.push(json!({"actual":actual,"violations":violations}));
+        if round > 0
+            || violations.is_empty()
+            || combined.parts < models.len() as u64
+            || combined.triangles < models.len() as u64
+        {
+            break;
+        }
+        budgets = allocate(combined, limits, &demand, &weights);
+        if budgets.iter().all(|&b| b == limits) {
+            break;
+        }
+        actual = None;
+        passed = None;
+    }
+    let count = |s: &str| rows.iter().filter(|r| r["status"] == s).count();
+    let failed = count("failed");
+    let manual = count("manual_review");
+    let complete = failed + manual == 0;
+    let exit = if rows.iter().any(|r| r.get("error").is_some()) {
+        2
+    } else if !complete || passed == Some(false) {
+        1
+    } else {
+        0
+    };
+    let status = if exit != 0 {
+        "blocked"
+    } else if job.plan {
+        "planned"
+    } else if job.fast {
+        "draft"
+    } else {
+        "ready"
+    };
+    let gate = if job.plan || job.fast {
+        None
+    } else if rows.iter().any(|r| r["fit"]["gate_passed"] == false) {
+        Some(false)
+    } else {
+        complete.then_some(true)
+    };
+    let resources = passed.or_else(|| {
+        rows.iter()
+            .any(|r| r["fit"]["resource_passed"] == false)
+            .then_some(false)
+    });
+    let mut report = json!({"project":true,"project_exit":exit,"status":status,"input":job.input,"policy":policy,
+        "limits":limits,"combined":combined,"actual":actual,"rounds":rounds,"fit_calls":calls,
+        "minimum_parts":models.len(),"part_blocker":combined.parts < models.len() as u64,"plan":job.plan.then(capabilities),"resource_passed":resources,"gate_passed":gate,
+        "summary":{"ready":count("ready"),"draft":count("draft"),"planned":count("planned"),"failed":failed,"manual_review":manual},
+        "ms":(!job.plan).then(|| start.elapsed().as_millis())});
+    report["assets"] = Value::Array(rows);
+    Ok(report)
+}

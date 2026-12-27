@@ -92,6 +92,16 @@ def check_reply(response, jobs=None):
     result = response.get("result")
     assert isinstance(result, dict), response
     if jobs is None:
+        if result.get("project") is True:
+            assert "fits" not in result and result["project_exit"] == code, response
+            assets = result["assets"]
+            assert isinstance(assets, list) and assets, response
+            if code == 2:
+                assert result["status"] == "blocked" and any(
+                    row["status"] == "failed" and isinstance(row.get("error"), str) and row["error"]
+                    for row in assets
+                ), response
+                return
         assert code in (0, 1) and "fits" not in result, response
         return
     # A completed fit array reports the worst exit, including per-file errors.
@@ -185,8 +195,20 @@ def check_scores(worker, root, case):
 
 
 def check(worker, root):
+    from test_kit import fixture
+
     ask(worker, {"unknown": 42}, 2)
     ask(worker, {"all": True}, 2)  # No catalog in this working directory yet.
+    assets = root / "assets"
+    assets.mkdir()
+    fixture(assets / "good.glb")
+    (assets / "bad.glb").write_bytes(b"invalid")
+    plan = dict(op="optimize", input="assets", target="roblox-mobile", plan=True)
+    bad, good = ask(worker, plan, 2)["assets"]
+    assert bad["error"] and good["status"] == "planned"
+    (assets / "bad.glb").unlink()
+    assert ask(worker, plan)["status"] == "planned"
+
     frame = Path("fixtures/sneaker/1.json").resolve()
     standalone = {"input": str(frame), "name": "standalone"}
     ask(worker, standalone, 2)  # Missing required texture.

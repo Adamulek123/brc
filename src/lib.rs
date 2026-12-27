@@ -1789,6 +1789,9 @@ fn execute(mut args: Args, json: bool) -> Result<serde_json::Value> {
 }
 
 fn quality_exit(report: &serde_json::Value) -> u8 {
+    if let Some(code) = report["project_exit"].as_u64() {
+        return code as u8;
+    }
     if let Some(rows) = report["fits"].as_array() {
         return rows
             .iter()
