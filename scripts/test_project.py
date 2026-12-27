@@ -112,9 +112,15 @@ def check_directory(exe, work):
     assert draft["limits"]["triangles"] == 750 and draft["actual"]["triangles"] <= 640
     assert len(draft["rounds"]) == 2 and draft["fit_calls"] == 3
     assert [row["limits"]["triangles"] for row in draft["assets"]] == [480, 160]
-    for i in range(63):
-        (pair / f"{i}.glb").touch()
-    run("-", request=dict(spec, plan=True), code=2)
+    for name in ((".GIT", "Runs") if os.name == "nt" else (".git", "runs")):
+        (pair / name).mkdir()
+        (pair / name / "old.glb").touch()
+    tile = triangle(png(1, 2, 3))
+    for i in range(62):
+        (pair / f"{i}.glb").write_bytes(tile)
+    assert run("-", request=dict(spec, plan=True))["summary"]["planned"] == 64
+    (pair / "extra.glb").write_bytes(tile)
+    assert "exceeds 64 models" in run("-", request=dict(spec, plan=True), code=2)["error"]
 
 
 def check_detail_targets(exe, work):

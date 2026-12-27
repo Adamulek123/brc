@@ -76,7 +76,15 @@ fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
             );
             let path = item?.path();
             if regular(&path)?.is_dir() {
-                if path.file_name().unwrap() != ".git" && path.file_name().unwrap() != "runs" {
+                let name = path.file_name().unwrap();
+                let excluded = [".git", "runs"].iter().any(|&dir| {
+                    if cfg!(windows) {
+                        name.eq_ignore_ascii_case(dir)
+                    } else {
+                        name == dir
+                    }
+                });
+                if !excluded {
                     pending.push(path);
                 }
             } else if path
