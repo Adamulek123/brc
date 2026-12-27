@@ -78,7 +78,9 @@ console.log(Object.keys(brc))
 
 - When the user requests a fix or implementation, run the relevant checks, stage and commit only the task changes, push the task branch and open a PR without asking again. Update the task's existing open PR instead of creating a duplicate. Return the PR link or, if blocked, the branch, HEAD SHA and reason.
 - Honor local-only, no-push and no-PR instructions. Requests for advice or read-only audits do not authorize changes. For delegated work, leave the PR to the parent unless it assigns you that responsibility.
-- Merge authority stays with the existing review workflow. Releases and repository visibility changes require separate authorization.
+- Authors hand ready PRs to the review workflow automatically after opening or updating them. “Pass it on” requests the same handoff for the current PR. Ask which PR only if ambiguous. Respect drafts and explicit holds. Keep the PR linked and continue other work on a separate branch without waiting for review.
+- In T3, if the local BRC helper is installed, run `node "$HOME/.t3/workflows/brc/pass.mjs" PR_NUMBER THREAD_ID "Checks and remaining concerns"` from the clean, pushed branch. Use `currentThreadId` from `t3_thread_list`. Omit secrets. Report submission errors. Never launch a duplicate reviewer or hand off a reviewer's own repair.
+- Only the assigned reviewer may merge after verification. Releases and repository visibility changes require separate authorization.
 
 ### Communication between agents
 
