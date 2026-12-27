@@ -18,14 +18,22 @@ for case in report["cases"]:
     keys = sorted((k for k in frames if k.startswith(name+"/")), key=lambda k:int(k.split("/")[1]))
     if not keys:
         raise SystemExit(f"No scored frames for {name}")
+    frame_ids = [int(k.split("/")[1]) for k in keys]
+    misses = [case["first_failure"], *case.get("regressions", [])]
+    failures = [frame for frame in misses if frame is not None]
+    # Current reports record every scored frame, including null motion.
+    # Older reports still identify each known failure or regression.
+    if (any(frame not in frame_ids for frame in failures)
+            or ("relative_motion" in case
+                and set(case["relative_motion"]) != set(map(str, frame_ids)))):
+        raise SystemExit(f"Incomplete scores for {name}")
     data = [base64.b64encode((root / (k+"-compare.png")).read_bytes()).decode() for k in keys]
     if not all(data):
         raise SystemExit(f"Empty comparison image for {name}")
-    misses = [case["first_failure"], *case.get("regressions", [])]
-    first = min((frame for frame in misses if frame is not None), default=None)
+    first = min(failures, default=None)
     items.append(dict(name=name, ok=case["status"]=="PASS", worst=case["worst"], images=data,
                       measured_motion=len(keys) > 1 or name in with_context,
-                      frames=[int(k.split("/")[1]) for k in keys], first=first))
+                      frames=frame_ids, first=first))
 if not items or include - {item["name"] for item in items}:
     raise SystemExit("Unknown or empty review selection")
 page = (Path(__file__).parent / "review.html").read_text(encoding="utf-8")

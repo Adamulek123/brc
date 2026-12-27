@@ -129,6 +129,27 @@ class Pages(unittest.TestCase):
                     self.assertIn(error, result.stderr)
                     self.assertFalse((root / "review.html").exists())
 
+    def test_portable_review_rejects_partial_scores(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "case").mkdir()
+            (root / "case/0-compare.png").write_bytes(png(1, 2, 3))
+            (root / "scores.json").write_text(json.dumps({"frames": {"case/0": {}}}))
+            for fields in ({"first_failure": 7}, {"regressions": [7]},
+                           {"relative_motion": {"0": None, "7": 0.02}}):
+                with self.subTest(fields=fields):
+                    case = {"case": "case", "status": "FAIL", "first_failure": None,
+                            "worst": {}, **fields}
+                    report = {"backend": "cpu", "cases": [case]}
+                    (root / "report.json").write_text(json.dumps(report))
+                    result = subprocess.run(
+                        [sys.executable, page.ROOT / "scripts/review.py", root],
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Incomplete scores for case", result.stderr)
+                    self.assertFalse((root / "review.html").exists())
+
     @unittest.skipUnless(shutil.which("node"), "requires Node to run the report viewer")
     def test_report_opens_earliest_mismatch(self):
         template = (page.ROOT / "report.html").read_text(encoding="utf-8")
