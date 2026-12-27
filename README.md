@@ -8,11 +8,11 @@
 
 ## Get started
 
-Check [GitHub Releases](https://github.com/Adamulek123/brc/releases) for **v0.1.0-alpha**. Until the downloads appear, [build from source](docs/distribution.md#install-from-source) with `python scripts/kit.py --build` and use the printed launcher path in place of `brc`.
+Choose **v0.1.0-alpha** from [GitHub Releases](https://github.com/Adamulek123/brc/releases). If a download is unavailable, [build from source](docs/distribution.md#install-from-source) with `python scripts/kit.py --build` and use the printed launcher path in place of `brc`.
 
 **Windows x64** · The prebuilt kit handles static GLBs without Blender, Python, Rust, npm or admin rights.
 
-Once the unsigned prerelease is available, install only if you trust it. Download `brc-setup.ps1` and run `.\brc-setup.ps1` from its folder in PowerShell, or download and run the installer in one step.
+If you trust the unsigned prerelease, download `brc-setup.ps1` and run `.\brc-setup.ps1` from its folder in PowerShell, or use this one-line installer.
 
 ```powershell
 irm https://github.com/Adamulek123/brc/releases/download/v0.1.0-alpha/get.ps1 | iex

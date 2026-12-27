@@ -1,6 +1,6 @@
 # Install BRC
 
-Look for **v0.1.0-alpha** on [GitHub Releases](https://github.com/Adamulek123/brc/releases). If your platform's files aren't there yet, [build from source](#install-from-source). The download commands below work only after publication.
+Choose **v0.1.0-alpha** from [GitHub Releases](https://github.com/Adamulek123/brc/releases). If a download is unavailable, [build from source](#install-from-source).
 
 The kits are unsigned. Run only installers you trust, as a regular user. Static GLBs need only the kit. For trusted `.blend` files, install Blender 4.5 too. Review the [known limitations](release-readiness.md).
 
@@ -156,6 +156,6 @@ During alpha, aim for a release every two weeks if there are useful changes. Shi
 3. Check both jobs. Full runs add all preview fixtures, worker and pack tests, pinned Blender 4.5.17, native import and retention checks, library inputs and both manual and automatic 600-build mobile matrices. Linux runs the more expensive [30-prop visual checks](showcase/mobile.md#visual-checks) once. A missing input, changed selection or new unsupported prop blocks approval. Six known failures remain visible. Inspect their metrics before approval. Run the independent suite locally with `--require-all` to reject any missed selection.
 4. Save the reports, archive digests and installer files before artifacts expire in seven days. Only promote a fully successful workflow. A single platform can finish while the other is still running. Treat Linux as a test kit during the Windows alpha. Studio and phone validation remain separate.
 
-`scripts/release.py` checks the exact Windows x64 ZIP, checksum and generated installer, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout. The proposed tag is `v0.1.0-alpha` for Cargo version `0.1.0`. The URLs are placeholders until an owner creates that release. The workflow never creates tags, drafts or releases.
+`scripts/release.py` checks the exact Windows x64 ZIP, checksum and generated installer, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout with download URLs for `v0.1.0-alpha` (Cargo version `0.1.0`). The workflow never creates tags, drafts or releases.
 
 Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm clean installs on both platforms. Attach the archives and generated installers in the [offline install table](#offline-installs-and-updates), both `.sha256` files, the tested `target/brc-setup.ps1` and `scripts/install.ps1` from the tested commit. The generated notes cover Windows only. Add the Linux test kit instructions, check download access and keep the release marked as a prerelease.

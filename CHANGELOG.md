@@ -1,15 +1,13 @@
 # Changelog
 
-## 0.1.0 · unreleased alpha
+## 0.1.0-alpha
 
-- Fit static GLBs and saved Blender scenes to mobile geometry, texture, packet and mesh-part budgets.
-- Inspect, plan, optimize and verify assets through the CLI. Use JSON Lines or MCP for repeated agent tasks.
-- Use the mobile preset with an existing project policy and follow the [agent guide](docs/agents.md).
-- [Install the unsigned Windows x64 alpha or Linux x64 test kit](docs/distribution.md). Both include Blender scripts, guides and dependency notices. Windows supports offline setup and rollback.
-- Preview a verified scene or pack in a disposable Studio place on Windows. Inspect transparent surfaces manually. Clock glass can appear opaque.
-- See the failed view or measured budget overrun when BRC cannot deliver a fit.
-- Support glTF specular materials through a roughness approximation and test [30 more production props](docs/production-props.md).
-- Build shared scene packs, compare reduced results with source renders and report failed views.
-- Check fine detail independently of whole-view scores and measure the first mount in desktop Studio.
+- [Install the unsigned Windows x64 alpha or Linux x64 test kit](docs/distribution.md). Windows supports single-file offline setup and rollback to a cached kit.
+- Check the installation offline with `brc doctor --probe --json`. It builds a module from a temporary triangle GLB and verifies it.
+- Fit static GLBs and saved Blender scenes to project limits on triangles, mesh parts, textures and packet size. Automate builds through JSON Lines or MCP.
+- Review [visual risk advisories](docs/agents.md#review-visual-risks) for transparency, small parts and fine texture detail. They do not change the fit verdict.
+- If BRC rejects a static GLB fit, [`--probe-recovery`](docs/fit-glb.md#if-nothing-fits) tests alternatives under the same limits and scoring mode. It can suggest a retry. The original request still exits 1 without a module.
+- Build shared scene packs, compare modules with source renders and preview verified scenes in a local Studio place.
+- Approximate glTF specular materials through roughness. See the [30-prop comparison](docs/production-props.md) for known misses.
 
-The [production results](docs/production-results.md) document six remaining independent quality failures. Repeating cloth textures and transmissive materials need additional review. Preview checks cannot establish Roblox device performance.
+Six of 24 models failed the [independent visual checks](docs/production-results.md). Inspect repeating cloth textures and glass manually. Clock glass can appear opaque.
