@@ -192,6 +192,9 @@ impl Fit {
                     Ok(value) => value,
                     Err(error) => {
                         recovery["probe_error"] = format!("{error:#}").into();
+                        if recovery["retry"].is_null() {
+                            recovery["status"] = "probe_error".into();
+                        }
                         break;
                     }
                 };
@@ -231,6 +234,9 @@ impl Fit {
             }
             Some("not_probed") => {
                 "Add --probe-recovery to test alternatives under the same limits without publishing a module."
+            }
+            Some("probe_error") => {
+                "The recovery search stopped early. Check recovery.probe_error before retrying with the same limits and scoring mode."
             }
             Some("no_tested_pass") => {
                 "No tested alternative passed. Inspect recovery.trials and revise the source before retrying."

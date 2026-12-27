@@ -89,6 +89,8 @@ For a static GLB, add `--probe-recovery` to `fit` or `optimize` (JSON or MCP `pr
 
 The original request still exits 1 with no selection. `smallest_tested_pass` ranks passing trials by measured packet bytes only. It makes no claim about untested configurations. If `recovery.retry` is present, pass that JSON object to `brc --json -` in the same project with unchanged inputs. It uses explicit fit limits, so recheck the project policy if it changed. Check the new verdict and verify the resulting module. A null retry means no tested alternative is offered.
 
+If a probe stops early, `recovery.probe_error` explains why. The status is `probe_error` unless an earlier trial passed. In that case the status stays `tested_pass` and the measured retry remains available.
+
 | Symptom | Next action |
 |---|---|
 | Too many triangles or parts | Inspect hard edges, UV seams, disconnected pieces and material boundaries. Simplify a copy upstream. Merge compatible static pieces only after checking pivots, materials and culling. |

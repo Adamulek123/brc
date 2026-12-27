@@ -8,6 +8,33 @@ from pathlib import Path
 from test_kit import runner
 from test_multi_angle import back_panel
 from test_normal_fit import relief
+from test_pack import grid
+from test_source import encode_glb
+
+
+def check_interrupted_probe(run, root):
+    # Optimize accepts a dark coverage control. A single-view explicit fit
+    # rejects it before measuring any alternatives.
+    data = grid(8)
+    size = int.from_bytes(data[12:16], "little")
+    scene = json.loads(data[20:20 + size])
+    scene["materials"] = [{"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}}]
+    scene["meshes"][0]["primitives"][0]["material"] = 0
+    (root / "dark.glb").write_bytes(encode_glb(scene, data[28 + size:]))
+    limits = dict(triangles=256, parts=2, texture_bytes=1310720, packet_bytes=1)
+    (root / "brc.json").write_text(json.dumps({"version": 1, "profiles": {"standard": limits}}))
+    args = ("optimize", "dark.glb", "--probe-recovery")
+    refused = run(*args, code=1)
+    assert refused["selected"] is None and refused["resource_passed"] is False
+    assert refused["gate_passed"] is None and refused["visual"] == "coverage_control"
+    rec = refused["recovery"]
+    assert not rec["trials"] and rec["retry"] is None and "blank" in rec["probe_error"]
+    assert rec["status"] == "probe_error" and "recovery.probe_error" in refused["next"]
+    assert "revise the source" not in refused["next"]
+
+    exhausted = run(*args, "--multi-angle", code=1)["recovery"]
+    assert exhausted["status"] == "no_tested_pass" and exhausted["trials"]
+    assert "probe_error" not in exhausted
 
 
 def check(exe, root):
@@ -67,6 +94,7 @@ def check(exe, root):
     assert miss["recovery"]["retry"] is None
     check = miss["recovery"]["failures"][0]
     assert check["view"] == "multi_angle" and check["actual"] > check["limit"]
+    check_interrupted_probe(run, root)
     assert set(root.rglob("*.rbxmx")) == before
     miss["recovery"] = {"retry": {"op": "init"}, "status": "tested_pass"}
     (root / "miss.json").write_text(json.dumps(miss))
