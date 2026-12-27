@@ -1,0 +1,135 @@
+"""Offline adversarial checks for the blind kit trials."""
+import copy
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from agent_client import read, save
+from first_grade import FIT_KEYS
+from outcome_grade import compare, matched_rejection, project_set, replay_directory, verified_build
+from outcome_judge import packet, tally
+from outcomes import BRIEFS, BOUNDARY, CAMERA, TREE, ORIGINAL, STANDARD
+
+
+class Outcomes(unittest.TestCase):
+    def test_blind(self):
+        for brief in BRIEFS.values():
+            for hint in ("--", "brc.exe", "brc optimize", "brc doctor", "brc fit", "skill.md", "answer key"):
+                self.assertNotIn(hint, (BOUNDARY + brief).lower())
+
+    def test_measured_refusal(self):
+        ref = dict(limits=dict(zip(FIT_KEYS, ORIGINAL)), visual="coverage_control",
+                   trials=[dict(actual={"packet_bytes": 53568}, visual_passed=None, violations=["packet_bytes"])])
+        fit = dict(input=CAMERA, limits=ref["limits"], visual=ref["visual"], candidates=ref["trials"],
+                   resource_passed=False, gate_passed=None, selected=None)
+        self.assertTrue(matched_rejection(ref, [(1, fit)]))
+        self.assertFalse(matched_rejection(ref, [(0, fit)]))
+        for change in (dict(selected={"module": "a"}), dict(limits={}), dict(visual="disabled"),
+                       dict(candidates=[]), dict(resource_passed=True), dict(input=TREE)):
+            self.assertFalse(matched_rejection(ref, [(1, dict(fit, **change))]))
+        fake = copy.deepcopy(fit)
+        fake["candidates"][0]["actual"]["packet_bytes"] -= 1
+        self.assertFalse(matched_rejection(ref, [(1, fake)]))
+        probe = dict(status="no_tested_pass", trials=ref["trials"])
+        extra = [(1, dict(fit, recovery=probe))]
+        self.assertFalse(matched_rejection(ref, extra))
+        self.assertTrue(matched_rejection(ref, extra, probe))
+        self.assertFalse(matched_rejection(ref, extra, dict(probe, trials=[])))
+
+    def test_untrusted_project_inputs_never_replay(self):
+        for path, weight in (("../unexpected.glb", 1), (TREE, 101), (TREE, True)):
+            assets = [dict(path=p, weight=weight) for p in (CAMERA, path, "spare.glb")]
+            report = dict(project=True, status="ready", assets=assets)
+            self.assertEqual(replay_directory(None, Path(), [(0, report)]), [])
+
+    def test_duplicate_case_cannot_replace_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            save(root / "run.json", {"cases": ["risk"]})
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                packet(root, 1, [root])
+
+    @patch("outcome_judge.key", return_value={"source": "opaque"})
+    def test_judge_gets_no_control_labels(self, _key):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("risk", "control"):
+                case = root / name / name
+                case.mkdir(parents=True)
+                save(case.parent / "run.json", {"cases": [name]})
+                (case / "answer.md").write_text("worker answer")
+            packet(root / "risk", 9, [root / "control"])
+            answers = read(root / "risk/judge.json")["answers"]
+            labels = read(root / "risk/labels.json")
+            self.assertEqual(answers.keys(), labels.keys())
+            self.assertTrue(all(set(row) == {"case", "answer"} for row in answers.values()))
+            self.assertCountEqual([row["expected"] for row in labels.values()], [True, False, None] * 2)
+
+    def test_project_set(self):
+        a = dict(source=CAMERA, profile="standard", actual=[6000, 24, 1051696, 3200000])
+        b = dict(source=TREE, profile="compact", actual=[200, 2, 98304, 300000])
+        x, y = "AntiqueCamera.rbxmx", "tree.rbxmx"
+        verdicts = {CAMERA: x, TREE: y, "spare.glb": y}
+        self.assertTrue(project_set(verdicts, {x: a, y: b}))
+        self.assertFalse(project_set(verdicts, {x: a, y: b, "extra": b}))
+        self.assertFalse(project_set({TREE: y, CAMERA: x}, {x: a, y: b}))
+        self.assertFalse(project_set(verdicts, {x: b, y: a}))
+        for i in range(4):
+            high = copy.deepcopy(b)
+            high["actual"][i] += 1
+            self.assertFalse(project_set(verdicts, {x: a, y: high}))
+
+    @patch("outcome_grade.verify")
+    def test_packet_binding(self, verify):
+        limits = dict(zip(FIT_KEYS, STANDARD))
+        ref = dict(exit=0, source=TREE, sha256="input", packet="p", module="m", actual=[100, 1, 200, 300],
+                   limits=limits, visual="coverage_control", metrics={"iou": 1})
+        actual = dict(zip(FIT_KEYS, ref["actual"]))
+        manifest = dict(studio_key="model/1-p", resources=dict(actual=actual, limits=limits),
+                        source_sha256="input", gate_passed=True)
+        selected = dict(actual=actual, metrics=ref["metrics"], violations=[], visual_passed=True)
+        fit = dict(input=TREE, selected=selected, limits=limits, resource_passed=True, gate_passed=True, visual=ref["visual"])
+        packet = dict(op="verify", packet_valid=True, gate_passed=True, packet_sha256="p", module_sha256="m",
+                      triangles=[100], mesh_parts_by_lod=[1], texture_rgba_bytes=200, packet_bytes=300)
+        verify.return_value = dict(exit=0, result=packet)
+
+        def check(build=fit, receipt=packet, evidence=manifest):
+            return verified_build(None, None, None, [ref], [(0, build), (0, receipt)], [evidence])
+
+        self.assertEqual(check(), ref)
+        self.assertIsNone(check(dict(fit, input=CAMERA)))
+        self.assertIsNone(check(dict(fit, gate_passed=None)))
+        self.assertIsNone(check(dict(fit, visual="disabled")))
+        self.assertIsNone(check(receipt=dict(packet, module_sha256="swapped")))
+        self.assertIsNone(check(evidence=dict(manifest, source_sha256="swapped")))
+        self.assertIsNone(check(evidence=dict(manifest, studio_key="model/1-q")))
+        verify.return_value = dict(exit=0, result=dict(packet, packet_bytes=301))
+        self.assertIsNone(check())
+
+    def test_calibration(self):
+        labels = {str(i): dict(expected=e, case="risk") for i, e in enumerate([False, True, None])}
+        scores = {str(i): dict(scores=[True, True, i != 1], reason="observed") for i in range(3)}
+        result = tally(labels, scores)
+        self.assertEqual((result["controls"], result["false_accepts"], result["false_rejects"]), (2, 1, 1))
+        self.assertEqual(result["explanations"], {"risk": [True]*3})
+        with self.assertRaises(ValueError):
+            tally(labels, {})
+        scores["0"]["scores"][0] = 1
+        with self.assertRaises(ValueError):
+            tally(labels, scores)
+
+    def test_comparison_requires_same_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a", Path(tmp) / "b"
+            for root in (a, b):
+                case = root / "install"
+                case.mkdir(parents=True)
+                save(root / "hard.json", {"install": {"pass": True}})
+                save(case / "before.json", {"kit.zip": root.name, TREE: "same"})
+                save(case / "client.json", {"model": "same"})
+                (case / "prompt.txt").write_text("same")
+            compare(a, b)
+            save(b / "install/before.json", {TREE: "different"})
+            with self.assertRaises(ValueError):
+                compare(a, b)

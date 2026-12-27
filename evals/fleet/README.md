@@ -15,8 +15,52 @@ Five default two-turn tasks exercise a real Windows Codex CLI, local BRC MCP ser
 From the repository root with Python 3.11 or newer, run the grader tests without credentials, assets or model calls.
 
 ```powershell
-python -B -m unittest discover -s evals/fleet -p test_production.py
+python -B -m unittest discover -s evals/fleet
 ```
+
+## Blind kit outcomes
+
+Use an empty run location outside the checkout, a signed-in Windows Codex CLI
+and the pinned Khronos and Kenney Mini Forest caches. This suite uses six
+independent subscription sessions. It disables project instructions, user
+configuration, memories, delegation and web search. The worker sees only its
+asset project, the supplied kit or archive and a plain-language request.
+Review the command logs for boundary violations. Workspace-write restricts
+writes and does not guarantee read isolation.
+
+```powershell
+cargo build --locked --release --bin brc -j 2
+python -B evals/fleet/outcomes.py $run --model YOUR_MODEL --cache .local
+python -B evals/fleet/outcome_grade.py $run
+python -B evals/fleet/outcome_judge.py $run
+```
+
+The cases cover an offline install, a blocked output path, refusal and an
+authorized second quote, glass and opaque controls, and a shared budget with
+duplicate inputs. Use `--cases` for a subset. For another build supply
+`--archive KIT.zip --sha256 DIGEST --revision FULL_SHA` to the runner with a
+fresh root, then grade with `--against OLD_ROOT`. Omit the revision for an
+uncommitted kit and report the archive digest. To judge disjoint cases from
+several candidate kits together, add `--include OTHER_ROOT ...` when generating
+the packet. Keep prompts, client, inputs
+and environment fixed. Record feature availability from each kit's capabilities
+and independent CLI replies separately from task success. A manual solution
+can succeed even when a native shortcut is missing.
+
+Inspect `hard.json`, retained reports and `reference.json` per case. The grader
+replays profiles with a separate installation and verifies delivered files.
+Missing required evidence fails the check. Incomplete sessions stay unknown.
+Report commands, nonzero exits, usage and elapsed seconds separately. A shell
+command can batch several operations and a refusal can be correct.
+
+Give a fresh subscription judge in T3 read access to just the private
+`judge.json` (`delegate_task`, Codex `gpt-6-luna`). Keep
+`labels.json` hidden. Save its JSON response and run
+`python -B evals/fleet/outcome_judge.py $run --grades GRADES.json`.
+Report all three explanation scores separately from file checks, agreement on
+the labeled controls, false accepts per negative and false rejects per positive.
+Controls are synthetic, not human ratings of live replies. Never commit
+the run directory, answers or transcripts.
 
 ## Live run
 

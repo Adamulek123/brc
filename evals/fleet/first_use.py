@@ -95,7 +95,6 @@ def handoff(exe, case, folder):
 
 
 def attempt(case, name, exe, connection, note=False, task=None, catalog=None):
-    command, env, info = connection
     if task is None:
         task = BRIEFS[name]
     folder = case / "project"
@@ -108,19 +107,25 @@ def attempt(case, name, exe, connection, note=False, task=None, catalog=None):
                   else copy_inputs(task["files"], folder, catalog))
     save(case / "sources.json", provenance)
     save(case / "before.json", snapshot(folder))
-    flags = ["exec", "--ephemeral", "--ignore-user-config", "--no-subagents",
+    session(case, name, connection, BOUNDARY + task["brief"])
+
+
+def session(case, name, connection, prompt, extra_flags=(), timeout=480):
+    """Run one fresh subscription session against an already prepared project."""
+    command, env, info = connection
+    folder = case / "project"
+    flags = ["exec", "--ephemeral", "--ignore-user-config", "--no-subagents", *extra_flags,
              "--sandbox", "workspace-write", "--model", info["model"], "--json"]
     for setting in ["approval_policy=never", "model_provider=openai", "forced_login_method=chatgpt",
                     "model_reasoning_effort=low", "project_doc_max_bytes=0",
                     "windows.sandbox=unelevated", "sandbox_workspace_write.network_access=false"]:
         flags.extend(["-c", setting])
-    prompt = BOUNDARY + task["brief"]
     (case / "prompt.txt").write_text(prompt, encoding="utf-8")
     save(case / "client.json", {**info, "flags": flags})
     start = time.monotonic()
     with (case / "events.jsonl").open("wb") as out, (case / "stderr.txt").open("wb") as err:
         proc = subprocess.run(command + flags + ["-"], cwd=folder, env=env, stdout=out,
-                              stderr=err, input=prompt.encode(), timeout=480)
+                              stderr=err, input=prompt.encode(), timeout=timeout)
     seconds = round(time.monotonic() - start, 2)
     events = [json.loads(line) for line in (case / "events.jsonl").read_bytes().splitlines() if line]
     if proc.returncode or not events or events[-1]["type"] != "turn.completed":
