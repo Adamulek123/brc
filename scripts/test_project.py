@@ -293,9 +293,7 @@ def check(exe, work):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
-    for test in (check, check_mobile_target, check_blender_errors):
+    for test in (check, check_mobile_target, check_blender_errors, check_detail_targets):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
-    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
-        check_detail_targets(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")

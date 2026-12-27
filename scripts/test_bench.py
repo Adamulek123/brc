@@ -31,7 +31,7 @@ class PreviewTests(unittest.TestCase):
                 return dict(name=name, frames=1, reused=hits)
 
             def help_text(cmd):
-                return b"--all" if cmd[0].name == "legacy" else b"--all --no-cache"
+                return b"--all" if cmd[0].name == "legacy" else b"--all\n  --no-cache\n"
 
             with (
                 patch.object(sys, "argv", ["bench", *args, "--repeat", "1"]),
@@ -82,13 +82,9 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(sample["peak_bytes"], bench.process_memory(child).peak_ws)
             self.assertGreater(sample["peak_bytes"], 0)
 
-    def test_control_and_bad_arguments(self):
-        import bench
+    def test_bad_arguments(self):
         import bench_fresh
 
-        with patch("subprocess.check_output", side_effect=[b"--all", b"--all\n  --no-cache\n"]):
-            self.assertEqual(bench.control_flags("legacy"), [])
-            self.assertEqual(bench.control_flags("modern"), ["--no-cache"])
         for flag, value in [("--jobs", "0"), ("--jobs", "13"), ("--repeat", "0")]:
             argv = ["bench", "original", "candidate", "--label", "test", flag, value]
             with patch.object(sys, "argv", argv), redirect_stderr(io.StringIO()):

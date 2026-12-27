@@ -4,7 +4,6 @@ import argparse
 import base64
 import json
 import uuid
-from pathlib import Path
 
 import numpy as np
 from runtime_probe import run

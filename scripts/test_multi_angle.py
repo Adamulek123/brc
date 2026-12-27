@@ -9,8 +9,8 @@ import tempfile
 from pathlib import Path
 
 from test_kit import fixture, runner
-from test_worker import text_worker
 from test_source import encode_glb, rgb_png, triangle
+from test_worker import text_worker
 
 LIMITS = {
     "triangles": 5600,
