@@ -69,8 +69,11 @@ def finish_lamps(tracks, scale, issues):
                 power = energy * scale**2 * gain / (math.pi**2 * key["range"] ** 2)
             key["brightness"] = min(power, 1000)
             key["angle"] = min(180, key["angle"])
-            key["size"] = [max(0.001, min(2048, d * scale)) for d in key["size"]]
-            clipped |= power > 1000 or radius > 60
+            size = [d * scale for d in key["size"]]
+            key["size"] = [max(0.001, min(2048, d)) for d in size]
+            clipped |= power > 1000 or radius != key["range"]
+            if track["kind"] == "AREA":
+                clipped |= size != key["size"]
         issues.append(
             {
                 "code": "sun_metadata" if sun else "approximate_falloff",

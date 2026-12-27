@@ -1,5 +1,6 @@
 """Headless Blender 4.5 scene bridge. No model-specific extraction code."""
 
+import hashlib
 import json
 import math
 import sys
@@ -296,13 +297,24 @@ def export(
     targets = [(out, side), *profiles]
     scene = load(path, clip)
     times = times or [scene.frame_current]
+    # Selection must agree with the requested pose even if the file was saved
+    # at a different frame. The sampling loop still steps through simulation.
+    if scene.frame_current != times[0] or scene.frame_subframe:
+        scene.frame_set(times[0])
     issues, materials = [], {}
     visible = [o for o in bpy.context.view_layer.objects if o.visible_get()]
     objects = [o for o in visible if not o.hide_render]
     light_objects = [] if combined or fit else [o for o in visible if o.type == "LIGHT"]
-    meshes = [
-        o for o in objects if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
-    ]
+    mesh_types = {"MESH", "CURVE", "SURFACE", "FONT", "META"}
+    meshes = [o for o in objects if o.type in mesh_types]
+    visibility = {}
+    uv_digests = {}
+    if len(times) > 1:
+        selected_meshes = set(meshes)
+        visibility = {
+            o: o in selected_meshes for o in bpy.context.view_layer.objects
+            if o.type in mesh_types
+        }
     for obj in meshes:
         if obj.type == "MESH" and not obj.data.uv_layers and obj.data.polygons:
             bpy.ops.object.select_all(action="DESELECT")
@@ -359,6 +371,15 @@ def export(
             scene.frame_set(frame)
         previous = t
         graph = bpy.context.evaluated_depsgraph_get()
+        # Playback has one mesh list and UV set. Report the first mismatch
+        # per object, including objects hidden at the first sample.
+        if k:
+            for obj, included in list(visibility.items()):
+                if (not obj.hide_render and obj.visible_get()) != included:
+                    issues.append({
+                        "code": "unsupported_animated_visibility", "object": obj.name, "frame": t
+                    })
+                    del visibility[obj]
         points = []
         for light in light_objects:
             evaluated = light.evaluated_get(graph)
@@ -411,6 +432,19 @@ def export(
                         raise ValueError(f"Changing topology on {obj.name} at {t}")
                     continue
                 record, topology = tracks[j]
+                if len(times) > 1 and (not k or j in uv_digests):
+                    layer_uv = mesh.uv_layers.active
+                    digest = (
+                        hashlib.sha256(array(layer_uv.data, "uv", 2)).digest()
+                        if layer_uv else None
+                    )
+                    if not k:
+                        uv_digests[j] = digest
+                    elif digest != uv_digests[j]:
+                        issues.append({
+                            "code": "unsupported_animated_uv", "object": obj.name, "frame": t
+                        })
+                        del uv_digests[j]
                 ids = topology.ids
                 if not k:
                     first = topology.first
@@ -441,7 +475,7 @@ def export(
                     m.type == "COLLISION" and m.show_viewport for m in obj.modifiers
                 ):
                     colliders.setdefault(obj.name, []).append(
-                        collider_sample(local, transform)
+                        collider_sample(local, transform, topology)
                     )
                 v = local[ids[first]]
                 del local

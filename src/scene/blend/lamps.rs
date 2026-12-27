@@ -291,11 +291,13 @@ pub(super) fn read(
         "invalid lamp dimensions"
     );
     let angle = radians.to_degrees().min(180.) as f32;
-    let size = dimensions.map(|x| (x * scale).clamp(0.001, 2048.) as f32);
+    let dimensions = dimensions.map(|x| x * scale);
+    let size = dimensions.map(|x| x.clamp(0.001, 2048.));
     let radius = if cutoff == 0. { 12. } else { cutoff * scale };
     let range = radius.clamp(0.01, 60.);
     let sun = kind == "SUN";
-    let mut clipped = radius > 60.;
+    let mut clipped = radius != range || (kind == "AREA" && size != dimensions);
+    let size = size.map(|x| x as f32);
     let mut keys = Vec::with_capacity(curves.times.len());
     for (location, [energy]) in locations.into_iter().zip(energies) {
         let p = super::apply_basis(basis, Vec3::from_array(location));

@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import bpy
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender"))
@@ -20,6 +20,31 @@ import material_audit
 import scene_export as bridge
 import scene_materials as materials
 from scene_dynamics import collider_sample, verify_skin
+from scene_lamps import finish_lamps
+
+
+class SavedPoseTests(unittest.TestCase):
+    def test_integer_sample_resets_saved_subframe(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_cube_add()
+        bpy.ops.mesh.primitive_plane_add()
+        plane = bpy.context.object
+        for frame, hidden in [(1, False), (1.5, True), (3, False)]:
+            plane.hide_render = hidden
+            plane.keyframe_insert("hide_render", frame=frame)
+        bpy.context.scene.frame_set(1, subframe=0.75)
+        self.assertTrue(plane.hide_render)
+        scratch = ROOT / "runs"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+            path = Path(directory) / "subframe.blend"
+            bpy.ops.wm.save_as_mainfile(filepath=str(path))
+            stage = bridge.export(path, Path(directory), [1, 2, 3], 16)
+        self.assertCountEqual([o["name"] for o in stage["objects"]], ["Cube", "Plane"])
+        self.assertEqual(
+            stage["issues"],
+            [{"code": "unsupported_animated_visibility", "object": "Plane", "frame": 2}],
+        )
 
 
 class ExportTests(unittest.TestCase):
@@ -130,6 +155,51 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(obj["cloth"], [[0, 1], [1, 1], [2, 1], [3, 0]])
         self.assertEqual(obj["groups"][0]["indices"], [0, 1, 2, 2, 1, 3])
 
+    def test_mesh_visibility_uses_first_sample(self):
+        bpy.ops.mesh.primitive_cube_add()
+        cube = bpy.context.object
+        for obj, hidden in [(self.obj, False), (cube, True)]:
+            obj.hide_render = hidden
+            obj.keyframe_insert("hide_render", frame=1)
+            obj.hide_render = not hidden
+            obj.keyframe_insert("hide_render", frame=2)
+        bpy.context.scene.frame_set(2)
+        stage = self.export()
+        self.assertEqual([o["name"] for o in stage["objects"]], [self.obj.name])
+        self.assertCountEqual(
+            stage["issues"],
+            [
+                {"code": "unsupported_animated_visibility", "object": o.name, "frame": 2}
+                for o in (self.obj, cube)
+            ],
+        )
+
+    def test_animated_uv_warning(self):
+        warp = self.obj.modifiers.new("Shift", "UV_WARP")
+        warp.keyframe_insert("offset", frame=1)
+        warp.offset = (0.25, 0)
+        warp.keyframe_insert("offset", frame=2)
+        stage = bridge.export(Path("test.blend"), self.out, [1, 2, 3], 16)
+        self.assertEqual(
+            stage["issues"],
+            [{"code": "unsupported_animated_uv", "object": self.obj.name, "frame": 2}],
+        )
+
+    def test_lamp_clipping(self):
+        for size, radius, clipped in [
+            ([3000, 1], 12, True),
+            ([1, 0.0001], 12, True),
+            ([1, 1], 0.001, True),
+            ([0.001, 2048], 0.01, False),
+            ([1, 1], 0, False),
+        ]:
+            with self.subTest(size=size, radius=radius):
+                key = dict(energy=0, angle=180, size=size, range=radius)
+                area = dict(name="Panel", kind="AREA", visible=True, keys=[key])
+                issues = []
+                finish_lamps({"Panel": area}, 1, issues)
+                self.assertEqual(issues[0]["clipped"], clipped)
+
     def test_lamp_visibility(self):
         bpy.ops.object.light_add(type="POINT")
         lamp = bpy.context.object
@@ -180,6 +250,37 @@ class ExportTests(unittest.TestCase):
         bpy.ops.mesh.primitive_uv_sphere_add()
         sphere = [tuple(v.co) for v in bpy.context.object.data.vertices]
         self.assertEqual(sample(sphere + sphere[:8])[0], "sphere")
+
+    def test_cylinder_uses_mesh_collider(self):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=1, depth=2)
+        cylinder = bpy.context.object
+        cylinder.modifiers.new("Collision", "COLLISION")
+        stage = self.export()
+        self.assertEqual(stage["obstacles"], [])
+        obj = next(o for o in stage["objects"] if o["name"] == cylinder.name)
+        self.assertTrue(obj["mesh_collider"])
+
+    def test_applied_rotation_preserves_collider_kind(self):
+        rotation = Vector((0, 0, 1)).rotation_difference(Vector((1, 1, 1)).normalized())
+        bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=1, depth=2)
+        cylinder = bpy.context.object
+        bpy.ops.mesh.primitive_uv_sphere_add()
+        sphere = bpy.context.object
+        for obj in (cylinder, sphere):
+            obj.rotation_euler = rotation.to_euler()
+            obj.modifiers.new("Collision", "COLLISION")
+            obj.select_set(True)
+        for applied in (False, True):
+            with self.subTest(applied=applied):
+                if applied:
+                    bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+                stage = self.export()
+                self.assertEqual(
+                    [(o["name"], o["shape"]) for o in stage["obstacles"]],
+                    [(sphere.name, "sphere")],
+                )
+                obj = next(o for o in stage["objects"] if o["name"] == cylinder.name)
+                self.assertTrue(obj["mesh_collider"])
 
     def test_unlinked_image(self):
         mat = bpy.data.materials.new("Plain")
@@ -288,6 +389,27 @@ class MaterialTests(unittest.TestCase):
             normal.uv_map = name
             self.evaluate()
             bake.assert_called_once()
+
+    def test_muted_links_do_not_block_native_materials(self):
+        fresnel = self.nodes.new("ShaderNodeFresnel")
+        output, _ = materials.surface(self.mat)
+        for socket in [
+            self.shader.inputs["Base Color"],
+            self.shader.inputs["IOR"],
+            self.shader.inputs["Specular Tint"],
+            self.shader.inputs["Emission Color"],
+            output.inputs["Displacement"],
+        ]:
+            with self.subTest(socket=socket.name):
+                link = self.link(fresnel.outputs[0], socket)
+                self.assertTrue(material_audit.source_blockers("test.blend", [self.mat]))
+                link.is_muted = True
+                self.assertFalse(material_audit.source_blockers("test.blend", [self.mat]))
+        self.shader.inputs["IOR"].default_value = 1.25
+        self.assertEqual(
+            material_audit.source_blockers("test.blend", [self.mat]),
+            {self.mat.name + " IOR"},
+        )
 
     def test_muted_surfaces(self):
         self.shader.mute = True
