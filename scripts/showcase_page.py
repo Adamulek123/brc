@@ -1,12 +1,13 @@
 """Refresh the offline viewer and export its comparison figure for GitHub."""
 
 import argparse
-import hashlib
 import json
 import math
 import re
 import statistics
 
+from mobile_suite import POLICIES, sha
+from production_suite import resource_limits
 from showcase_render import CASES, EDGE, ROOT
 
 FOLDER = ROOT / "docs/showcase"
@@ -17,6 +18,7 @@ def validate(data, rows, showcase):
         raise ValueError("Unexpected showcase report or render settings")
     if sorted(c["id"] for c in data["cases"]) != sorted(CASES):
         raise ValueError("Expected one of each showcase model")
+    limits = resource_limits(POLICIES["standard"])
     for case in data["cases"]:
         key = case["id"]
         model_id = CASES[key][0]
@@ -41,13 +43,25 @@ def validate(data, rows, showcase):
             if (
                 case[k]["image"] != f"images/{key}-{k}.png"
                 or detail[k + "_sha256"] != case[k]["sha256"]
+                or detail[k + "_png"] != case[k].get("png_sha256")
             ):
                 raise ValueError(f"Wrong {k} render for {key}")
         module = case["module"]
         if (
             module["sha256"] != evidence["module_sha256"]
             or module["packet_sha256"] != evidence["packet_sha256"]
-            or any(module[k] != v for k, v in evidence["actual"].items())
+            or evidence["actual"].keys() != limits.keys()
+            or any(
+                type(module.get(k)) is not int
+                or type(evidence["actual"][k]) is not int
+                or not 0 < module[k] <= cap
+                or module[k] != evidence["actual"][k]
+                for k, cap in limits.items()
+            )
+            or any(
+                type(case["source"][k]) is not int or case["source"][k] <= 0
+                for k in ("triangles", "texture_rgba_bytes", "images")
+            )
             or case["source"]["triangles"] != evidence["source_triangles"]
             or case["source"]["sha256"] != evidence["source_sha256"]
         ):
@@ -66,26 +80,34 @@ def validate(data, rows, showcase):
             raise ValueError(f"Review mismatch for {key}")
 
 
+def check_figures(docs, details):
+    expected = json.loads((docs / "measurements/figure-sha256.json").read_bytes())
+    edge = json.loads((docs / "edge/data.json").read_bytes())
+    for case in edge["cases"]:
+        for label in ("source", "module"):
+            frame = case[label]
+            expected["edge/" + frame["image"]] = frame["png_sha256"]
+    for group, folder in (("front", "edge"), ("showcase", "showcase/images")):
+        for key, row in details[group]["cases"].items():
+            for label in ("source", "module"):
+                expected[f"{folder}/{key}-{label}.png"] = row[label + "_png"]
+    for folder in ("edge", "showcase"):
+        for image in (docs / folder).rglob("*.png"):
+            name = image.relative_to(docs).as_posix()
+            if sha(image) != expected.pop(name, None):
+                raise ValueError(f"Stale or unpinned figure {name}")
+    if expected:
+        raise ValueError(f"Missing figures: {sorted(expected)}")
+
+
 def generate(check=False):
     data = json.loads((FOLDER / "data.json").read_bytes())
     rows = json.loads((ROOT / EDGE).read_bytes())["rows"]
     details = json.loads((ROOT / "docs/measurements/edge-detail.json").read_bytes())
-    for group, folder in (
-        ("front", ROOT / "docs/edge"),
-        ("showcase", FOLDER / "images"),
-    ):
-        for key, row in details[group]["cases"].items():
-            for label in ("source", "module"):
-                image = folder / f"{key}-{label}.png"
-                if (
-                    hashlib.sha256(image.read_bytes()).hexdigest()
-                    != row[label + "_png"]
-                ):
-                    raise ValueError(f"Stale {label} image for {key}")
-            if group == "front" and any(
-                rows[key][k] != row[k] for k in ("source_sha256", "module_sha256")
-            ):
-                raise ValueError(f"Stale stress case {key}")
+    check_figures(ROOT / "docs", details)
+    for key, row in details["front"]["cases"].items():
+        if any(rows[key][k] != row[k] for k in ("source_sha256", "module_sha256")):
+            raise ValueError(f"Stale stress case {key}")
     validate(data, rows, details["showcase"])
     models = sorted(
         data["cases"], key=lambda c: ["helmet", "drill", "lamp"].index(c["id"])

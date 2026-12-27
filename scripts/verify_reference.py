@@ -8,7 +8,10 @@ from PIL import Image
 def content(path):
     if path.suffix == ".png":
         with Image.open(path) as image:
-            return image.size, image.mode, image.tobytes()
+            pixels = image
+            if image.mode == "P" or "transparency" in image.info:
+                pixels = image.convert("RGBA")
+            return image.size, image.mode, pixels.tobytes()
     return path.read_bytes()
 
 

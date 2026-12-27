@@ -123,8 +123,11 @@ def analyze_triptych(path):
             or image.is_animated
         ):
             raise ValueError(f"{path}: expected one opaque 1536x512 8-bit RGB PNG")
-        # verify() stops at the IEND tag without checking its trailing CRC.
-        if not raw.endswith(PNG_END):
+        # verify() stops at the first IEND, ignoring its CRC and trailing data.
+        offset = 8
+        while offset + 12 <= len(raw) and raw[offset + 4 : offset + 8] != b"IEND":
+            offset += 12 + int.from_bytes(raw[offset : offset + 4], "big")
+        if raw[offset:] != PNG_END:
             raise ValueError(f"{path}: invalid PNG end chunk")
         image.verify()
     with Image.open(io.BytesIO(raw)) as image:

@@ -5,6 +5,9 @@ import math
 import statistics
 from pathlib import Path
 
+from production_suite import SOURCES
+from readme_grid import VIEWS
+
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 METHODS = {
     "direct": "BRC",
@@ -27,15 +30,19 @@ def summarize(rows):
             ):
                 raise ValueError(f"Invalid {field} trials for {key}")
         groups.setdefault(method, {})[name] = row
-    sources = {k: r["source_sha256"] for k, r in groups.get("direct", {}).items()}
+    names = {name for name, _, _ in VIEWS}
+    sources = {}
+    for collection in SOURCES:
+        path = DOCS.parent / "assets/production" / f"{collection}.json"
+        for model in json.loads(path.read_bytes())["models"]:
+            if model["id"] in names:
+                sources[model["id"]] = model["sha256"]
     if len(sources) != 4:
-        raise ValueError("Expected four models")
+        raise ValueError("Expected four pinned models")
     for method, label in METHODS.items():
         samples = groups.get(method, {})
-        if method != "direct" and {
-            k: r["source_sha256"] for k, r in samples.items()
-        } != sources:
-            raise ValueError("Workflows used different models")
+        if {k: r["source_sha256"] for k, r in samples.items()} != sources:
+            raise ValueError(f"Unexpected source models for {method}")
         seconds = sum(statistics.median(r["ms"]) for r in samples.values()) / 1000
         mib = max(max(r["peak_bytes"]) for r in samples.values()) / (1024**2)
         triangles = sum(r["actual"]["triangles"] for r in samples.values())

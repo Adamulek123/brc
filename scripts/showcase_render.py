@@ -243,9 +243,11 @@ def render(work, side=1024, samples=64):
                 (x, z), scale = framing(models)
             scene.camera.location = (x, -9, z)
             scene.camera.data.ortho_scale = scale
-            scene.render.filepath = str(work / item[label]["image"])
+            image = work / item[label]["image"]
+            scene.render.filepath = str(image)
             if bpy.ops.render.render(write_still=True) != {"FINISHED"}:
                 raise RuntimeError(f"Render failed for {key} {label}")
+            item[label]["png_sha256"] = sha(image)
 
     data["render"] = {
         "blender": bpy.app.version_string,

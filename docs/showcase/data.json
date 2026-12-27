@@ -25,7 +25,8 @@
         "provenance": "https://polyhaven.com/a/drill_press_01",
         "authors": [
           "Viktor"
-        ]
+        ],
+        "png_sha256": "6da31b4a5b6c77a898487a467f3cea84126335626687dc98c3e5bd4e0e239a26"
       },
       "module": {
         "image": "images/drill-module.png",
@@ -34,7 +35,8 @@
         "triangles": 5976,
         "mesh_parts": 1,
         "packet_bytes": 1766128,
-        "texture_rgba_bytes": 1048576
+        "texture_rgba_bytes": 1048576,
+        "png_sha256": "879ef5dfd06c82b21d61db65eff5e56d3892a233af7703c42f5499747340e9da"
       },
       "trials_ms": [
         779.719,
@@ -183,7 +185,8 @@
         "provenance": "https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/FlightHelmet/LICENSE.md",
         "authors": [
           "Gary Hsu, Maya conversion 2018"
-        ]
+        ],
+        "png_sha256": "424ae58a1dea062b4d91f51fe914cc4e77c3899bedd57e964f3427a3437fad8d"
       },
       "module": {
         "image": "images/helmet-module.png",
@@ -192,7 +195,8 @@
         "triangles": 5993,
         "mesh_parts": 6,
         "packet_bytes": 1652048,
-        "texture_rgba_bytes": 1048576
+        "texture_rgba_bytes": 1048576,
+        "png_sha256": "7ed80a7b50cb01b594b2aab8cd72e4666c31248a7f72a033e73584f8f67a57a0"
       },
       "trials_ms": [
         801.949,
@@ -344,7 +348,8 @@
         "provenance": "https://github.com/KhronosGroup/glTF-Sample-Assets/blob/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/StainedGlassLamp/LICENSE.md",
         "authors": [
           "Eric Chadwick © Wayfair 2021"
-        ]
+        ],
+        "png_sha256": "3d30a8db06db6eb3fd4baff027ed40c6348e8365e124bf24317fad108c13235b"
       },
       "module": {
         "image": "images/lamp-module.png",
@@ -353,7 +358,8 @@
         "triangles": 5936,
         "mesh_parts": 8,
         "packet_bytes": 2110553,
-        "texture_rgba_bytes": 1310720
+        "texture_rgba_bytes": 1310720,
+        "png_sha256": "9f511f8ea71f83b5e7356b57b56cda9c2c62b27f7b53bd60639af17cc2e2fb42"
       },
       "trials_ms": [
         733.1,

@@ -20,6 +20,22 @@ class Pages(unittest.TestCase):
         expected = (page.FOLDER / "workflows.svg").read_text(encoding="utf-8")
         self.assertEqual(svg, expected)
 
+    def test_archived_figures_match_their_manifests(self):
+        docs = page.ROOT / "docs"
+        details = json.loads((docs / "measurements/edge-detail.json").read_bytes())
+        page.check_figures(docs, details)
+        real_hash = page.sha
+        for name in ("edge/optics-below-source.png", "showcase/mobile.png"):
+            def changed(path):
+                return "0" * 64 if path == docs / name else real_hash(path)
+
+            with (
+                self.subTest(name=name),
+                patch.object(page, "sha", changed),
+                self.assertRaisesRegex(ValueError, name),
+            ):
+                page.check_figures(docs, details)
+
     def test_showcase_rejects_drift(self):
         data = json.loads((page.FOLDER / "data.json").read_bytes())
         rows = json.loads((page.ROOT / page.EDGE).read_bytes())["rows"]
@@ -39,7 +55,9 @@ class Pages(unittest.TestCase):
             (lamp, "trials_ms", [1, lamp["median_ms"], float("inf")]),
             (lamp, "median_ms", 0),
             (lamp["module"], "image", "images/lamp-source.png"),
+            (lamp["module"], "png_sha256", "0" * 64),
             (lamp["module"], "packet_bytes", 0),
+            (lamp["source"], "texture_rgba_bytes", -1),
             (lamp["module"], "mesh_parts", 0),
             (lamp["review"], "status", "typo"),
             (lamp["review"], "min_iou", 1),
@@ -52,6 +70,15 @@ class Pages(unittest.TestCase):
             with self.subTest(field=key), patch.dict(obj, {key: value}):
                 with self.assertRaises(ValueError):
                     page.validate(data, rows, showcase)
+
+        for value in (-1, 0, True, 1.0, 1310721):
+            with (
+                self.subTest(cost=value),
+                patch.dict(lamp["module"], texture_rgba_bytes=value),
+                patch.dict(rows[lamp["model_id"]]["actual"], texture_rgba_bytes=value),
+                self.assertRaises(ValueError),
+            ):
+                page.validate(data, rows, showcase)
 
     def chart_rows(self):
         path = readme_chart.DOCS / "measurements/readme-windows.json"
@@ -67,6 +94,14 @@ class Pages(unittest.TestCase):
                     list(readme_chart.summarize(rows))
         with patch.dict(row, source_sha256="changed"), self.assertRaises(ValueError):
             list(readme_chart.summarize(rows))
+
+    def test_chart_checks_models_against_source_manifest(self):
+        rows = self.chart_rows()
+        for digest in ("bogus", "0" * 64):
+            for row in rows.values():
+                row["source_sha256"] = digest
+            with self.subTest(digest=digest), self.assertRaises(ValueError):
+                list(readme_chart.summarize(rows))
 
     def test_grid_requires_default_mobile_run(self):
         with tempfile.TemporaryDirectory() as work, patch.object(

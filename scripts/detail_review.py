@@ -171,7 +171,9 @@ def review(work, policy=None, reference_dir=None, *, edges=False):
         def load(label, image, row=None):
             raw = image.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
-            if row is not None and row.get("png_sha256", digest) != digest:
+            if row is not None and "png_sha256" not in row:
+                raise ValueError(f"Missing {label} PNG digest for {key}")
+            if row is not None and row["png_sha256"] != digest:
                 raise ValueError(f"Stale {label} PNG for {key}")
             try:
                 return read(io.BytesIO(raw)), digest

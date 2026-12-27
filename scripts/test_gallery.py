@@ -23,6 +23,7 @@ class GalleryTests(unittest.TestCase):
             ("silhouettes", {"id": "BoomBox_blender"}),
             ("silhouettes", {"passed": False}),
             ("color", {"scope": "other"}),
+            ("color", {"packet_sha256": "0" * 64}),
             ("color", {"ious": [True] * 5}),
             ("color", {"colors": [True] * 5}),
             ("silhouettes", {"ious": [True] * 5}),
@@ -36,6 +37,24 @@ class GalleryTests(unittest.TestCase):
             row["color"]["directions"] = row["silhouettes"]["directions"] = directions
             with self.assertRaises(ValueError):
                 verify_row(row, "brc", self.model)
+
+    def test_packet_identity_from_trial_or_archive(self):
+        info = self.direct["evidence"]
+        packet = self.direct["color"]["packet_sha256"]
+        with (
+            patch.dict(info, packet_sha256="b" * 64),
+            patch.dict(self.direct["color"], packet_sha256="b" * 64),
+            self.assertRaisesRegex(ValueError, "packet identity"),
+        ):
+            verify_row(self.direct, "brc", self.model)
+        info["module_sha256"] = self.direct["color"]["module_sha256"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "packet identity"):
+            verify_row(self.direct, "brc", self.model)
+        info["packet_sha256"] = packet
+        verify_row(self.direct, "brc", self.model)
+        info["packet_sha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "packet identity"):
+            verify_row(self.direct, "brc", self.model)
 
     def test_counts_and_reduction_evidence(self):
         for field in ("source_triangles", "module_triangles"):

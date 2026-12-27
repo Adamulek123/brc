@@ -47,7 +47,9 @@ python scripts/edge_assets.py --fetch
 python scripts/showcase_render.py --exe target/release/brc --blender "$BLENDER" --work .local/showcase-new
 ```
 
-On Windows use `target/release/brc.exe` and `"$env:BLENDER"` in PowerShell. The generator checks module and packet hashes against the measured profiles. If outputs change, run the [independent suite](../edge-sources.md#repeat-the-full-review) and review all failures before replacing the separate edge-windows.json report. Preserve historical comparisons. After rendering, run `python scripts/detail_review.py .local/showcase-new .local/showcase-detail.json` and refresh the showcase entry in edge-detail.json. Review both sides, copy only the new images directory and data.json here, then run `python scripts/showcase_page.py --export --channel msedge` with Python Playwright and Edge installed. Omit the channel for Playwright Chromium. `python scripts/showcase_page.py --check` verifies embedded data offline.
+On Windows use `target/release/brc.exe` and `"$env:BLENDER"` in PowerShell. The generator checks module and packet hashes against the measured profiles. If outputs change, run the [independent suite](../edge-sources.md#repeat-the-full-review) and review all failures before replacing the separate edge-windows.json report. Preserve historical comparisons. After rendering, run `python scripts/detail_review.py .local/showcase-new .local/showcase-detail.json` and refresh the showcase entry in edge-detail.json. Review both sides, copy only the new images directory and data.json here, then run `python scripts/showcase_page.py --export --channel msedge` with Python Playwright and Edge installed. Omit the channel for Playwright Chromium. `python scripts/showcase_page.py --check` verifies the embedded data and every PNG in `docs/edge` and `docs/showcase` offline.
+
+The [figure hashes](../measurements/figure-sha256.json) cover illustrations outside the paired render manifests. They pin the published bytes. After approving a replacement, including an exported `comparison.png`, update its SHA-256 entry and rerun the offline check.
 
 ## Credits
 
