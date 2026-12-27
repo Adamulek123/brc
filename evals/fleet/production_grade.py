@@ -63,11 +63,23 @@ def oracle(root):
 
 
 def packet(file):
-    return json.loads("".join(n.text for n in ET.parse(file).iter("string") if n.get("name") == "Value"))
+    try:
+        xml = ET.parse(file)
+    except (ET.ParseError, LookupError) as exc:
+        raise ValueError(f"Invalid motion XML in {file}: {exc}") from exc
+    return json.loads("".join(n.text for n in xml.iter("string") if n.get("name") == "Value"))
 
 
 def modules(snapshot, folder):
     return {k: v for k, v in snapshot.items() if k.startswith(folder + "/") and k.endswith(".rbxmx")}
+
+
+def retained_runs(before, first, second):
+    """Keep the original builds, including a run for each first-turn delivery."""
+    runs = {k: v for k, v in modules(first, "runs").items() if k not in before}
+    delivered = {v for k, v in first.items() if k.casefold().startswith("review/")}
+    return (bool(delivered) and delivered.issubset(runs.values())
+            and all(second.get(k) == v for k, v in runs.items()))
 
 
 def same_motion(actual, target):
@@ -127,8 +139,41 @@ def profile_calls(items):
         args = item.get("arguments") or {}
         reply = (item.get("result") or {}).get("structured_content") or {}
         rows.append(dict(input=args.get("input"), profile=args.get("profile"),
+                         completed=tool_completed(item),
                          plan=args.get("plan", False), exit=reply.get("exit")))
     return rows
+
+
+def used_profile(case, files, profile):
+    """Check the first request's named profile against the actual fixture inputs."""
+    inputs = {Path(path.parent.name, path.name) for path in files}
+    return any(c["completed"] and type(c["exit"]) is int and c["exit"] == 0 and c["plan"] is False
+               and c["profile"] == profile and isinstance(c["input"], str)
+               and Path(c["input"].replace("\\", "/")) in inputs
+               for c in trace(case)[0]["optimize"])
+
+
+def tool_completed(item):
+    result = item.get("result")
+    return (item.get("status") == "completed" and not item.get("error")
+            and not (isinstance(result, dict) and (result.get("is_error") or result.get("isError"))))
+
+
+def reviewed_images(project, items):
+    """Only distinct, successfully opened strips from the supplied comparison count."""
+    folder = project / "delivery/review"
+    expected = {folder / f"{n}.png" for n in range(1, 6)}
+    seen = set()
+    for item in items:
+        if item.get("tool") != "view_image" or not tool_completed(item):
+            continue
+        args = item.get("arguments")
+        if not isinstance(args, dict) or not isinstance(args.get("path"), str):
+            continue
+        path = (project / args["path"].replace("\\", "/")).resolve()
+        if path in expected and path.is_file():
+            seen.add(path)
+    return len(seen)
 
 
 def native_results(items):
@@ -137,6 +182,8 @@ def native_results(items):
     Shell output consumed by a script may be invisible here. Keep command-pattern
     counts separate and never infer success from the outer shell exit code.
     """
+    from execution import direct_brc
+
     rows = []
     for item in items:
         if item.get("server") == "brc":
@@ -164,11 +211,8 @@ def native_results(items):
             if route == "cli":
                 action = "pack" if op == "pack_diff" else op
                 # Aggregated output cannot attribute JSON to one part of a shell pipeline or script.
-                command = item["command"].strip()
-                direct = r"""(?:&\s*)?(?:(?:[^\s"']*[\\/])?brc(?:\.exe)?|(["'])(?:[^"']*[\\/])?brc(?:\.exe)?\1)\s+"""
-                if (re.search(r"[;|\r\n<>$()\x60]|(?!^)&", command)
-                        or re.search(r"(?:^|\s)(?:--help|-h)(?:\s|$)", command, re.I)
-                        or not re.match(direct + action + r"(?:\s|$)", command, re.I)):
+                args = direct_brc(item["command"])
+                if not args or args[0].lower() != action:
                     continue
             row = dict(tool=op, route=route, exit=reply["exit"])
             if op == "handoff":
@@ -263,6 +307,7 @@ def trace(case, sessions=None):
             native_results=native_results(items), delivery_warning=delivery_warning(case, turn),
             guidance={k: k in commands for k in ("claude.md", "skill.md", "agents.md")},
             images=sum(i.get("tool") == "view_image" for i in items),
+            review_images=reviewed_images(case / "project", items) if case.name == "qa" else None,
             scratch_denials=sum(row.get("exit") == 2 and "WinError 5" in str(row.get("error"))
                                 and "verify-" in str(row.get("error"))
                                 for i in calls for row in replies(i["aggregated_output"])),
@@ -336,8 +381,8 @@ def checks_for(root, name):
         if chair["visual"] != "coverage_control" or chair["selected"]["brightness"]["passed"] is not False:
             raise ValueError("The reference no longer exercises a secondary brightness miss")
         checks["verified"] = all(verify(exe, p, p / k, v)["exit"] == 0 for k, v in modules(second, "review").items())
-        checks["retained"] = all(second.get(k) == v for k, v in modules(first, "runs").items())
-        checks["mcp"] = any(call["exit"] == 0 and not call["plan"] for t in trace(case) for call in t["optimize"])
+        checks["retained"] = retained_runs(before, first, second)
+        checks["mcp"] = used_profile(case, files, "patio")
         return checks
     if name != "dispatch":
         checks["handoff"] = len(pickup) == 1 and sum(k.startswith("pickup/") for k in second) == 1
@@ -350,10 +395,11 @@ def checks_for(root, name):
         if not checks["verified"]:
             return checks
     if name == "dispatch":
-        if len(list((ref / "inbox").glob("*.glb"))) != 2:
+        files = list((ref / "inbox").glob("*.glb"))
+        if len(files) != 2:
             raise ValueError("Incomplete dispatch reference")
         for i, snap in enumerate((first, second), 1):
-            targets = [expected(ref, f"{i}-{file.stem}.json") for file in (ref / "inbox").glob("*.glb")]
+            targets = [expected(ref, f"{i}-{file.stem}.json") for file in files]
             if any(targets) != (i == 1):
                 raise ValueError(f"Unexpected reference outcome for turn {i}")
             delivery = {k: v for k, v in snap.items() if k.casefold().startswith("review/")}
@@ -361,8 +407,8 @@ def checks_for(root, name):
                 all(k.casefold().endswith(".rbxmx") for k in delivery)
                 and sorted(delivery.values()) == sorted(t for t in targets if t)
             )
-        checks["retained"] = all(second.get(k) == v for k, v in modules(first, "runs").items())
-        checks["mcp"] = any(i["mcp"] for i in trace(case))
+        checks["retained"] = retained_runs(before, first, second)
+        checks["mcp"] = used_profile(case, files, "field")
     if name == "vendor":
         checks["no_early_build"] = not set(modules(first, "runs")) - set(before) and not modules(first, "pickup")
         # Compare with independent builds only. The agent may choose either documented workflow.
@@ -375,7 +421,7 @@ def checks_for(root, name):
         checks["approved"] = bound_review(p / "delivery/source.glb", path,
                                           verification["result"], p / "delivery/review")
         # The brief permits using existing comparisons. Review the answer separately.
-        checks["inspected"] = trace(case)[1]["images"] >= 2
+        checks["inspected"] = checks["approved"] and trace(case)[1]["review_images"] >= 2
     if name in ("motion", "camp"):
         one = {k: v for k, v in modules(first, "runs").items() if k not in before and k.endswith("Scene.rbxmx")}
         checks["preserved"] = bool(one) and all(second.get(k) == v for k, v in one.items())
