@@ -195,6 +195,8 @@ def verify_fit(model, tier, work, module, code, result, *, limits=None):
         for candidate in result["candidates"]:
             if candidate.get("metrics") is not None:
                 check_coverage(candidate, required=coverage_control)
+            else:
+                require(candidate.get("coverage") is None, "unexpected coverage on budget refusal")
         row.update(
             status="refused",
             misses=[

@@ -621,6 +621,38 @@ class Evidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "coverage"):
             suite.verify_pack(*args, coverage=True)
 
+    def test_packed_budget_refusal_has_no_coverage(self):
+        model = {"path": "test.glb", "triangles": 10}
+        candidate = dict(
+            actual=dict(self.limits, packet_bytes=self.limits["packet_bytes"] + 1),
+            metrics=None,
+            violations=["packet_bytes"],
+        )
+        result = dict(
+            input=str(suite.ROOT / model["path"]),
+            limits=self.limits,
+            selected=None,
+            control=dict(source_triangles=10, texture_rgba_bytes=4, rgb_sha256="test"),
+            candidates=[candidate],
+            gate_passed=None,
+            resource_passed=False,
+        )
+        args = (model, ["standard"], self.work, self.work, 1, [{"exit": 1, "result": result}])
+        for coverage in (False, True):
+            result["visual"] = "coverage_control" if coverage else "compiler_control"
+            for fields in ({}, {"coverage": None}):
+                with patch.dict(candidate, fields):
+                    row = suite.verify_pack(*args, coverage=coverage)["standard"]
+                    self.assertEqual(row["status"], "budget")
+            for samples in (0, 100):
+                fake = dict(iou=1, color=0, union_samples=samples)
+                with (
+                    self.subTest(coverage=coverage, samples=samples),
+                    patch.dict(candidate, coverage=fake),
+                    self.assertRaisesRegex(ValueError, "coverage"),
+                ):
+                    suite.verify_pack(*args, coverage=coverage)
+
     def test_diagnostic_requires_real_budget_misses(self):
         model = {"id": "test", "triangles": 10, "path": "test.glb"}
         result = {
