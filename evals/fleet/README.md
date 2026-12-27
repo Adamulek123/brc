@@ -39,16 +39,21 @@ The cases cover an offline install, a blocked output path, refusal and an
 authorized second quote, glass and opaque controls, and a shared budget with
 duplicate inputs. Use `--cases` for a subset. For another build supply
 `--archive KIT.zip --sha256 DIGEST --revision FULL_SHA` to the runner with a
-fresh root, then grade with `--against OLD_ROOT`. Omit the revision for an
-uncommitted kit and report the archive digest. To judge disjoint cases from
-several candidate kits together, add `--include OTHER_ROOT ...` when generating
-the packet. Keep prompts, client, inputs
-and environment fixed. Record feature availability from each kit's capabilities
+fresh root, then grade with `--against OLD_ROOT`. Both runs must cover the
+same cases. To compare a named subset, add `--compare-cases risk control`.
+Each named case must occur in both runs. This filters only the comparison.
+Omit the revision for an uncommitted kit and report the archive digest.
+
+To judge disjoint cases from several candidate kits together, add
+`--include OTHER_ROOT ...` when generating the packet. Keep prompts, client,
+inputs and environment fixed. Record feature availability from each kit's capabilities
 and independent CLI replies separately from task success. A manual solution
 can succeed even when a native shortcut is missing.
 
 Inspect `hard.json`, retained reports and `reference.json` per case. The grader
 replays profiles with a separate installation and verifies delivered files.
+Keep each selected module beside its original manifest in the build's
+`runs/` folder. A renamed delivery copy must have the same SHA-256.
 Missing required evidence fails the check. Incomplete sessions stay unknown.
 Report commands, nonzero exits, usage and elapsed seconds separately. A shell
 command can batch several operations and a refusal can be correct.

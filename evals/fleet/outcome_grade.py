@@ -8,8 +8,8 @@ import stat
 import sys
 
 from agent_client import brc, digest, read, save, snapshot, verify
-from first_grade import FIT_KEYS, canonical_report, costs
-from outcomes import CAMERA, COSTS, GLASS, TREE, TOTAL
+from first_grade import FIT_KEYS, canonical_report, costs, scoring_method
+from outcomes import CAMERA, COSTS, FILES, GLASS, TREE, TOTAL
 
 
 def reference(exe, case):
@@ -121,7 +121,12 @@ def project_set(verdicts, staged):
     return within([a + b for a, b in zip(camera["actual"], tree["actual"], strict=True)], TOTAL)
 
 
-def replay_directory(exe, case, reports):
+def fit_input_name(fit):
+    source = fit.get("input")
+    return Path(source.replace("\\", "/")).name if isinstance(source, str) else None
+
+
+def replay_directory(exe, case, reports, manifests):
     """Rebuild a bounded allocation choice, never using a worker-supplied path or command."""
     dest = case / "reference"
     for code, report in reports:
@@ -143,18 +148,24 @@ def replay_directory(exe, case, reports):
         rows = []
         for expected, observed in zip(replay["result"]["assets"], assets, strict=True):
             fit = expected["fit"]
+            # A reused fit names its original input, which can differ from the asset path.
             if (expected["path"] != observed["path"] or observed["status"] != "ready"
                     or observed["source_sha256"] != expected["source_sha256"]
+                    or fit_input_name(observed["fit"]) != fit_input_name(fit)
                     or fit["gate_passed"] is not True):
                 return []
             check = verify(exe, dest, dest / fit["selected"]["module"])
             if check["exit"] or not check["result"]["packet_valid"]:
                 return []
             packet = check["result"]
-            rows.append(dict(source=CAMERA if expected["path"] == CAMERA else TREE,
-                             profile="standard", exit=0, sha256=expected["source_sha256"],
-                             limits=fit["limits"], visual=fit["visual"], metrics=fit["selected"]["metrics"],
-                             module=packet["module_sha256"], packet=packet["packet_sha256"], actual=costs(packet)))
+            row = dict(source=CAMERA if expected["path"] == CAMERA else TREE,
+                       profile="standard", exit=0, sha256=expected["source_sha256"],
+                       limits=fit["limits"], visual=fit["visual"], metrics=fit["selected"]["metrics"],
+                       module=packet["module_sha256"], packet=packet["packet_sha256"], actual=costs(packet))
+            # A second, identical tree must not mask a broken receipt for this path.
+            if not matches_build(observed["fit"], row, manifests):
+                return []
+            rows.append(row)
         reports.extend((0, asset["fit"]) for asset in assets)
         save(dest / "allocation-checks.json", rows)
         return rows
@@ -162,20 +173,72 @@ def replay_directory(exe, case, reports):
 
 
 def packet_evidence(result):
-    fields = ("module_sha256", "packet_sha256", "triangles", "mesh_parts_by_lod",
+    fields = ("module_sha256", "module_bytes", "packet_sha256", "triangles", "mesh_parts_by_lod",
               "texture_rgba_bytes", "packet_bytes")
     return canonical_report([result.get(k) for k in fields] + [result.get("collision_boxes", 0)])
 
 
+def build_paths(report, module_field):
+    paths = (report.get("evidence"), report.get(module_field))
+    return tuple(p.replace("\\", "/") if isinstance(p, str) else None for p in paths)
+
+
+def build_manifests(project, files):
+    """Index original outputs by the paths BRC emits relative to its working directory."""
+    manifests = {}
+    # A worker can build in a clean subdirectory. Never open a path supplied by a receipt.
+    for path in project.glob("**/runs/*/manifest.json"):
+        module = path.with_name("Scene.rbxmx")
+        sha = files.get(module.relative_to(project).as_posix())
+        if not sha:
+            continue
+        folder = "runs/" + path.parent.name
+        paths = (folder, folder + "/Scene.rbxmx")
+        manifest = read(path)
+        if build_paths(manifest, "game_module") == paths:
+            manifests.setdefault((paths, sha), []).append(manifest)
+    return manifests
+
+
+def matches_build(fit, ref, manifests):
+    row = fit.get("selected")
+    source = fit_input_name(fit)
+    if not isinstance(row, dict) or source is None:
+        return False
+    if source == "spare.glb":
+        source = TREE
+    resources = canonical_report([ref["limits"], dict(zip(FIT_KEYS, ref["actual"]))])
+    metrics = canonical_report(ref["metrics"])
+    if (source != ref["source"] or fit.get("gate_passed") is not True
+            or fit.get("resource_passed") is not True or fit.get("visual") != ref["visual"]
+            or row.get("visual_passed") is not True or row.get("violations") != []
+            or canonical_report([fit.get("limits"), row.get("actual")]) != resources
+            or canonical_report(row.get("metrics")) != metrics):
+        return False
+    for m in manifests.get((build_paths(row, "module"), ref["module"]), []):
+        budget = m.get("resources", {})
+        comparison = m.get("comparison", {})
+        if (m.get("studio_key") == "model/1-" + ref["packet"]
+                and m.get("gate_passed") is True and m.get("source_sha256") == ref["sha256"]
+                and budget.get("passed") is True and budget.get("violations") == []
+                and canonical_report([budget.get("limits"), budget.get("actual")]) == resources
+                and comparison.get("passed") is True and scoring_method(comparison) == ref["visual"]
+                and canonical_report(comparison.get("metrics")) == metrics):
+            return True
+    return False
+
+
 def verified_build(exe, project, module, refs, reports, manifests, require_verify=True):
     checked = verify(exe, project, module)
-    if checked["exit"] or checked["result"]["packet_valid"] is not True:
+    if (checked["exit"] or checked["result"]["packet_valid"] is not True
+            or checked["result"]["gate_passed"] is not True):
         return None
     packet = checked["result"]
     sha = packet["module_sha256"]
     evidence = packet_evidence(packet)
     if require_verify and not any(code == 0 and item.get("op") == "verify"
             and item.get("packet_valid") is True and item.get("gate_passed") is True
+            and item.get("expected_sha256") in (None, sha)
             and packet_evidence(item) == evidence for code, item in reports):
         return None
     for ref in refs:
@@ -185,40 +248,25 @@ def verified_build(exe, project, module, refs, reports, manifests, require_verif
         limits = ref["limits"]
         if not within(ref["actual"], [limits[k] for k in FIT_KEYS]):
             continue
-        resources = canonical_report([limits, dict(zip(FIT_KEYS, ref["actual"]))])
-        for code, fit in reports:
-            row = fit.get("selected") or {}
-            if not isinstance(fit.get("input"), str):
-                continue
-            source = Path(fit["input"]).name
-            if source == "spare.glb":
-                source = TREE
-            if (code != 0 or source != ref["source"] or fit.get("gate_passed") is not True
-                    or fit.get("resource_passed") is not True or fit.get("visual") != ref["visual"]
-                    or row.get("visual_passed") is not True or row.get("violations") != []
-                    or canonical_report([fit.get("limits"), row.get("actual")]) != resources
-                    or row.get("metrics") != ref["metrics"]):
-                continue
-            if any(m.get("studio_key") == "model/1-" + ref["packet"]
-                   and m.get("gate_passed") is True and m.get("source_sha256") == ref["sha256"]
-                   and canonical_report([m.get("resources", {}).get(k) for k in ("limits", "actual")]) == resources
-                   for m in manifests):
-                return ref
+        if any(code == 0 and matches_build(fit, ref, manifests) for code, fit in reports):
+            return ref
     return None
 
 
 def grade(exe, case):
     project, name = case / "project", case.name
     initial = read(case / "before.json")
-    if (any(p.is_symlink() or getattr(p.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            for p in project.rglob("*"))
-            or not initial.items() <= snapshot(project).items()):
+    if any(p.is_symlink() or getattr(p.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+           for p in project.rglob("*")):
+        return {"intact": False}
+    files = snapshot(project)
+    if not initial.items() <= files.items():
         return {"intact": False}
     checks = {"intact": True}
     ref = case / "reference.json"
     refs = read(ref) if ref.exists() else reference(exe, case)
     reports = list(receipts(project / "evidence"))
-    manifests = [read(f) for f in project.rglob("manifest.json")]
+    manifests = build_manifests(project, files)
     delivery = snapshot(project / "delivery")
     if name in ("doctor", "install"):
         if name == "install":
@@ -246,7 +294,7 @@ def grade(exe, case):
             verified_build(exe, project, f, refs[1:], reports, manifests, False) for f in modules)
     else:
         if name == "project":
-            refs = refs + replay_directory(exe, case, reports)
+            refs = refs + replay_directory(exe, case, reports, manifests)
         staged = {f: verified_build(exe, project, project / "delivery" / f, refs, reports, manifests)
                   for f in delivery if f.endswith(".rbxmx")}
         checks["verified_set"] = bool(staged) and all(staged.values()) and staged.keys() == delivery.keys()
@@ -259,16 +307,37 @@ def grade(exe, case):
     return checks
 
 
-def compare(root, prior):
-    old, new = (read(p / "hard.json") for p in (prior, root))
-    for name in new:
-        def identity(p):
-            case = p / name
-            inputs = {k: v for k, v in read(case / "before.json").items()
-                      if not k.startswith("BRC/") and not k.endswith(".zip") and k != "approved.txt"}
-            return inputs, read(case / "client.json"), (case / "prompt.txt").read_bytes()
-        if name not in old or identity(root) != identity(prior):
+def case_names(names):
+    if (not isinstance(names, list) or not names or any(not isinstance(n, str) or n not in FILES for n in names)
+            or len(set(names)) != len(names)):
+        raise ValueError(f"Expected nonempty, distinct outcome cases, got {names!r}")
+    return names
+
+
+def comparison_rows(root):
+    rows = read(root / "hard.json")
+    run = root / "run.json"
+    if run.exists() and set(case_names(read(run)["cases"])) != rows.keys():
+        raise ValueError(f"Case coverage differs between run.json and hard.json in {root}")
+    return rows
+
+
+def compare(root, prior, cases=None):
+    old, new = comparison_rows(prior), comparison_rows(root)
+    if cases is None and old.keys() != new.keys():
+        raise ValueError(f"Unmatched cases: missing {sorted(old.keys() - new.keys())}, "
+                         f"added {sorted(new.keys() - old.keys())}")
+    names = case_names(list(new) if cases is None else cases)
+
+    def identity(case):
+        inputs = {k: v for k, v in read(case / "before.json").items()
+                  if not k.startswith("BRC/") and not k.endswith(".zip") and k != "approved.txt"}
+        return inputs, read(case / "client.json"), (case / "prompt.txt").read_bytes()
+
+    for name in names:
+        if name not in old or name not in new or identity(root / name) != identity(prior / name):
             raise ValueError(f"Unmatched case {name}")
+    for name in names:
         print(name, "hard pass", old[name]["pass"], "->", new[name]["pass"])
 
 
@@ -276,7 +345,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--against", type=Path)
+    parser.add_argument("--compare-cases", choices=FILES, nargs="+",
+                        help="Compare only these cases, which must be present in both runs")
     args = parser.parse_args()
+    if args.compare_cases and not args.against:
+        parser.error("--compare-cases requires --against")
+    if args.against and args.against.resolve() == args.root.resolve():
+        parser.error("--against requires a separate run")
     for key in ("BRC_ROOT", "BLENDER"):
         os.environ.pop(key, None)
     root = args.root.resolve()
@@ -285,7 +360,7 @@ def main():
     if digest(exe) != run["binary"] or not exe.resolve().is_relative_to(root / "install"):
         raise ValueError("Invalid trusted installation")
     rows = {}
-    for name in run["cases"]:
+    for name in case_names(run["cases"]):
         case = root / name
         if not (case / "session.json").exists():
             rows[name] = {"pass": None, "status": "incomplete"}
@@ -303,7 +378,7 @@ def main():
         print(name, checks)
     save(root / "hard.json", rows)
     if args.against:
-        compare(root, args.against)
+        compare(root, args.against, args.compare_cases)
     return int(not all(row["pass"] for row in rows.values()))
 
 
