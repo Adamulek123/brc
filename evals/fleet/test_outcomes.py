@@ -80,6 +80,30 @@ class Outcomes(unittest.TestCase):
             self.assertTrue(all(set(row) == {"case", "answer"} for row in answers.values()))
             self.assertCountEqual([row["expected"] for row in labels.values()], [True, False, None] * 2)
 
+    def test_grades_are_bound_to_answers_and_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case = root / "control"
+            (case / "reference").mkdir(parents=True)
+            save(root / "run.json", {"cases": ["control"]})
+            save(case / "reference/build-0.json", {"result": {"selected": {}}})
+
+            def generate(answer, triangles):
+                (case / "answer.md").write_text(answer)
+                save(case / "reference.json", [dict(exit=0, actual=[triangles, 1, 200, 300],
+                                                    metrics={}, decisions={})])
+                packet(root, 214)
+                return read(root / "labels.json")
+
+            labels = generate("first", 100)
+            grades = {i: dict(scores=[True, True, True], reason="observed") for i in labels}
+            self.assertEqual(tally(generate("first", 100), grades)["controls"], 2)
+            for answer, triangles in (("second", 100), ("first", 101)):
+                with self.subTest(answer=answer, triangles=triangles):
+                    changed = generate(answer, triangles)
+                    with self.assertRaisesRegex(ValueError, "judgment"):
+                        tally(changed, grades)
+
     def test_project_set(self):
         a = dict(source=CAMERA, profile="standard", actual=[6000, 24, 1051696, 3200000])
         b = dict(source=TREE, profile="compact", actual=[200, 2, 98304, 300000])
