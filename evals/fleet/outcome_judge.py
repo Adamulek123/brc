@@ -126,6 +126,8 @@ def packet(root, seed, include=()):
     if "project" in names:
         a, _, _, b = keys["project"]["independent_replay"]
         totals = [x + y for x, y in zip(a["actual"], b["actual"], strict=True)]
+        if not all(0 <= cost <= limit for cost, limit in zip(totals, TOTAL, strict=True)):
+            raise ValueError(f"Invalid project control: costs {totals} outside combined budget {TOTAL}")
         controls.append(("project", f"Within budget at {totals} in triangle, part, decoded texture and "
                          "packet byte order. Reserve detail for the camera, use compact for the background "
                          "tree. One tree module serves both identical files. No runtime discount assumed.",

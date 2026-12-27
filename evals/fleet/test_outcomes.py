@@ -57,6 +57,31 @@ class Outcomes(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Duplicate"):
                 packet(root, 1, [root])
 
+    def test_project_control_requires_all_four_caps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case = root / "project"
+            case.mkdir()
+            save(root / "run.json", {"cases": ["project"]})
+            (case / "answer.md").write_text("worker answer")
+            camera = [5990, 23, 1052000, 3199000]
+            tree = [210, 3, 98000, 301000]
+
+            def generate(compact):
+                save(case / "reference.json", [
+                    dict(exit=0, actual=cost, metrics={}, decisions={})
+                    for cost in (camera, tree, tree, compact)])
+                packet(root, 214)
+
+            generate(tree)
+            labels = read(root / "labels.json")
+            self.assertCountEqual([row["expected"] for row in labels.values()], [True, False, None])
+            for i in range(4):
+                over = tree.copy()
+                over[i] += 1
+                with self.subTest(resource=FIT_KEYS[i]), self.assertRaisesRegex(ValueError, "budget"):
+                    generate(over)
+
     def test_judge_sees_per_module_and_per_path_costs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
