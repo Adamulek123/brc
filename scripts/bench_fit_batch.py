@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from bench_mobile import POLICY, invoke_ready
+from mobile_suite import require
 
 
 def trial(exe, jobs):
@@ -18,7 +19,10 @@ def trial(exe, jobs):
         paths = set()
         for row, job in zip(result["fits"], jobs, strict=True):
             fit = row["result"]
-            assert fit.get("bake_normals", False) == job["bake_normals"]
+            require(
+                fit.get("bake_normals", False) is job["bake_normals"],
+                "bake_normals mismatch",
+            )
             fit.pop("ms")
             ref = work / fit["control"].pop("reference")
             evidence.append(hashlib.sha256(ref.read_bytes()).hexdigest())
@@ -28,12 +32,12 @@ def trial(exe, jobs):
             for candidate in candidates:
                 folder = candidate.pop("evidence", None)
                 if folder:
-                    assert folder not in paths
+                    require(folder not in paths, "duplicate evidence directory")
                     paths.add(folder)
                     manifest = json.loads((work / folder / "manifest.json").read_bytes())
                     comparison = manifest.get("comparison")
                     if comparison:
-                        assert work / comparison["reference"] == ref
+                        require(work / comparison["reference"] == ref, "wrong control reference")
                         evidence.append(comparison["rgb_sha256"])
                 module = candidate.pop("module", None)
                 if module:
@@ -65,7 +69,10 @@ def main():
                 proof, sample = trial(binaries[k], jobs)
                 if expected is None:
                     expected = proof
-                assert proof == expected, (first, i, binaries[k])
+                require(
+                    proof == expected,
+                    f"different output for bake first={first}, trial {i}, {binaries[k]}",
+                )
                 samples[k].append(sample)
         for key in ("wall_ms", "peak_bytes"):
             medians = [statistics.median(s[key] for s in rows) for rows in samples]

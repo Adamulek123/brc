@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import mobile_assets
+from compare_glb import VIEW_SLOTS, valid_directions
 from bench_mobile import ROOT, invoke, invoke_ready
 
 MANIFEST = ROOT / "assets/mobile/sources.json"
@@ -68,16 +69,26 @@ def valid_fraction(value):
     return type(value) in (float, int) and 0 <= value <= 1
 
 
-def check_coverage(candidate):
+def check_coverage(candidate, *, required=True):
     coverage = candidate.get("coverage")
+    if coverage is None and not required:
+        return
     require(
-        coverage is not None
-        and all(
-            valid_fraction(coverage[k]) and candidate["metrics"][k] == coverage[k]
-            for k in ("iou", "color")
-        ),
-        "coverage metrics mismatch",
+        isinstance(coverage, dict)
+        and type(coverage.get("union_samples")) is int
+        and 0 < coverage["union_samples"] <= 4 * 256**2
+        and all(valid_fraction(coverage.get(k)) for k in ("iou", "color")),
+        "invalid sample coverage",
     )
+    if required:
+        require(
+            all(
+                valid_fraction(candidate["metrics"][k])
+                and candidate["metrics"][k] == coverage[k]
+                for k in ("iou", "color")
+            ),
+            "coverage metrics mismatch",
+        )
 
 
 def read_packet(module, *, require_maps=True):
@@ -173,15 +184,17 @@ def verify_fit(model, tier, work, module, code, result, *, limits=None):
         "control_rgb": control["rgb_sha256"],
         "attempts": len(result["candidates"]) + int(code == 0),
     }
+    coverage_control = result["visual"] == "coverage_control"
     if code:
         require(
-            result["gate_passed"] is False or result["resource_passed"] is False,
+            isinstance(result["candidates"], list)
+            and result["candidates"]
+            and (result["gate_passed"] is False or result["resource_passed"] is False),
             "missing refusal",
         )
-        if result["visual"] == "coverage_control":
-            for candidate in result["candidates"]:
-                if candidate.get("metrics") is not None:
-                    check_coverage(candidate)
+        for candidate in result["candidates"]:
+            if candidate.get("metrics") is not None:
+                check_coverage(candidate, required=coverage_control)
         row.update(
             status="refused",
             misses=[
@@ -218,24 +231,15 @@ def verify_fit(model, tier, work, module, code, result, *, limits=None):
     score = selected["metrics"]
     coverage = selected.get("coverage")
     require(
-        coverage == manifest["comparison"].get("coverage")
-        and (
-            coverage is None
-            or (
-                valid_fraction(coverage["iou"])
-                and valid_fraction(coverage["color"])
-                and type(coverage["union_samples"]) is int
-                and 0 < coverage["union_samples"] <= 4 * 256**2
-            )
-        ),
+        coverage == manifest["comparison"].get("coverage"),
         "invalid sample coverage",
     )
-    if result["visual"] == "coverage_control":
+    check_coverage(selected, required=coverage_control)
+    if coverage_control:
         require(
             manifest["comparison"].get("method") == "coverage_control",
             "wrong coverage method",
         )
-        check_coverage(selected)
     require(
         manifest["gate_passed"]
         and result["gate_passed"]
@@ -297,29 +301,15 @@ def verify_views(blender, workspace, jobs, *, script="mobile_views.py"):
     return scores
 
 
-# Independently check the ordered slots and edge-on substitutions in mobile-matrix.md.
-VIEW_SLOTS = (
-    ((1, 0, 0), (1, -2, 3)),
-    ((0, 1, 0), (3, 1, -2)),
-    ((0, 0, 1), (-2, 3, 1)),
-    ((1, 1, 1), (2, 1, 3)),
-    ((-2, 1, 1), (1, 3, 2)),
-)
-
-
 def silhouette_passed(score):
     if "error" in score:
         require(score["passed"] is False, "silhouette gate mismatch")
         return False
     values = score["ious"]
-    directions = score["directions"]
     require(
-        len(values) == len(directions) == len(VIEW_SLOTS)
+        len(values) == len(VIEW_SLOTS)
         and all(map(valid_fraction, values))
-        and all(
-            all(type(x) is int for x in direction) and tuple(direction) in slot
-            for direction, slot in zip(directions, VIEW_SLOTS, strict=True)
-        ),
+        and valid_directions(score["directions"]),
         "invalid silhouette data",
     )
     passed = min(values) >= 0.95

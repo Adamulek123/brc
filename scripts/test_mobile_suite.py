@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import bench_fit_batch
 import mobile_assets
 import mobile_suite as suite
 
@@ -417,6 +418,36 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                 model, "standard", self.work, module, 1, result, limits=limits
             )
 
+    def test_refusal_evidence(self):
+        model = {"path": "sample.glb"}
+        metrics = {"iou": 0.94, "color": 0.01}
+        result = {
+            "input": str(suite.ROOT / model["path"]),
+            "limits": dict(triangles=6000, mesh_parts=24, texture_rgba_bytes=1310720,
+                           packet_bytes=3200000),
+            "selected": None,
+            "control": dict(source_triangles=10, texture_rgba_bytes=4, rgb_sha256="test"),
+            "gate_passed": False,
+            "resource_passed": True,
+            "candidates": [],
+        }
+
+        def verify():
+            return suite.verify_fit(model, "standard", self.work, None, 1, result)
+
+        for method in ("coverage_control", "compiler_control"):
+            result.update(visual=method, candidates=[])
+            with self.assertRaisesRegex(ValueError, "missing refusal"):
+                verify()
+            candidate = dict(metrics=metrics, actual=result["limits"], violations=[])
+            result["candidates"].append(candidate)
+            for samples in (0, True, 4 * 256**2 + 1):
+                candidate["coverage"] = dict(metrics, union_samples=samples)
+                with self.assertRaisesRegex(ValueError, "coverage"):
+                    verify()
+            candidate["coverage"]["union_samples"] = 100
+            self.assertEqual(verify()["attempts"], 1)
+
     def test_view_slots_and_scores(self):
         directions = [[1, -2, 3], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-2, 1, 1]]
         score = {"directions": directions, "ious": [0.95] * 5, "passed": True}
@@ -477,6 +508,40 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                 self.assertRaisesRegex(ValueError, "four distinct"),
             ):
                 compare.main()
+
+
+class FitBatchTests(unittest.TestCase):
+    def test_trial_rejects_bad_evidence(self):
+        def invoke(exe, work, jobs):
+            (work / "ref").touch()
+            (work / "trial").mkdir()
+            comparison = {"reference": reference, "rgb_sha256": "digest"}
+            (work / "trial/manifest.json").write_text(json.dumps({"comparison": comparison}))
+            fit = dict(ms=1, control={"reference": "ref"}, selected=None,
+                       candidates=[{"evidence": "trial"} for _ in range(count)])
+            return 0, {"fits": [{"result": fit}]}, {}
+
+        for bake, count, reference, error in (
+            (True, 1, "ref", "bake_normals"),
+            (False, 2, "ref", "duplicate evidence"),
+            (False, 1, "wrong", "reference"),
+        ):
+            with (
+                self.subTest(error=error),
+                patch.object(bench_fit_batch, "invoke_ready", invoke),
+                self.assertRaisesRegex(ValueError, error),
+            ):
+                bench_fit_batch.trial(None, [{"bake_normals": bake}])
+
+    def test_mismatched_trials(self):
+        args = ["bench_fit_batch", __file__, __file__, __file__, "--trials", "1"]
+        sample = {"wall_ms": 1, "peak_bytes": 1}
+        with (
+            patch.object(sys, "argv", args),
+            patch.object(bench_fit_batch, "trial", side_effect=[("a", sample), ("b", sample)]),
+            self.assertRaisesRegex(ValueError, "different output"),
+        ):
+            bench_fit_batch.main()
 
 
 if __name__ == "__main__":

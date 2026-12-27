@@ -48,6 +48,26 @@ def models(fetch):
     return source
 
 
+def packet_refit(previous, miss):
+    """Match the single conditional retry in src/scene/search/refine.rs."""
+    if (
+        previous["violations"] != ["packet_bytes"]
+        or previous["atlas_size"] not in (128, 256)
+        or miss["atlas_size"] != previous["atlas_size"]
+    ):
+        return False
+    costs = previous["actual"]
+    triangles = costs["triangles"]
+    texture = costs["texture_rgba_bytes"]
+    payload = (4 * texture + 2) // 3
+    cap = CAPS["packet_bytes"]
+    if triangles < 64 or texture < 65536 or payload >= cap:
+        return False
+    target = triangles * (cap - payload) * 97 // ((costs["packet_bytes"] - payload) * 100)
+    # Directional strips retry with compact UVs at the original budget.
+    return target * 4 >= triangles * 3 and miss["budget"] in (target, previous["budget"])
+
+
 def check_refusal(row):
     misses = row.get("misses")
     require(
@@ -86,10 +106,18 @@ def check_refusal(row):
     expected = {
         (CAPS["triangles"] // d, n) for d in (1, 2, 4) for n in (256, 128, 64, 32)
     }
-    require(
-        attempts.keys() == expected and max(attempts.values()) <= 2,
-        "incomplete fit search",
-    )
+    require(expected <= attempts.keys(), "incomplete fit search")
+    extra = attempts - Counter({pair: 2 for pair in expected})
+    if extra:
+        require(
+            extra.total() == 1
+            and any(
+                (miss["budget"], miss["atlas_size"]) in extra
+                and packet_refit(previous, miss)
+                for previous, miss in zip(misses, misses[1:])
+            ),
+            "unexpected fit retry",
+        )
 
 
 def check_regressions(rows, inputs, pin):

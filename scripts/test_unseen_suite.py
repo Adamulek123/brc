@@ -76,6 +76,34 @@ class PropReport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete refusal"):
             self.check()
 
+    def test_one_packet_refit_preserves_the_full_search(self):
+        row = self.rows["ph-gothic-statue"]
+        misses = row["misses"]
+        first = misses[0]
+        retry = deepcopy(first)
+        retry.update(budget=5556)
+        retry["actual"]["triangles"] = 5555
+        first.update(metrics=None, coverage=None, violations=["packet_bytes"])
+        first["actual"].update(triangles=6000, texture_rgba_bytes=750000, packet_bytes=3304121)
+        misses.insert(1, retry)
+        row["attempts"] += 1
+        self.check()
+        for change in ({"budget": 5557}, {"atlas_size": 128}):
+            with patch.dict(retry, change), self.assertRaises(ValueError):
+                self.check()
+        with patch.dict(retry["coverage"], union_samples=0), self.assertRaises(ValueError):
+            self.check()
+        with patch.dict(row, misses=misses[:-1], attempts=len(misses) - 1), self.assertRaises(ValueError):
+            self.check()
+        misses.insert(1, deepcopy(retry))
+        row["attempts"] += 1
+        with self.assertRaises(ValueError):
+            self.check()
+        # A compact UV retry can follow a normal-transfer fallback at the same budget.
+        misses[1] = deepcopy(first)
+        retry["budget"] = first["budget"]
+        self.check()
+
     def test_new_view_misses_on_existing_failures(self):
         for key in ("ph-digital-wrist-watch", "ph-exterior-aircon-unit"):
             row = self.rows[key]
