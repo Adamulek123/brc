@@ -123,8 +123,7 @@ end
 
 -- A persistent listener must not start another swap for each remaining piece.
 for _, event in {"onDestroy", "onParent"} do
-    local create, signals = loadPack("studio/Pack.luau", table.create(128, {0, 0, 0, 0}), 30)
-    local handle = create("new")
+    local handle, signals = mountPivots(30, table.create(128, V.zero))
     local calls, depth, peak = 0, 0, 0
     for _, position in {far.Position, V.zero} do
         local expected = if position == V.zero then 0 else 128
@@ -133,22 +132,71 @@ for _, event in {"onDestroy", "onParent"} do
             depth += 1
             peak = math.max(peak, depth)
             assert(handle("update", position) == expected)
+            assert(handle("stats").farParts == 128 - expected)
             depth -= 1
         end
         assert(handle("update", position) == expected)
         assert(handle("stats").farParts == expected)
     end
+    assert(signals.reads <= 6 * 128, "repeated projection scans")
     assert(peak == 1, "recursive LOD swap")
     assert(calls == 256 and signals.clones == 384 and signals.swaps == 256)
+    -- A clone can fail between listeners. Retrying the same position must
+    -- finish the swaps, even when the previous callback projected all far.
+    signals[event] = function() assert(handle("update", far.Position) == 128) end
+    signals.failAt = signals.clones + 4
+    local success, message = pcall(handle, "update", far.Position)
+    assert(not success and string.find(message, "clone failed"))
+    assert(handle("stats").farParts == 0 and signals.swaps == 259)
+    assert(handle("update", far.Position) == 128 and signals.swaps == 384)
+    signals[event] = nil
+    assert(handle("update", V.zero) == 0)
     -- A different camera can change pieces the original scan already visited.
+    local last = signals.swaps + 128
     signals[event] = function()
-        if signals.swaps == 384 then
+        assert(handle("update", far.Position) == 128)
+        if signals.swaps == last then
             signals[event] = nil
             assert(handle("update", V.zero) == 0)
             assert(handle("update", far.Position) == 128)
         end
     end
     assert(handle("update", far.Position) == 128 and not signals[event])
+    -- Closing on a later listener must also detach the pending projection.
+    local closing = signals.swaps + 3
+    signals[event] = function()
+        assert(handle("update", V.zero) == 0)
+        if signals.swaps == closing then
+            signals[event] = nil
+            handle("clear")
+        end
+    end
+    handle("update", V.zero)
+    assert(not pcall(handle, "stats"))
+end
+
+-- A failed swap has no known detail. During a retry inside the band,
+-- another camera can temporarily set the pending switch to far. The
+-- retry still installs near, so later listeners must see one fewer.
+for _, event in {"onDestroy", "onParent"} do
+    local pivots = table.create(8, V.new(-10, 0, 0))
+    pivots[1] = V.zero
+    local handle, signals = mountPivots(30, pivots)
+    signals[event] = function()
+        signals[event] = nil
+        assert(handle("update", far.Position) == 8)
+        error("interrupted")
+    end
+    local success, message = pcall(handle, "update", far.Position)
+    assert(not success and string.find(message, "interrupted"))
+    local retry = V.new(29, 0, 0)
+    local calls = 0
+    signals[event] = function()
+        calls += 1
+        if calls == 1 then assert(handle("update", V.new(-31, 0, 0)) == 1) end
+        assert(handle("update", retry) == (if calls == 1 then 8 else 7))
+    end
+    assert(handle("update", retry) == 7 and calls == 8)
     handle("clear")
 end
 
