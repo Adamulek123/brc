@@ -177,6 +177,7 @@ fn corpus_covers_each_pinned_frame_and_all_library_clips() {
     let mut ids = std::collections::BTreeSet::new();
     for case in &cases {
         assert!(ids.insert(&case.id));
+        assert!(!case.frames.is_empty(), "no frames in {}", case.id);
         assert!(case.frames.windows(2).all(|p| p[0] < p[1]));
         let mut sources = std::collections::HashSet::new();
         for frame in &case.frames {
@@ -193,11 +194,22 @@ fn corpus_covers_each_pinned_frame_and_all_library_clips() {
         let models: Vec<Case> =
             serde_json::from_slice(&fs::read(format!("assets/{pack}/cases.json")).unwrap())
                 .unwrap();
-        for model in models {
-            let case = cases.iter().find(|c| c.id == model.id).unwrap();
-            assert_eq!(case.frames, model.frames);
-            assert_eq!(case.group, model.group);
+        let mut expected = cases
+            .iter()
+            .filter(|case| case.group == pack)
+            .map(|case| (&case.id, &case.frames))
+            .collect::<BTreeMap<_, _>>();
+        assert!(!models.is_empty(), "empty {pack} pack");
+        for model in &models {
+            assert_eq!(model.group, pack);
+            assert_eq!(
+                expected.remove(&model.id),
+                Some(&model.frames),
+                "{}",
+                model.id
+            );
         }
+        assert!(expected.is_empty(), "missing {pack} cases: {expected:?}");
     }
 }
 

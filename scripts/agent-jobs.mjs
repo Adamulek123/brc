@@ -31,8 +31,12 @@ export function run(file, args = []) {
     const done = runLogged(root, file, args, log)
         .catch(error => {
             if (file !== "cargo" || error.code !== "ENOENT" || error.path !== file) throw error
+            if (!globalThis.process?.env && existsSync(launcher)) {
+                return runLogged(root, "node", [fileURLToPath(launcher), "--cargo", file, ...args], log, "a")
+            }
+            const home = globalThis.process?.env?.CARGO_HOME || join(homedir(), ".cargo")
             const binary = platform() === "win32" ? "cargo.exe" : "cargo"
-            return runLogged(root, join(homedir(), ".cargo", "bin", binary), args, log, "a")
+            return runLogged(root, resolve(home, "bin", binary), args, log, "a")
         })
         .catch(error => ({ code: null, error: error.message }))
         .then(outcome => {

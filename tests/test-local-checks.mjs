@@ -11,13 +11,21 @@ import { scratch } from "./scratch.mjs"
 function fixture(t) {
     const root = scratch(t, "check test ")
     mkdirSync(join(root, "scripts"))
+    mkdirSync(join(root, "evals", "fleet"), { recursive: true })
     copyFileSync(new URL("../scripts/run-state.mjs", import.meta.url), join(root, "scripts", "run-state.mjs"))
     const module = join(root, "scripts", "local-checks.mjs")
     copyFileSync(new URL("../scripts/local-checks.mjs", import.meta.url), module)
-    for (const file of ["fmt", "clippy", "test", "build", "run",
-                        "scripts/test_mobile_suite.py", "scripts/test_production.py"]) {
+    for (const file of ["fmt", "clippy", "test", "run", "scripts/test_project.py",
+                        "scripts/test_mobile_suite.py", "scripts/test_production.py",
+                        "evals/fleet/test_first_use.py", "evals/fleet/test_production.py"]) {
         writeFileSync(join(root, file), 'console.log(JSON.stringify(process.argv.slice(2)))')
     }
+    writeFileSync(join(root, "build"), `
+        require("node:assert")(process.argv.includes("--message-format=json-render-diagnostics"))
+        console.error("Finished release build")
+        console.log(JSON.stringify({ reason: "compiler-artifact", target: { name: "brc", kind: ["bin"] },
+            executable: "custom target/release/brc" }))
+    `)
     return { root, module: pathToFileURL(module) }
 }
 
@@ -35,12 +43,27 @@ test("reports live progress and preserves both preview gates", async t => {
     assert.deepEqual(read(join(job.directory, "result.json")), result)
     assert.deepEqual(readRun(job.directory), result)
     assert.deepEqual(job.status(), result)
+    assert.deepEqual(read(join(job.directory, "project.log")), ["custom target/release/brc"])
+    for (const step of ["fleet-first-use", "fleet-production"]) {
+        assert.deepEqual(read(join(job.directory, step + ".log")), [])
+    }
     for (const step of ["focus", "full"]) {
         const flags = read(join(job.directory, step + ".log"))
         assert.ok(flags.includes(step === "focus" ? "burst/6" : "--all"))
         assert.ok(flags.includes("--release"))
         assert.equal(flags[flags.indexOf("--against") + 1], "baselines/preview.json")
     }
+})
+
+test("cannot test a stale binary if Cargo reports no brc executable", async t => {
+    const { root, module } = fixture(t)
+    writeFileSync(join(root, "build"), 'console.log(JSON.stringify({ reason: "build-finished" }))')
+    const { startChecks } = await import(module)
+    const job = startChecks(commands)
+    const result = await job.done
+    assert.equal(result.status, "failed")
+    assert.match(result.error, /built brc executable/)
+    assert.equal(existsSync(join(job.directory, "mobile.log")), false)
 })
 
 test("stops at a failed check and retains stderr and exit code", async t => {
@@ -130,15 +153,21 @@ test("result publication failures fail the run and preserve startup errors", asy
     }
 })
 
-test("the optional launcher handles only release builds and preserves the chosen Cargo", async t => {
+test("the optional launcher preserves explicit Cargo and forwards the built executable", async t => {
     const { root, module } = fixture(t)
     writeFileSync(join(root, "scripts", "agent-cargo.mjs"),
-        "console.log(JSON.stringify(process.argv.slice(2)))")
+        `const args = process.argv.slice(2)
+        if (args[2] === "build") console.log(JSON.stringify({
+            reason: "compiler-artifact", target: { name: "brc", kind: ["bin"] },
+            executable: "chosen/brc", args,
+        }))
+        else console.log(JSON.stringify(args))`)
     const { startChecks } = await import(module)
     const job = startChecks(commands)
     assert.equal((await job.done).status, "passed")
     for (const [step, subcommand] of [["tests", "test"], ["build", "build"], ["focus", "run"], ["full", "run"]]) {
-        const args = read(join(job.directory, step + ".log"))
+        const output = read(join(job.directory, step + ".log"))
+        const args = output.args ?? output
         assert.deepEqual(args.slice(0, 3), ["--cargo", commands.cargo, subcommand])
         assert.ok(args.includes("--release") && args.includes("--locked"))
         if (subcommand === "run") assert.ok(args.includes("baselines/preview.json"))
@@ -147,4 +176,5 @@ test("the optional launcher handles only release builds and preserves the chosen
     assert.equal(read(join(job.directory, "clippy.log"))[0], "--release")
     assert.deepEqual(read(join(job.directory, "mobile.log")), [])
     assert.deepEqual(read(join(job.directory, "production.log")), [])
+    assert.deepEqual(read(join(job.directory, "project.log")), ["chosen/brc"])
 })

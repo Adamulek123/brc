@@ -90,11 +90,19 @@ test("Cargo retries preserve the original arguments and ignore program flags for
         syncBuiltinESMExports()
     })
     const args = ["run", "--", "--release"]
+    const home = join(process.cwd(), "custom cargo")
+    const previous = process.env.CARGO_HOME
+    process.env.CARGO_HOME = home
+    t.after(() => {
+        if (previous === undefined) delete process.env.CARGO_HOME
+        else process.env.CARGO_HOME = previous
+    })
     const job = fixture.run("cargo", args)
     t.after(() => rmSync(job.directory, { recursive: true, force: true }))
     args[0] = "test"
     assert.equal((await job.done).status, "passed")
     assert.deepEqual(calls[0], ["cargo", "run", "--", "--release"])
+    assert.equal(calls[1][0], join(home, "bin", process.platform === "win32" ? "cargo.exe" : "cargo"))
     assert.deepEqual(calls[1].slice(1), calls[0].slice(1))
 })
 

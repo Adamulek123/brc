@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { copyFileSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { pathToFileURL } from "node:url"
@@ -36,6 +37,22 @@ test("a missing dependency in an installed helper surfaces at import", async t =
     const dir = checkout(t)
     writeFileSync(join(dir, "inspect.mjs"), 'import "./missing-dependency.mjs"')
     await assert.rejects(import(pathToFileURL(join(dir, "agent.mjs"))), /missing-dependency/)
+})
+
+test("checks respect CARGO_HOME when Cargo is missing from PATH and no launcher is installed", t => {
+    const dir = checkout(t)
+    const home = join(dir, "custom cargo")
+    mkdirSync(join(home, "bin"), { recursive: true })
+    const cargo = join(home, "bin", process.platform === "win32" ? "cargo.exe" : "cargo")
+    writeFileSync(cargo, "")
+    writeFileSync(join(dir, "local-checks.mjs"), "export const startChecks = options => options?.cargo")
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+        import brc from "./agent.mjs"
+        console.log(await brc.checks())
+        console.log(await brc.checks({ cargo: "chosen" }))
+    `], { cwd: dir, env: { ...process.env, PATH: dir, CARGO_HOME: home }, encoding: "utf8", windowsHide: true })
+    assert.equal(child.status, 0, child.stderr)
+    assert.deepEqual(child.stdout.trim().split(/\r?\n/), [cargo, "chosen"])
 })
 
 test("a worker shutdown failure waits for the reader, blocks checks and allows restart", async t => {
