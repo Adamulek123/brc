@@ -83,6 +83,13 @@ with worker_slot(pool=sys.argv[1]) as slot:
         self.assertEqual(first, dict(shell_cells=2, shell_waits=1, first_tool_seconds=2, operations=[]))
         self.assertIsNone(incomplete)
         self.assertEqual(shell_timings(events[:-1]), [first, None])
+        missing = [event(0, "task_started"), launch(1, "incomplete", "await tools.exec_command({})"),
+                   event(2, "custom_tool_call_output", call_id="incomplete"), event(3, "task_complete")]
+        later = [event(4, "task_started"), launch(5, "later", "await tools.exec_command({})"),
+                 reply(37, "later"), event(38, "task_complete")]
+        unknown, measured = shell_timings(missing + later)
+        self.assertIsNone(unknown)
+        self.assertEqual(measured["shell_waits"], 1)
         denied = friction([], [{"command": "build", "aggregated_output": "Access is denied. (os error 5)"}], [])
         self.assertEqual((denied["shell_denials"], denied["provider_capacity"]), (1, 0))
 

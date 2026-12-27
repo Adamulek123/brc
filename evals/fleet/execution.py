@@ -91,7 +91,7 @@ def shell_timings(events):
                 if when is None:
                     continue
                 elapsed = (datetime.fromisoformat(event["timestamp"]) - when).total_seconds()
-                output = item["output"]
+                output = item.get("output")
                 if isinstance(output, list):
                     output = next((v.get("text") for v in output if isinstance(v, dict) and v.get("text")), None)
                 if not isinstance(output, str):
