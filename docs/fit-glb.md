@@ -83,6 +83,12 @@ If the part cap is exceeded and the atlas is fully opaque, fit can combine stati
 
 ## If nothing fits
 
+On exit 1, `result.recovery.failures` cites an example candidate for each failed check, including the measured value, applicable limit and action when available. Auto detail can enforce a lower triangle limit at an intermediate step. Read the candidate index before combining findings. Null costs are unmeasured.
+
+For a static GLB, add `--probe-recovery` to `fit` or `optimize` (JSON or MCP `probe_recovery: true`). Only a refusal triggers probes. They try at most two explicit configurations, up to four atlas sizes each, stopping at the first pass per configuration. Smaller meshes can lose outlines. Using source normals can flatten fine relief. The original caps and scoring mode still apply, including unscored drafts. Trials retain manifests and never write modules.
+
+The original request still exits 1 with no selection. `smallest_tested_pass` ranks passing trials by measured packet bytes only. It makes no claim about untested configurations. If `recovery.retry` is present, pass that JSON object to `brc --json -` in the same project with unchanged inputs. It uses explicit fit limits, so recheck the project policy if it changed. Check the new verdict and verify the resulting module. A null retry means no tested alternative is offered.
+
 | Symptom | Next action |
 |---|---|
 | Too many triangles or parts | Inspect hard edges, UV seams, disconnected pieces and material boundaries. Simplify a copy upstream. Merge compatible static pieces only after checking pivots, materials and culling. |

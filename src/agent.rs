@@ -180,6 +180,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "project":{"file":"brc.json","version":1,"default_profile":"standard"},
         "pack":crate::pack::schema(),
         "fit":{"inputs":["glb","blend"],"schema":crate::fit::schema(false),
+            "recovery":crate::fit::recovery::capabilities(),
             "keep_blender_jsonl":worker,
             "array":{"max_jobs":MAX_JOBS,"inputs":["glb"],"brief":true,"plan":false,"share":"adjacent_exact_paths"},
             "visual_default":"first_lit_vs_512px_compiler_preview","min_iou":crate::scene::FIT_IOU,"max_color":crate::scene::FIT_COLOR},
