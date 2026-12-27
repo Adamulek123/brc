@@ -29,7 +29,7 @@ The [manifest](edge/data.json) records the source, module and PNG digests for th
 
 ## Check another candidate
 
-1. [Render the pair](quality-search.md#check-a-critical-region). Keep the source, camera, scale, lighting, samples and exposure fixed. Inspect a second angle with its own regions.
+1. [Render the pair](quality-search.md#check-a-critical-region). Keep the source, camera, scale, lighting, samples and exposure fixed. Inspect a second angle with its own regions. The renderer records `png_sha256` for both images in `data.json`. If an older run lacks these digests, render a fresh pair before review.
 2. Run `python scripts/detail_review.py .local/front --edges --json`. In `result.cases`, inspect `worst_detail`, `worst_color` and `worst_coverage`. Sliding windows overlap by half a width and require at least 25% coverage. The weakest automatic window can land on a seam or a reflection. Pick critical features from the original render before testing versions.
 3. Use the existing [named region format](quality-search.md#check-a-critical-region). Add `"min_edge_f1": 0.5` inside each region that needs a contrast check. Set thresholds using controls at your target resolution. Keep `xywh` in original pixels from the top left. For repeated runs, pin `source_png` and the optional `view` fields shown in the example policy. The latter verify the GLB digest, pitch, yaw and sample count from the run manifest.
 4. Run `python scripts/detail_review.py .local/front --regions regions.json --reference-dir approved --json` with the approved `NAME-source.png` in that directory. Omit `--reference-dir` to use the run's source render. Omit `--edges` for faster checks on named features only. A region with `min_edge_f1` always gets measured.

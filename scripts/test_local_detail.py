@@ -137,11 +137,14 @@ class LocalDetail(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyze_triptych(self.path)
 
-    def test_truncated_end_chunk(self):
+    def test_invalid_end_chunk(self):
         panels(self.base, self.base).save(self.path)
-        self.path.write_bytes(self.path.read_bytes()[:-4])
-        with self.assertRaises(ValueError):
-            analyze_triptych(self.path)
+        raw = self.path.read_bytes()
+        end = raw[-12:]
+        for invalid in (raw[:-4], raw + end, raw[:-4] + bytes(4) + end):
+            self.path.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError, "invalid PNG end chunk"):
+                analyze_triptych(self.path)
 
     def test_independent_panel_rounding(self):
         # production_colors.evidence amplifies the difference before rounding.

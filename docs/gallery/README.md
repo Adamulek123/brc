@@ -51,6 +51,8 @@ Use Python 3.11+ with NumPy and Pillow. To audit the committed page, all 28 pane
 python -B scripts/gallery_check.py
 ```
 
+New galleries read the packet digest from each verified module and compare it with the color report. The [archived packet hashes](packet-sha256.json) preserve the module-to-packet associations recorded in the original gallery. The resolution sweep also records the four direct packet hashes. For the other eight, the archive can detect later changes but cannot independently establish the original packet contents.
+
 For the complete experiment, use Windows with Segoe UI installed, Blender 4.5, Rust and the C++ toolchain. Set `BLENDER` to the Blender executable if needed. The [comparison script](../../scripts/mobile_compare.py) verifies downloads and retains the measured modules, intermediates and absolute-path job list in ignored local storage with `--keep`. Use a fresh destination.
 
 ```powershell

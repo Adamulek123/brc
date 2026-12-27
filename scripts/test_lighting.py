@@ -46,6 +46,22 @@ class Evidence(unittest.TestCase):
         for root in ("stage", "fixtures"):
             Image.new("RGB", (1, 1)).save(Path(root) / "a/1.png")
         check(0)
+        indexed = Image.new("P", (1, 1))
+        indexed.putpalette([255, 0, 0])
+        indexed.save("fixtures/a/1.png")
+        indexed.putpalette([0, 255, 0])
+        indexed.save("stage/a/1.png")
+        check(1)  # Identical indices can display different colors.
+        indexed.save("fixtures/a/1.png", transparency=0)
+        check(1)
+        indexed.save("fixtures/a/1.png")
+        check(0)
+        gray = Image.new("I;16", (1, 1), 512)
+        gray.save("fixtures/a/1.png", transparency=0)
+        for sample, key, expected in ((65535, 0, 1), (512, 512, 1), (512, 0, 0)):
+            with self.subTest(sample=sample, transparency=key):
+                Image.new("I;16", (1, 1), sample).save("stage/a/1.png", transparency=key)
+                check(expected)
         Path("stage/extra").touch()
         check(1)
         Path("assets/rigs").mkdir(parents=True)

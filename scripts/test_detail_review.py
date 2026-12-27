@@ -3,12 +3,15 @@
 import hashlib
 import io
 import json
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import numpy as np
+import showcase_render
 from detail_review import edge_metrics, main, measure, review
 from PIL import Image
 
@@ -100,6 +103,45 @@ class Details(unittest.TestCase):
             (path / "data.json").write_text(json.dumps(data))
             self.assertIn("Stale", invoke(path)["error"])
 
+    def test_render_binds_both_pngs_before_review(self):
+        with tempfile.TemporaryDirectory(dir=".") as name:
+            root = Path(name).resolve()
+            source = root / "case.glb"
+            source.write_bytes(b"source")
+            module = root / "case/selected.rbxmx"
+            module.parent.mkdir()
+            module.write_bytes(b"module")
+            case = {"id": "case", "pitch": 0, "yaw": 0}
+            for label, file in (("source", source), ("module", module)):
+                case[label] = {
+                    "path": str(file),
+                    "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
+                    "image": f"images/{label}.png",
+                }
+            (root / "data.json").write_text(json.dumps({"cases": [case]}))
+            bpy, scene = MagicMock(), MagicMock()
+            bpy.app.version_string = "test"
+            scene.cycles.device = "test"
+
+            def capture(write_still):
+                path = Path(scene.render.filepath)
+                color = "white" if path.stem == "source" else "black"
+                Image.new("RGBA", (64, 64), color).save(path)
+                return {"FINISHED"}
+
+            bpy.ops.render.render.side_effect = capture
+            with (
+                patch.dict(sys.modules, bpy=bpy, verify_lighting=MagicMock()),
+                patch.object(sys, "path", sys.path.copy()),
+                patch.object(showcase_render, "studio", return_value=scene),
+                patch.object(showcase_render, "framing", return_value=((0, 0), 1)),
+            ):
+                showcase_render.render(root, side=64)
+            images = root / "images"
+            (images / "module.png").write_bytes((images / "source.png").read_bytes())
+            with self.assertRaisesRegex(ValueError, "Stale module"):
+                review(root)
+
     def test_pinned_region_requires_exact_source(self):
         with tempfile.TemporaryDirectory(dir=".") as name:
             root = Path(name)
@@ -120,7 +162,7 @@ class Details(unittest.TestCase):
                     "sha256": "src", "image": fresh.name,
                     "png_sha256": hashlib.sha256(fresh.read_bytes()).hexdigest(),
                 },
-                "module": {"sha256": "module", "image": module.name},
+                "module": {"sha256": "module", "image": module.name, "png_sha256": digest},
             }
             (root / "data.json").write_text(json.dumps({"cases": [case], "render": {}}))
             with self.assertRaises(ValueError):
@@ -129,6 +171,10 @@ class Details(unittest.TestCase):
             changed = Image.new("RGBA", (64, 64), "white")
             changed.paste("black", (0, 0, 8, 8))
             changed.save(module)
+            with self.assertRaisesRegex(ValueError, "Stale module"):
+                review(root, policy, root)
+            case["module"]["png_sha256"] = hashlib.sha256(module.read_bytes()).hexdigest()
+            (root / "data.json").write_text(json.dumps({"cases": [case], "render": {}}))
             mismatch = review(root, policy, root)
             self.assertFalse(mismatch["regions_passed"])
             plate = mismatch["cases"]["case"]["regions"]["plate"]
@@ -154,7 +200,6 @@ class Details(unittest.TestCase):
                 "source": {"image": "fresh.png", "sha256": "src"},
                 "module": {"image": pin.name, "sha256": "module"},
             }
-            (root / "data.json").write_text(json.dumps({"cases": [case], "render": {}}))
             spec = {"xywh": [0, 0, 8, 8], "min_iou": 0.95, "max_color": 0.06}
             policy = {
                 "case": {
@@ -164,6 +209,20 @@ class Details(unittest.TestCase):
             }
             fresh = root / "fresh.png"
             fresh.write_bytes(pin.read_bytes())
+            digest = policy["case"]["source_png"]
+            case["module"]["png_sha256"] = digest
+            case["source"]["png_sha256"] = digest
+
+            def save_manifest():
+                (root / "data.json").write_text(json.dumps({"cases": [case], "render": {}}))
+
+            for label in ("source", "module"):
+                del case[label]["png_sha256"]
+                save_manifest()
+                with self.assertRaisesRegex(ValueError, f"Missing {label} PNG"):
+                    review(root, policy, root)
+                case[label]["png_sha256"] = digest
+            save_manifest()
             self.assertTrue(review(root, policy, root)["regions_passed"])
             for reason, frame in (
                 ("Invalid source PNG", None),
@@ -175,6 +234,8 @@ class Details(unittest.TestCase):
                         fresh.write_bytes(b"invalid")
                     else:
                         frame.save(fresh)
+                    case["source"]["png_sha256"] = hashlib.sha256(fresh.read_bytes()).hexdigest()
+                    save_manifest()
                     with self.assertRaisesRegex(ValueError, reason):
                         review(root, policy, root)
 

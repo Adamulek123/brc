@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import statistics
 import subprocess
 import tempfile
@@ -11,7 +12,15 @@ from pathlib import Path
 import numpy as np
 from gallery_page import page
 from gallery_resolution import add_blender_argument
-from mobile_suite import ROOT, require, sha, silhouette_passed, valid_fraction, work_env
+from mobile_suite import (
+    ROOT,
+    read_packet,
+    require,
+    sha,
+    silhouette_passed,
+    valid_fraction,
+    work_env,
+)
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 LABELS = {
@@ -79,6 +88,16 @@ def verify_row(row, method, model):
         "invalid pipeline median",
     )
     info, color, shape = row["evidence"], row["color"], row["silhouettes"]
+    # The archived comparison predates packet hashes in the trial evidence.
+    pins = json.loads((ROOT / "docs/gallery/packet-sha256.json").read_bytes())
+    packet = pins.get(info["module_sha256"], info.get("packet_sha256"))
+    require(
+        isinstance(packet, str)
+        and re.fullmatch("[0-9a-f]{64}", packet)
+        and packet == color.get("packet_sha256")
+        and packet == info.get("packet_sha256", packet),
+        "inconsistent packet identity",
+    )
     count = info["module_triangles"]
     require(
         shape["id"] == model["name"] + "_" + method
@@ -165,8 +184,16 @@ def jobs(folder, summary):
                 and sha(module) == info["module_sha256"],
                 f"source or module mismatch for {key}",
             )
+            raw, _, packet = read_packet(module)
+            require(
+                len(raw) == info["packet_bytes"]
+                and info.get("packet_sha256", packet) == packet,
+                f"packet mismatch for {key}",
+            )
+            info["packet_sha256"] = packet
             spec = {
                 "id": key,
+                "packet_sha256": packet,
                 "source": str(source),
                 "module": str(module),
                 "source_sha256": models[name]["sha256"],
