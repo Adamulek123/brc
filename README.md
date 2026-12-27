@@ -18,7 +18,7 @@ From your asset project, run
 brc optimize prop.glb --target roblox-mobile --json
 ```
 
-On Windows, preview the path in `result.selected.module` with `brc-studio.ps1 path/to/Scene.rbxmx -Open`. Press **F5** in Studio. Keep the [original module](docs/runtime.md) for your game.
+Use the path in `result.selected.module` with `brc preview PATH --json`. Open the new place in Studio and press **F5**. Keep the [original module](docs/runtime.md) for your game.
 
 For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
 

@@ -127,10 +127,13 @@ fn packet(xml: &str) -> Result<(String, bool, String)> {
 
 pub(super) fn check(p: &Path, expected: Option<String>) -> Result<Value> {
     let xml = read(p, 128 << 20)?;
-    let digest = hash(&xml);
-    let (data, pack, packet_digest) = packet(std::str::from_utf8(&xml)?)?;
+    check_bytes(&xml, expected)
+}
+
+pub(super) fn check_bytes(xml: &[u8], expected: Option<String>) -> Result<Value> {
+    let digest = hash(xml);
+    let (data, pack, packet_digest) = packet(std::str::from_utf8(xml)?)?;
     let module_size = xml.len();
-    drop(xml);
     let mut answer = if pack {
         crate::pack::verify(data.as_bytes())?
     } else {

@@ -207,6 +207,8 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "focus":worker,
         "exits":{"0":"success","1":"quality or resource miss","2":"error"}
     });
+    caps["preview_cli"] =
+        json!("brc preview Scene.rbxmx [--output Preview.rbxlx] [--freeze-static] --json");
     caps["blend_timing"] =
         json!({"frames":"START:END[:STEP]","fps":"optional native rate assertion, no retiming"});
     caps["handoff_cli"] = json!(

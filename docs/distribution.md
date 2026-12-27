@@ -57,7 +57,7 @@ Keep the extracted folder together. Open PowerShell in your **asset project** so
 & "C:\Tools\brc-portable\brc.exe" optimize prop.glb --target roblox-mobile --json
 ```
 
-This leaves PATH unchanged. The optional PowerShell preview helper still requires permission to run scripts.
+Use the same executable for [verification and preview](quickstart.md). Neither needs a PowerShell script or a PATH change.
 
 For portable Linux use, verify the archive with `sha256sum`, extract it into a new folder and run `./brc` there. Both kits include `START.md`.
 

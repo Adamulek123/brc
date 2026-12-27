@@ -81,6 +81,16 @@ pub(super) enum Tool {
         #[serde(skip_serializing_if = "Option::is_none")]
         sha256: Option<String>,
     },
+    /// Verify a scene or pack and create a new local Studio place without opening Studio.
+    Preview {
+        input: PathBuf,
+        /// New .rbxlx file (defaults to the module with extension replaced).
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Freeze static meshes in scene previews. Unsupported for packs.
+        #[arg(long)]
+        freeze_static: bool,
+    },
     /// Batch verify SKU paths and SHA-256 hashes, save verdicts or recover approved files.
     #[command(
         after_help = "Audit: brc handoff MANIFEST --verdicts-out REPORT.json --json\nRecover: brc handoff MANIFEST --search DIR --stage DEST --json\nExit 1 includes per-SKU verdicts. Inspect the result before retrying."
@@ -164,6 +174,11 @@ pub(super) fn pack_spec(input: &Path) -> Result<Value> {
 impl Tool {
     pub fn execute(self) -> Result<Value> {
         match self {
+            Self::Preview {
+                input,
+                output,
+                freeze_static,
+            } => automation::preview(&input, output, freeze_static),
             Self::Handoff(options) => options.run(),
             Self::Pack {
                 input,
