@@ -393,6 +393,23 @@ pub(crate) fn diff(old: &Value, new: &Value) -> Value {
         .map(|key| json!({"group":key.0,"instance":key.1,"before":a.get(key),"after":b.get(key)}))
         .collect::<Vec<_>>();
     let mut result = json!({"placements":changes});
+    // Allocation uses one effective weight per exact input path, even when
+    // several placement groups refer to it. Compare the resolved plans.
+    let mut weights = std::collections::BTreeMap::new();
+    for (side, report) in [old, new].into_iter().enumerate() {
+        for asset in report["plan"]["assets"].as_array().unwrap() {
+            let input = asset["input"].as_str().unwrap();
+            weights.entry(input).or_insert([None; 2])[side] = asset["weight"].as_u64();
+        }
+    }
+    let changed = weights
+        .into_iter()
+        .filter(|(_, [before, after])| before != after)
+        .map(|(input, [before, after])| json!({"input":input,"before":before,"after":after}))
+        .collect::<Vec<_>>();
+    if !changed.is_empty() {
+        result["weights"] = Value::Array(changed);
+    }
     for field in [
         "name",
         "limits",
