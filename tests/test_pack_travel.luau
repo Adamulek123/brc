@@ -200,6 +200,47 @@ for _, event in {"onDestroy", "onParent"} do
     handle("clear")
 end
 
+-- A mixed walk only needs exact distances around the hysteresis band.
+-- Count subtractions as static positions may already be cached.
+for _, event in {"onDestroy", "onParent"} do
+    local probes, pivots = 0, {}
+    for i = 1, 128 do
+        local pivot = V.new(if i <= 32 then 0 elseif i <= 34 then 30 else 90, 0, 0)
+        pivots[i] = setmetatable({}, {__sub = function(_, position)
+            probes += 1
+            return pivot - position
+        end})
+    end
+    local handle, signals = mountPivots(30, pivots)
+    assert(handle("update", V.zero) == 94)
+    assert(handle("update", V.xAxis) == 94)
+    probes = 0
+    assert(handle("update", V.xAxis * 7) == 94 and probes == 2)
+    probes = 0
+    assert(handle("update", V.xAxis * 7.000001) == 94 and probes == 128)
+    assert(handle("update", V.zero) == 94)
+    assert(handle("update", V.xAxis) == 94)
+
+    -- Two same-camera calls exercise both projection paths. A different
+    -- camera then changes the skipped prefix and suffix of the outer scan.
+    signals[event] = function()
+        signals[event] = nil
+        assert(handle("update", -V.xAxis) == 96)
+        assert(handle("update", -V.xAxis) == 96)
+        assert(handle("update", V.xAxis * 90) == 34)
+    end
+    assert(handle("update", -V.xAxis) == 128 and not signals[event])
+    assert(handle("update", -V.xAxis) == 96)
+    assert(handle("update", V.xAxis * 3) == 94)
+    assert(handle("update", V.xAxis) == 94)
+    signals.failAt = signals.clones + 2
+    local success, message = pcall(handle, "update", -V.xAxis)
+    assert(not success and string.find(message, "clone failed"))
+    probes = 0
+    assert(handle("update", V.xAxis * 3) == 94 and probes == 128)
+    handle("clear")
+end
+
 -- A removed model must not receive the prepared replacement.
 local create, signals = loadPack("studio/Pack.luau", {{0, 0, 0, 0}}, 30)
 local removed = create("new")
@@ -249,11 +290,20 @@ local function compare(distance, pivots, positions)
     handle("clear")
 end
 
+-- Anchor a mixed pack at zero, then move the full reuse distance.
+-- The gap grows from 25 to 31 (switch to far) or shrinks from 32 to 26 (return to near).
+local band = table.create(64, V.zero)
+band[64] = V.xAxis * 90
+band[63] = V.xAxis * 25
+compare(30, band, {V.xAxis, V.zero, V.xAxis * -6})
+band[63] = V.xAxis * 32
+compare(30, band, {V.xAxis, V.zero, V.xAxis * 6})
+
 math.randomseed(631)
 local function point(scale)
     return V.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * scale
 end
-for _, n in {7, 8, 41} do
+for _, n in {7, 8, 41, 128} do
     local pivots, positions = {}, {}
     for i = 1, n do pivots[i] = point(30) end
     for i = 1, 400 do
