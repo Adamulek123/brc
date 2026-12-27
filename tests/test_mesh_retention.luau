@@ -1,22 +1,10 @@
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local rb = require("@lune/roblox")
+local collect = require("./gc_probe")
 local player = luau.load("local game,script,Instance,Vector3,Vector2,CFrame,Color3,Content,Enum,workspace,mountLamps,seekLamps = ...\n"
     ..fs.readFile("studio/Dynamics.luau").."\n"..fs.readFile("studio/Scene.luau"),
     {environment={task=require("@lune/task")}})
-
--- Wait for weak values to expire without relying on a particular heap size.
-local function collect()
-    local probe = setmetatable({}, {__mode="v"})
-    for _=1,3 do
-        probe[1]={}
-        for _=1,16384 do
-            buffer.create(2048)
-            if not probe[1] then break end
-        end
-        assert(not probe[1],"GC did not run")
-    end
-end
 
 local function noop() end
 local function one() return 1 end

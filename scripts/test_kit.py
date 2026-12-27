@@ -89,6 +89,7 @@ def runner(exe, work):
 
 def check(exe, work):
     from test_automation import png
+    from test_worker import text_worker
 
     run = runner(exe, work)
     spec = {
@@ -242,13 +243,7 @@ def check(exe, work):
         not (work / c["evidence"] / "Scene.rbxmx").exists()
         for c in rejected["candidates"]
     )
-    with subprocess.Popen(
-        [exe, "--worker"],
-        cwd=work,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    ) as worker:
+    with text_worker(exe, cwd=work) as worker:
         for obj, expected in [
             ([spec, dict(spec, reference=white.name), spec], 1),
             ([spec, dict(spec, input="absent.glb")], 2),
@@ -267,8 +262,6 @@ def check(exe, work):
                     assert rows[1]["result"]["gate_passed"] is False
                     assert rows[2]["result"]["gate_passed"] is True
         assert reply["result"]["selected"]["actual"] == chosen["actual"]
-        worker.stdin.close()
-    assert worker.returncode == 0
     with subprocess.Popen(
         [exe, "mcp", "--root", work],
         cwd=work.parent,
@@ -302,9 +295,6 @@ def check(exe, work):
         rpc("notifications/initialized", notify=True)
         tools = rpc("tools/list")["result"]["tools"]
         assert {"brc_fit", "brc_optimize"} <= {t["name"] for t in tools}
-        schema = next(t["inputSchema"] for t in tools if t["name"] == "brc_optimize")
-        assert schema["properties"]["profile"]["type"] == "string"
-
         schema = next(t["inputSchema"] for t in tools if t["name"] == "brc_optimize")
         assert schema["properties"]["profile"]["type"] == "string"
 

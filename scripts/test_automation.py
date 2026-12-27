@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_source import encode_glb, rgb_png
+from test_source import digest as sha, encode_glb, rgb_png
 from test_worker import ask as worker_ask, mcp_server, text_worker
 
 
@@ -94,10 +94,6 @@ def source(
         )
         primitive["material"] = 0
     return encode_glb(scene, data)
-
-
-def sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def assert_repaired(path, vertices, *, seam=False, tangent=False):

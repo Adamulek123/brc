@@ -2,11 +2,11 @@
 
 import hashlib
 import json
-import os
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from contextlib import chdir
 from pathlib import Path
 
 from test_source import cli_request
@@ -157,10 +157,6 @@ def exercise(ask, repo, agent):
     verify(ask(hard, 1), hard, measured, "triangles", "mesh_parts")
 
 
-def cli(exe, repo):
-    exercise(cli_request(exe, Path.cwd()), repo, False)
-
-
 def agent_checks(request, repo):
     def ask(payload, code=0):
         response = json.loads(request(json.dumps(payload).encode()))
@@ -173,15 +169,6 @@ def agent_checks(request, repo):
     exercise(ask, repo, True)
 
 
-def worker(exe, repo):
-    with subprocess.Popen([exe, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as w:
-        try:
-            agent_checks(binary_request(w), repo)
-        finally:
-            w.stdin.close()
-    assert w.returncode == 0
-
-
 def main():
     if sys.argv[1:2] == ["--embedded"]:
         agent_checks(embedded(sys.argv[2]), Path(sys.argv[3]))
@@ -192,17 +179,18 @@ def main():
     for model in ("CompareMetallic", "CompareClearcoat", "MetalRoughSpheresNoTextures"):
         source = repo / ".local/surfaces" / (model + ".glb")
         assert hashlib.sha256(source.read_bytes()).hexdigest() == pins[model], source
-    for run in (cli, worker, embedded):
-        with tempfile.TemporaryDirectory(dir=repo / ".local") as temp:
-            if run is embedded:
-                subprocess.run([sys.executable, Path(__file__).resolve(), "--embedded", bridge, repo],
-                               cwd=temp, check=True)
-                continue
-            os.chdir(temp)
-            try:
-                run(exe, repo)
-            finally:
-                os.chdir(repo)
+    scratch = repo / ".local"
+    with tempfile.TemporaryDirectory(dir=scratch) as temp, chdir(temp):
+        exercise(cli_request(exe, Path.cwd()), repo, False)
+    with tempfile.TemporaryDirectory(dir=scratch) as temp, chdir(temp):
+        with subprocess.Popen(
+            [exe, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as worker, worker.stdin:
+            agent_checks(binary_request(worker), repo)
+        assert worker.returncode == 0
+    with tempfile.TemporaryDirectory(dir=scratch) as temp:
+        subprocess.run([sys.executable, Path(__file__).resolve(), "--embedded", bridge, repo],
+                       cwd=temp, check=True)
     print("Resource limits passed on CLI, worker and embedded host")
 
 
