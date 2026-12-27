@@ -10,6 +10,9 @@ add `--plan` and read `result.plan.diff`, or call MCP `brc_pack_diff` with
 `{"input":"new.json","against":"old.json"}` for the diff without a build.
 A changed pack name appears in `diff.name.before` and `diff.name.after`.
 A null name means the spec left it to the compiler. An unchanged name has no diff entry.
+When allocation weights change, `diff.weights` lists each affected input with its
+`before` and `after` weights. Repeated paths use the highest weight across their groups.
+A null weight means the input was added or removed.
 The MCP comparison also returns the candidate name, limits, collision setting, LOD distance
 and visual policy, even when unchanged. The earlier specification is optional. Groups and instances are one-based in the diff,
 compared in order. Each resolved placement uses studs and yaw in degrees.

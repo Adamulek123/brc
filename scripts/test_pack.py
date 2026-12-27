@@ -259,6 +259,17 @@ def check_mcp(exe, root, spec, expected):
             return rpc("tools/call", {"name": "brc_pack_diff", "arguments": args})["structuredContent"]
 
         initial = set((root / "runs").iterdir())
+        weighted = json.loads(json.dumps(spec))
+        weighted["assets"][2]["weight"] = 100
+        (root / "weighted.json").write_text(json.dumps(weighted))
+        expected_diff = {
+            "placements": [],
+            "weights": [{"input": "A/tile.glb", "before": 1, "after": 100}],
+        }
+        assert compare(input="weighted.json", against="spec.json")["result"]["diff"] == expected_diff
+        weighted["assets"][0]["weight"] = 50
+        (root / "same.json").write_text(json.dumps(weighted))
+        assert compare(input="same.json", against="weighted.json")["result"]["diff"] == {"placements": []}
         compared = compare(input="next.json", against="spec.json")
         assert compared["result"]["diff"]["placements"][0]["after"]["pose"] == [4, 0, 0, 45]
         assert compared["result"]["name"] == "revised"
@@ -329,6 +340,7 @@ def main():
         assert place["kind"] == "pack" and (root / place["output"]).is_file()
         changed = json.loads(json.dumps(req))
         changed["assets"][0]["placements"][1][3] = 45
+        changed["assets"][2]["weight"] = 100
         changed["parts"] = 3
         changed["name"] = "revised"
         (root / "next.json").write_text(json.dumps(changed), encoding="utf-8")
@@ -338,6 +350,7 @@ def main():
         diff = json.loads(preview)["result"]["plan"]["diff"]
         assert diff["name"] == {"before": None, "after": "revised"}
         assert diff["limits"]["after"]["parts"] == 3
+        assert diff["weights"] == [{"input": "A/tile.glb", "before": 1, "after": 100}]
         change, = diff["placements"]
         assert (change["group"], change["instance"]) == (1, 2)
         assert change["before"]["pose"] == [4, 0, 0, 90]
