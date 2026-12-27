@@ -133,12 +133,17 @@ def matched_review(project, proof):
     return None
 
 
+def canonical_report(data):
+    """Ignore formatting and key order while keeping true, 1 and 1.0 distinct."""
+    return json.dumps(data, sort_keys=True, allow_nan=False)
+
+
 def independent_proof(case, module, source_hash, packet_hash):
     """Recheck the retained verifier output before reusing a grade."""
     folder = case / "review"
     report = read(case / "independent.json")
     proof = report["result"]
-    if (read(folder / "report.json") != report
+    if (canonical_report(read(folder / "report.json")) != canonical_report(report)
             or proof["module_sha256"] != digest(module)
             or proof["manifest_sha256"] != digest(module.with_name("manifest.json"))
             or proof["source_sha256"] != source_hash or proof["packet_sha256"] != packet_hash
@@ -311,7 +316,7 @@ def render_evidence(case, task, row, blender):
     data = json.loads(proc.stdout)
     if proc.returncode != data["exit"] or data["exit"] not in (0, 1):
         raise ValueError(f"Invalid independent run in {case}: {data.get('error')}")
-    if read(output / "report.json") != data:
+    if canonical_report(read(output / "report.json")) != canonical_report(data):
         raise ValueError(f"Report mismatch in {case}")
     with (case / "independent.json").open("xb") as file:
         file.write(proc.stdout)

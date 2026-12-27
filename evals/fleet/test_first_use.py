@@ -158,6 +158,13 @@ class FirstUseTests(unittest.TestCase):
                 save(case / "independent.json", dict(exit=0, result=proof))
                 save(review / "report.json", dict(exit=0, result=proof))
                 self.assertEqual(grade(root), 0)
+                # Change only the retained copy with values that compare equal in Python.
+                for change in (dict(min_color_iou=True), dict(directions=[[True, 0, 0], *CAMERAS[1:]]),
+                               dict(directions=[[1.0, 0, 0], *CAMERAS[1:]])):
+                    with self.subTest(change=change):
+                        save(review / "report.json", dict(exit=0, result=dict(proof, **change)))
+                        with self.assertRaisesRegex(ValueError, "Changed independent evidence"):
+                            grade(root)
                 for bad in (dict(proof, source_sha256="changed"), dict(proof, views=[0.8] * 5),
                             dict(proof, directions=[[i] for i in range(5)]),
                             dict(proof, directions=[[1, i, 0] for i in range(5)]),
