@@ -18,13 +18,19 @@ fn components(stage: &Stage, samples: Option<&[Vec<[f32; 6]>]>, parts: &[Part]) 
             .sum::<usize>()
             <= 300_000
     {
+        let mut normalized = Vec::new();
         for obj in &*stage.objects {
             let offset = points.len() as u32;
             let vertices = &samples[obj.samples[0][0]];
             points.extend(vertices.iter().map(|v| [v[0], v[1], v[2]]));
+            // Match geometry's face test, but keep exact source positions for welding.
+            normalized.clone_from(vertices);
+            for v in &mut normalized {
+                normalize_vertex(v, stage.center, stage.scale).ok()?;
+            }
             for group in &obj.groups {
                 for tri in group.indices.chunks_exact(3) {
-                    if !raster::degenerate(vertices, tri) {
+                    if !raster::degenerate(&normalized, tri) {
                         faces.extend(tri.iter().map(|i| offset + i));
                     }
                 }

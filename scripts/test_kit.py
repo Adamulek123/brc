@@ -160,16 +160,25 @@ def check(exe, work):
     assert caps["visual_risks"]["advisory_only"]
     # One primitive plus a much smaller instance. Shared positions weld
     # across object/normal splits, while a displaced fitting stays separate.
-    for offset, expected in [(0, []), (0.75, ["small_components"])]:
+    # Changing source units must not turn the 2% fitting into a degenerate face.
+    for scale, offset in [(1, 0), (1, 0.75), (0.0001, 0.75)]:
         raw = (work / spec["input"]).read_bytes()
         length = struct.unpack_from("<I", raw, 12)[0]
         doc = json.loads(raw[20 : 20 + length])
-        doc["nodes"].append(dict(mesh=0, scale=[0.02] * 3, translation=[offset, offset, 0]))
+        doc["nodes"][0]["scale"] = [scale] * 3
+        doc["nodes"].append(dict(
+            mesh=0, scale=[0.02 * scale] * 3, translation=[offset * scale, offset * scale, 0]
+        ))
         doc["scenes"][0]["nodes"].append(1)
         (work / "pieces.glb").write_bytes(encode_glb(doc, raw[28 + length :]))
         fit = run("fit", "pieces.glb", *opts[2:], "--budget-only", "--brief")
         risks = fit["selected"]["decisions"]["visual_risks"]
-        assert [r["code"] for r in risks] == expected
+        assert fit["selected"]["actual"]["triangles"] == 2
+        assert [r["code"] for r in risks] == (["small_components"] if offset else [])
+        if offset:
+            evidence = risks[0]["evidence"]
+            assert evidence["basis"] == "source"
+            assert evidence["components"] == 2 and evidence["small_components"] == 1
     for fine in (False, True):
         # Broad two-tone boundary vs narrow strokes in both directions.
         def color(x, y):
