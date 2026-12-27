@@ -3,6 +3,8 @@ use super::*;
 use serde_json::{Value, json};
 use std::io::Read;
 
+mod project;
+
 // Dynamic tool arguments, unlike a derived named struct, would otherwise
 // silently take the last value of a repeated path, policy or budget.
 pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
@@ -112,10 +114,14 @@ pub(super) enum Tool {
     },
     /// Create an editable brc.json policy in this directory.
     Init,
-    /// Fit a trusted GLB or saved Blender frame to a project profile or target.
+    /// Fit a GLB, saved Blender frame or directory of static GLBs. Directories share one profile by default.
     Optimize {
-        #[arg(value_name = "FILE.glb|FILE.blend")]
+        #[arg(value_name = "FILE.glb|FILE.blend|DIR")]
         input: PathBuf,
+        /// Directory totals JSON (triangles, parts, texture_bytes, packet_bytes, optional path weights).
+        #[arg(long, value_name = "FILE")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        combined: Option<PathBuf>,
         /// Profile in brc.json (default: standard).
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -264,7 +270,7 @@ pub(super) fn optimize_capabilities() -> Value {
             (name, json!({"profile":profile,"fallback":fallback}))
         })
         .collect();
-    json!({"targets":targets,"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
+    json!({"directory":project::capabilities(),"targets":targets,"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
         "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference","multi_angle"]},
         "multi_angle":crate::scene::angles::policy(),
@@ -292,7 +298,7 @@ struct Policy {
     version: u32,
     profiles: BTreeMap<String, Budget>,
 }
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 struct Budget {
     triangles: u32,
@@ -307,6 +313,7 @@ struct Job {
     input: PathBuf,
     profile: Option<String>,
     target: Option<String>,
+    combined: Option<PathBuf>,
     #[serde(default)]
     plan: bool,
     #[serde(default)]
@@ -376,15 +383,38 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
     Ok((limits, policy))
 }
 
+impl Job {
+    fn fit(&self, input: &Path, budget: Budget) -> Result<Value> {
+        let mut spec = serde_json::to_value(budget)?;
+        spec["input"] = json!(input);
+        spec["plan"] = json!(self.op == "estimate" || self.plan);
+        spec["multi_angle"] = json!(self.multi_angle);
+        if let Some(path) = &self.reference {
+            spec["reference"] = json!(path);
+        }
+        serde_json::from_value::<fit::Fit>(spec)?.optimize(
+            self.brief,
+            self.fast,
+            self.target.as_deref() == Some("roblox-auto"),
+        )
+    }
+}
+
 fn policy(request: &Value) -> Result<Value> {
     ensure!(
         !request.as_object().unwrap().values().any(Value::is_null),
         "omit unused options instead of passing null"
     );
     let job: Job = serde_json::from_value(request.clone())?;
+    let directory = job.op == "optimize" && job.input.is_dir();
+    ensure!(
+        directory || job.combined.is_none(),
+        "combined requires optimize DIR"
+    );
+    if directory && Path::new("brc.json").symlink_metadata().is_ok() {
+        project::regular(Path::new("brc.json"))?;
+    }
     let (limits, policy) = resolve_policy(&job)?;
-    let mut spec = serde_json::to_value(limits)?;
-    spec["input"] = json!(job.input);
     let estimate = job.op == "estimate";
     ensure!(
         !estimate || !request.as_object().unwrap().contains_key("fast"),
@@ -394,22 +424,19 @@ fn policy(request: &Value) -> Result<Value> {
         !job.fast || job.reference.is_none(),
         "fast conflicts with reference. Remove --fast to score the supplied reference"
     );
-    spec["plan"] = json!(estimate || job.plan);
     ensure!(
         !estimate || request.get("multi_angle").is_none(),
         "multi_angle requires optimize"
     );
-    spec["multi_angle"] = json!(job.multi_angle);
-    if let Some(path) = job.reference {
-        spec["reference"] = json!(path)
-    }
     let auto = job.target.as_deref() == Some("roblox-auto");
     ensure!(
         !auto || !job.fast,
         "roblox-auto requires visual checks, omit fast or choose a fixed target"
     );
-    let mut result =
-        serde_json::from_value::<fit::Fit>(spec)?.optimize(job.brief, job.fast, auto)?;
+    if directory {
+        return project::run(&job, limits, policy);
+    }
+    let mut result = job.fit(&job.input, limits)?;
     if estimate {
         result["estimates"]=json!([256u64,128,64,32].map(|size|{
             let bytes=4*size*size;

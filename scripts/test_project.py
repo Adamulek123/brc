@@ -11,6 +11,112 @@ from pathlib import Path
 from test_kit import fixture, runner
 
 
+def check_directory(exe, work):
+    from test_pack import grid
+    from test_source import png, triangle
+
+    run = runner(exe, work)
+    args = ("optimize", "./assets", "--target", "roblox-mobile", "--brief")
+    assets = work / "assets"
+    assets.mkdir()
+    run(*args, "--plan", code=2)
+    assert run("--capabilities")["optimize"]["directory"]["max_models"] == 64
+    for name, color in [("c", 210), ("b", 50), ("a", 210)]:
+        folder = assets / name
+        folder.mkdir()
+        (folder / "tile.GLB").write_bytes(triangle())
+        (folder / "foo.png").write_bytes(png(color, 120, 80))
+    totals = work / "caps.json"
+    shared = (*args, "--combined", totals.name)
+    plan = run(*args, "--plan")
+    assert plan == run(*args, "--plan")
+    assert plan["actual"] is None and plan["gate_passed"] is None
+    assert plan["combined"] == plan["limits"] and plan["status"] == "planned"
+    a, b, c = plan["assets"]
+    assert [a["path"], b["path"], c["path"]] == ["a/tile.GLB", "b/tile.GLB", "c/tile.GLB"]
+    assert c["duplicate_of"] == a["path"] and "duplicate_of" not in b
+    assert a["source_sha256"] == b["source_sha256"]
+    assert a["external_images"] != b["external_images"]
+    for raw in ['{"parts":1,"parts":2}', '[]', '{}',
+                json.dumps(dict(plan["limits"], weights={"no.glb": 3})),
+                json.dumps(dict(plan["limits"], weights={a["path"]: 101}))]:
+        totals.write_text(raw)
+        run(*shared, "--plan", code=2)
+    run(*args, "--reference", "x.png", code=2)
+    run("optimize", a["input"], "--target", "roblox-mobile", "--combined", totals.name, code=2)
+    outside = work / "outside"
+    outside.mkdir()
+    for link in (assets / "link", work / "runs"):
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(outside), str(link))
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        try:
+            run(*args, "--plan", code=2)
+            assert not list(outside.iterdir())
+        finally:
+            if os.name == "nt":
+                link.rmdir()
+            else:
+                link.unlink()
+    assert not (work / "runs").exists()
+    result = run(*args)
+    assert result["fit_calls"] == 2 and result["summary"]["ready"] == 3
+    assert result["gate_passed"] and result["resource_passed"]
+    assert result["assets"][2]["reused_from"] == a["path"]
+    selected = [r["fit"]["selected"] for r in result["assets"]]
+    assert selected[0]["module"] == selected[2]["module"] != selected[1]["module"]
+    for item in selected[:2]:
+        run("verify", item["module"])
+    costs = result["actual"]
+    assert costs["triangles"] == costs["parts"] == 3
+    for name, key in [("texture_bytes", "texture_rgba_bytes"), ("packet_bytes", "packet_bytes")]:
+        assert costs[name] == sum(s["actual"][key] for s in selected)
+    totals.write_text(json.dumps(costs))
+    assert run(*shared)["actual"] == costs
+    # A smaller atlas can use shorter UV encodings even for a uniform map.
+    totals.write_text(json.dumps(dict(costs, packet_bytes=costs["packet_bytes"] - 1)))
+    smaller = run(*shared)
+    assert smaller["actual"]["packet_bytes"] < costs["packet_bytes"]
+    assert smaller["rounds"][0]["violations"] == ["packet_bytes"]
+    for field in costs:
+        cap = 0 if field == "packet_bytes" else costs[field] - 1
+        totals.write_text(json.dumps(dict(costs, **{field: cap})))
+        blocked = run(*shared, code=1)
+        assert not blocked["resource_passed"] and blocked["status"] == "blocked"
+        assert field in blocked["rounds"][0]["violations"]
+
+    (assets / "scene.blend").write_bytes(b"never launch Blender")
+    manual = run(*args, code=1)
+    assert manual["summary"]["manual_review"] == 1 and manual["actual"] is None
+    (assets / "a/foo.png").unlink()
+    (assets / "bad.glb").write_bytes(b"invalid")
+    (assets / "escape.glb").write_bytes(triangle().replace(b"foo.png", b"../.png"))
+    mixed = run(*args, code=2)
+    assert mixed["status"] == "blocked" and mixed["actual"] is None
+    assert mixed["summary"]["failed"] == 3 and mixed["summary"]["ready"] == 2
+
+    pair = work / "pair"
+    pair.mkdir()
+    for name in ("hero.glb", "prop.glb"):
+        (pair / name).write_bytes(grid(20))
+    totals.write_text(json.dumps(dict(plan["limits"], triangles=640, weights={"hero.glb": 3})))
+    policy = run("init")["policy"]
+    policy["profiles"]["standard"]["triangles"] = 750
+    (work / "brc.json").write_text(json.dumps(policy))
+    spec = dict(op="optimize", input="pair", profile="standard", combined=totals.name, fast=True)
+    draft = run("-", request=spec)
+    assert draft["gate_passed"] is None and draft["status"] == "draft"
+    assert draft["limits"]["triangles"] == 750 and draft["actual"]["triangles"] <= 640
+    assert len(draft["rounds"]) == 2 and draft["fit_calls"] == 3
+    assert [row["limits"]["triangles"] for row in draft["assets"]] == [480, 160]
+    for i in range(63):
+        (pair / f"{i}.glb").touch()
+    run("-", request=dict(spec, plan=True), code=2)
+
+
 def check_detail_targets(exe, work):
     run = runner(exe, work)
     fixture(work / "prop.glb")
@@ -293,7 +399,7 @@ def check(exe, work):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
-    for test in (check, check_mobile_target, check_blender_errors, check_detail_targets):
+    for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")
