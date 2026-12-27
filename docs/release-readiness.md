@@ -98,11 +98,10 @@ These archived Windows reports document intermediate builds. Use the [current sc
 
 | Experiment | Archived reports |
 |---|---|
-| Materials | [Screen](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-materials-windows.json) · [Close-ups](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-materials-details-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-materials-diagnostics-windows.json) |
-| Hollow glass | [Screen](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-vessels-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-vessels-diagnostics-windows.json) |
-| Patterned panels | [Close-ups](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-panels-details-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-panels-diagnostics-windows.json) |
-| Reflections | [Additional angles](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-reflections-angles-windows.json) · [Close-ups](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-reflections-details-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-reflections-diagnostics-windows.json) |
-| Glass interfaces | [Additional angles](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-interfaces-angles-windows.json) · [Lighting diagnostics](https://github.com/Adamulek123/brc/blob/987d07ccec741538d54a776eba43a041e7f3e3e1/docs/measurements/visual-interfaces-diagnostics-windows.json) |
+| Hollow glass | Ray depth [before](measurements/visual-depth-before-windows.json) and [after](measurements/visual-depth-windows.json) the vessel change |
+| Patterned panels | [Lighting screen](measurements/visual-panels-windows.json) |
+| Reflections | Noise controls on [GPU](measurements/visual-reflections-noise-windows.json) and [CPU](measurements/visual-reflections-noise-cpu-windows.json) |
+| Glass interfaces | [Lighting screen](measurements/visual-interfaces-windows.json) · [Close-ups](measurements/visual-interfaces-details-windows.json) · [Material layers](measurements/visual-interfaces-layers-windows.json) |
 
 ## Earlier Windows alpha candidate
 
