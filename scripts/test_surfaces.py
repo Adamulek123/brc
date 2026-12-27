@@ -33,6 +33,29 @@ def fetch():
     return list(manifest["models"])
 
 
+def render_views(folder, source, models, log):
+    with (folder / log).open("wb") as stream:
+        subprocess.run(
+            [
+                os.environ.get("BLENDER", "blender"),
+                "-b",
+                "--factory-startup",
+                "--disable-autoexec",
+                "--python-exit-code",
+                "1",
+                "--python",
+                "blender/surface_views.py",
+                "--",
+                str(folder.resolve()),
+                str(source.resolve()),
+                *models,
+            ],
+            check=True,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+        )
+
+
 def check(args):
     names = fetch()
     out = Path("runs") / args.name
@@ -73,26 +96,7 @@ def check(args):
                 name, "requires translation" if blockers else "native", flush=True
             )
     if args.views:
-        with (out / "views.log").open("wb") as stream:
-            subprocess.run(
-                [
-                    os.environ.get("BLENDER", "blender"),
-                    "-b",
-                    "--factory-startup",
-                    "--disable-autoexec",
-                    "--python-exit-code",
-                    "1",
-                    "--python",
-                    "blender/surface_views.py",
-                    "--",
-                    str(out.resolve()),
-                    str(cache.resolve()),
-                    *names,
-                ],
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-                check=True,
-            )
+        render_views(out, cache, names, "views.log")
         for name in names:
             cameras = json.loads((out / f"{name}-cameras.json").read_bytes())
             assert len(cameras) == len({tuple(map(tuple, m)) for m in cameras}) == 3, name

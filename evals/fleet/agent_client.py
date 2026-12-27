@@ -21,6 +21,30 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def snapshot(folder):
+    return {f.relative_to(folder).as_posix(): digest(f) for f in folder.rglob("*")
+            if f.is_file() and not f.is_symlink()}
+
+
+def brc(exe, cwd, *args):
+    process = subprocess.run([exe, *args, "--json"], cwd=cwd, capture_output=True, timeout=360)
+    reply = json.loads(process.stdout)
+    if process.returncode != reply["exit"]:
+        raise ValueError("BRC exit disagreement")
+    return reply
+
+
+def verify(exe, project, path, expected=None):
+    if not path.resolve().is_relative_to(project.resolve()):
+        raise ValueError("Artifact outside project")
+    args = ["--sha256", expected] if expected else []
+    return brc(exe, project, "verify", path.relative_to(project), *args)
+
+
 def client(model):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", model):
         raise ValueError("Invalid model")

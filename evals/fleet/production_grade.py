@@ -9,24 +9,9 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from agent_client import digest, save
+from agent_client import brc, digest, save, verify
 from execution import session_timings
 from production import DEFAULT_CASES, LIMITS, ROOT, TASKS, prepare, read
-
-
-def brc(exe, cwd, *args):
-    process = subprocess.run([exe, *args, "--json"], cwd=cwd, capture_output=True, timeout=360)
-    reply = json.loads(process.stdout)
-    if process.returncode != reply["exit"]:
-        raise ValueError("BRC exit disagreement")
-    return reply
-
-
-def verify(exe, project, path, expected=None):
-    if not path.resolve().is_relative_to(project.resolve()):
-        raise ValueError("Artifact outside project")
-    args = ["--sha256", expected] if expected else []
-    return brc(exe, project, "verify", path.relative_to(project), *args)
 
 
 def vendor_search(exe, vendor, blender):

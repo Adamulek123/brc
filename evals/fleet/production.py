@@ -9,18 +9,8 @@ import shutil
 import subprocess
 import time
 
-from agent_client import HERE, ROOT, client, digest, save
+from agent_client import HERE, ROOT, client, digest, read, save, snapshot
 from worker_slots import NORMAL_LIMIT, STRESS_LIMIT, worker_slot
-
-
-def read(path):
-    return json.loads(path.read_bytes())
-
-
-def snapshot(folder):
-    return {f.relative_to(folder).as_posix(): digest(f) for f in folder.rglob("*")
-            if f.is_file() and not f.is_symlink()}
-
 
 
 TASKS = read(HERE / "production.json")

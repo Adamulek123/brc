@@ -7,6 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from test_source import encode_glb
+
 
 def fixture(path, alpha=False, black=False):
     vertices = [0, 0, 0, 1, 0, 0, 0, 1, 0]
@@ -46,20 +48,7 @@ def fixture(path, alpha=False, black=False):
             {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}}
         ]
         scene["meshes"][0]["primitives"][0]["material"] = 0
-    write_glb(path, scene, binary)
-
-
-def write_glb(path, scene, binary):
-    raw = json.dumps(scene).encode()
-    raw += b" " * (-len(raw) % 4)
-    path.write_bytes(
-        struct.pack(
-            "<4sIII4s", b"glTF", 2, 28 + len(raw) + len(binary), len(raw), b"JSON"
-        )
-        + raw
-        + struct.pack("<I4s", len(binary), b"BIN\0")
-        + binary
-    )
+    path.write_bytes(encode_glb(scene, binary))
 
 
 def runner(exe, work):
