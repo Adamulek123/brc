@@ -15,6 +15,17 @@ from production import check_guides, config_args, context_checks, prepare
 from production_grade import bound_review, checks_for, delivery_warning, friction, modules, native_results, profile_calls, same_motion, trace, vendor_winner
 
 
+def log_items(case, turn, *items):
+    events = [json.dumps(dict(type="item.completed", item=i)) for i in items]
+    (case / f"{turn}.jsonl").write_text("\n".join(events), encoding="utf-8")
+
+
+def optimize(path, profile):
+    return dict(type="mcp_tool_call", server="brc", tool="brc_optimize", status="completed",
+                arguments=dict(input=path, profile=profile),
+                result=dict(structured_content=dict(exit=0, result=dict(gate_passed=True))))
+
+
 class ProductionTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "live eval uses Windows named mutexes")
     def test_worker_limit_spans_processes_and_recovers_after_exit(self):
@@ -135,6 +146,49 @@ with worker_slot(pool=sys.argv[1]) as slot:
             self.assertEqual(first["execution"]["shell_waits"], 0)
             self.assertEqual(second["after_output_seconds"], 61)
             self.assertIsNone(trace(case)[0]["execution"])
+            file.write_text("\n".join(map(json.dumps, [metadata, stop, start, stop])), encoding="utf-8")
+            first, second = trace(case, case)
+            self.assertIsNone(first["execution"])
+            self.assertEqual(second["execution"]["shell_waits"], 0)
+            for bad in (dict(payload=None), dict(type="event_msg", payload=None),
+                        dict(type="event_msg", payload=dict(type="item_completed", item=None))):
+                with self.subTest(bad=bad):
+                    records = [bad] if "type" not in bad else [metadata, start, bad, stop]
+                    file.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+                    first, second = trace(case, case)
+                    self.assertIsNone(first["execution"])
+                    self.assertEqual(first["friction"]["provider_capacity"], 1)
+
+    def test_qa_counts_distinct_successful_review_views(self):
+        from unittest.mock import patch
+
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            case = Path(tmp) / "qa"
+            folder = case / "project/delivery/review"
+            folder.mkdir(parents=True)
+            for name in ("1.png", "2.png"):
+                (folder / name).touch()
+            save(case / "context-check.json", dict(catalog_present=True, expected_skill=True,
+                                                   no_preflight=True, project_guidance=True))
+            for turn in (1, 2):
+                save(case / f"{turn}.stats.json", dict(thread="same"))
+            save(case / "before.json", {})
+            save(case / "1.snapshot.json", {})
+            save(case / "2.snapshot.json", {"pickup/Scene.rbxmx": "approved"})
+            one = dict(type="mcp_tool_call", tool="view_image", status="completed",
+                       arguments=dict(path="delivery/review/1.png"))
+            two = dict(one, arguments=dict(path=str(folder / "2.png")))
+            log_items(case, 1, dict(one, status="failed"), dict(two, error="denied"))
+            log_items(case, 2, one, dict(one, arguments=dict(path=str(folder / "1.png"))),
+                      dict(two, status="failed"), dict(two, arguments=dict(path="unrelated.png")))
+            with patch("production_grade.verify", return_value=dict(exit=0, result={})), patch(
+                "production_grade.bound_review", return_value=True
+            ):
+                self.assertEqual([x["review_images"] for x in trace(case)], [0, 1])
+                self.assertFalse(checks_for(case.parent, "qa")["inspected"])
+                log_items(case, 2, one, two)
+                self.assertTrue(all(checks_for(case.parent, "qa").values()))
 
     def test_context_retains_user_catalog_and_project_guidance(self):
         content = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
@@ -183,6 +237,16 @@ with worker_slot(pool=sys.argv[1]) as slot:
             self.assertFalse(same_motion({**other, **change}, target))
         target["maps"]["color"]["size"] = 2
         self.assertFalse(same_motion(other, target))
+
+    def test_bad_motion_xml_is_a_case_error(self):
+        from production_grade import packet
+
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            module = Path(tmp) / "Scene.rbxmx"
+            module.write_text('<roblox><string name="Value">')
+            with self.assertRaises(ValueError):
+                packet(module)
 
     def test_qa_evidence_requires_the_right_images_and_packet(self):
         OUT.mkdir(exist_ok=True, parents=True)
@@ -248,9 +312,11 @@ with worker_slot(pool=sys.argv[1]) as slot:
             case.mkdir()
             save(case / "context-check.json", dict(catalog_present=True, expected_skill=True,
                                                     no_preflight=True, project_guidance=True))
-            save(case / "before.json", {})
+            old = {"runs/approved/Scene.rbxmx": "stale"}
+            save(case / "before.json", old)
+            stage = old.copy()
             for turn in (1, 2):
-                stage = {}
+                stage = modules(stage, "runs")
                 for name in ("bar_chair_round_01", "vase", "cake"):
                     (ref / "art drop" / (name + ".glb")).touch()
                     module = ref / f"{turn}-{name}.rbxmx"
@@ -259,11 +325,19 @@ with worker_slot(pool=sys.argv[1]) as slot:
                     save(ref / f"{turn}-{name}.json", dict(exit=0, result=dict(
                         selected=selected, gate_passed=True, visual="coverage_control")))
                     stage["review/" + module.name] = digest(module)
+                    stage["runs/" + module.name] = digest(module)
                 save(case / f"{turn}.stats.json", dict(thread="same"))
                 save(case / f"{turn}.snapshot.json", stage)
-            calls = [dict(optimize=[dict(exit=0, plan=False)])]
-            with patch("production_grade.trace", return_value=calls), patch("production_grade.verify", return_value={"exit": 0}):
+            log_items(case, 1, optimize("art drop/vase.glb", "patio"))
+            log_items(case, 2)
+            with patch("production_grade.verify", return_value={"exit": 0}):
                 self.assertTrue(all(checks_for(root, "review").values()))
+                first = json.loads((case / "1.snapshot.json").read_bytes())
+                save(case / "1.snapshot.json", {**old, **modules(first, "review")})
+                self.assertFalse(checks_for(root, "review")["retained"])
+                save(case / "1.snapshot.json", first)
+                log_items(case, 1, optimize("other.glb", "patio"))
+                self.assertFalse(checks_for(root, "review")["mcp"])
                 stage.pop("review/2-bar_chair_round_01.rbxmx")
                 save(case / "2.snapshot.json", stage)
                 self.assertFalse(checks_for(root, "review")["review2"])
@@ -285,15 +359,29 @@ with worker_slot(pool=sys.argv[1]) as slot:
             save(case / "before.json", {})
             for turn in (1, 2):
                 save(case / f"{turn}.stats.json", dict(thread="same"))
-            save(case / "1.snapshot.json", {"review/a.rbxmx": "approved"})
-            with patch("production_grade.trace", return_value=[dict(mcp=True)]), patch(
-                "production_grade.expected", side_effect=lambda _, name: "approved" if name == "1-a.json" else None
-            ):
-                save(case / "2.snapshot.json", {})
+            delivery = {"review/a.rbxmx": "approved"}
+            kept = {"runs/a/Scene.rbxmx": "approved"}
+            call = optimize(r".\inbox\a.glb", "field")
+            log_items(case, 1, call)
+            log_items(case, 2)
+            save(case / "1.snapshot.json", {**delivery, **kept})
+            save(case / "2.snapshot.json", kept)
+            with patch("production_grade.expected", side_effect=lambda _, name: "approved" if name == "1-a.json" else None):
                 self.assertTrue(all(checks_for(root, "dispatch").values()))
+                for bad in (dict(call, tool="brc_timeline", status="failed", result=None),
+                            dict(call, status="failed"), dict(call, result=None), optimize("other.glb", "field"),
+                            optimize("inbox/a.glb", "other")):
+                    log_items(case, 1, bad)
+                    self.assertFalse(checks_for(root, "dispatch")["mcp"])
+                log_items(case, 1, call)
+                save(case / "1.snapshot.json", delivery)
+                self.assertFalse(checks_for(root, "dispatch")["retained"])
+                save(case / "1.snapshot.json", {**delivery, **kept})
+                save(case / "2.snapshot.json", {})
+                self.assertFalse(checks_for(root, "dispatch")["retained"])
                 for path in ("review/a.rbxmx", "review/a.RBXMX", "Review/a.rbxmx", "review/a.glb"):
                     with self.subTest(path=path):
-                        save(case / "2.snapshot.json", {path: "approved"})
+                        save(case / "2.snapshot.json", {**kept, path: "approved"})
                         self.assertFalse(checks_for(root, "dispatch")["review2"])
 
     def test_native_results_require_an_actual_tool_reply(self):
@@ -316,6 +404,13 @@ with worker_slot(pool=sys.argv[1]) as slot:
         rows = native_results(events)
         quoted = shell(r"& 'C:\Program Files\brc.exe' handoff manifest.json --json", audit, 1)
         self.assertEqual(native_results([quoted]), rows[:1])
+        wrapper = r'"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "{}"'
+        wrapped = wrapper.format(quoted["command"])
+        self.assertEqual(native_results([shell(wrapped, audit, 1)]), rows[:1])
+        for bad in ("echo brc handoff", "brc handoff --help", "brc handoff; cat cached.json"):
+            self.assertFalse(native_results([shell(wrapper.format(bad), audit)]))
+        self.assertFalse(native_results([shell("echo -Command brc handoff", audit)]))
+        self.assertFalse(native_results([shell("echo C:/tools/pwsh -Command brc handoff", audit)]))
         self.assertEqual([(r["tool"], r["route"]) for r in rows],
                          [("handoff", "cli"), ("pack_diff", "cli"), ("timeline", "mcp")])
         self.assertTrue(rows[0]["saved_verdicts"])

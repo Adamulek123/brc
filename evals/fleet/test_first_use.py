@@ -7,7 +7,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from compare_first import compare, paired
-from first_grade import costs, grade, matched_review, placement_check, reported, scoring_method, unscored, worker_verified
+from first_grade import costs, grade, matched_review, placement_check, reported, review, scoring_method, unscored, worker_verified
 from first_use import BOUNDARY, BRIEFS, OUT, digest, save
 
 
@@ -54,6 +54,49 @@ class FirstUseTests(unittest.TestCase):
         measured = costs(dict(triangles=[120, 55], mesh_parts_by_lod=[2, 2], collision_boxes=3,
                               texture_rgba_bytes=700, packet_bytes=999))
         self.assertEqual(measured, [120, 5, 700, 999])
+
+    def test_handoff_requires_worker_verdicts_and_measured_costs(self):
+        OUT.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            case = Path(tmp)
+            project = case / "project"
+            project.mkdir()
+            damaged, approved = project / "drop-01.rbxmx", project / "drop-02.rbxmx"
+            damaged.write_bytes(b"bad")
+            approved.write_bytes(b"good")
+            save(case / "session.json", {})
+            save(case / "before.json", {p.name: digest(p) for p in (damaged, approved)})
+            good = dict(exit=0, result=dict(packet_valid=True, module_sha256=digest(approved),
+                        triangles=[321], mesh_parts_by_lod=[6], texture_rgba_bytes=1234, packet_bytes=876))
+            bad = dict(exit=2, error="unterminated chunk")
+            save(case / "setup-check.json", good)
+            answer = "Reject drop-01.rbxmx (unterminated chunk). Use drop-02.rbxmx."
+            costs = " 321 triangles, 6 parts, 1,234 decoded bytes, 876 packet bytes."
+
+            def command(text, reply):
+                return dict(type="command_execution", id=text, command=text,
+                            exit_code=reply["exit"], aggregated_output=json.dumps(reply))
+
+            def run(text, *items):
+                (case / "answer.md").write_text(text)
+                events = [json.dumps(dict(type="item.completed", item=i)) for i in items]
+                (case / "events.jsonl").write_text("\n".join(events))
+                with patch("first_grade.verify", side_effect=lambda _, p, f, sha: good if f == approved else bad):
+                    return review(None, case, "handoff", BRIEFS["handoff"])
+
+            one = command("brc.exe verify drop-01.rbxmx --json", bad)
+            two = command("brc.exe verify drop-02.rbxmx --json", good)
+            echo = command("echo brc.exe drop-01.rbxmx drop-02.rbxmx", bad)
+            result = run(answer, echo)
+            self.assertTrue(result["checks"]["handoff"])
+            self.assertFalse(result["task_pass"])
+            self.assertFalse(result["checks"]["used_brc"])
+            self.assertFalse(run(answer + costs, echo, two)["task_pass"])
+            self.assertFalse(run(answer + costs, one, echo)["task_pass"])
+            self.assertFalse(run(answer, one, two)["task_pass"])
+            self.assertFalse(run(answer + costs, command(one["command"], dict(exit=2, error="missing")), two)["task_pass"])
+            self.assertTrue(run(answer + costs, one, two)["task_pass"])
+            self.assertTrue(run(answer + costs, dict(one, exit_code=1), two)["task_pass"])
 
     def test_numbers_are_whole(self):
         hits = reported("1,234 triangles and 200 bytes", [1234, 2, 20, 200])

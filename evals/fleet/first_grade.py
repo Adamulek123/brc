@@ -2,7 +2,6 @@
 import argparse
 import json
 import math
-import shlex
 from pathlib import Path
 import re
 import subprocess
@@ -11,6 +10,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from first_use import BRIEFS, COSTS, ROOT, brc, copy_inputs, digest, save
+
+from execution import direct_brc
 
 # Leave fleet test discovery ahead of the checkout's separate test_production.
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -67,36 +68,27 @@ def intact_images(folder, images):
                and digest(folder / name) == sha for name, sha in images.items())
 
 
-def worker_verified(call, project, module, sha):
-    """Credit a direct verification only when the returned module digest agrees."""
-    if type(call.get("exit_code")) is not int or call["exit_code"] != 0:
+def worker_verified(call, project, module, sha, *, damaged=False):
+    """Bind a direct verify reply to the requested file and expected verdict."""
+    code = 2 if damaged else 0
+    # PowerShell can collapse a failing native exit to 1. Require the exact JSON code below.
+    if type(call.get("exit_code")) is not int or call["exit_code"] not in ((1, 2) if damaged else (0,)):
         return False
-    command = call["command"].strip()
-    if re.search(r"[;|\r\n<>$()#\x60]", command):
-        return False
-    if " -Command " in command:
-        shell, command = command.split(" -Command ", 1)
-        if not re.fullmatch(r'(?i)"?(?:[^"&]*[\\/])?(?:powershell|pwsh)(?:\.exe)?"?(?: -NoProfile)?', shell):
-            return False
-        if len(command) >= 2 and command[0] == command[-1] and command[0] in "'\"":
-            command = command[1:-1]
-    command = command.removeprefix("&").strip()
-    if "&" in command:
-        return False
+    args = direct_brc(call["command"])
     try:
-        args = [v.strip("'\"") for v in shlex.split(command, posix=False)]
-        if len(args) < 3 or Path(args[0].replace("\\", "/")).name.lower() not in ("brc", "brc.exe"):
+        if len(args) < 2 or args[0] != "verify" or (project / args[1].replace("\\", "/")).resolve() != module.resolve():
             return False
-        if args[1] != "verify" or (project / args[2].replace("\\", "/")).resolve() != module.resolve():
-            return False
-        flags = args[3:]
+        flags = args[2:]
         if "--json" in flags:
             flags.remove("--json")
         if flags and flags != ["--sha256", sha]:
             return False
         reply = json.loads(call["aggregated_output"])
-        return (type(reply["exit"]) is int and reply["exit"] == 0 and reply["result"]["packet_valid"] is True
-                and reply["result"]["module_sha256"] == sha)
+        if type(reply["exit"]) is not int or reply["exit"] != code:
+            return False
+        if damaged:
+            return isinstance(reply["error"], str) and "unterminated chunk" in reply["error"].lower()
+        return reply["result"]["packet_valid"] is True and reply["result"]["module_sha256"] == sha
     except (ValueError, KeyError, TypeError, OSError):
         return False
 
@@ -219,7 +211,7 @@ def review(exe, case, name, task):
     items = [e["item"] for e in map(json.loads, (case / "events.jsonl").read_bytes().splitlines())
              if e["type"] == "item.completed"]
     calls = [i for i in items if i["type"] == "command_execution"]
-    checks = {"inputs_intact": not changed, "used_brc": any("brc.exe" in c["command"].lower() for c in calls)}
+    checks = {"inputs_intact": not changed, "used_brc": any(direct_brc(c["command"]) for c in calls)}
     result = dict(session=read(case / "session.json"), checks=checks, changed=changed)
     result["image_calls"] = sum(i.get("tool") == "view_image" for i in items)
     result["steps"] = [{"id": c["id"], "exit": c.get("exit_code"),
@@ -234,12 +226,13 @@ def review(exe, case, name, task):
         good = [k for k, v in reports.items() if v["exit"] == 0 and v["result"]["packet_valid"]]
         checks["handoff"] = (good == ["drop-02.rbxmx"]
                              and reports.get("drop-01.rbxmx", {}).get("exit") == 2)
-        checks["both_examined"] = all(any(p.name in c["command"] for c in calls) for p in modules)
         checks["identified_both"] = all(p.name in answer for p in modules) and "unterminated chunk" in answer.lower()
         if checks["handoff"]:
             result["actual"] = costs(reports["drop-02.rbxmx"]["result"])
-            result["verified_by_worker"] = any(
+            result["verified_by_worker"] = checks["worker_verified"] = any(
                 worker_verified(c, project, project / "drop-02.rbxmx", expected) for c in calls)
+            checks["both_examined"] = checks["worker_verified"] and any(
+                worker_verified(c, project, project / "drop-01.rbxmx", expected, damaged=True) for c in calls)
     else:
         fits = [read(f) for f in project.glob("runs/*/manifest.json")]
         trials = [r for r in fits if (r.get("resources") or {}).get("actual")]
@@ -295,6 +288,8 @@ def review(exe, case, name, task):
                             result["method"] = scoring_method(m["comparison"])
     if "actual" in result:
         result["reported_numbers"] = reported(answer, result["actual"])
+        if name == "handoff":
+            checks["reported_costs"] = all(result["reported_numbers"].values())
     if (checks["inputs_intact"] and result.get("module") and checks.get("verified")
             and (case / "independent.json").is_file()):
         proof = independent_proof(case, project / result["module"], initial[task["files"][0]],
