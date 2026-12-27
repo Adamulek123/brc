@@ -146,22 +146,53 @@ local function update(state, position)
         end
         state.projectedPiece = nil
     end
+    local radius = state.distance
+    local mixed = state.stats.farParts > 0 and state.stats.farParts < #state.switches
+    local reuse, mark, anchor
+    if eligible and mixed and #state.switches >= 64 then
+        -- Only build a mask on short steps through mixed detail. Keep squared
+        -- distances around the cutoffs in the normal float32 range.
+        if state.anchor and (position - state.anchor).Magnitude <= radius * 0.2 then
+            reuse, anchor = state.stable, state.anchor
+        elseif radius >= 1e-18 and radius <= 1e18
+            and (position - state.lastPosition).Magnitude <= radius * 0.1 then
+            mark, anchor = state.stable or table.create(#state.switches), position
+        end
+    end
     -- A failed swap can leave only some pieces updated. Retry even at the old position.
     state.lastPosition = nil
+    state.anchor = nil
     local scan = (state.scan or 0) + 1
     state.scan = scan
     local pendingCount, transition = 0, nil
     local countOnly = false
     local distant = 0
-    for _, piece in state.switches do
+    for i, piece in state.switches do
         local active = piece.pendingPosition
         if active then
             if active == position then countOnly = true end
             pendingCount += 1
+            mark = nil -- A nested scan cannot certify a pending swap.
+        elseif reuse and reuse[i] then
+            if piece.far then distant += 1 end
+            continue
         end
         -- Retain the current detail across a ten percent hysteresis band.
-        local limit = state.distance * (piece.far and 0.9 or 1)
-        local far = (piece.pivot.Position - position).Magnitude > limit
+        local limit = radius * (piece.far and 0.9 or 1)
+        local pivot = piece.position
+        if not pivot then
+            pivot = piece.pivot.Position
+            -- A late camera can also benefit from caching static positions
+            -- when mixed detail keeps us off the bounds path.
+            if mixed and not state.bounds then
+                piece.position = pivot
+            end
+        end
+        local gap = (pivot - position).Magnitude
+        local far = gap > limit
+        -- Within 0.2 radii of the anchor these stay below 1 or above 0.9,
+        -- with 0.05 left over for rounding. Recheck the entire band exactly.
+        if mark then mark[i] = gap < radius * 0.75 or gap > radius * 1.15 end
         if piece.far ~= far then
             if active then
                 -- Nested scans still report their own detail for a pending swap.
@@ -169,6 +200,9 @@ local function update(state, position)
                 piece.far = far
             elseif not countOnly then
                 display(state, piece, far, position)
+                -- Even a projected callback advances the scan. Visit every
+                -- remaining piece in order if another update intervened.
+                if state.scan ~= scan then reuse, mark = nil, nil end
             end
             -- A synchronous callback may have cached a position before this swap finished.
             state.lastPosition = nil
@@ -189,6 +223,7 @@ local function update(state, position)
     state.projectedPiece = nil
     if state.scan == scan then
         state.lastPosition = position
+        if mark or reuse then state.anchor, state.stable = anchor, mark or reuse end
     else
         -- A nested update could have changed earlier pieces. Neither position is current.
         distant = 0
@@ -301,7 +336,8 @@ local function build(state, options)
                     end
                     table.insert(state.switches, piece)
                     if state.lastPosition then
-                        far = (pivot.Position - state.lastPosition).Magnitude > state.distance
+                        piece.position = pivot.Position
+                        far = (piece.position - state.lastPosition).Magnitude > state.distance
                         if far then distant += 1 end
                     end
                 end
