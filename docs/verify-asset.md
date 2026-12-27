@@ -50,17 +50,18 @@ Read one JSON object from stdout. Its `exit` matches the process status.
 
 | Exit | Meaning | Agent action |
 |---|---|---|
-| 0 | All five views passed | Check remaining material, budget and client requirements. |
-| 1 | At least one measured miss | Inspect the worst view and the corresponding strip. Keep the failure evidence when trying another fit. |
+| 0 | All five views passed, plus all six lighting comparisons if requested | Check remaining material, budget and client requirements. |
+| 1 | At least one measured miss | Inspect the failed strip or the source and module images for the failed lighting view. Keep the failure evidence when trying another fit. |
 | 2 | Invalid input, unsupported data, changed evidence or execution error | Read `error` and correct the cause. Never count this as a visual score. |
 
-`result.status` gives the first failed check in order, or `passed`. The arrays follow `result.directions` and use the same order as the numbered images.
+`result.status` gives the first failed check in order, or `passed`. The geometry and base-color arrays follow `result.directions` in numbered image order. With `--lit`, read the angle and light scale from each entry in `result.lit.views`.
 
 | Status | Measurement | Requirement in every view |
 |---|---|---|
 | `silhouette` | `views` from the independent geometry rasterizer | IoU ≥ 0.95 |
 | `color_coverage` | `base_color.ious` from the depth-tested color rasterizer | IoU ≥ 0.95 |
 | `color` | `base_color.colors` from overlapping foreground pixels | mean absolute sRGB error ≤ 0.06 |
+| `lighting` (with `--lit`) | `lit.views` from Cycles | IoU ≥ 0.95 and color error ≤ 0.06 |
 
 Use `min_silhouette_iou`, `min_color_iou` and `max_color_mae` to compare attempts. Low coverage can reveal missing geometry. High coverage with a color miss points toward UVs, the atlas or material conversion. `source_triangles` counts faces after Blender import, which may discard duplicates. `actual` reports the packed finest-level triangle count, decoded RGBA map bytes and serialized packet size. These counts exclude client overhead.
 

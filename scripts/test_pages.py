@@ -1,6 +1,7 @@
 """Offline evidence checks for the showcase, README and portable review."""
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from unittest.mock import patch
 import readme_chart
 import readme_grid
 import showcase_page as page
+from test_source import png
 
 
 class Pages(unittest.TestCase):
@@ -84,7 +86,7 @@ class Pages(unittest.TestCase):
             root = Path(work)
             cases = []
             frames = {}
-            for name, first in (("relative", None), ("absolute", 0)):
+            for name, first in (("relative", None), ("absolute", 0), ("both", 12)):
                 cases.append({
                     "case": name,
                     "first_failure": first,
@@ -93,9 +95,9 @@ class Pages(unittest.TestCase):
                     "worst": {},
                 })
                 (root / name).mkdir()
-                for frame in (0, 7):
+                for frame in (0, 7, 12):
                     frames[f"{name}/{frame}"] = {}
-                    (root / name / f"{frame}-compare.png").touch()
+                    (root / name / f"{frame}-compare.png").write_bytes(png(1, 2, 3))
             report = {"backend": "cpu", "cases": cases}
             (root / "report.json").write_text(json.dumps(report))
             (root / "scores.json").write_text(json.dumps({"frames": frames}))
@@ -103,7 +105,76 @@ class Pages(unittest.TestCase):
             subprocess.run([sys.executable, script, root], check=True)
             html = (root / "review.html").read_text(encoding="utf-8")
             items, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
-            self.assertEqual([item["first"] for item in items], [7, 0])
+            self.assertEqual([item["first"] for item in items], [7, 0, 7])
+
+    def test_portable_review_rejects_missing_or_empty_images(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            case = {"case": "missing", "status": "PASS", "first_failure": None, "worst": {}}
+            report = {"backend": "cpu", "cases": [case]}
+            (root / "report.json").write_text(json.dumps(report))
+            (root / "missing").mkdir()
+            (root / "missing/0-compare.png").touch()
+            for key, error in (
+                ("other/0", "No scored frames for missing"),
+                ("missing/0", "Empty comparison image for missing"),
+            ):
+                with self.subTest(key=key):
+                    (root / "scores.json").write_text(json.dumps({"frames": {key: {}}}))
+                    result = subprocess.run(
+                        [sys.executable, page.ROOT / "scripts/review.py", root],
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                    self.assertFalse((root / "review.html").exists())
+
+    def test_portable_review_rejects_partial_scores(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "case").mkdir()
+            (root / "case/0-compare.png").write_bytes(png(1, 2, 3))
+            (root / "scores.json").write_text(json.dumps({"frames": {"case/0": {}}}))
+            for fields in ({"first_failure": 7}, {"regressions": [7]},
+                           {"relative_motion": {"0": None, "7": 0.02}}):
+                with self.subTest(fields=fields):
+                    case = {"case": "case", "status": "FAIL", "first_failure": None,
+                            "worst": {}, **fields}
+                    report = {"backend": "cpu", "cases": [case]}
+                    (root / "report.json").write_text(json.dumps(report))
+                    result = subprocess.run(
+                        [sys.executable, page.ROOT / "scripts/review.py", root],
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Incomplete scores for case", result.stderr)
+                    self.assertFalse((root / "review.html").exists())
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node to run the report viewer")
+    def test_report_opens_earliest_mismatch(self):
+        template = (page.ROOT / "report.html").read_text(encoding="utf-8")
+        script = template.split("<script>")[1].split("</script>")[0]
+        metrics = {"iou": 1, "color": 0, "motion": 0}
+        frames = {f"test/{n}": {"metrics": metrics} for n in (12, 0, 7)}
+        case = {"case": "test", "status": "REGRESSION", "first_failure": 7, "regressions": [12]}
+        report = {"cases": [case], "limits": metrics}
+        # Run the embedded script with just the DOM methods it uses on startup.
+        dom = """
+        const nodes = {};
+        const document = {
+          getElementById: id => nodes[id] ??= {append() {}},
+          createElement: () => ({append() {}}),
+          querySelector: () => ({append() {}}),
+          querySelectorAll: () => [],
+        };
+        """
+        script = script.replace("/*REPORT*/", json.dumps(report)).replace(
+            "/*FRAMES*/", json.dumps(frames)
+        )
+        result = subprocess.check_output(
+            ["node", "-"], input=dom + script + "\nconsole.log(nodes.image.src)", encoding="utf-8"
+        )
+        self.assertEqual(result.strip(), "test/7-compare.png")
 
 
 if __name__ == "__main__":

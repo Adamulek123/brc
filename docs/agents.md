@@ -30,11 +30,15 @@ The source checkout and offline kit both include [skills/brc/SKILL.md](../skills
 ```jsonl
 {"op":"optimize","input":"prop.glb","target":"roblox-mobile","plan":true}
 {"op":"optimize","input":"prop.glb","target":"roblox-mobile","brief":true}
-{"fit":{"input":"prop.glb","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12,"plan":true}}
-{"fit":{"input":"prop.glb","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12},"brief":true}
+{"fit":{"input":"prop.glb","adaptive":true,"coverage_control":true,"triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12,"plan":true}}
+{"fit":{"input":"prop.glb","adaptive":true,"coverage_control":true,"triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12},"brief":true}
 ```
 
+The last two requests match the [explicit GLB fit](fit-glb.md) example. Keep the chosen comparison method and limits in both requests.
+
 In fit replies, exit 0 covers both plans and successful builds. A plan has no selection. A measured rejection is exit 1. Exit 2 requires correction. Stop on errors and inspect any partial evidence. In other requests use `check:true` for preflight where supported. The CLI exposes `--check` and `--brief`. Worker requests keep these controls on the outer object.
+
+Save replies for `brc explain` as UTF-8 without a byte order mark. In Windows PowerShell 5.1, `>` writes UTF-16 and `Set-Content -Encoding utf8` adds a byte order mark. For a single JSON line in `$raw`, use `[IO.File]::WriteAllText((Join-Path $PWD 'fit.json'), $raw, [Text.UTF8Encoding]::new($false))`.
 
 ### Reuse a release worker from Node
 

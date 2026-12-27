@@ -12,7 +12,9 @@ brc optimize prop.glb --target roblox-mobile --json
 
 BRC uses the standard profile in the current folder's `brc.json`. Without that file the example limits are 6,000 triangles, 24 mesh parts, 1,310,720 decoded texture bytes and 3,200,000 packet bytes. Check `result.policy.source` and `result.limits`.
 
-For a named [project budget](project.md), replace the target with `--profile NAME`. Use [fit](fit-glb.md) for explicit caps. Add `--plan` to check the budget without building or `--fast` for a draft that skips visual checks.
+For a named [project budget](project.md), replace the target with `--profile NAME`. Use [fit](fit-glb.md) for explicit caps. Add `--plan` to check the budget without building.
+
+For an unchecked draft, add `--fast` to the mobile command. It keeps every cap and skips visual checks, adaptive GLB layout and normal transfer. A successful draft has a null `gate_passed`.
 
 ## Check the result
 

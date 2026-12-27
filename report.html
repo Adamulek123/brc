@@ -48,7 +48,8 @@ function select(c){
   keys=Object.keys(frames).filter(k=>k.startsWith(c.case+'/')).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
   el('play').disabled=keys.length<2;
   el('frame').max=keys.length-1;
-  el('frame').value=Math.max(0,keys.indexOf(c.case+'/'+(c.regressions[0]??c.first_failure)));
+  const first=Math.min(c.first_failure??Infinity,c.regressions[0]??Infinity);
+  el('frame').value=Math.max(0,keys.indexOf(c.case+'/'+first));
   show();
 }
 for(const c of report.cases){

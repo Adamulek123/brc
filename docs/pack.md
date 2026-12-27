@@ -20,7 +20,7 @@ Negative values are overages. A plan never approves a build.
 ## Agent workflow
 
 1. Save a spec like this as `forest.json`. Paths resolve from the working directory. To use these exact inputs, run `python scripts/mobile_assets.py --fetch` in the checkout.
-2. Run `brc pack forest.json --json` with `"plan": true` to validate inputs, placements, weights, limits and a fresh name without reserving any files. This checks paths and options only.
+2. Run `brc pack forest.json --json` with `"plan": true` to check input paths, placements, weights, limits and name syntax. A plan neither checks nor reserves the run directory. Choose an unused name before building.
 3. Remove `plan` and repeat the command. Read `result.selected.module`, `result.selected.actual` and both verdicts. For the example, verify the module with `brc verify runs/forest/Scene.rbxmx --json`.
 4. A measured failure exits 1 with diagnostics and no selected module. Check `attempts[].violations` and each failed asset's candidates. Reduce placements, split into independently mounted cells, or explicitly adjust priorities and limits. Use a fresh name on retries. Invalid input or an execution error exits 2 and can leave partial evidence.
 
