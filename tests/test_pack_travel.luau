@@ -84,6 +84,85 @@ swaps = events.swaps
 assert(nested("update", far.Position) == 16 and events.swaps == swaps + 1)
 nested("clear")
 
+-- A synchronous removal or addition listener can refresh the very same switch.
+-- Count replacements as well as LOD, since a leaked part is absent from stats.
+for _, event in {"onDestroy", "onParent"} do
+    local create, signals = loadPack("studio/Pack.luau", {{0, 0, 0, 0}}, 30)
+    local handle = create("new")
+    for i = 1, 32 do
+        local position = if i % 2 == 1 then far.Position else V.zero
+        signals[event] = function()
+            signals[event] = nil
+            assert(handle("update", position) == i % 2)
+        end
+        assert(handle("update", position) == i % 2 and not signals[event])
+        assert(signals.clones == i + 1 and signals.swaps == i)
+    end
+    -- Different requests still see their own detail. The outer swap finishes
+    -- last, so the next update must not reuse the nested position.
+    local clones = signals.clones
+    signals[event] = function()
+        signals[event] = nil
+        assert(handle("update", far.Position) == 1)
+        assert(handle("update", V.zero) == 0)
+    end
+    assert(handle("update", far.Position) == 1 and not signals[event])
+    assert(handle("update", V.zero) == 0 and signals.clones == clones + 2)
+    -- An interrupted swap must release its reservation and invalidate the cache.
+    clones = signals.clones
+    signals[event] = function()
+        signals[event] = nil
+        assert(handle("update", far.Position) == 1)
+        error("swap failed")
+    end
+    ok, err = pcall(handle, "update", far.Position)
+    assert(not ok and string.find(err, "swap failed"))
+    assert(handle("update", far.Position) == 1 and signals.clones == clones + 2)
+    handle("clear")
+end
+
+-- A persistent listener must not start another swap for each remaining piece.
+for _, event in {"onDestroy", "onParent"} do
+    local create, signals = loadPack("studio/Pack.luau", table.create(128, {0, 0, 0, 0}), 30)
+    local handle = create("new")
+    local calls, depth, peak = 0, 0, 0
+    for _, position in {far.Position, V.zero} do
+        local expected = if position == V.zero then 0 else 128
+        signals[event] = function()
+            calls += 1
+            depth += 1
+            peak = math.max(peak, depth)
+            assert(handle("update", position) == expected)
+            depth -= 1
+        end
+        assert(handle("update", position) == expected)
+        assert(handle("stats").farParts == expected)
+    end
+    assert(peak == 1, "recursive LOD swap")
+    assert(calls == 256 and signals.clones == 384 and signals.swaps == 256)
+    -- A different camera can change pieces the original scan already visited.
+    signals[event] = function()
+        if signals.swaps == 384 then
+            signals[event] = nil
+            assert(handle("update", V.zero) == 0)
+            assert(handle("update", far.Position) == 128)
+        end
+    end
+    assert(handle("update", far.Position) == 128 and not signals[event])
+    handle("clear")
+end
+
+-- A removed model must not receive the prepared replacement.
+local create, signals = loadPack("studio/Pack.luau", {{0, 0, 0, 0}}, 30)
+local removed = create("new")
+signals.onDestroy = function()
+    signals.onDestroy = nil
+    removed("model").Destroying.fire()
+end
+signals.onParent = function() error("parented after clear") end
+removed("update", far.Position)
+assert(signals.swaps == 2 and not pcall(removed, "stats"))
+
 -- A near walk builds bounds once. A failed departure leaves the all-near count stale.
 local near, walk = mount(30, V.new(12, -9, 0))
 assert(near("update", V.zero) == 0 and walk.reads == 16)

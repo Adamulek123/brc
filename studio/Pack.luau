@@ -54,14 +54,37 @@ local function template(state, src, data, indices)
     return part
 end
 
-local function display(model, piece, far)
+local function replace(state, previous, instance)
+    previous:Destroy()
+    if state.closed then
+        instance:Destroy()
+    else
+        instance.Parent = state.model
+    end
+end
+
+local function display(state, piece, far, position)
     local instance = (far and piece.template.far or piece.template.near):Clone()
     instance.Name = piece.name
     instance.CFrame = piece.pivot
     instance.DoubleSided = piece.doubleSided
     piece.surface:Clone().Parent = instance
-    if piece.current then piece.current:Destroy() end
-    instance.Parent = model
+    local previous = piece.current
+    if previous then
+        -- Removal and parenting can both fire synchronous updates. Only this
+        -- caller owns the swap until both signals have finished.
+        piece.pendingPosition = position
+        local ok, err = pcall(replace, state, previous, instance)
+        piece.pendingPosition = nil
+        if not ok then
+            piece.far = nil
+            state.lastPosition = nil
+            instance:Destroy()
+            error(err, 0)
+        end
+    else
+        instance.Parent = state.model
+    end
     piece.current = instance
     piece.far = far
 end
@@ -109,18 +132,29 @@ local function update(state, position)
     state.lastPosition = nil
     local scan = (state.scan or 0) + 1
     state.scan = scan
+    local countOnly = false
     local distant = 0
     for _, piece in state.switches do
+        -- Earlier pieces may have changed in another callback. Once we reach
+        -- this camera's pending swap, its scan will handle the rest.
+        if piece.pendingPosition == position then countOnly = true end
         -- Retain the current detail across a ten percent hysteresis band.
         local limit = state.distance * (piece.far and 0.9 or 1)
         local far = (piece.pivot.Position - position).Magnitude > limit
         if piece.far ~= far then
-            display(state.model, piece, far)
+            if piece.pendingPosition then
+                -- Nested scans still report their own detail for a pending swap.
+                piece.far = far
+            elseif not countOnly then
+                display(state, piece, far, position)
+            end
             -- A synchronous callback may have cached a position before this swap finished.
             state.lastPosition = nil
         end
         if far then distant += 1 end
     end
+    -- A projected count cannot certify the visible parts or the camera cache.
+    if countOnly then return distant end
     if state.scan == scan then
         state.lastPosition = position
     else
@@ -239,7 +273,7 @@ local function build(state, options)
                         if far then distant += 1 end
                     end
                 end
-                display(state.model, piece, far)
+                display(state, piece, far)
                 parts += 1
             end
             if asset.bounds then
@@ -312,8 +346,7 @@ return function(command, options)
         if action == "model" then return state.model end
         if action == "update" then
             assert(typeof(value) == "Vector3", "Provide a camera position")
-            update(state, value)
-            return state.stats.farParts
+            return update(state, value) or state.stats.farParts
         end
         error("Unknown pack command")
     end

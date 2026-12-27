@@ -17,10 +17,17 @@ return function(path, placements, distance, fixed)
     local function clone()
         world.clones += 1
         assert(world.clones ~= world.failAt, "clone failed")
-        return {Destroy = function()
+        local part = {Destroy = function()
             world.swaps += 1
             if world.onDestroy then world.onDestroy() end
         end}
+        if world.onParent then
+            setmetatable(part, {__newindex = function(self, key, value)
+                rawset(self, key, value)
+                if key == "Parent" and world.onParent then world.onParent() end
+            end})
+        end
+        return part
     end
     local services = {
         RunService = world,
