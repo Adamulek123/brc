@@ -109,6 +109,7 @@ fn tools() -> Value {
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
                     "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
+                    "probe_recovery":{"type":"boolean","description":"Measure up to eight alternatives after rejection without publishing a module."},
                     "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference and multi_angle."},
                     "multi_angle":{"type":"boolean","description":"Require five extra opaque source views. Conflicts with fast and reference."},
                     "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
@@ -119,6 +120,7 @@ fn tools() -> Value {
                     fields.remove("adaptive");
                     fields.remove("bake_normals");
                     fields.remove("multi_angle");
+                    fields.remove("probe_recovery");
                 }
                 schema
             }
@@ -200,10 +202,11 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                             | "profile"
                             | "plan"
                             | "reference"
+                            | "probe_recovery"
                             | "fast"
                             | "multi_angle"
                     )),
-                "expected input, optional profile or target, plan, fast, multi_angle and reference"
+                "expected input, optional profile or target, plan, fast, probe_recovery, multi_angle and reference"
             );
             local(
                 root,

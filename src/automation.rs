@@ -130,13 +130,17 @@ fn read(p: &Path, max: usize) -> Result<Vec<u8>> {
 pub(crate) fn advice(code: &str) -> &'static str {
     match code {
         "atlas_too_small" => "Consolidate materials or split the scene into smaller groups.",
-        "triangles" => "Remove hidden surfaces or reduce dense geometry in the source.",
-        "mesh_parts" => "Merge compatible static parts and consolidate materials.",
+        "triangles" => {
+            "Remove hidden surfaces or reduce dense geometry in the source. Check the silhouette after simplification."
+        }
+        "mesh_parts" => {
+            "Merge compatible static parts and consolidate materials. Merging makes culling coarser."
+        }
         "packet_bytes" => {
-            "Reduce geometry or atlas resolution and check the serialized packet again."
+            "Simplify dense surfaces or remove unused texture channels. Check lost detail and remeasure the packet."
         }
         "texture_rgba_bytes" => {
-            "Reduce atlas resolution or replace uniform textures with material constants."
+            "Replace uniform maps with constants or simplify texture detail. Check labels and seams."
         }
         "iou" => "Check the failed view for silhouette changes and disconnected pieces.",
         "coverage_loss" => {
@@ -235,10 +239,13 @@ fn explain(p: &Path) -> Result<Value> {
         .into_iter()
         .map(|(code, count)| json!({"code":code,"count":count,"action":advice(&code)}))
         .collect();
-    Ok(
-        json!({"op":"explain","actions":actions,"visual_misses":failures,"top_region":worst,
-        "reported_gate":result["gate_passed"],"reported_error":report["error"]}),
-    )
+    let mut explanation = json!({"op":"explain","actions":actions,"visual_misses":failures,"top_region":worst,
+        "reported_gate":result["gate_passed"],"reported_error":report["error"]});
+    if result["fit"] == true && result["selected"].is_null() {
+        // Reconstruct from the original rows. A saved retry is untrusted input.
+        explanation["failures"] = json!(crate::fit::recovery::failures(result));
+    }
+    Ok(explanation)
 }
 
 pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {

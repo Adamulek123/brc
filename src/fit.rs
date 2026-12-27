@@ -1,10 +1,11 @@
 //! A deterministic, bounded search for a relightable mobile module.
 use super::*;
+pub(crate) mod recovery;
 use serde_json::{Value, json};
 
 pub(super) const STEPS: [usize; 4] = [1500, 6000, 10000, 16000];
 
-#[derive(clap::Args, Deserialize)]
+#[derive(Clone, clap::Args, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Fit {
     /// Static GLB or a Blender scene evaluated at its saved frame.
@@ -20,11 +21,19 @@ pub(super) struct Fit {
     packet_bytes: u64,
     /// Maximum number of runtime mesh chunks.
     #[arg(long)]
-    #[serde(default, deserialize_with = "optional")]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     parts: Option<u64>,
     /// Independent first lit view (opaque 256 x 256 PNG), replacing the 512px atlas control.
     #[arg(long, conflicts_with = "budget_only")]
-    #[serde(default, deserialize_with = "optional")]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub reference: Option<PathBuf>,
     /// Explicitly skip visual scoring.
     #[arg(long)]
@@ -52,6 +61,10 @@ pub(super) struct Fit {
     #[arg(skip)]
     #[serde(skip)]
     ascending: bool,
+    /// On GLB refusal, test up to eight lower-detail candidates without writing a module.
+    #[arg(long)]
+    #[serde(default)]
+    probe_recovery: bool,
     /// Check inputs and describe the search without loading Blender or writing files.
     #[arg(long)]
     #[serde(default)]
@@ -99,6 +112,7 @@ pub(super) fn schema(mcp: bool) -> Value {
         "multi_angle":{"type":"boolean","default":false,"description":"Also check five opaque GLB views. Requires a generated control and conflicts with reference and budget_only."},
         "adaptive":{"type":"boolean","default":false,"description":"Use detail-aware allocation for static GLBs."},
         "bake_normals":{"type":"boolean","default":false,"description":"Transfer source normals on eligible reduced surfaces. Requires adaptive. Can increase texture bytes."},
+        "probe_recovery":{"type":"boolean","default":false,"description":"On GLB rejection, measure up to eight alternatives under the original caps and scoring mode without module output."},
         "plan":{"type":"boolean","default":false,"description":"Validate only, no writes or measured verdict"}
     }})
 }
@@ -129,6 +143,10 @@ impl Fit {
             direct || self.has_extension("blend"),
             "fit expects .glb or .blend, got {:?}. Export a static binary glTF (.glb) with embedded assets or save the Blender scene as .blend",
             self.input
+        );
+        ensure!(
+            direct || !self.probe_recovery,
+            "probe_recovery requires a static GLB"
         );
         let maximum = if self.automatic { 16000 } else { 6000 };
         ensure!(
@@ -168,6 +186,23 @@ impl Fit {
         group: &mut scene::FitGroup,
     ) -> Result<Value> {
         let start = Instant::now();
+        let mut report = self.search(brief, blender, group, false)?;
+        if !self.plan {
+            if report["selected"].is_null() {
+                self.diagnose(&mut report, group);
+            }
+            report["ms"] = json!((start.elapsed() + group.take_preparation()).as_millis());
+        }
+        Ok(report)
+    }
+
+    fn search(
+        &self,
+        brief: bool,
+        blender: Option<&mut scene::Blender>,
+        group: &mut scene::FitGroup,
+        probe: bool,
+    ) -> Result<Value> {
         let direct = self.validate()?;
         if let Some(path) = &self.reference {
             agent::reference(path)?;
@@ -217,6 +252,9 @@ impl Fit {
             budgets = STEPS.map(|step| step.min(self.triangles)).to_vec();
         }
         budgets.dedup();
+        if probe {
+            budgets.truncate(1);
+        }
         for &budget in &budgets {
             // Gate the measured geometry at each step, including indivisible pieces.
             let step_limits = if self.ascending {
@@ -289,6 +327,9 @@ impl Fit {
             .then_some(self.packet_bytes);
         if self.plan {
             report["plan"] = plan;
+            if self.probe_recovery {
+                report["plan"]["recovery"] = recovery::capabilities();
+            }
             if packet_refit.is_some() {
                 report["plan"]["packet_refit"] =
                     json!({"max_extra_trials":1,"min_triangle_fraction":0.75,"min_atlas_size":128});
@@ -320,7 +361,6 @@ impl Fit {
             group,
             packet_refit,
         )?;
-        report["ms"] = json!((start.elapsed() + group.take_preparation()).as_millis());
         Ok(report)
     }
 }

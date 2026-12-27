@@ -105,7 +105,7 @@ pub(super) enum Tool {
     Handoff(automation::handoff::Options),
     /// Compare a reference PNG and a candidate PNG.
     Compare { input: PathBuf, other: PathBuf },
-    /// Diagnose an existing fit response or manifest.
+    /// Diagnose a receipt, including measured fit failures. Does not retry or verify.
     Explain { input: PathBuf },
     /// Build a packed scene. Use --against OLD.json to check changes in a revision.
     Pack {
@@ -133,6 +133,9 @@ pub(super) enum Tool {
         target: Option<String>,
         #[arg(long)]
         plan: bool,
+        /// On GLB refusal, probe up to eight lower-detail candidates without writing a module.
+        #[arg(long)]
+        probe_recovery: bool,
         /// Draft the first budget-compliant module without visual scoring or normal transfer.
         #[arg(long)]
         fast: bool,
@@ -274,6 +277,7 @@ pub(super) fn optimize_capabilities() -> Value {
         })
         .collect();
     json!({"targets":targets,"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
+        "recovery":fit::recovery::capabilities(),
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
         "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference","multi_angle"]},
         "multi_angle":crate::scene::angles::policy(),
@@ -322,6 +326,8 @@ struct Job {
     brief: bool,
     #[serde(default)]
     fast: bool,
+    #[serde(default)]
+    probe_recovery: bool,
     #[serde(default)]
     multi_angle: bool,
     reference: Option<PathBuf>,
@@ -408,6 +414,11 @@ fn policy(request: &Value) -> Result<Value> {
         !estimate || request.get("multi_angle").is_none(),
         "multi_angle requires optimize"
     );
+    ensure!(
+        !estimate || request.get("probe_recovery").is_none(),
+        "probe_recovery requires optimize"
+    );
+    spec["probe_recovery"] = json!(job.probe_recovery);
     spec["multi_angle"] = json!(job.multi_angle);
     if let Some(path) = job.reference {
         spec["reference"] = json!(path)
