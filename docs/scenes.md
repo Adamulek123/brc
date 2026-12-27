@@ -33,7 +33,7 @@ For animated cloth, inspect seams across the full frame range. Compare packet by
 
 ## Visual diagnostics
 
-Pass `--reference expected.png` for a 256×256 opaque RGB(A) unlit image in the same camera. The compiler finishes the packet before opening the reference. The gate requires silhouette IoU of at least 0.95 and normalized foreground color error at most 0.06. A failed gate returns 1. Invalid evidence returns 2. Without a reference, `gate_passed` is null. A successful import alone makes no quality claim.
+Pass `--reference expected.png` for a 256×256 opaque RGB(A) unlit image in the same camera. The reference is used only for scoring. The compiler can read it while writing the packet and module. Keep it unchanged until the command finishes. The gate requires silhouette IoU of at least 0.95 and normalized foreground color error at most 0.06. A failed gate returns 1. Invalid evidence returns 2. Without a reference, `gate_passed` is null. A successful import alone makes no quality claim.
 
 Read `comparison.regions` for the twelve highest total absolute RGB errors over 16×16 cells, with peak pixel and visible part, object, material and compiled triangle where available. A missing surface may have no target. Inspect `model/difference.png` for the reference, prediction and amplified error. Source degeneracies use a separate material-local source triangle index. Review `cycles_bake`, `generated_uv`, `tiled_uv`, `reverse_view` and `paired_faces` as conversion decisions. Investigate `uv_clamped`, `unsupported_*`, `fallback_surface` and `budget_limited` before release.
 

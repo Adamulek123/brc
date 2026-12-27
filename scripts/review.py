@@ -16,10 +16,13 @@ for case in report["cases"]:
     if include and name not in include:
         continue
     keys = sorted((k for k in frames if k.startswith(name+"/")), key=lambda k:int(k.split("/")[1]))
+    if not keys:
+        raise SystemExit(f"No scored frames for {name}")
     data = [base64.b64encode((root / (k+"-compare.png")).read_bytes()).decode() for k in keys]
-    first = case["first_failure"]
-    if first is None and case.get("regressions"):
-        first = case["regressions"][0]
+    if not all(data):
+        raise SystemExit(f"Empty comparison image for {name}")
+    misses = [case["first_failure"], *case.get("regressions", [])]
+    first = min((frame for frame in misses if frame is not None), default=None)
     items.append(dict(name=name, ok=case["status"]=="PASS", worst=case["worst"], images=data,
                       measured_motion=len(keys) > 1 or name in with_context,
                       frames=[int(k.split("/")[1]) for k in keys], first=first))

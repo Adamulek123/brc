@@ -71,7 +71,7 @@ flag("wind", Vector3.new(-4,0,1))
 flag("stop")
 flag("step", 1/60)
 print(flag("stats"))
-flag("clear")
+-- Keep the handle live for the contact example below.
 ```
 
 Use a mesh with Blender's Cloth modifier and optional pin group. Default playback follows Blender's samples. In live mode the first pose defines the rest shape. The solver welds split vertices by source ID, applies gravity and wind in scene coordinates, projects distance and bending constraints, resolves contacts and recomputes normals. It accepts up to 4,096 welded points, integrates at 60 Hz with five constraint iterations and caps catch-up at four steps. Wind magnitude is limited to 100. Recreate the instance to reset the solver.
@@ -82,7 +82,7 @@ Enable self-collision in the Blender Cloth modifier or request `selfCollision=tr
 
 Add Collision modifiers to visible sphere and cuboid mesh objects. Export a frame range to capture movement. Uniformly scaled spheres and eight-corner boxes support translation, rotation and changes of size. Unsupported shapes produce `unsupported_collider`. The player interpolates the primitive's position, rotation and dimensions at fixed physics steps. Rigid collider meshes follow the same frame as the solver. A manual step advances the sampled tracks up to the last key. Play loops them. Seeking or wrapping moves the obstacles directly to the new sample. The live sheet retains its state. Set `collisions=false` to skip imported obstacles.
 
-External proxies can be supplied before each step. The list replaces the prior list and uses stable array indices for swept motion. Pass an empty list to detach all proxies. The client owns the actual gameplay objects. This example uses a spherical part and a box.
+Use the live `flag` handle above to supply external proxies before each step. The list replaces the prior list and uses stable array indices for swept motion. Pass an empty list to detach all proxies. The client owns the actual gameplay objects. This example uses a spherical part and a box.
 
 ```luau
 flag("obstacles", {
@@ -90,6 +90,8 @@ flag("obstacles", {
     {frame = platform.CFrame, size = platform.Size},
 })
 flag("step", 1/60)
+-- When unloading the cloth
+flag("clear")
 ```
 
 Proxy CFrames are in world space. Up to 32 external obstacles are accepted. Sphere and box contacts use relative vertex sweeps plus triangle closest-point and separating-axis tests. `stats` exposes cumulative correction counts in `contacts`, `faceContacts` and `selfContacts`. The runtime penetration statistic measures vertices. The independent probe additionally samples mesh edges and face interiors.

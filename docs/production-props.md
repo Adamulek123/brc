@@ -1,6 +1,6 @@
 # Production props
 
-The first run on 30 new [Poly Haven](https://polyhaven.com/license) models passed **25 of 30**. The second passed **27 of 30**. Both used the default `roblox-mobile` budget. The second is a regression test because we had already seen the failures.
+The first run on 30 pinned [Poly Haven](https://polyhaven.com/license) models passed **25 of 30**. The second passed **27 of 30**. Both used the default `roblox-mobile` budget. The second is a regression test because we had already seen the failures.
 
 | Model | First run | After specular support |
 | --- | --- | --- |
@@ -11,6 +11,10 @@ The first run on 30 new [Poly Haven](https://polyhaven.com/license) models passe
 | Gothic statue | Refused | No candidate passed the initial visual screen |
 
 The 27 previously generated modules stayed byte-identical. Two additional modules passed with the [specular approximation](generation.md). The 29 generated modules used at most 6,000 triangles, five mesh parts, 1 MiB of decoded textures and 1,862,095 packet bytes each. A successful build alone does not establish visual quality.
+
+## Shared evaluation inputs
+
+The [first-use kit comparison](../evals/fleet/HOLDOUT.md) uses all 30 models. The [fleet production tasks](../evals/fleet/README.md) reuse six of them across two sets. The standard fixtures use `binder_notebook`, `classic_laptop` and `exterior_aircon_unit`. The optional review uses `carrot_cake`, `antique_ceramic_vase_01` and `bar_chair_round_01`. Keep the full set for regression comparisons. Do not count these runs as independent samples of new assets.
 
 ## Reproduce
 

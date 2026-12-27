@@ -259,7 +259,7 @@ Use at most 64 total jobs with unique names across both lists. Direct jobs must 
 
 Blender already runs in background mode. To keep it running between PBR `.blend` batches, start `target/release/brc --worker` from the repository root and send one JSON object per line. Wait for the response before sending the next line.
 
-```json
+```jsonl
 {"batch":"first-pair.json","keep_blender":true}
 {"batch":"second-pair.json","keep_blender":true}
 ```

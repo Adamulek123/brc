@@ -81,6 +81,8 @@ From a trusted checkout on Windows or Linux x64, run `python scripts/kit.py --bu
 
 The command builds, packages and installs a versioned kit. Run the returned launcher directly or add its parent directory (`~/.brc/bin` by default) to PATH once. Run `brc doctor --json` from the asset project. To update, check out a reviewed revision and repeat the command. Use `--home PATH` for an isolated install. The locally computed digest checks the archive during installation and identifies the rollback version. It cannot authenticate the checkout.
 
+The `--run ID --sha256 HASH` option uses GitHub CLI to download a kit from `Adamulek123/brc`. It accepts successful CI runs triggered manually on `main` or by pushing an alpha tag. For a fork, use `--build` above or install a trusted archive with `python scripts/kit.py --archive PATH --sha256 HASH`. Verify the archive digest independently.
+
 The optional developer helper also supports `python scripts/kit.py --list` and `python scripts/kit.py --use PREVIOUS_SHA256` for installed versions. A custom build or DLL host can set `BRC_ROOT` to a trusted kit or checkout containing `blender/scene_export.py`. Avoid pointing it to an input folder.
 
 ## Test a local Linux build
