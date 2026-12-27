@@ -55,11 +55,14 @@ command can batch several operations and a refusal can be correct.
 
 Give a fresh subscription judge in T3 read access to just the private
 `judge.json` (`delegate_task`, Codex `gpt-6-luna`). Keep
-`labels.json` hidden. Save its JSON response and run
+`labels.json` hidden. Ensure the judge reads the complete packet, using chunks
+if needed. Save its JSON response and run
 `python -B evals/fleet/outcome_judge.py $run --grades GRADES.json`.
 Report all three explanation scores separately from file checks, agreement on
 the labeled controls, false accepts per negative and false rejects per positive.
-Controls are synthetic, not human ratings of live replies. Never commit
+Check disputed measurements against the independent receipts. Keep raw grades
+and report adjudication separately. Controls are synthetic, not human ratings
+of live replies. Never commit
 the run directory, answers or transcripts.
 
 ## Live run

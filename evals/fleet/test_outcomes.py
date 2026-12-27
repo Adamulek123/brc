@@ -8,7 +8,7 @@ from unittest.mock import patch
 from agent_client import read, save
 from first_grade import FIT_KEYS
 from outcome_grade import compare, matched_rejection, project_set, replay_directory, verified_build
-from outcome_judge import packet, tally
+from outcome_judge import key, packet, tally
 from outcomes import BRIEFS, BOUNDARY, CAMERA, TREE, ORIGINAL, STANDARD
 
 
@@ -49,6 +49,20 @@ class Outcomes(unittest.TestCase):
             save(root / "run.json", {"cases": ["risk"]})
             with self.assertRaisesRegex(ValueError, "Duplicate"):
                 packet(root, 1, [root])
+
+    def test_judge_sees_per_module_and_per_path_costs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case = root / "project"
+            (case / "reference").mkdir(parents=True)
+            save(case / "reference.json", [])
+            a = dict(module="a", source=CAMERA, actual=[5990, 2, 1048576, 1809325])
+            b = dict(module="b", source=TREE, actual=[104, 1, 16396, 32020])
+            save(case / "reference/allocation-checks.json", [a, b, b])
+            replay = key(root, "project")["directory_replay"]
+            self.assertEqual(replay["per_module"][TREE], b["actual"])
+            self.assertEqual(replay["all_paths"], [6198, 4, 1081368, 1873365])
+            self.assertEqual(replay["staged"], [6094, 3, 1064972, 1841345])
 
     @patch("outcome_judge.key", return_value={"source": "opaque"})
     def test_judge_gets_no_control_labels(self, _key):
