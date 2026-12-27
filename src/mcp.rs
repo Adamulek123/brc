@@ -294,14 +294,16 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                     .and_then(Value::as_array)
                     .context("missing assets array")?;
                 ensure!((1..=64).contains(&assets.len()), "expected 1..64 assets");
+                let plan = args.get("plan") == Some(&Value::Bool(true));
+                // Check each exact spelling once per plan, independently for each revision.
+                let mut checked = std::collections::HashSet::new();
                 for entry in assets {
-                    local(
-                        root,
-                        Path::new(entry["input"].as_str().context("missing input")?),
-                        "glb",
-                    )?;
+                    let input = entry["input"].as_str().context("missing input")?;
+                    if !plan || checked.insert(input) {
+                        local(root, Path::new(input), "glb")?;
+                    }
                 }
-                if args.get("plan") != Some(&Value::Bool(true)) {
+                if !plan {
                     outputs(root)?
                 }
                 pack::run(&request)

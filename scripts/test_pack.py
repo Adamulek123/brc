@@ -141,6 +141,23 @@ def check_worker(root, w):
     assert planned["resource_passed"] is None and planned["gate_passed"] is None
     assert planned["placements"] == 4 and planned["distinct_inputs"] == 2
     assert sum(len(group["placements"]) for group in planned["plan"]["groups"]) == 4
+    # Reuse only exact spellings. Every occurrence still contributes and validates.
+    alias = {"input": "A/./tile.glb"}
+    repeated = dict(req, plan=True, assets=[first, alias, dict(first, weight=7)])
+    plan = ask(w, repeated)["plan"]
+    assert [g["asset"] for g in plan["groups"]] == [1, 2, 1]
+    assert plan["assets"][0]["copies"] == 2 and plan["assets"][0]["weight"] == 7
+    for bad, error in [
+        ({"weight": 0}, "assets[2].weight"),
+        ({"placements": [[0, 0, 2e6]]}, "assets[2] expects finite"),
+    ]:
+        invalid_group = dict(req, plan=True, assets=[first, second, dict(first, **bad)])
+        ask(w, invalid_group, 2, error=error)
+    tile = root / first["input"]
+    tile.unlink()
+    ask(w, repeated, 2, error="assets[0].input")
+    tile.write_bytes(triangle())
+    assert ask(w, repeated)["plan"] == plan
     blocked = ask(w, dict(req, parts=3, collision_boxes=True, plan=True))
     assert blocked["part_blocker"]["minimum_excess"] == 1
     assert not (root / "runs").exists()
@@ -290,6 +307,15 @@ def check_mcp(exe, root, spec, expected):
         invalid = dict(spec, assets=[{"input": str(root / "A/tile.glb")}])
         (root / "outside.json").write_text(json.dumps(invalid))
         assert compare(input="next.json", against="outside.json")["exit"] == 2
+        # A previous successful diff must not bypass the next MCP root check.
+        tile = root / "A/tile.glb"
+        tile.unlink()
+        tile.mkdir()
+        failed = compare(input="next.json", against="spec.json")
+        assert failed["exit"] == 2 and "expected regular input file" in failed["error"]
+        tile.rmdir()
+        tile.write_bytes(triangle())
+        assert compare(input="next.json", against="spec.json") == compared
         assert set((root / "runs").iterdir()) == initial
         schema = next(
             t for t in rpc("tools/list")["tools"] if t["name"] == "brc_pack"
