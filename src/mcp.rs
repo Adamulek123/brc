@@ -31,12 +31,12 @@ fn outputs(root: &Path) -> Result<()> {
 const TOOLS: &[(&str, &str, bool)] = &[
     (
         "fit",
-        "Fit a trusted GLB into a mobile Roblox module. Use plan=true before building.",
+        "Fit a trusted GLB into a mobile Roblox module. Use plan=true before building. Report decision.visual_risks separately from the gate.",
         false,
     ),
     (
         "optimize",
-        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first. Read decision.status for the active gate. Report advisories separately. Verify selected.module before handoff.",
+        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first. Read decision.status for the active gate. Report advisories and decision.visual_risks separately. Verify selected.module before handoff.",
         false,
     ),
     (
@@ -348,8 +348,12 @@ fn build_decision(report: &Value) -> Value {
             advisories.push(flag);
         }
     }
-    json!({"status": status, "active_visual": report["visual"],
-           "blockers": blockers, "advisories": advisories})
+    let mut decision = json!({"status": status, "active_visual": report["visual"],
+           "blockers": blockers, "advisories": advisories});
+    if let Some(risks) = selected["decisions"].get("visual_risks") {
+        decision["visual_risks"] = risks.clone();
+    }
+    decision
 }
 
 fn summarize_build(op: &str, reply: &mut Value) {
