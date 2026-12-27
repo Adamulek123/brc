@@ -127,11 +127,12 @@ def check_installer(work):
     if os.name != "nt":
         target = dest / "new kit"
 
-        def install(accepted=False):
+        def install(accepted=False, path=target):
             digest = hashlib.sha256(bad.read_bytes()).hexdigest()
-            result = subprocess.run([*cmd, bad, digest, target], cwd=work, capture_output=True)
+            result = subprocess.run([*cmd, bad, digest, path], cwd=work, capture_output=True)
             assert (result.returncode == 0) == accepted, result
-            assert target.exists() == accepted and not list(dest.glob(".brc-*"))
+            installed = work / path
+            assert installed.exists() == accepted and not list(installed.parent.glob(".brc-*"))
 
         install()  # Corrupt tarball with its correct checksum.
         stub = work / "brc"
@@ -143,6 +144,9 @@ def check_installer(work):
                 archive.add(stub, "brc")
             install(accepted=body == "echo brc 1.2.3")
         assert (target / "brc").read_bytes() == stub.read_bytes()
+        # A colon before the first slash must not select tar's remote transport.
+        (work / "localhost:kit").mkdir()
+        install(accepted=True, path=Path("localhost:kit/new kit"))
 
 
 def check_release(directory):

@@ -23,7 +23,7 @@ else
 fi
 [ "${actual%% *}" = "$expected" ] || { echo "SHA-256 mismatch" >&2; exit 1; }
 mkdir "$tmp/kit"
-tar -xzf "$tmp/kit.tar.gz" -C "$tmp/kit"
+tar -xzf - -C "$tmp/kit" < "$tmp/kit.tar.gz"
 if ! version=$("$tmp/kit/brc" --version) ||
    ! printf '%s\n' "$version" | awk 'NR != 1 || !/^brc [0-9]+\.[0-9]+\.[0-9]+$/ { exit 1 }'; then
     echo "brc failed its version check" >&2
