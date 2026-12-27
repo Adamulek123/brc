@@ -8,6 +8,9 @@ from PIL import Image
 def content(path):
     if path.suffix == ".png":
         with Image.open(path) as image:
+            # RGBA conversion clips 16-bit grayscale samples and loses their transparency key.
+            if image.mode in ("I", "I;16"):
+                return image.size, image.mode, image.tobytes(), image.info.get("transparency")
             pixels = image
             if image.mode == "P" or "transparency" in image.info:
                 pixels = image.convert("RGBA")

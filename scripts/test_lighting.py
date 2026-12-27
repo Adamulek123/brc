@@ -56,6 +56,12 @@ class Evidence(unittest.TestCase):
         check(1)
         indexed.save("fixtures/a/1.png")
         check(0)
+        gray = Image.new("I;16", (1, 1), 512)
+        gray.save("fixtures/a/1.png", transparency=0)
+        for sample, key, expected in ((65535, 0, 1), (512, 512, 1), (512, 0, 0)):
+            with self.subTest(sample=sample, transparency=key):
+                Image.new("I;16", (1, 1), sample).save("stage/a/1.png", transparency=key)
+                check(expected)
         Path("stage/extra").touch()
         check(1)
         Path("assets/rigs").mkdir(parents=True)
