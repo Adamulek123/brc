@@ -134,15 +134,6 @@ fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     );
     let digest = hash(&bytes);
     row["source_sha256"] = json!(digest);
-    if doc.animations().len() > 0
-        || doc.skins().len() > 0
-        || doc
-            .meshes()
-            .any(|m| m.primitives().any(|p| p.morph_targets().len() > 0))
-    {
-        row["next"] = json!("Evaluate animation, skin or morph targets separately in Blender.");
-        return Ok(None);
-    }
     let mut images = BTreeMap::new();
     let mut image_bytes = 0;
     for image in doc.images() {
@@ -165,6 +156,15 @@ fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
         }
     }
     row["external_images"] = json!(images);
+    if doc.animations().len() > 0
+        || doc.skins().len() > 0
+        || doc
+            .meshes()
+            .any(|m| m.primitives().any(|p| p.morph_targets().len() > 0))
+    {
+        row["next"] = json!("Evaluate animation, skin or morph targets separately in Blender.");
+        return Ok(None);
+    }
     Ok(Some(hash(&serde_json::to_vec(&(digest, images))?)))
 }
 

@@ -13,7 +13,7 @@ from test_kit import fixture, runner
 
 def check_directory(exe, work):
     from test_pack import grid
-    from test_source import png, triangle
+    from test_source import encode_glb, png, triangle
 
     run = runner(exe, work)
     args = ("optimize", "./assets", "--target", "roblox-mobile", "--brief")
@@ -97,6 +97,20 @@ def check_directory(exe, work):
     mixed = run(*args, code=2)
     assert mixed["status"] == "blocked" and mixed["actual"] is None
     assert mixed["summary"]["failed"] == 3 and mixed["summary"]["ready"] == 2
+
+    morph = work / "morph"
+    morph.mkdir()
+    raw = triangle()
+    size = int.from_bytes(raw[12:16], "little")
+    doc = json.loads(raw[20:20 + size])
+    doc["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": 0}]
+    (morph / "tile.glb").write_bytes(encode_glb(doc, raw[28 + size:]))
+    plan_morph = ("optimize", "morph", "--target", "roblox-mobile", "--plan")
+    missing, = run(*plan_morph, code=2)["assets"]
+    assert missing["status"] == "failed" and "foo.png" in missing["error"]
+    (morph / "foo.png").write_bytes(png(1, 2, 3))
+    valid, = run(*plan_morph, code=1)["assets"]
+    assert valid["status"] == "manual_review"
 
     pair = work / "pair"
     pair.mkdir()
