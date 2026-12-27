@@ -23,6 +23,30 @@ from scene_dynamics import collider_sample, verify_skin
 from scene_lamps import finish_lamps
 
 
+class SavedPoseTests(unittest.TestCase):
+    def test_integer_sample_resets_saved_subframe(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_cube_add()
+        bpy.ops.mesh.primitive_plane_add()
+        plane = bpy.context.object
+        for frame, hidden in [(1, False), (1.5, True), (3, False)]:
+            plane.hide_render = hidden
+            plane.keyframe_insert("hide_render", frame=frame)
+        bpy.context.scene.frame_set(1, subframe=0.75)
+        self.assertTrue(plane.hide_render)
+        scratch = ROOT / "runs"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+            path = Path(directory) / "subframe.blend"
+            bpy.ops.wm.save_as_mainfile(filepath=str(path))
+            stage = bridge.export(path, Path(directory), [1, 2, 3], 16)
+        self.assertCountEqual([o["name"] for o in stage["objects"]], ["Cube", "Plane"])
+        self.assertEqual(
+            stage["issues"],
+            [{"code": "unsupported_animated_visibility", "object": "Plane", "frame": 2}],
+        )
+
+
 class ExportTests(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)

@@ -299,7 +299,7 @@ def export(
     times = times or [scene.frame_current]
     # Selection must agree with the requested pose even if the file was saved
     # at a different frame. The sampling loop still steps through simulation.
-    if scene.frame_current != times[0]:
+    if scene.frame_current != times[0] or scene.frame_subframe:
         scene.frame_set(times[0])
     issues, materials = [], {}
     visible = [o for o in bpy.context.view_layer.objects if o.visible_get()]
