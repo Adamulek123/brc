@@ -105,6 +105,18 @@ def check(exe, work):
                 )
             else:
                 assert row["exit"] == 2 and "blank" in row["error"]
+    # Keep multi-angle on and vary only the validation policy. A tight cap
+    # prevents candidate rendering from masking a skipped control check.
+    masked = dict(checked, packet_bytes=1)
+    ordinary_dark = dict(masked, coverage_control=False)
+    assert "blank" in run("-", request={"fit": ordinary_dark}, code=2)["error"]
+    for jobs in ([masked, ordinary_dark], [ordinary_dark, masked]):
+        rows = run("-", request=jobs, code=2)["fits"]
+        for job, row in zip(jobs, rows, strict=True):
+            if job is masked:
+                assert row["exit"] == 1 and not row["result"]["resource_passed"]
+            else:
+                assert row["exit"] == 2 and "blank" in row["error"]
     # Repeating UVs must also repeat in the source control.
     row = bytes([255, 0, 0] * 8 + [0, 255, 0] * 8)
     data = bytearray(triangle(rgb_png(16, 16, [row] * 16)))
@@ -140,6 +152,39 @@ def check(exe, work):
                 manifest["comparison"]["multi_angle"] == score
                 and not manifest["gate_passed"]
             )
+            reason = run("explain", folder / "manifest.json")
+            assert reason["visual_misses"] == 1
+            assert {a["code"] for a in reason["actions"]} == {"color"}
+        (work / "miss.json").write_text(json.dumps(result))
+        reason = run("explain", "miss.json")
+        assert reason["visual_misses"] == len(rejected)
+        assert any(a["code"] == "color" for a in reason["actions"])
+
+    # Only the extra camera lost silhouette coverage. The lit view passed.
+    comparison = {
+        "metrics": {"iou": 1, "color": 0},
+        "coverage": {"iou": 1},
+        "multi_angle": {
+            "passed": False,
+            "views": [
+                {"direction": [1, 0, 0], "passed": True, "iou": 1, "color": 0},
+                {"direction": [0, 1, 0], "passed": False, "iou": 0.8, "color": 0},
+            ],
+        },
+    }
+    for report in (
+        {"fit": True, "candidates": [dict(comparison, visual_passed=False)]},
+        {
+            "source_triangles": 100,
+            "triangles": [80],
+            "comparison": dict(comparison, passed=False),
+        },
+    ):
+        (work / "silhouette.json").write_text(json.dumps(report))
+        reason = run("explain", "silhouette.json")
+        assert reason["visual_misses"] == 1 and reason["top_region"] is None
+        assert [a["code"] for a in reason["actions"]] == ["iou"]
+        assert "failed view" in reason["actions"][0]["action"]
 
 
 def mobile(exe, work):

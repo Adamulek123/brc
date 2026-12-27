@@ -179,6 +179,7 @@ pub(super) struct Scratch {
     pub packed: Option<String>,
     pub control: Option<(Value, Vec<u8>)>,
     pub control_image: Option<Image>,
+    coverage_validation: bool,
     pub control_mask: Vec<u8>,
     pub automatic: bool,
     pub multi_angle: bool,
@@ -307,11 +308,12 @@ pub(crate) fn fit_profiles(
                 .angle_controls()?,
         );
     }
-    if multi_angle != scratch.multi_angle {
-        // A dark coverage control must pass ordinary blank-image validation
-        // again when a batch switches back to a single-view fit.
+    scratch.multi_angle = multi_angle;
+    let coverage_validation = (auto || multi_angle) && report["visual"] == "coverage_control";
+    if scratch.coverage_validation != coverage_validation {
+        // A black image can pass geometry coverage but fail RGB validation.
         scratch.control_image = None;
-        scratch.multi_angle = multi_angle;
+        scratch.coverage_validation = coverage_validation;
     }
     let mut retry = false;
     let mut pending = None;
@@ -367,19 +369,17 @@ pub(crate) fn fit_profiles(
         if baseline {
             let path = PathBuf::from(result["reference"].as_str().context("missing control")?);
             if scratch.control_image.is_none() {
-                scratch.control_image = Some(
-                    if (auto || multi_angle) && report["visual"] == "coverage_control" {
-                        ensure!(
-                            scratch.control_mask.iter().any(|&v| v != 0),
-                            "empty control geometry"
-                        );
-                        Image::reference(&path)?
-                    } else {
-                        crate::agent::reference(&path).context(
+                scratch.control_image = Some(if coverage_validation {
+                    ensure!(
+                        scratch.control_mask.iter().any(|&v| v != 0),
+                        "empty control geometry"
+                    );
+                    Image::reference(&path)?
+                } else {
+                    crate::agent::reference(&path).context(
                     "control view is blank, supply a reference or explicitly choose budget_only",
                 )?
-                    },
-                );
+                });
             }
             reference = Some(path);
             report["control"] = result;
@@ -535,10 +535,7 @@ fn rejection_hint(eligible: bool, limits: &Value, candidates: &[Value]) -> Strin
             if row["visual_passed"] != false {
                 continue;
             }
-            let failed_view = row["multi_angle"]["views"]
-                .as_array()
-                .and_then(|views| views.iter().find(|view| view["passed"] == false));
-            let (view, metrics) = match failed_view {
+            let (view, metrics) = match crate::automation::failed_angle(row) {
                 Some(angle) => (format!("direction {}", angle["direction"]), angle),
                 None => ("first view".to_owned(), &row["metrics"]),
             };
