@@ -23,6 +23,38 @@ assert(samples.reads==3,"gap or recovered interval read source IDs at seek")
 first("clear")
 second("clear")
 
+-- Three misses exhaust the gap buffers. A rolling tail should recover
+-- without rereading source IDs on every seek.
+local function window(a,b,c,d)
+    return {{a,1,0,0,0.25},{b,2,0,0,0.25},{c,3,0,0,0.25},{d,4,0,0,0.25}}
+end
+local forward = window("a","b","c","d")
+local reverse = window("d","c","b","a")
+local tail = window("g","h","i","j")
+tail[4] = target(8)
+local nextRow = window("h","i","j","k")
+nextRow[3] = target(12)
+local recover = player({forward,reverse,forward,reverse,forward,window("e","f","g","h"),
+    window("f","g","h","i"),tail,nextRow,{}})
+local handle = recover("new")
+local reads = samples.reads
+handle("seek",7.5)
+assert(handle("model").parts[4].Position.X==10)
+assert(samples.reads==reads,"rolling tail kept using hashes")
+handle("clear")
+
+-- A repeated sample can match the prefix but cannot seed a shift. Both
+-- occurrences must find the same target, including the truncated slot.
+local repeated = window("f","g","h","i")
+repeated[4] = repeated[3]
+local alias = player({forward,reverse,forward,reverse,forward,window("e","f","g","h"),
+    repeated,{{"f",1,0,0,0.25},{"g",2,0,0,0.25},{"h",9,0,0,0.25}},{}})
+local duplicate = alias("new")
+duplicate("seek",6.5)
+local parts = duplicate("model").parts
+assert(parts[3].Position.X==6 and parts[4].Position.X==6)
+duplicate("clear")
+
 -- The largest encodable slot is valid. Wider targets must not wrap to zero.
 for _,width in {65535,65536} do
     local wide = table.create(width,{"other",3,0,0,0.25})
