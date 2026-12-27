@@ -11,6 +11,9 @@ from first_grade import costs, grade, matched_review, placement_check, reported,
 from first_use import BOUNDARY, BRIEFS, OUT, digest, save
 
 
+CAMERAS = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-2, 1, 1]]
+
+
 class FirstUseTests(unittest.TestCase):
     def test_scoring_method_optional_on_brightness_control(self):
         auto = {"reference": r"runs\fit-123-control\first-lit.png"}
@@ -76,8 +79,7 @@ class FirstUseTests(unittest.TestCase):
                 path = project / f"{i}.png"
                 path.write_bytes(bytes([i]))
                 images[path.name] = digest(path)
-            directions = [[1, i, 0] for i in range(5)]
-            ids["directions"] = directions
+            ids["directions"] = CAMERAS
             metrics = dict(ious=[1.0] * 5, colors=[0.01] * 5, passed=True,
                            scope="opaque_base_color", flags=[])
             data = dict(gate_passed=True, geometry=dict(ids, ious=metrics["ious"], passed=True),
