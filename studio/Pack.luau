@@ -109,17 +109,6 @@ end
 
 local function update(state, position)
     if position == state.lastPosition then return end
-    -- Reuse a projection only inside a live swap for this camera. Even a
-    -- failed Clone leaves the previous piece with no pending position.
-    local pending = state.projectedPiece
-    if pending then
-        if pending.pendingPosition == position then
-            pending.far = state.projectedFar
-            state.scan += 1
-            return state.projected or (if pending.far then 1 else 0)
-        end
-        state.projectedPiece = nil
-    end
     -- Only a completed update certifies that the switches are all far or all near.
     -- Build bounds once, off the mount path, and keep small packs on the simple loop.
     local eligible = state.lastPosition and #state.switches >= 8
@@ -146,27 +135,41 @@ local function update(state, position)
             end
         end
     end
+    -- Reuse a projection only inside a live swap for this camera. Even a
+    -- failed Clone leaves the previous piece with no pending position.
+    if not state.lastPosition and state.projectedPiece then
+        local pending = state.projectedPiece
+        if pending.pendingPosition == position then
+            pending.far = state.projectedFar
+            state.scan += 1
+            return state.projected or (if pending.far then 1 else 0)
+        end
+        state.projectedPiece = nil
+    end
     -- A failed swap can leave only some pieces updated. Retry even at the old position.
     state.lastPosition = nil
     local scan = (state.scan or 0) + 1
     state.scan = scan
-    local solePending
+    local pendingCount, transition = 0, nil
     local countOnly = false
     local distant = 0
     for _, piece in state.switches do
+        local active = piece.pendingPosition
+        if active then
+            if active == position then countOnly = true end
+            pendingCount += 1
+        end
         -- Retain the current detail across a ten percent hysteresis band.
         local limit = state.distance * (piece.far and 0.9 or 1)
         local far = (piece.pivot.Position - position).Magnitude > limit
-        if piece.pendingPosition then
-            -- Only the owner can finish this swap. A nested camera still sets
-            -- its hysteresis state, and may have changed earlier switches.
-            if piece.pendingPosition == position then countOnly = true end
-            -- A retry in the hysteresis band may already have been changed
-            -- by another camera. Only a fresh transition fixes the result.
-            solePending = if solePending == nil and piece.far ~= far then piece else false
-            piece.far = far
-        elseif piece.far ~= far and not countOnly then
-            display(state, piece, far, position)
+        if piece.far ~= far then
+            if active then
+                -- Nested scans still report their own detail for a pending swap.
+                transition = piece
+                piece.far = far
+            elseif not countOnly then
+                display(state, piece, far, position)
+            end
             -- A synchronous callback may have cached a position before this swap finished.
             state.lastPosition = nil
         end
@@ -176,9 +179,9 @@ local function update(state, position)
     if countOnly then
         -- With one pending swap and no intervening scans the owner will
         -- apply exactly this suffix. Another camera cancels reuse on entry.
-        if solePending and state.scan == scan and #state.switches > 1 then
-            state.projectedPiece = solePending
-            state.projectedFar = solePending.far
+        if transition and pendingCount == 1 and state.scan == scan and #state.switches > 1 then
+            state.projectedPiece = transition
+            state.projectedFar = transition.far
             state.projected = distant
         end
         return distant
