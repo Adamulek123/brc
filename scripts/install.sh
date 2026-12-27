@@ -9,8 +9,8 @@ case "$expected" in *[!0-9a-f]*) echo "invalid SHA-256" >&2; exit 2;; esac
 dest=${3-brc-kit}
 case "$dest" in ""|-*) echo "invalid destination" >&2; exit 2;; esac
 [ ! -e "$dest" ] && [ ! -L "$dest" ] || { echo "choose a new directory" >&2; exit 2; }
-tmp=$(mktemp -d "./.brc-install.XXXXXXXX")
-trap 'rm -f "$tmp/kit.tar.gz"; rmdir "$tmp"' EXIT
+tmp=$(mktemp -d "$(dirname "$dest")/.brc-install.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
 case "$src" in
   https://*) curl --proto '=https' --proto-redir '=https' -fsSL "$src" -o "$tmp/kit.tar.gz";;
   *://*) echo "only HTTPS downloads are supported" >&2; exit 2;;
@@ -22,7 +22,15 @@ else
   actual=$(shasum -a 256 "$tmp/kit.tar.gz")
 fi
 [ "${actual%% *}" = "$expected" ] || { echo "SHA-256 mismatch" >&2; exit 1; }
-mkdir "$dest"
-tar -xzf "$tmp/kit.tar.gz" -C "$dest"
-"$dest/brc" --version
+mkdir "$tmp/kit"
+tar -xzf "$tmp/kit.tar.gz" -C "$tmp/kit"
+if ! version=$("$tmp/kit/brc" --version) ||
+   ! printf '%s\n' "$version" | awk 'NR != 1 || !/^brc [0-9]+\.[0-9]+\.[0-9]+$/ { exit 1 }'; then
+    echo "brc failed its version check" >&2
+    exit 1
+fi
+# Publish on the same filesystem. GNU mv -n may silently skip a racing destination.
+mv -Tn -- "$tmp/kit" "$dest"
+[ ! -d "$tmp/kit" ] || { echo "choose a new directory" >&2; exit 2; }
+printf '%s\n' "$version"
 printf 'Open %s/START.md to get started.\n' "$dest"

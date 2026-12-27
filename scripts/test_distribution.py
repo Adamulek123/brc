@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import zipfile
@@ -123,6 +124,25 @@ def check_installer(work):
     dest.mkdir()
     rejected(b"new directory")
     assert not list(dest.iterdir()) and not list(work.glob(".brc-*"))
+    if os.name != "nt":
+        target = dest / "new kit"
+
+        def install(accepted=False):
+            digest = hashlib.sha256(bad.read_bytes()).hexdigest()
+            result = subprocess.run([*cmd, bad, digest, target], cwd=work, capture_output=True)
+            assert (result.returncode == 0) == accepted, result
+            assert target.exists() == accepted and not list(dest.glob(".brc-*"))
+
+        install()  # Corrupt tarball with its correct checksum.
+        stub = work / "brc"
+        for body in ("echo wrong", "echo brc 1.2.3; echo extra", "echo brc 1.2.3; exit 1",
+                     "echo brc 1.2.3"):
+            stub.write_text("#!/bin/sh\n" + body + "\n")
+            stub.chmod(0o755)
+            with tarfile.open(bad, "w:gz") as archive:
+                archive.add(stub, "brc")
+            install(accepted=body == "echo brc 1.2.3")
+        assert (target / "brc").read_bytes() == stub.read_bytes()
 
 
 def check_release(directory):
