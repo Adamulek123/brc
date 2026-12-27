@@ -186,7 +186,9 @@ def check_doctor(exe, root):
     assert quick["probe"] is None and not quick["runs_write_tested"]
     assert not quick["blender_required"] and not quick["blender_executable_found"]
     assert not quick["blender_bridge"] and "BRC_ROOT" in quick["blender_advice"]
-    assert quick["probe_cli"] == run("--capabilities")["doctor"]["probe_cli"]
+    caps = run("--capabilities")
+    assert quick["probe_cli"] == caps["doctor"]["probe_cli"]
+    assert "doctor" in caps["exits"]["1"]
     probe = run("doctor", "--probe")["probe"]
     assert probe["passed"] and probe["resource_passed"] and probe["visual_passed"]
     assert probe["actual"]["triangles"] == 1 and probe["verify"]["packet_valid"]

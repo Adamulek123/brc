@@ -205,7 +205,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "conservative_lods":true, "direct_glb_decode_plan":true,
         "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
         "focus":worker,
-        "exits":{"0":"success","1":"quality or resource miss","2":"error"}
+        "exits":{"0":"success","1":"failed quality, resource or doctor check","2":"error"}
     });
     caps["doctor"] = json!({"probe_cli":crate::automation::doctor::PROBE_CLI,
         "read_only_default":true,"probe_default":false,"probe_cli_only":true,
