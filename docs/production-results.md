@@ -88,7 +88,7 @@ In the diagnostic JSON, `lit_gate_evaluated: false` describes the skipped intern
 | Native standard | 5 | 10 | 0 | 14 | 0 |
 | Saved Blender standard | 9 | 9 | 1 | 13 | 1 |
 
-Every row covers the same 24 public sources. The original native importer rejected ten assets as unsupported. The updated importer could evaluate all 24. Transmission, clearcoat, sheen and emission are approximations. The checks cannot establish refraction or exact lighting in Roblox. See [material behavior](generation.md) and [Blender sampling](atlas-sampling.md).
+Every row covers the same 24 public sources. The original native importer rejected ten assets as unsupported. The updated importer could evaluate all 24. Transmission, clearcoat, sheen and emission are approximations. The checks cannot establish refraction or exact lighting in Roblox. See [material behavior](generation.md) and [Blender sampling](#tiled-textures-in-blender-exports).
 
 The original resource limits and lit-view criteria still apply. The lit view compares each fit with a high-detail 512px control generated through its own route, so importer changes can change both. The new suite also requires [five independent color and coverage checks](production.md#independent-material-checks-on-production-scenes) alongside the original five geometry checks. A failed gate counts once at the first rejection. Saved Blender gained CarConcept and lost MosquitoInAmber. SheenCloth cleared the lit check and failed the new color check with a worst-view error of 0.163 against a 0.06 limit.
 
@@ -139,3 +139,49 @@ $probe = & scripts/client-session.ps1 Start -Run production-check
 Use the registered `ClientProbe-<RunId>.rbxlx` with [the client runner](../scripts/relight_client.js), the exact session ID, run name and presets `samsung_galaxy_a06` and `iphone_17_pro`. Keep the window visible. Always stop that specific lease with `& scripts/client-session.ps1 Stop -RunId $probe.RunId` when done. Avoid benchmarking with other workloads active.
 
 The first two commands return 1 for the recorded misses. The diagnostic returns zero on complete measurements regardless of visual results. The last command audits the checked-in reports offline. The [native](measurements/production-v2-windows.json) and [saved Blender](measurements/production-v2-blend-windows.json) reports contain raw samples, per-asset outcomes, build hashes and budgets. Native cold and ready workers independently generated matching results. This validation used one trial per transport with concurrent workloads on Windows. Do not infer a speedup from its timing samples. Native peak working set and sampled Blender process-tree memory have different scopes.
+
+## Tiled textures in Blender exports
+
+The Blender bridge can evaluate repeated and transformed file textures directly
+while building the PBR atlas. The compiler reports `sampled_uv_texture` for each
+material using this path. An individual material can also report `cycles_bake`
+when a different channel needs Blender's shader evaluator.
+
+The bridge recovers source UVs from each material's normalization bounds, then
+applies a Point Mapping node's scale, rotation about Z and translation. The
+optimized path accepts unmodified mesh users with matching UVs, flat repeating
+byte images up to 4096 pixels per side, Channel Packed alpha and sRGB or
+Non-Color data. Unsupported transforms, projections, image types and UV
+dependencies on this path fall back to Cycles. Combined lighting still uses
+Cycles.
+
+Closest filtering preserves hard texel boundaries. Linear filtering wraps
+neighbors at seams and converts RGB to scene-linear values before interpolation.
+Where a target texel spans more than two source texels along a mapped axis,
+the bridge averages four bilinear samples before applying alpha cutoffs. This
+reduces aliasing on repeating textiles. It can still miss subpixel details and
+does not reproduce Cycles' per-face bake coverage or margin dilation. Each
+profile samples the original image independently, with up to 8 MiB of
+request-local storage for smaller tiles. The working set also includes Blender's
+image and a float RGBA readback.
+
+Transmission, coat, sheen and emission remain approximations in the exported
+maps. Check `material_audit` and `approximate_lobe` diagnostics before treating
+a visual pass as sufficient. A silhouette check alone cannot certify these
+effects.
+
+### Verification
+
+Run from the repository root with Blender 4.5 on the path.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/test_uv_atlas.py
+```
+
+With the production Khronos inputs downloaded, add `-- --production`. This
+packs and reopens CarConcept, StainedGlassLamp, SheenCloth, GlassBrokenWindow
+and GlassVaseFlowers. It compares grouped and standalone 64-pixel atlas bytes
+and verifies that optical warnings survive. The synthetic checks use an
+independent scalar sampler, including mirrored coordinates, rotation, wrapping,
+minification and alpha cutoffs. Use the full saved-project benchmark separately
+for geometry, resource limits and view scores.
