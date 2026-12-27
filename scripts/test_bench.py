@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
+from urllib.error import HTTPError
 
 import bench_agent as agent
 import bench_drafts as drafts
@@ -91,6 +92,62 @@ class PreviewTests(unittest.TestCase):
                 with patch("subprocess.Popen") as launch, self.assertRaises(SystemExit):
                     bench_fresh.main()
                 launch.assert_not_called()
+
+
+class MobileSourceTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(mobile, "ROOT", root))
+        self.urlopen = self.enterContext(patch("urllib.request.urlopen"))
+        self.sleep = self.enterContext(patch("time.sleep"))
+        self.row = dict(name="Box", sha256=hashlib.sha256(b"glb").hexdigest())
+        self.path = root / ".local/library/glb/Box.glb"
+
+    def test_fetch_and_reuse(self):
+        self.urlopen.return_value = io.BytesIO(b"glb")
+        self.assertEqual(mobile.source(self.row, "rev", True), self.path)
+        self.assertEqual(self.path.read_bytes(), b"glb")
+        self.assertEqual(mobile.source(self.row, "rev", True), self.path)
+        self.urlopen.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_transient_failure(self):
+        busy = HTTPError("url", 503, "busy", {}, io.BytesIO())
+        self.urlopen.side_effect = [busy, io.BytesIO(b"glb")]
+        self.assertEqual(mobile.source(self.row, "rev", True), self.path)
+        self.assertTrue(busy.closed)
+        url = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/rev/Models/Box/glTF-Binary/Box.glb"
+        self.assertEqual(self.urlopen.call_args_list, [call(url, timeout=60)] * 2)
+        self.sleep.assert_called_once_with(1)
+
+    def test_http_failure(self):
+        for codes, delays in [((503, 503, 503), [1, 2]), ((404,), []), ((501,), [])]:
+            with self.subTest(codes=codes):
+                errors = [HTTPError("url", code, "failed", {}, io.BytesIO()) for code in codes]
+                self.urlopen.side_effect = errors
+                with self.assertRaises(HTTPError) as caught:
+                    mobile.source(self.row, "rev", True)
+                self.assertIs(caught.exception, errors[-1])
+                self.assertTrue(all(error.closed for error in errors))
+                self.assertEqual(self.sleep.call_args_list, [call(delay) for delay in delays])
+                self.assertFalse(self.path.exists())
+                self.sleep.reset_mock()
+
+    def test_hash_and_cache(self):
+        with self.assertRaises(FileNotFoundError):
+            mobile.source(self.row, "rev", False)
+        self.urlopen.assert_not_called()
+        self.urlopen.return_value = io.BytesIO(b"bad")
+        with self.assertRaisesRegex(ValueError, "download hash mismatch"):
+            mobile.source(self.row, "rev", True)
+        self.assertFalse(self.path.exists())
+        self.path.parent.mkdir(parents=True)
+        self.path.write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError, "local hash mismatch"):
+            mobile.source(self.row, "rev", True)
+        self.assertEqual(self.path.read_bytes(), b"bad")
+        self.urlopen.assert_called_once()
+        self.sleep.assert_not_called()
 
 
 class HarnessTests(unittest.TestCase):
