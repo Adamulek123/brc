@@ -279,6 +279,7 @@ def packet_limits(exe, root):
     before = set(root.rglob("Scene.rbxmx"))
     rejected = run("-", request=request, code=1)
     assert rejected["selected"] is None and not rejected["resource_passed"]
+    assert rejected["candidates"]
     assert all(not c["decisions"].get("packet_refit") for c in rejected["candidates"])
     assert set(root.rglob("Scene.rbxmx")) == before
 

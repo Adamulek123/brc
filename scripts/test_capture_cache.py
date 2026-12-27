@@ -70,7 +70,10 @@ def test():
                                    only="Mixed" if run == "partial" else None)
             cache.main(args)
             captures = root / "captures"
-            assert json.loads((captures / "plan.json").read_bytes())["hits"] == expected, run
+            plan = json.loads((captures / "plan.json").read_bytes())
+            selected = {"Mixed/3"} if run == "partial" else set(frames)
+            assert plan["inputs"].keys() == selected, run
+            assert plan["hits"] == expected, run
             copied = {path.relative_to(captures).as_posix() for path in captures.rglob("*.b64")}
             assert copied == {f"{key}-{frames[key]['packet']}.b64" for key in expected}, (run, copied)
             for key, frame in frames.items():
@@ -83,6 +86,7 @@ def test():
             args.action = "finish"
             cache.main(args)
             verified = json.loads((captures / "verified.json").read_bytes())["frames"]
+            assert verified.keys() == selected, run
             sources = {key: frame["from"] for key, frame in verified.items() if "from" in frame}
             assert sources == {key: "first" for key in expected}, (run, sources)
             if run == "partial":

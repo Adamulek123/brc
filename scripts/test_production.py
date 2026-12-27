@@ -220,16 +220,15 @@ class Production(unittest.TestCase):
             rejection(
                 "static GLB import failed, try Blender evaluation with --input or save as .blend: bad file"
             )
-        with self.assertRaises(ValueError):
-            refusal(
-                {
-                    "misses": [
-                        {"metrics": {"color": 0.06, "iou": 0.95}, "violations": []}
-                    ]
-                },
-                {"resource_passed": True},
-            )
-        with self.assertRaises(ValueError):
+        limits = expected_limits(POLICIES["standard"])
+        attempt = {
+            "actual": limits,
+            "metrics": {"color": 0.06, "iou": 0.95},
+            "violations": [],
+        }
+        with self.assertRaisesRegex(ValueError, "invalid visual refusal"):
+            refusal({"misses": [attempt]}, {"resource_passed": True, "limits": limits})
+        with self.assertRaisesRegex(ValueError, "expected exactly one refusal reason"):
             refusal(
                 {"misses": [{"metrics": None, "violations": []}]},
                 {"resource_passed": False},
@@ -299,6 +298,8 @@ class Production(unittest.TestCase):
         self.assertEqual(set(limits), set(row["actual"]))
         self.assertTrue(all(0 < row["actual"][k] <= v for k, v in limits.items()))
         self.assertGreater(row["module_bytes"], row["actual"]["packet_bytes"])
+        self.assertIn(type(row["iou"]), (float, int))
+        self.assertIn(type(row["color"]), (float, int))
         self.assertTrue(0.95 <= row["iou"] <= 1 and 0 <= row["color"] <= 0.06)
         self.assertEqual(row["status"], self.independent_status(row))
 
@@ -306,7 +307,9 @@ class Production(unittest.TestCase):
         self.assertEqual(len(row["views"]), 5)
         self.assertEqual(len(row["directions"]), 5)
         self.assertEqual(len({tuple(d) for d in row["directions"]}), 5)
-        self.assertTrue(all(0 <= v <= 1 for v in row["views"]))
+        for value in row["views"]:
+            self.assertIn(type(value), (float, int))
+            self.assertTrue(0 <= value <= 1)
         status = "passed" if min(row["views"]) >= 0.95 else "silhouette"
         if "base_color" in row:
             check = {"status": status, "directions": row["directions"]}

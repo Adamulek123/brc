@@ -82,22 +82,34 @@ def binary_request(w):
     return request
 
 
+def check_reply(response, jobs=None):
+    assert isinstance(response, dict) and type(response.get("exit")) is int, response
+    code = response["exit"]
+    if "error" in response:
+        assert code == 2 and "result" not in response, response
+        assert isinstance(response.get("error"), str) and response["error"], response
+        return
+    result = response.get("result")
+    assert isinstance(result, dict), response
+    if jobs is None:
+        assert code in (0, 1) and "fits" not in result, response
+        return
+    # A completed fit array reports the worst exit, including per-file errors.
+    rows = result.get("fits")
+    assert isinstance(rows, list) and len(rows) == len(jobs) > 0, response
+    for row in rows:
+        check_reply(row)
+    assert code == max(row["exit"] for row in rows), response
+
+
 def ask(worker, obj, code=0, *, error=None):
     print(json.dumps(obj), file=worker.stdin, flush=True)
     response = json.loads(worker.stdout.readline())
+    check_reply(response, obj if isinstance(obj, list) else None)
     assert response["exit"] == code, response
-    if code == 2:
-        if isinstance(obj, list) and "result" in response:
-            # Individual fits can fail inside a completed array request.
-            assert response["result"]["fits"] and error is None, response
-            return response["result"]
-        assert isinstance(response.get("error"), str) and response["error"], response
-        assert "result" not in response, response
-        if error is not None:
-            assert error in response["error"], response
-        return None
-    assert response.get("result") is not None, response
-    return response["result"]
+    if error is not None:
+        assert "error" in response and error in response["error"], response
+    return response.get("result")
 
 
 def check_scores(worker, root, case):

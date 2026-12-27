@@ -190,6 +190,7 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         for value, direction, slot in zip(values, directions, suite.VIEW_SLOTS, strict=True):
             self.assertTrue(all(type(x) is int for x in direction))
             self.assertIn(tuple(direction), slot)
+            self.assertIn(type(value), (float, int))
             self.assertTrue(0.95 <= value <= 1)
 
     def test_recorded_matrix(self):
@@ -238,8 +239,11 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                     samples = row["coverage"]["union_samples"]
                     self.assertIs(type(samples), int)
                     self.assertTrue(0 < samples <= 4 * 256**2)
-                    self.assertTrue(0 <= row["coverage"]["iou"] <= 1)
-                    self.assertTrue(0 <= row["coverage"]["color"] <= 1)
+                    for metric in ("iou", "color"):
+                        self.assertIn(type(row["coverage"][metric]), (float, int))
+                        self.assertTrue(0 <= row["coverage"][metric] <= 1)
+                self.assertIn(type(row["iou"]), (float, int))
+                self.assertIn(type(row["color"]), (float, int))
                 self.assertTrue(0.95 <= row["iou"] <= 1 and 0 <= row["color"] <= 0.06)
                 self.check_views(row["views"], row["directions"])
                 limits = suite.POLICIES[key.rsplit("/", 1)[1]]

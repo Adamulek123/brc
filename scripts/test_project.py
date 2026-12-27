@@ -41,6 +41,7 @@ def check_detail_targets(exe, work):
         plan = run(*auto, "--plan")
         assert plan["optimization"]["triangle_steps"] == steps
         jobs = plan["plan"]["jobs"][1:]
+        assert {j["budget"] for j in jobs} == set(steps)
         assert all(j["resource_limits"]["triangles"] == j["budget"] <= maximum for j in jobs)
     run(*args, "roblox-mobile", "--plan", code=2)
     assert run("optimize", "prop.glb", "--profile", "standard", "--plan")["limits"]["triangles"] == 8500

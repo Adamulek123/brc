@@ -43,14 +43,43 @@ class WorkerReplies(unittest.TestCase):
             {"exit": 0},
             {"exit": 1},
             {"exit": 2},
+            {"exit": False, "result": {}},
+            {"exit": 0, "result": []},
+            {"exit": 1, "result": None},
+            {"exit": 0, "result": {}, "error": "failed"},
+            {"exit": 1, "result": {}, "error": "failed"},
+            {"exit": 2, "error": ""},
+            {"exit": 2, "error": True},
             {"exit": 2, "error": "failed", "result": {}},
         ):
             with self.subTest(body=body), self.assertRaises(AssertionError):
                 self.reply(body)
 
-    def test_failed_fits_still_have_results(self):
-        result = {"fits": [{"exit": 2, "error": "failed"}]}
-        self.assertEqual(self.reply({"exit": 2, "result": result}, [{}]), result)
+    def test_malformed_fit_arrays(self):
+        ok = {"exit": 0, "result": {}}
+        failed = {"exit": 2, "error": "failed"}
+        for body in (
+            {"exit": 0, "result": {}},
+            {"exit": 2, "result": {"fits": "bad"}},
+            {"exit": 2, "result": {"fits": []}},
+            {"exit": 2, "result": {"fits": [failed, failed]}},
+            {"exit": 2, "result": {"fits": [failed]}, "error": "failed"},
+            {"exit": 2, "result": {"fits": [ok]}},
+            {"exit": 0, "result": {"fits": [failed]}},
+            {"exit": 2, "result": {"fits": [{"exit": 2}]}},
+            {"exit": 2, "result": {"fits": [dict(failed, result={})]}},
+        ):
+            with self.subTest(body=body), self.assertRaises(AssertionError):
+                self.reply(body, [{}])
+
+    def test_completed_fits_still_have_results(self):
+        miss = {"exit": 1, "result": {"gate_passed": False}}
+        self.assertEqual(self.reply(miss), miss["result"])
+        ok = {"exit": 0, "result": {"gate_passed": True}}
+        for worst in (ok, miss, {"exit": 2, "error": "failed"}):
+            result = {"fits": [worst, ok]}
+            self.assertEqual(self.reply({"exit": worst["exit"], "result": result}, [{}, {}]), result)
+        self.assertIsNone(self.reply({"exit": 2, "error": "invalid job"}, [{}]))
         self.assertIsNone(self.reply({"exit": 2, "error": "failed"}))
 
 

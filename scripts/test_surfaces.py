@@ -57,9 +57,11 @@ def check(args):
                 },
                 0 if name in native else 2,
             )
-            if strict:
+            if name in native:
+                assert strict, name
                 assert strict["studio_key"] == result["studio_key"]
             else:
+                assert strict is None, name
                 assert not (
                     Path("runs") / (job + "-strict") / "Scene.rbxmx"
                 ).exists()
@@ -106,7 +108,7 @@ def check(args):
                     frames.append(frame)
             assert all(
                 ImageChops.difference(a, b).getbbox()
-                for a, b in itertools.pairwise(frames)
+                for a, b in itertools.combinations(frames, 2)
             ), name
     (out / "report.json").write_text(
         json.dumps(

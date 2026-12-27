@@ -79,6 +79,7 @@ def check(exe, work):
     tight = dict(LIMITS, input="prop.glb", multi_angle=True, packet_bytes=1)
     capped = run("-", request={"fit": tight}, code=1)
     assert not capped["resource_passed"] and capped["selected"] is None
+    assert capped["candidates"]
     assert all("multi_angle" not in row for row in capped["candidates"])
     # Reuse a single source across mixed requests, in both directions.
     single = dict(input="prop.glb", coverage_control=True, **LIMITS)

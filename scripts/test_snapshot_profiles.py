@@ -76,8 +76,9 @@ def main():
                     if type(row["gate_passed"]) is not bool:
                         raise ValueError(f"{key} invalid gate")
                     passed &= row["gate_passed"]
-                    if not row["gate_passed"] or any(
-                        abs(metrics[m] - expected[key]["metrics"][m]) > 1e-12
+                    if not row["gate_passed"] or not all(
+                        type(metrics[m]) in (float, int)
+                        and abs(metrics[m] - expected[key]["metrics"][m]) <= 1e-12
                         for m in ("iou", "color")
                     ):
                         failures.append(key)
