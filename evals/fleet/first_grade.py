@@ -16,7 +16,7 @@ from first_use import BRIEFS, COSTS, ROOT, copy_inputs
 # Leave fleet test discovery ahead of the checkout's separate test_production.
 sys.path.insert(0, str(ROOT / "scripts"))
 try:
-    from compare_glb import validate as validate_review
+    from compare_glb import valid_directions, validate as validate_review
 finally:
     sys.path.pop(0)
 
@@ -133,12 +133,17 @@ def matched_review(project, proof):
     return None
 
 
+def canonical_report(data):
+    """Ignore formatting and key order while keeping true, 1 and 1.0 distinct."""
+    return json.dumps(data, sort_keys=True, allow_nan=False)
+
+
 def independent_proof(case, module, source_hash, packet_hash):
     """Recheck the retained verifier output before reusing a grade."""
     folder = case / "review"
     report = read(case / "independent.json")
     proof = report["result"]
-    if (read(folder / "report.json") != report
+    if (canonical_report(read(folder / "report.json")) != canonical_report(report)
             or proof["module_sha256"] != digest(module)
             or proof["manifest_sha256"] != digest(module.with_name("manifest.json"))
             or proof["source_sha256"] != source_hash or proof["packet_sha256"] != packet_hash
@@ -150,12 +155,9 @@ def independent_proof(case, module, source_hash, packet_hash):
             raise ValueError(f"Invalid independent metrics in {case}")
     color_ok = min(rgb["ious"]) >= 0.95 and max(rgb["colors"]) <= 0.06
     passed = min(proof["views"]) >= 0.95 and color_ok
-    directions = proof["directions"]
-    if (not isinstance(directions, list) or len(directions) != 5
-            or any(not isinstance(d, list) or len(d) != 3 or not any(d)
-                   or not all(type(v) in (float, int) and math.isfinite(v) for v in d)
-                   for d in directions)
-            or len({tuple(d) for d in directions}) != 5
+    summary = (proof["min_silhouette_iou"], proof["min_color_iou"], proof["max_color_mae"])
+    if (not valid_directions(proof["directions"])
+            or not all(type(v) is int or (type(v) is float and math.isfinite(v)) for v in summary)
             or any(type(n) is not int or n <= 0 for n in (proof["source_triangles"], proof["actual"]["triangles"]))
             or proof["min_silhouette_iou"] != min(proof["views"])
             or proof["min_color_iou"] != min(rgb["ious"])
@@ -314,7 +316,7 @@ def render_evidence(case, task, row, blender):
     data = json.loads(proc.stdout)
     if proc.returncode != data["exit"] or data["exit"] not in (0, 1):
         raise ValueError(f"Invalid independent run in {case}: {data.get('error')}")
-    if read(output / "report.json") != data:
+    if canonical_report(read(output / "report.json")) != canonical_report(data):
         raise ValueError(f"Report mismatch in {case}")
     with (case / "independent.json").open("xb") as file:
         file.write(proc.stdout)
