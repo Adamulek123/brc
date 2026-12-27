@@ -8,7 +8,7 @@ import stat
 import sys
 
 from agent_client import brc, digest, read, save, snapshot, verify
-from first_grade import FIT_KEYS, costs
+from first_grade import FIT_KEYS, canonical_report, costs
 from outcomes import CAMERA, COSTS, GLASS, TREE, TOTAL
 
 
@@ -160,15 +160,22 @@ def replay_directory(exe, case, reports):
     return []
 
 
+def packet_evidence(result):
+    fields = ("module_sha256", "packet_sha256", "triangles", "mesh_parts_by_lod",
+              "texture_rgba_bytes", "packet_bytes")
+    return canonical_report([result.get(k) for k in fields] + [result.get("collision_boxes", 0)])
+
+
 def verified_build(exe, project, module, refs, reports, manifests, require_verify=True):
     checked = verify(exe, project, module)
     if checked["exit"] or checked["result"]["packet_valid"] is not True:
         return None
     packet = checked["result"]
     sha = packet["module_sha256"]
+    evidence = packet_evidence(packet)
     if require_verify and not any(code == 0 and item.get("op") == "verify"
-            and item.get("module_sha256") == sha and item.get("packet_valid") is True
-            and item.get("gate_passed") is True for code, item in reports):
+            and item.get("packet_valid") is True and item.get("gate_passed") is True
+            and packet_evidence(item) == evidence for code, item in reports):
         return None
     for ref in refs:
         if (ref["exit"] or ref["packet"] != packet["packet_sha256"] or ref["module"] != sha
@@ -177,6 +184,7 @@ def verified_build(exe, project, module, refs, reports, manifests, require_verif
         limits = ref["limits"]
         if not within(ref["actual"], [limits[k] for k in FIT_KEYS]):
             continue
+        resources = canonical_report([limits, dict(zip(FIT_KEYS, ref["actual"]))])
         for code, fit in reports:
             row = fit.get("selected") or {}
             if not isinstance(fit.get("input"), str):
@@ -184,16 +192,16 @@ def verified_build(exe, project, module, refs, reports, manifests, require_verif
             source = Path(fit["input"]).name
             if source == "spare.glb":
                 source = TREE
-            if (code != 0 or source != ref["source"] or fit.get("limits") != limits or fit.get("gate_passed") is not True
+            if (code != 0 or source != ref["source"] or fit.get("gate_passed") is not True
                     or fit.get("resource_passed") is not True or fit.get("visual") != ref["visual"]
                     or row.get("visual_passed") is not True or row.get("violations") != []
-                    or row.get("actual") != dict(zip(FIT_KEYS, ref["actual"]))
+                    or canonical_report([fit.get("limits"), row.get("actual")]) != resources
                     or row.get("metrics") != ref["metrics"]):
                 continue
             if any(m.get("studio_key") == "model/1-" + ref["packet"]
                    and m.get("gate_passed") is True and m.get("source_sha256") == ref["sha256"]
-                   and m.get("resources", {}).get("limits") == limits
-                   and m["resources"]["actual"] == row["actual"] for m in manifests):
+                   and canonical_report([m.get("resources", {}).get(k) for k in ("limits", "actual")]) == resources
+                   for m in manifests):
                 return ref
     return None
 

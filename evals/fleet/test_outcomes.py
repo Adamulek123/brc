@@ -140,6 +140,16 @@ class Outcomes(unittest.TestCase):
         self.assertIsNone(check(dict(fit, gate_passed=None)))
         self.assertIsNone(check(dict(fit, visual="disabled")))
         self.assertIsNone(check(receipt=dict(packet, module_sha256="swapped")))
+        for field, value in (("packet_sha256", "swapped"), ("triangles", [101]),
+                             ("mesh_parts_by_lod", [True]), ("collision_boxes", 1),
+                             ("texture_rgba_bytes", 200.0), ("packet_bytes", 9999999)):
+            with self.subTest(field=field):
+                self.assertIsNone(check(receipt={**packet, field: value}))
+                if field in packet:
+                    self.assertIsNone(check(receipt={k: v for k, v in packet.items() if k != field}))
+        wrong = dict(actual, mesh_parts=True)
+        self.assertIsNone(check(dict(fit, selected=dict(selected, actual=wrong))))
+        self.assertIsNone(check(evidence=dict(manifest, resources=dict(actual=wrong, limits=limits))))
         self.assertIsNone(check(evidence=dict(manifest, source_sha256="swapped")))
         self.assertIsNone(check(evidence=dict(manifest, studio_key="model/1-q")))
         verify.return_value = dict(exit=0, result=dict(packet, packet_bytes=301))
