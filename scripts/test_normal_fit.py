@@ -8,7 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_kit import runner, write_glb
+from test_kit import runner
+from test_source import encode_glb, rgb_png
 from test_pack import payload
 
 
@@ -90,7 +91,8 @@ def relief(root, *, transmission=False, textured=False):
         ext = "KHR_materials_transmission"
         glb["extensionsUsed"] = [ext]
         glb["materials"][0]["extensions"] = {ext: {"transmissionFactor": 0.55}}
-    write_glb(root / ("glass.glb" if transmission else "fan.glb"), glb, binary)
+    path = root / ("glass.glb" if transmission else "fan.glb")
+    path.write_bytes(encode_glb(glb, binary))
 
 
 def normal_map(module):
@@ -192,8 +194,6 @@ def check(exe, root):
 
 
 def packet_limits(exe, root):
-    from test_source import rgb_png
-
     relief(root, textured=True)
     run = runner(exe, root)
     request = {"op": "optimize", "input": "fan.glb", "profile": "custom"}
@@ -279,6 +279,7 @@ def packet_limits(exe, root):
     before = set(root.rglob("Scene.rbxmx"))
     rejected = run("-", request=request, code=1)
     assert rejected["selected"] is None and not rejected["resource_passed"]
+    assert rejected["candidates"]
     assert all(not c["decisions"].get("packet_refit") for c in rejected["candidates"])
     assert set(root.rglob("Scene.rbxmx")) == before
 

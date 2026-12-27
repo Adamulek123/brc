@@ -1,23 +1,20 @@
 """Compare one trusted static GLB and one BRC scene module in five Blender views."""
 
-import argparse
 import base64
 import hashlib
 import json
 import os
-import secrets
 import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from compare_glb import Parser, workspace as review_workspace
 from production_diagnostic import check_lighting
 from production_suite import ROOT, apply_colors, apply_views, check_views, require, sha
 
@@ -320,25 +317,8 @@ def verify(args, work):
     return reply
 
 
-class Parser(argparse.ArgumentParser):
-    def error(self, message):
-        raise ValueError(message)
-
-
-@contextmanager
 def workspace(parent):
-    if os.name != "nt":
-        with tempfile.TemporaryDirectory(prefix="verify-", dir=parent) as temp:
-            yield Path(temp).resolve()
-        return
-    # Windows TemporaryDirectory applies an owner-only ACL that excludes
-    # restricted tokens. Inherit the trusted project's permissions instead.
-    work = parent.resolve() / ("verify-" + secrets.token_hex(16))
-    work.mkdir()
-    try:
-        yield work
-    finally:
-        shutil.rmtree(work)
+    return review_workspace(parent, prefix="verify-")
 
 
 def main():

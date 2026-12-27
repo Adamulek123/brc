@@ -567,16 +567,12 @@ fn approximate_alpha(coverage: u8, transmitted: f32, throughput: f32, coat: f32)
 
 #[test]
 fn adaptive_thin_mask_keeps_holes_distinct_from_transmission() {
-    let doc = gltf::Gltf::from_slice(
-        br#"{
-        "asset":{"version":"2.0"},
-        "materials":[{"alphaMode":"MASK","extensions":{
-            "KHR_materials_transmission":{"transmissionFactor":1.0}
-        }}]
-    }"#,
-    )
-    .unwrap();
-    let mut layers = Layers::new(&doc.materials().next().unwrap(), &doc, 1.).unwrap();
+    let mut layers = super::optics_tests::material(serde_json::json!({
+        "alphaMode":"MASK",
+        "extensions":{"KHR_materials_transmission":{"transmissionFactor":1.0}}
+    }))
+    .unwrap()
+    .layers;
     let sample = |layers: &Layers, adaptive| {
         layers.optics(None, Vec2::ZERO, None, &|_| None, adaptive, Vec3::ONE)
     };
@@ -606,17 +602,14 @@ fn adaptive_thin_mask_keeps_holes_distinct_from_transmission() {
 
 #[test]
 fn solid_reflection_uses_linear_pigment_and_neutral_interface_light() {
-    let doc = gltf::Gltf::from_slice(
-        br#"{
-        "asset":{"version":"2.0"},
-        "materials":[{"extensions":{
+    let mut layers = super::optics_tests::material(serde_json::json!({
+        "extensions":{
             "KHR_materials_volume":{"thicknessFactor":1.0},
             "KHR_materials_transmission":{"transmissionFactor":1.0}
-        }}]
-    }"#,
-    )
-    .unwrap();
-    let mut layers = Layers::new(&doc.materials().next().unwrap(), &doc, 1.).unwrap();
+        }
+    }))
+    .unwrap()
+    .layers;
     let pigment = Vec3::new(1., 0.25, 0.);
     assert_eq!(layers.solid_tint(Vec3::ONE, 1.), None);
     assert_eq!(layers.solid_tint(pigment, 0.), None);

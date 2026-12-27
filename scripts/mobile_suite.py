@@ -150,14 +150,17 @@ def trial(exe, model, tier, work, module, measure=invoke, automatic=False):
     return row, sample
 
 
-def verify_fit(model, tier, work, module, code, result, *, limits=None):
-    policy = POLICIES[tier] if limits is None else limits
-    expected = {
+def resource_limits(policy):
+    return {
         "triangles": policy["triangles"],
         "mesh_parts": policy["parts"],
         "texture_rgba_bytes": policy["texture_bytes"],
         "packet_bytes": policy["packet_bytes"],
     }
+
+
+def verify_fit(model, tier, work, module, code, result, *, limits=None):
+    expected = resource_limits(POLICIES[tier] if limits is None else limits)
     require(
         result["limits"] == expected
         and all(type(n) is int for n in result["limits"].values()),

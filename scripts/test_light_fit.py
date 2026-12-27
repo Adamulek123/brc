@@ -3,14 +3,12 @@
 import argparse
 import base64
 import json
-import subprocess
 import uuid
-from pathlib import Path
 
 import numpy as np
 from runtime_probe import run
 from test_scene import verify
-from test_worker import ask
+from test_worker import ask, text_worker
 
 
 def check(worker, folder):
@@ -63,15 +61,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("name")
     args = parser.parse_args()
-    with subprocess.Popen(
-        [str(Path("target/release/brc").resolve()), "--worker"],
-        text=True,
-        encoding="utf-8",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as worker:
-        try:
-            check(worker, run(args.name))
-        finally:
-            worker.stdin.close()
-    assert worker.returncode == 0
+    with text_worker("target/release/brc") as worker:
+        check(worker, run(args.name))

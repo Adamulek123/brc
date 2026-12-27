@@ -4,14 +4,13 @@ import argparse
 import base64
 import hashlib
 import json
-import os
-import subprocess
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 from runtime_probe import assemble_modules, run
 from test_scene import verify
+from test_surfaces import render_views
 from test_worker import ask, text_worker
 
 
@@ -40,26 +39,7 @@ def build(name, models, fit=True):
     assemble_modules(
         jobs[0], folder, [(f, "Angle" + str(i)) for i, f in enumerate(jobs)]
     )
-    with (folder / "cycles.log").open("wb") as stream:
-        subprocess.run(
-            [
-                os.environ.get("BLENDER", "blender"),
-                "-b",
-                "--factory-startup",
-                "--disable-autoexec",
-                "--python-exit-code",
-                "1",
-                "--python",
-                "blender/surface_views.py",
-                "--",
-                str(folder.resolve()),
-                str(source.resolve()),
-                *models,
-            ],
-            check=True,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-        )
+    render_views(folder, source, models, "cycles.log")
     views = []
     for i, (job, model) in enumerate(zip(jobs, models)):
         stage = json.loads((job / "stage/scene.brcstage").read_bytes())

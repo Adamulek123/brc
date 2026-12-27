@@ -17,14 +17,9 @@ from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mobile_views as mobile
-from mobile_suite import read_packet
+from mobile_suite import read_packet, sha
 
 CHUNK = 32768
-
-
-def sha(path):
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def indexed(path):

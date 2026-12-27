@@ -370,6 +370,7 @@ def test(binary, rig, stress_seed):
             ask(w, {"batch": str(batch), "keep_blender": True}, 2)
             result = ask(w, {"batch": str(batch)})
             assert result["shared_evaluation"]
+            assert len(base) == len(result["jobs"]) == len(pair)
             for left, right in zip(base, result["jobs"], strict=True):
                 compare(left, right)
                 assert right["source_sha256"] == digest

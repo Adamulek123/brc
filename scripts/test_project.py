@@ -41,6 +41,7 @@ def check_detail_targets(exe, work):
         plan = run(*auto, "--plan")
         assert plan["optimization"]["triangle_steps"] == steps
         jobs = plan["plan"]["jobs"][1:]
+        assert {j["budget"] for j in jobs} == set(steps)
         assert all(j["resource_limits"]["triangles"] == j["budget"] <= maximum for j in jobs)
     run(*args, "roblox-mobile", "--plan", code=2)
     assert run("optimize", "prop.glb", "--profile", "standard", "--plan")["limits"]["triangles"] == 8500
@@ -292,9 +293,7 @@ def check(exe, work):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
-    for test in (check, check_mobile_target, check_blender_errors):
+    for test in (check, check_mobile_target, check_blender_errors, check_detail_targets):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
-    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
-        check_detail_targets(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")

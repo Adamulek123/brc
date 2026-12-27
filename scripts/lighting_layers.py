@@ -70,11 +70,6 @@ def render(job, work, layers=()):
     return {"disabled_weights": counts, "views": views}
 
 
-def detail_image(path):
-    # Blender exposes scanlines bottom first. Policies use top-left pixels.
-    return lighting.read_png(path, side=768)[::-1]
-
-
 def detail_box(rect):
     left, top, width, height = rect
     if not (
@@ -114,7 +109,8 @@ def closeups(job, work, policy):
         scene.render.filepath = str(path)
         if bpy.ops.render.render(write_still=True) != {"FINISHED"}:
             raise RuntimeError("close-up render failed")
-        image = detail_image(path)
+        # Blender exposes scanlines bottom first. Policies use top-left pixels.
+        image = lighting.read_png(path, side=768)[::-1]
         if label == "original":
             reference = image
             continue

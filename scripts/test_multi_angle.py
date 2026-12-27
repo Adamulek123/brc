@@ -10,6 +10,7 @@ from pathlib import Path
 
 from test_kit import fixture, runner
 from test_source import encode_glb, rgb_png, triangle
+from test_worker import text_worker
 
 LIMITS = {
     "triangles": 5600,
@@ -79,6 +80,7 @@ def check(exe, work):
     tight = dict(LIMITS, input="prop.glb", multi_angle=True, packet_bytes=1)
     capped = run("-", request={"fit": tight}, code=1)
     assert not capped["resource_passed"] and capped["selected"] is None
+    assert capped["candidates"]
     assert all("multi_angle" not in row for row in capped["candidates"])
     # Reuse a single source across mixed requests, in both directions.
     single = dict(input="prop.glb", coverage_control=True, **LIMITS)
@@ -150,45 +152,35 @@ def mobile(exe, work):
     models = json.loads(MANIFEST.read_bytes())["models"]
     assert len(models) == len({m["sha256"] for m in models}) == 200
     worst_iou, worst_color = 1.0, 0.0
-    with subprocess.Popen(
-        [exe, "--worker"],
-        cwd=work,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    ) as proc:
-        try:
-            for model in models:
-                src = ROOT / model["path"]
-                assert sha(src) == model["sha256"]
-                req = {
-                    "input": str(src),
-                    "op": "optimize",
-                    "target": "roblox-mobile",
-                    "multi_angle": True,
-                    "brief": True,
-                }
-                print(json.dumps(req), file=proc.stdin, flush=True)
-                reply = json.loads(proc.stdout.readline())
-                assert reply["exit"] == 0, (model["id"], reply)
-                selected = reply["result"]["selected"]
-                checks = selected["multi_angle"]
-                assert checks["passed"] and checks["source"] == "decoded_glb"
-                assert len(checks["views"]) == 5
-                for view in checks["views"]:
-                    assert (
-                        view["passed"]
-                        and 0.95 <= view["iou"] <= 1
-                        and 0 <= view["color"] <= 0.06
-                    )
-                    worst_iou = min(worst_iou, view["iou"])
-                    worst_color = max(worst_color, view["color"])
-                module = (work / selected["module"]).resolve(strict=True)
-                assert module.is_relative_to(work.resolve())
-                assert packet_cost(module)[0] == selected["actual"]
-        finally:
-            proc.stdin.close()
-    assert proc.returncode == 0
+    with text_worker(exe, cwd=work) as proc:
+        for model in models:
+            src = ROOT / model["path"]
+            assert sha(src) == model["sha256"]
+            req = {
+                "input": str(src),
+                "op": "optimize",
+                "target": "roblox-mobile",
+                "multi_angle": True,
+                "brief": True,
+            }
+            print(json.dumps(req), file=proc.stdin, flush=True)
+            reply = json.loads(proc.stdout.readline())
+            assert reply["exit"] == 0, (model["id"], reply)
+            selected = reply["result"]["selected"]
+            checks = selected["multi_angle"]
+            assert checks["passed"] and checks["source"] == "decoded_glb"
+            assert len(checks["views"]) == 5
+            for view in checks["views"]:
+                assert (
+                    view["passed"]
+                    and 0.95 <= view["iou"] <= 1
+                    and 0 <= view["color"] <= 0.06
+                )
+                worst_iou = min(worst_iou, view["iou"])
+                worst_color = max(worst_color, view["color"])
+            module = (work / selected["module"]).resolve(strict=True)
+            assert module.is_relative_to(work.resolve())
+            assert packet_cost(module)[0] == selected["actual"]
     print(
         json.dumps(
             {"passed": len(models), "min_iou": worst_iou, "max_color": worst_color}

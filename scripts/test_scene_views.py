@@ -146,8 +146,11 @@ def exercise(request, jobs, bad, lit, legacy, models):
     def ask(payload, code=0):
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         reply = json.loads(request(raw.encode()))
-        allowed = code if isinstance(code, tuple) else (code,)
-        assert reply["exit"] in allowed, (payload, reply)
+        if code is None:
+            passed = reply["result"]["gate_passed"]
+            assert type(passed) is bool, reply
+            code = int(not passed)
+        assert type(reply["exit"]) is int and reply["exit"] == code, (payload, reply)
         if reply["exit"] == 2:
             assert reply["error"] and "result" not in reply
             return reply
@@ -200,9 +203,16 @@ def exercise(request, jobs, bad, lit, legacy, models):
     # The second job reads the same source with a different atlas. Compare
     # to an independent request, then check a reference failure on that job.
     other = dict(metal, name="second", mobile=True, lods=1, atlas_size=32, scene_views={"1": ref})
-    separate = ask(dict(other, verdict_only=True), (0, 1))
-    pair = ask(dict(batch, batch=[metal, other]), (0, 1))
-    assert pair["jobs"][1] == separate
+    separate = ask(dict(other, verdict_only=True), code=None)
+    assert separate["views"].keys() == other["scene_views"].keys()
+    view = separate["views"]["1"]
+    passed = view["metrics"]["iou"] >= 0.95 and view["metrics"]["color"] <= 0.06
+    assert view["passed"] is passed and separate["gate_passed"] is passed
+    pair = ask(dict(batch, batch=[metal, other]), int(not passed))
+    assert pair["selected"] == pair["completed"] == len(pair["jobs"]) == 2
+    check_row(pair["jobs"][0], metal, models)
+    assert pair["jobs"][1] == separate and pair["gate_passed"] is passed
+    assert pair["first_failure"] == (None if passed else 1)
     missing = dict(other, scene_views={"1": "../missing.png"})
     interrupted = ask(dict(batch, batch=[metal, missing], recover=True), 2)["progress"]
     assert interrupted["failed"]["index"] == 1 and len(interrupted["completed"]) == 1

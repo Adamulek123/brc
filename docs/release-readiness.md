@@ -1,6 +1,6 @@
 # BRC release checklist
 
-The first public alpha targets **Windows x64**. Continuous integration also tests the Linux x64 kit on Ubuntu 24.04. See the [startup investigation](mount-probe.md) for controlled desktop timings. Physical phone testing is deferred.
+The first public alpha targets **Windows x64**. Continuous integration also tests the Linux x64 kit on Ubuntu 24.04. See the [startup investigation](phone-probe.md#investigate-the-first-mount-on-windows) for controlled desktop timings. Physical phone testing is deferred.
 
 ## Additional production props
 

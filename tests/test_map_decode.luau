@@ -1,6 +1,7 @@
 -- Exercise the whole player with raw map strings and a held pose, no geometry.
 local fs,luau,rb=require("@lune/fs"),require("@lune/luau"),require("@lune/roblox")
 local task=require("@lune/task")
+local collect=require("./gc_probe")
 local source=fs.readFile("studio/Scene.luau")
 local function noop() end
 local function map(byte,size)
@@ -116,17 +117,6 @@ m1("clear") m2("clear")
 assert(mapsApi.live==0)
 
 -- Keep the packet reachable while checking that only live connections hold inputs.
-local function collect()
-    local probe=setmetatable({}, {__mode="v"})
-    for _=1,3 do
-        probe[1]={}
-        for _=1,16384 do
-            buffer.create(2048)
-            if not probe[1] then break end
-        end
-        assert(not probe[1],"GC did not run")
-    end
-end
 local function fitted()
     local fit={origin={0,0,0},x={1,0,0},y={0,1,0},
         kernels=string.rep("\255",256),lobes=string.rep("\0",6).."\1\2\3"}

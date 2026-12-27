@@ -29,7 +29,6 @@ function read(file, limit, fromEnd) {
 export function tail(file, count = 10) {
     if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("Expected a positive line count")
     const text = read(file, 64 * 1024, true)
-    if (!text.length) return ""
     const lines = text.replace(/\r?\n$/, "").split(/\r?\n/)
     return lines.slice(-count).join("\n")
 }

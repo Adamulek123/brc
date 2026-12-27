@@ -36,11 +36,6 @@ def download(pin):
         return data
 
 
-def package(read):
-    """Preserve vertex, index and JPEG bytes. Only their container changes."""
-    return pack_glb(read, "model", jpeg_only=True)
-
-
 def rebuild(model, *, require_all=False):
     # Preserve image slots while fetching each source only once per rebuild.
     fetched = {}
@@ -50,7 +45,7 @@ def rebuild(model, *, require_all=False):
             fetched[name] = download(model["files"][name])
         return fetched[name]
 
-    raw = package(read)
+    raw = pack_glb(read, "model", jpeg_only=True)
     if require_all:
         check(fetched.keys() == model["files"].keys(), "Unused source pins")
     return raw

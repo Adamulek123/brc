@@ -52,6 +52,14 @@ Stay inside this repository and keep all scratch files in the workspace. Leave a
 - Fix simulation inputs and camera while tuning. Sampled poses cannot establish solver behavior, continuous motion, native effects or runtime performance.
 - Record asset provenance, redistribution permission, digest and extraction recipe. Keep downloads out of Git by default. Disable Blender auto-execution. Stage and inspect rebuilt references. For Cycles call `configure(scene)` from `blender/cycles_device.py` after reset or load. Keep HIP enabled on the Radeon RX 6700 XT.
 
+## Workspace hygiene
+
+- Return findings in the conversation. Do not leave scratch Markdown, plans or recovery notes unless requested. Update existing guides for lasting instructions.
+- Keep worktrees outside the repository. Never put clones, worktrees or full checkout backups under `runs/` or `.local/`. Use Git for tracked history.
+- Use temporary directories for disposable tests and intermediates. Reuse verified asset caches. Keep independent copies when a test requires isolation.
+- Clean up your own scratch outputs and retire your finished worktrees after preserving changes and checking for active tasks, untracked files and ignored data. Keep required evidence, failed captures and unique inputs.
+- After artifact-heavy work, report retained paths, sizes and purpose. Moving files to another folder on the same drive does not reclaim space.
+
 ## Agent tools
 
 In a trusted checkout with a persistent Node 20+ REPL, initialize once at the repository root on the first inspection. Use the resulting tools by default for repeated calls. Skip this setup when the REPL is unavailable.

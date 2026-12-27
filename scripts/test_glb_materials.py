@@ -3,17 +3,17 @@
 import base64
 import hashlib
 import json
-import os
 import struct
 import subprocess
 import sys
 import tempfile
+from contextlib import chdir
 from pathlib import Path
 
 from PIL import Image
 from test_scene import verify
-from test_source import png, triangle
-from test_worker import ask
+from test_source import encode_glb, png, triangle
+from test_worker import ask, text_worker
 
 
 def write_scene(path, material, *, no_uv=False, nearest=False, transform=False, uv1=False):
@@ -33,12 +33,8 @@ def write_scene(path, material, *, no_uv=False, nearest=False, transform=False, 
         doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = 2
     if transform:
         doc["extensionsUsed"] = doc["extensionsRequired"] = ["KHR_texture_transform"]
-    body = json.dumps(doc).encode()
-    body += b" " * (-len(body) % 4)
-    path.write_bytes(
-        data[:8] + struct.pack("<II", 20 + len(body) + len(data) - end, len(body))
-        + b"JSON" + body + data[end:]
-    )
+    # Skip the BIN chunk header, which encode_glb writes with the new JSON.
+    path.write_bytes(encode_glb(doc, data[end + 8 :]))
 
 
 def pixel(packet, name, x=0, y=0):
@@ -130,9 +126,7 @@ def check(w):
     ask(w, dict(req, blender_atlas=True, native_materials_only=True, name="strict-atlas"), 2)
     ask(w, dict(req, direct_glb=False, blender_atlas=True, check=True), 2)
     unused = [dict(job, name="unused-" + str(i)) for i, job in enumerate(jobs)]
-    print(json.dumps({"batch": {"direct_glbs": unused}, "blender_atlas": True}), file=w.stdin, flush=True)
-    invalid = json.loads(w.stdout.readline())
-    assert invalid["exit"] == 2 and "scene options require" in invalid["error"], invalid
+    ask(w, {"batch": {"direct_glbs": unused}, "blender_atlas": True}, 2, error="scene options require")
     assert not any((Path("runs") / job["name"]).exists() for job in unused)
     caps = ask(w, {"capabilities": True})
     assert caps["direct_glb_materials"]["blender_atlas"] and caps["conservative_lods"]
@@ -427,16 +421,8 @@ if __name__ == "__main__":
         raise RuntimeError("Enable assertions for glb materials checks")
     exe = Path(sys.argv[1]).resolve()
     cwd = Path.cwd()
-    with tempfile.TemporaryDirectory(dir=cwd) as work:
-        os.chdir(work)
-        try:
-            with subprocess.Popen([exe, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
-                try:
-                    check(worker)
-                finally:
-                    worker.stdin.close()
-            assert worker.returncode == 0
-            if "--public" in sys.argv[2:]:
-                public_models(exe, cwd)
-        finally:
-            os.chdir(cwd)
+    with tempfile.TemporaryDirectory(dir=cwd) as work, chdir(work):
+        with text_worker(exe) as worker:
+            check(worker)
+        if "--public" in sys.argv[2:]:
+            public_models(exe, cwd)

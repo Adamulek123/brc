@@ -293,7 +293,7 @@ fn scene_requires_named_records_and_typed_part_fields() {
     assert_eq!(check["sampled_poses"]["max_endpoint_delta_model_units"], 1.);
     motion["fps"] = json!(0);
     assert!(scene_packet(&motion.to_string()).is_err());
-    let positional = json!([1, [0], [part], scene["maps"]]);
+    let positional = json!([1, [0], 24, [part], scene["maps"]]);
     assert!(scene_packet(&positional.to_string()).is_err());
     let mut invalid = scene.clone();
     invalid["maps"]["ColorMap"] = json!([1, "AAAAAA=="]);

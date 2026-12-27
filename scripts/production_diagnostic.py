@@ -24,7 +24,7 @@ from production_suite import (
     sha,
     verify_geometry,
 )
-from quality_fit import render_lighting
+from quality_fit import render_job, render_lighting
 
 
 def check_lighting(evidence):
@@ -131,14 +131,7 @@ def inspect(exe, blender, work, lit=False):
             packet_sha256=packet,
         )
         jobs.append(
-            {
-                "id": name,
-                "source": str(source),
-                "source_sha256": model["sha256"],
-                "module": str(module),
-                "module_sha256": row["module_sha256"],
-                "packet_sha256": packet,
-            }
+            render_job(name, source, module, dict(row, source_sha256=model["sha256"]))
         )
     blender_digest = None
     if jobs:

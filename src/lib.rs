@@ -238,7 +238,7 @@ struct Record {
     packet: String,
     metrics: Metrics,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Scores {
     #[serde(skip)]
     pinned_legacy: bool,
@@ -1389,15 +1389,13 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
         "jobs must be between 1 and 12"
     );
     let mut scores = Scores {
-        pinned_legacy: false,
         backend: if args.captures.is_some() {
             "studio"
         } else {
             "preview"
         }
         .into(),
-        frames: BTreeMap::new(),
-        context: BTreeMap::new(),
+        ..Default::default()
     };
     let base: Option<Scores> = args
         .against
@@ -1492,10 +1490,8 @@ fn run(mut args: Args, blender: Option<&mut scene::Blender>) -> Result<serde_jso
     let next = std::sync::atomic::AtomicUsize::new(0);
     let process = |ready: Option<&std::sync::mpsc::Sender<(String, String)>>| -> Result<_> {
         let mut local = Scores {
-            pinned_legacy: false,
             backend: scores.backend.clone(),
-            frames: BTreeMap::new(),
-            context: BTreeMap::new(),
+            ..Default::default()
         };
         let mut memo = cache.clone();
         let evaluation = Evaluation {

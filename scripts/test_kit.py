@@ -7,6 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from test_source import encode_glb
+
 
 def fixture(path, alpha=False, black=False):
     vertices = [0, 0, 0, 1, 0, 0, 0, 1, 0]
@@ -46,20 +48,7 @@ def fixture(path, alpha=False, black=False):
             {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}}
         ]
         scene["meshes"][0]["primitives"][0]["material"] = 0
-    write_glb(path, scene, binary)
-
-
-def write_glb(path, scene, binary):
-    raw = json.dumps(scene).encode()
-    raw += b" " * (-len(raw) % 4)
-    path.write_bytes(
-        struct.pack(
-            "<4sIII4s", b"glTF", 2, 28 + len(raw) + len(binary), len(raw), b"JSON"
-        )
-        + raw
-        + struct.pack("<I4s", len(binary), b"BIN\0")
-        + binary
-    )
+    path.write_bytes(encode_glb(scene, binary))
 
 
 def runner(exe, work):
@@ -89,6 +78,7 @@ def runner(exe, work):
 
 def check(exe, work):
     from test_automation import png
+    from test_worker import text_worker
 
     run = runner(exe, work)
     spec = {
@@ -242,13 +232,7 @@ def check(exe, work):
         not (work / c["evidence"] / "Scene.rbxmx").exists()
         for c in rejected["candidates"]
     )
-    with subprocess.Popen(
-        [exe, "--worker"],
-        cwd=work,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    ) as worker:
+    with text_worker(exe, cwd=work) as worker:
         for obj, expected in [
             ([spec, dict(spec, reference=white.name), spec], 1),
             ([spec, dict(spec, input="absent.glb")], 2),
@@ -267,8 +251,6 @@ def check(exe, work):
                     assert rows[1]["result"]["gate_passed"] is False
                     assert rows[2]["result"]["gate_passed"] is True
         assert reply["result"]["selected"]["actual"] == chosen["actual"]
-        worker.stdin.close()
-    assert worker.returncode == 0
     with subprocess.Popen(
         [exe, "mcp", "--root", work],
         cwd=work.parent,
@@ -302,9 +284,6 @@ def check(exe, work):
         rpc("notifications/initialized", notify=True)
         tools = rpc("tools/list")["result"]["tools"]
         assert {"brc_fit", "brc_optimize"} <= {t["name"] for t in tools}
-        schema = next(t["inputSchema"] for t in tools if t["name"] == "brc_optimize")
-        assert schema["properties"]["profile"]["type"] == "string"
-
         schema = next(t["inputSchema"] for t in tools if t["name"] == "brc_optimize")
         assert schema["properties"]["profile"]["type"] == "string"
 

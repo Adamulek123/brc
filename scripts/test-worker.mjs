@@ -8,11 +8,13 @@ import { startWorker } from "./worker.mjs"
 const binary = process.env.BRC_BIN ?? "target/release/" + (process.platform === "win32" ? "brc.exe" : "brc")
 
 // Use real pipes, including EOF and process exit, with controlled worker output.
-function brokenWorker(t, output, code = 0) {
+function brokenWorker(t, output, code = 0, afterEnd = "") {
     const { spawn } = childProcess
     const script = `process.stdin.once("data", () => {
         process.stdout.write(Buffer.from(${JSON.stringify([...Buffer.from(output)])}))
-        process.stdin.destroy()
+        const extra = ${JSON.stringify(afterEnd)}
+        if (extra) process.stdin.once("end", () => process.stdout.write(extra))
+        else process.stdin.destroy()
         process.exitCode = ${code}
     })`
     const stub = t.mock.method(childProcess, "spawn", (_, __, options) =>
@@ -24,29 +26,45 @@ function brokenWorker(t, output, code = 0) {
     }
 }
 
-for (const [name, output] of [
-    ["missing newline", '{"exit":0,"result":{}}'],
-    ["truncated JSON", '{"exit":0,"result":'],
+for (const [name, output, reason = /Invalid BRC reply/] of [
+    ["missing newline", '{"exit":0,"result":{}}', /stopped before replying/],
+    ["truncated JSON at EOF", '{"exit":0,"result":', /stopped before replying/],
+    ["malformed JSON line", '{"exit":0,"result":\n', SyntaxError],
     ["missing result", '{"exit":0}\n'],
     ["error on measured miss", '{"exit":1,"error":"bad"}\n'],
+    ["result and error", '{"exit":0,"result":{},"error":"bad"}\n'],
     ["missing error", '{"exit":2,"result":{}}\n'],
     ["contradictory batch exit", '{"exit":0,"result":{"fits":[{"exit":2,"error":"bad"}]}}\n'],
-    ["invalid UTF-8", Buffer.concat([Buffer.from('{"exit":2,"error":"'), Buffer.of(255), Buffer.from('"}\n')])],
+    ["invalid UTF-8", Buffer.concat([Buffer.from('{"exit":2,"error":"'), Buffer.of(255), Buffer.from('"}\n')]), /encoded data/],
 ]) {
     test(`broken transport ends the session (${name})`, async t => {
         const worker = brokenWorker(t, output)
-        await assert.rejects(worker.request({ list: true }), /reply|JSON|encoded data/)
-        await assert.rejects(worker.request({ list: true }))
-        await assert.rejects(worker.close())
+        await assert.rejects(worker.request({ list: true }), reason)
+        await assert.rejects(worker.request({ list: true }), reason)
+        await assert.rejects(worker.close(), reason)
     })
 }
 
-test("extra replies break the session even if split across reads", async t => {
+test("extra replies in one write break the session", async t => {
     const worker = brokenWorker(t, '{"exit":0,"result":{}}\n{"exit":1,"result":{}}\n')
     // The first reply can complete if the second arrives in a later chunk.
-    const [, shutdown] = await Promise.allSettled([worker.request({ list: true }), worker.close()])
+    const [request, shutdown] = await Promise.allSettled([worker.request({ list: true }), worker.close()])
     assert.equal(shutdown.status, "rejected")
-    assert.match(shutdown.reason.message, /reply/)
+    if (request.status === "fulfilled") {
+        assert.deepEqual(request.value, { exit: 0, result: {} })
+        assert.match(shutdown.reason.message, /Unexpected BRC reply/)
+    } else {
+        assert.match(request.reason.message, /Extra data after BRC reply/)
+        assert.match(shutdown.reason.message, /Extra data after BRC reply/)
+    }
+})
+
+test("extra replies in a later read break shutdown", async t => {
+    // The child cannot send the second line until close() ends stdin.
+    const worker = brokenWorker(t, '{"exit":0,"result":{}}\n', 0, '{"exit":1,"result":{}}\n')
+    const reply = await worker.request({ list: true })
+    await assert.rejects(worker.close(), /Unexpected BRC reply/)
+    assert.deepEqual(reply, { exit: 0, result: {} })
 })
 
 test("after termination a fresh worker drains a pending fit batch on close", async t => {

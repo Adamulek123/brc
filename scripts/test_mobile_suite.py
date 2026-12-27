@@ -42,41 +42,40 @@ class MobileTests(unittest.TestCase):
     def test_limit_verifies_selected_assets_and_rejects_changes(self):
         manifest = suite.MANIFEST.read_bytes()
         first = json.loads(manifest)["models"][0]
-        with tempfile.TemporaryDirectory(dir=suite.ROOT) as folder:
-            root = Path(folder)
-            catalog = root / "sources.json"
-            catalog.write_bytes(manifest)
-            output = root / "report.json"
-            argv = [
-                "mobile_suite",
-                __file__,
-                str(output),
-                "--compile-only",
-                "--limit",
-                "1",
-            ]
+        root = self.work
+        catalog = root / "sources.json"
+        catalog.write_bytes(manifest)
+        output = root / "report.json"
+        argv = [
+            "mobile_suite",
+            __file__,
+            str(output),
+            "--compile-only",
+            "--limit",
+            "1",
+        ]
 
-            def change_manifest(args, models, workspace):
-                self.assertEqual(models, [first])
-                catalog.write_bytes(manifest + b" ")
-                return {tier: {} for tier in suite.POLICIES}
+        def change_manifest(args, models, workspace):
+            self.assertEqual(models, [first])
+            catalog.write_bytes(manifest + b" ")
+            return {tier: {} for tier in suite.POLICIES}
 
-            with (
-                patch.object(suite, "MANIFEST", catalog),
-                patch.object(suite, "SCRATCH", root),
-                patch.object(suite.sys, "argv", argv),
-                patch.object(suite.mobile_assets, "verify_family") as verify,
-                patch.object(suite, "run", change_manifest),
-                self.assertRaisesRegex(ValueError, "manifest changed"),
-            ):
-                suite.main()
-            self.assertFalse(output.exists())
-            self.assertEqual(verify.call_count, 2)
-            for family, source, rows, fetch in (c.args for c in verify.call_args_list):
-                self.assertEqual(family, first["family"])
-                self.assertEqual(rows, [first])
-                self.assertTrue(source["files"])
-                self.assertFalse(fetch)
+        with (
+            patch.object(suite, "MANIFEST", catalog),
+            patch.object(suite, "SCRATCH", root),
+            patch.object(suite.sys, "argv", argv),
+            patch.object(suite.mobile_assets, "verify_family") as verify,
+            patch.object(suite, "run", change_manifest),
+            self.assertRaisesRegex(ValueError, "manifest changed"),
+        ):
+            suite.main()
+        self.assertFalse(output.exists())
+        self.assertEqual(verify.call_count, 2)
+        for family, source, rows, fetch in (c.args for c in verify.call_args_list):
+            self.assertEqual(family, first["family"])
+            self.assertEqual(rows, [first])
+            self.assertTrue(source["files"])
+            self.assertFalse(fetch)
 
     def test_filtered_catalog_still_rejects_duplicate_ids(self):
         manifest = json.loads(suite.MANIFEST.read_bytes())
@@ -190,6 +189,7 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
         for value, direction, slot in zip(values, directions, suite.VIEW_SLOTS, strict=True):
             self.assertTrue(all(type(x) is int for x in direction))
             self.assertIn(tuple(direction), slot)
+            self.assertIn(type(value), (float, int))
             self.assertTrue(0.95 <= value <= 1)
 
     def test_recorded_matrix(self):
@@ -238,8 +238,11 @@ print(json.dumps({"exit": 1, "result": request}), flush=True)
                     samples = row["coverage"]["union_samples"]
                     self.assertIs(type(samples), int)
                     self.assertTrue(0 < samples <= 4 * 256**2)
-                    self.assertTrue(0 <= row["coverage"]["iou"] <= 1)
-                    self.assertTrue(0 <= row["coverage"]["color"] <= 1)
+                    for metric in ("iou", "color"):
+                        self.assertIn(type(row["coverage"][metric]), (float, int))
+                        self.assertTrue(0 <= row["coverage"][metric] <= 1)
+                self.assertIn(type(row["iou"]), (float, int))
+                self.assertIn(type(row["color"]), (float, int))
                 self.assertTrue(0.95 <= row["iou"] <= 1 and 0 <= row["color"] <= 0.06)
                 self.check_views(row["views"], row["directions"])
                 limits = suite.POLICIES[key.rsplit("/", 1)[1]]

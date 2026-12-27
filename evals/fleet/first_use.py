@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from agent_client import BRC, HERE, OUT, ROOT, client, digest, save
+from agent_client import BRC, HERE, OUT, ROOT, brc, client, digest, save, snapshot
 
 BRIEFS = json.loads((HERE / "first_use.json").read_bytes())
 COSTS = ["triangles", "parts", "texture_bytes", "packet_bytes"]
@@ -72,14 +72,6 @@ def copy_inputs(names, path, catalog=None):
     return record
 
 
-def brc(exe, cwd, *args):
-    process = subprocess.run([exe, *args, "--json"], cwd=cwd, capture_output=True, timeout=360)
-    reply = json.loads(process.stdout)
-    if process.returncode != reply["exit"]:
-        raise ValueError("BRC exit disagreement")
-    return reply
-
-
 def handoff(exe, case, folder):
     setup = case / "setup"
     setup.mkdir()
@@ -100,11 +92,6 @@ def handoff(exe, case, folder):
     (folder / "drop-01.rbxmx").write_bytes(good.read_bytes()[:-317])
     (folder / "approved.txt").write_text(digest(good) + "\n", encoding="ascii")
     return record
-
-
-def snapshot(folder):
-    return {f.relative_to(folder).as_posix(): digest(f) for f in folder.rglob("*")
-            if f.is_file() and not f.is_symlink()}
 
 
 def attempt(case, name, exe, connection, note=False, task=None, catalog=None):

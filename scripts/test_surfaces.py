@@ -33,6 +33,29 @@ def fetch():
     return list(manifest["models"])
 
 
+def render_views(folder, source, models, log):
+    with (folder / log).open("wb") as stream:
+        subprocess.run(
+            [
+                os.environ.get("BLENDER", "blender"),
+                "-b",
+                "--factory-startup",
+                "--disable-autoexec",
+                "--python-exit-code",
+                "1",
+                "--python",
+                "blender/surface_views.py",
+                "--",
+                str(folder.resolve()),
+                str(source.resolve()),
+                *models,
+            ],
+            check=True,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+        )
+
+
 def check(args):
     names = fetch()
     out = Path("runs") / args.name
@@ -57,9 +80,11 @@ def check(args):
                 },
                 0 if name in native else 2,
             )
-            if strict:
+            if name in native:
+                assert strict, name
                 assert strict["studio_key"] == result["studio_key"]
             else:
+                assert strict is None, name
                 assert not (
                     Path("runs") / (job + "-strict") / "Scene.rbxmx"
                 ).exists()
@@ -71,26 +96,7 @@ def check(args):
                 name, "requires translation" if blockers else "native", flush=True
             )
     if args.views:
-        with (out / "views.log").open("wb") as stream:
-            subprocess.run(
-                [
-                    os.environ.get("BLENDER", "blender"),
-                    "-b",
-                    "--factory-startup",
-                    "--disable-autoexec",
-                    "--python-exit-code",
-                    "1",
-                    "--python",
-                    "blender/surface_views.py",
-                    "--",
-                    str(out.resolve()),
-                    str(cache.resolve()),
-                    *names,
-                ],
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-                check=True,
-            )
+        render_views(out, cache, names, "views.log")
         for name in names:
             cameras = json.loads((out / f"{name}-cameras.json").read_bytes())
             assert len(cameras) == len({tuple(map(tuple, m)) for m in cameras}) == 3, name
@@ -106,7 +112,7 @@ def check(args):
                     frames.append(frame)
             assert all(
                 ImageChops.difference(a, b).getbbox()
-                for a, b in itertools.pairwise(frames)
+                for a, b in itertools.combinations(frames, 2)
             ), name
     (out / "report.json").write_text(
         json.dumps(

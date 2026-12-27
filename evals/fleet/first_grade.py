@@ -10,7 +10,8 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from first_use import BRIEFS, COSTS, ROOT, brc, copy_inputs, digest, save
+from agent_client import brc, digest, read, save, verify
+from first_use import BRIEFS, COSTS, ROOT, copy_inputs
 
 # Leave fleet test discovery ahead of the checkout's separate test_production.
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -20,10 +21,6 @@ finally:
     sys.path.pop(0)
 
 FIT_KEYS = ["triangles", "mesh_parts", "texture_rgba_bytes", "packet_bytes"]
-
-
-def read(path):
-    return json.loads(path.read_bytes())
 
 
 def scoring_method(comparison):
@@ -168,13 +165,6 @@ def independent_proof(case, module, source_hash, packet_hash):
             or type(report["exit"]) is not int or report["exit"] != (0 if passed else 1)):
         raise ValueError(f"Inconsistent independent verdict in {case}")
     return proof
-
-
-def verify(exe, project, path, expected=None):
-    if not path.resolve().is_relative_to(project.resolve()):
-        raise ValueError("Artifact outside project")
-    args = ["--sha256", expected] if expected else []
-    return brc(exe, project, "verify", path.relative_to(project), *args)
 
 
 def placement_check(module, manifest, task):

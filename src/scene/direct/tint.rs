@@ -251,10 +251,6 @@ mod tests {
     use std::path::Path;
 
     // Two primitives reference one material, only the second has COLOR_0.
-    fn triangle(normalized: bool, colors: [[u8; 4]; 3]) -> Vec<u8> {
-        example(normalized, colors, false)
-    }
-
     fn example(normalized: bool, colors: [[u8; 4]; 3], mirrored: bool) -> Vec<u8> {
         let mut bytes = Vec::new();
         for value in [
@@ -363,7 +359,7 @@ mod tests {
     fn per_primitive_linear_color_and_alpha() {
         let rgb = [[255, 0, 0, 128], [0, 255, 0, 128], [0, 0, 255, 128]];
         let load = |colors| {
-            read_scene(Path::new("."), &triangle(true, colors), 16)
+            read_scene(Path::new("."), &example(true, colors, false), 16)
                 .unwrap()
                 .0
                 .paint_with_layout(16, false, None, false, false)
@@ -396,9 +392,9 @@ mod tests {
         let mut mixed = rgb;
         mixed[0][3] = 0;
         for (bytes, expected) in [
-            (triangle(false, rgb), "invalid COLOR_0 accessor"),
+            (example(false, rgb, false), "invalid COLOR_0 accessor"),
             (
-                triangle(true, mixed),
+                example(true, mixed, false),
                 "varying COLOR_0 opacity requires Blender",
             ),
         ] {

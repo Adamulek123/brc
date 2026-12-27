@@ -207,20 +207,13 @@ def cli_request(exe, root):
     return ask
 
 
-def cli(exe, root):
-    exercise(root, cli_request(exe, root))
-
-
-def worker(exe, root):
-    with text_worker(exe, cwd=root) as process:
-        exercise(root, partial(ask, process))
-
-
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("Run without -O to enable source checks")
     binary = Path(sys.argv[1]).resolve(strict=True)
-    for run in (worker, cli):
-        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
-            run(binary, Path(temp))
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, text_worker(binary, cwd=temp) as process:
+        exercise(Path(temp), partial(ask, process))
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+        root = Path(temp)
+        exercise(root, cli_request(binary, root))
     print("Direct GLB source and external image digests passed on worker and CLI")

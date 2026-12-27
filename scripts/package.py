@@ -86,26 +86,25 @@ def windows_arch(binary):
 
 
 def contents():
-    root = ROOT
     files = {}
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "skills/brc/SKILL.md"):
-        files[name] = root / name
-    notices = sorted((root / "notices").rglob("*"))
+        files[name] = ROOT / name
+    notices = sorted((ROOT / "notices").rglob("*"))
     if not any(path.is_file() for path in notices):
         raise ValueError("Missing third-party license files in notices/")
     for path in notices:
         if path.is_symlink():
             raise ValueError(f"Unexpected symlink: {path}")
         if path.is_file():
-            files[path.relative_to(root).as_posix()] = path
+            files[path.relative_to(ROOT).as_posix()] = path
 
     for tool in ("kit.py", "install.ps1", "install.sh"):
-        files[f"update/{tool}"] = root / "scripts" / tool
+        files[f"update/{tool}"] = ROOT / "scripts" / tool
     for name in BRIDGE_FILES:
-        files[name] = root / name
+        files[name] = ROOT / name
     for tool in ("compare_glb", "mobile_views", "production_views", "production_colors",
                  "mobile_suite", "bench_mobile", "mobile_assets"):
-        files[f"review/{tool}.py"] = root / "scripts" / f"{tool}.py"
+        files[f"review/{tool}.py"] = ROOT / "scripts" / f"{tool}.py"
     for doc in (
         "README",
         "distribution",
@@ -129,11 +128,11 @@ def contents():
         "verify-asset",
     ):
         name = f"docs/{doc}.md"
-        files[name] = root / name
-    files["START.md"] = root / "docs/quickstart.md"
+        files[name] = ROOT / name
+    files["START.md"] = ROOT / "docs/quickstart.md"
     for stem in ("pack-windows", "mobile-windows"):
         name = f"docs/measurements/{stem}.json"
-        files[name] = root / name
+        files[name] = ROOT / name
     return {name: kit_file(name, path, files) for name, path in files.items()}
 
 

@@ -697,7 +697,7 @@ mod tests {
             ranges: vec![],
             uv: vec![[0.; 2]; rows.len()],
             levels: vec![indices],
-            poses: vec![super::super::pack_all(rows)],
+            poses: vec![super::super::pack_rows(rows.iter())],
             keys: vec![1],
         }
     }
