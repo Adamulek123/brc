@@ -144,9 +144,10 @@ def check_installer(work):
                 archive.add(stub, "brc")
             install(accepted=body == "echo brc 1.2.3")
         assert (target / "brc").read_bytes() == stub.read_bytes()
-        # A colon before the first slash must not select tar's remote transport.
-        (work / "localhost:kit").mkdir()
-        install(accepted=True, path=Path("localhost:kit/new kit"))
+        # Exercise tar's host separator, checksum escaping and trailing newlines.
+        for parent in ("localhost:kit", "dir\nname", "folder\n"):
+            (work / parent).mkdir()
+            install(accepted=True, path=Path(parent) / "new kit")
 
 
 def check_release(directory):

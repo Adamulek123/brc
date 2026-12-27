@@ -9,7 +9,14 @@ case "$expected" in *[!0-9a-f]*) echo "invalid SHA-256" >&2; exit 2;; esac
 dest=${3-brc-kit}
 case "$dest" in ""|-*) echo "invalid destination" >&2; exit 2;; esac
 [ ! -e "$dest" ] && [ ! -L "$dest" ] || { echo "choose a new directory" >&2; exit 2; }
-tmp=$(mktemp -d "$(dirname "$dest")/.brc-install.XXXXXXXX")
+# Split the path in the shell so a parent's trailing newlines survive.
+path=$dest
+while [ "${path%/}" != "$path" ]; do path=${path%/}; done
+case "$path" in
+  */*) parent=${path%/*};;
+  *) parent=.;;
+esac
+tmp=$(mktemp -d "$parent/.brc-install.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 case "$src" in
   https://*) curl --proto '=https' --proto-redir '=https' -fsSL "$src" -o "$tmp/kit.tar.gz";;
@@ -17,9 +24,9 @@ case "$src" in
   *) cat < "$src" > "$tmp/kit.tar.gz";;
 esac
 if command -v sha256sum >/dev/null 2>&1; then
-  actual=$(sha256sum "$tmp/kit.tar.gz")
+  actual=$(sha256sum < "$tmp/kit.tar.gz")
 else
-  actual=$(shasum -a 256 "$tmp/kit.tar.gz")
+  actual=$(shasum -a 256 < "$tmp/kit.tar.gz")
 fi
 [ "${actual%% *}" = "$expected" ] || { echo "SHA-256 mismatch" >&2; exit 1; }
 mkdir "$tmp/kit"
