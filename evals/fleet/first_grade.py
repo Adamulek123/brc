@@ -76,12 +76,15 @@ def worker_verified(call, project, module, sha, *, damaged=False):
         return False
     args = direct_brc(call["command"])
     try:
-        if len(args) < 2 or args[0] != "verify" or (project / args[1].replace("\\", "/")).resolve() != module.resolve():
+        if len(args) < 2 or args[0] != "verify":
             return False
-        flags = args[2:]
-        if "--json" in flags:
-            flags.remove("--json")
-        if flags and flags != ["--sha256", sha]:
+        # The single module path can precede or follow the optional digest.
+        path, flags = (args[-1], args[1:-1]) if args[1].startswith("-") else (args[1], args[2:])
+        if (project / path.replace("\\", "/")).resolve() != module.resolve():
+            return False
+        if len(flags) == 1 and flags[0].startswith("--sha256="):
+            flags = flags[0].split("=", 1)
+        if flags and (len(flags) != 2 or flags[0] != "--sha256" or flags[1].lower() != sha):
             return False
         reply = json.loads(call["aggregated_output"])
         if type(reply["exit"]) is not int or reply["exit"] != code:

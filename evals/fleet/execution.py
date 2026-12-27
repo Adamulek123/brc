@@ -29,7 +29,14 @@ def direct_brc(command):
     if (not args or Path(args[0].replace("\\", "/")).name.lower() not in ("brc", "brc.exe")
             or any(v.lower() in ("--help", "-h") for v in args)):
         return []
-    return args[1:]
+    # BRC consumes the global --json before parsing the subcommand.
+    args = args[1:]
+    options = args[:args.index("--")] if "--" in args else args
+    if options.count("--json") > 1:
+        return []
+    if "--json" in options:
+        args.remove("--json")
+    return args
 
 
 def shell_timings(events):

@@ -97,6 +97,17 @@ class FirstUseTests(unittest.TestCase):
             self.assertFalse(run(answer + costs, command(one["command"], dict(exit=2, error="missing")), two)["task_pass"])
             self.assertTrue(run(answer + costs, one, two)["task_pass"])
             self.assertTrue(run(answer + costs, dict(one, exit_code=1), two)["task_pass"])
+            sha = digest(approved)
+            damaged_call = command("brc --json verify drop-01.rbxmx", bad)
+            for args in ("--json drop-02.rbxmx", f"--sha256 {sha.upper()} drop-02.rbxmx --json",
+                         f"drop-02.rbxmx --sha256={sha} --json", f"--sha256={sha} drop-02.rbxmx --json"):
+                with self.subTest(args=args):
+                    self.assertTrue(run(answer + costs, damaged_call, command("brc verify " + args, good))["task_pass"])
+            for flags in ("--sha256=" + digest(damaged), f"--sha256 {sha} --sha256={sha}",
+                          "--json", "-- --json", "--other"):
+                with self.subTest(flags=flags):
+                    invalid = command("brc verify drop-02.rbxmx --json " + flags, good)
+                    self.assertFalse(run(answer + costs, one, invalid)["task_pass"])
 
     def test_numbers_are_whole(self):
         hits = reported("1,234 triangles and 200 bytes", [1234, 2, 20, 200])

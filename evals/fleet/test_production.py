@@ -407,6 +407,7 @@ with worker_slot(pool=sys.argv[1]) as slot:
         wrapper = r'"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "{}"'
         wrapped = wrapper.format(quoted["command"])
         self.assertEqual(native_results([shell(wrapped, audit, 1)]), rows[:1])
+        self.assertEqual(native_results([shell("brc --json handoff manifest.json", audit, 1)]), rows[:1])
         for bad in ("echo brc handoff", "brc handoff --help", "brc handoff; cat cached.json"):
             self.assertFalse(native_results([shell(wrapper.format(bad), audit)]))
         self.assertFalse(native_results([shell("echo -Command brc handoff", audit)]))
