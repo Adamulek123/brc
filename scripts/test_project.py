@@ -11,6 +11,46 @@ from pathlib import Path
 from test_kit import fixture, runner
 
 
+def check_refusal_reuse(exe, work):
+    from test_fit_recovery import check_interrupted_probe
+    from test_normal_fit import relief
+
+    run = runner(exe, work)
+    assets = work / "copies"
+    assets.mkdir()
+    relief(assets)
+    original = assets / "fan.glb"
+    twin = assets / "second.GLB"
+    twin.write_bytes(original.read_bytes())
+    limits = dict(triangles=1024, parts=12, texture_bytes=1310720, packet_bytes=8000)
+    (work / "brc.json").write_text(json.dumps(dict(version=1, profiles=dict(standard=limits))))
+    spec = dict(op="optimize", input="copies", probe_recovery=True)
+    report = run("-", request=spec, code=1)
+    first, second = report["assets"]
+    assert report["fit_calls"] == 1 and report["summary"]["failed"] == 2
+    assert second["reused_from"] == first["path"] and not list(work.rglob("*.rbxmx"))
+    fit = second["fit"]
+    assert fit["selected"] is None and fit["input"] == second["input"]
+    assert fit["ms"] is None and fit["recovery"]["ms"] is None
+    assert fit["control"] == first["fit"]["control"]
+    assert fit["candidates"] == first["fit"]["candidates"]
+    assert fit["recovery"]["trials"] == first["fit"]["recovery"]["trials"]
+    for row in (first, second):
+        assert row["fit"]["recovery"]["retry"]["fit"]["input"] == row["input"]
+    original.unlink()
+    replay = run("-", request=fit["recovery"]["retry"])["selected"]
+    assert replay["actual"] == fit["recovery"]["smallest_tested_pass"]["actual"]
+    assert run("verify", replay["module"])["packet_valid"]
+
+    check_interrupted_probe(run, work)
+    for path in (original, twin):
+        path.write_bytes((work / "dark.glb").read_bytes())
+    interrupted = run("optimize", "copies", "--probe-recovery", code=1)
+    assert interrupted["fit_calls"] == 2
+    for row in interrupted["assets"]:
+        assert "reused_from" not in row and row["fit"]["recovery"]["probe_error"]
+
+
 def check_directory(exe, work):
     from test_pack import grid
     from test_source import encode_glb, png, triangle
@@ -101,6 +141,11 @@ def check_directory(exe, work):
         blocked = run(*shared, code=1)
         assert not blocked["resource_passed"] and blocked["status"] == "blocked"
         assert field in blocked["rounds"][0]["violations"]
+        if field == "packet_bytes":
+            # Two distinct external maps, measured once each in both rounds.
+            assert blocked["fit_calls"] == 4 and blocked["summary"]["failed"] == 3
+            assert blocked["assets"][2]["reused_from"] == a["path"]
+            assert "reused_from" not in blocked["assets"][1]
 
     (assets / "scene.blend").write_bytes(b"never launch Blender")
     manual = run(*args, code=1)
@@ -433,7 +478,8 @@ def check(exe, work):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
-    for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory):
+    for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory,
+                 check_refusal_reuse):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")
