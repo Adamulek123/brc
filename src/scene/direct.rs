@@ -880,7 +880,7 @@ pub(super) struct Source {
 #[derive(Clone)]
 pub(super) struct Scene {
     objects: std::sync::Arc<[Object]>,
-    samples: std::sync::Arc<[Vec<[f32; 6]>]>,
+    pub(super) samples: std::sync::Arc<[Vec<[f32; 6]>]>,
     audit: Vec<String>,
     basis: Mat4,
     lo: Vec3,
@@ -1479,6 +1479,63 @@ fn stretched_column_and_partial_row_retain_two_pixel_gutters() {
 }
 
 impl Scene {
+    // A conservative proxy for fine markings, independent of adaptive layout.
+    // Probe at most 64K base-color texels, inside the material's UV bounds.
+    pub(super) fn fine_contrast(&self, atlas: usize) -> Option<Value> {
+        let mut remaining = 65_536;
+        for (id, m) in self.materials.iter().enumerate() {
+            let Some(map) = m.color else { continue };
+            if map.transform.is_some()
+                || m.min.min_element() < 0.
+                || m.max.max_element() > 1.
+                || m.base.max_element() < 0.25
+            {
+                continue;
+            }
+            let Some(tex) = &self.images[map.index] else {
+                continue;
+            };
+            if tex.width.max(tex.height) <= atlas {
+                continue;
+            }
+            let dimensions = Vec2::new(tex.width as f32, tex.height as f32);
+            let [x, y] = (m.min * dimensions).ceil().as_usizevec2().to_array();
+            let [u, v] = (m.max * dimensions).floor().as_usizevec2().to_array();
+            if u <= x + 4 || v <= y + 4 {
+                continue;
+            }
+            let width = u - x - 4;
+            let area = width * (v - y - 4);
+            let step = area.div_ceil(16_384) | 1;
+            let mut hits = [0; 2];
+            let brightness = |i: usize| {
+                let rgb = &tex.data[i * 3..i * 3 + 3];
+                (i32::from(rgb[0]) + 2 * i32::from(rgb[1]) + i32::from(rgb[2])) / 4
+            };
+            for i in (0..area).step_by(step) {
+                if remaining == 0 {
+                    return None;
+                }
+                remaining -= 1;
+                let k = (y + 2 + i / width) * tex.width + x + 2 + i % width;
+                let center = brightness(k);
+                for (n, d) in hits.iter_mut().zip([2, 2 * tex.width]) {
+                    // Both neighbors must differ strongly in the same direction.
+                    let a = center - brightness(k - d);
+                    let b = center - brightness(k + d);
+                    *n += usize::from(a.min(b) >= 96 || a.max(b) <= -96);
+                }
+            }
+            if hits.iter().all(|&n| n >= 8) {
+                return Some(
+                    json!({"material_index":id,"decoded_base_color":[tex.width,tex.height],
+                    "atlas_size":atlas,"narrow_contrast_samples_xy":hits}),
+                );
+            }
+        }
+        None
+    }
+
     // Two small models can share the worker pool. Check actual retained
     // allocations, including the alpha capacity of compacted RGBA images.
     pub(super) fn compact_fit(&self) -> bool {

@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_source import encode_glb
+from test_source import encode_glb, rgb_png, triangle
 
 
 def fixture(path, alpha=False, black=False):
@@ -156,6 +156,40 @@ def check(exe, work):
     full = run(*opts)
     chosen = full["selected"]
     assert chosen["visual_passed"] and chosen["actual"]["triangles"] == 1
+    assert chosen["decisions"]["visual_risks"] == []
+    assert caps["visual_risks"]["advisory_only"]
+    # One primitive plus a much smaller instance. Shared positions weld
+    # across object/normal splits, while a displaced fitting stays separate.
+    # Changing source units must not turn the 2% fitting into a degenerate face.
+    for scale, offset in [(1, 0), (1, 0.75), (0.0001, 0.75)]:
+        raw = (work / spec["input"]).read_bytes()
+        length = struct.unpack_from("<I", raw, 12)[0]
+        doc = json.loads(raw[20 : 20 + length])
+        doc["nodes"][0]["scale"] = [scale] * 3
+        doc["nodes"].append(dict(
+            mesh=0, scale=[0.02 * scale] * 3, translation=[offset * scale, offset * scale, 0]
+        ))
+        doc["scenes"][0]["nodes"].append(1)
+        (work / "pieces.glb").write_bytes(encode_glb(doc, raw[28 + length :]))
+        fit = run("fit", "pieces.glb", *opts[2:], "--budget-only", "--brief")
+        risks = fit["selected"]["decisions"]["visual_risks"]
+        assert fit["selected"]["actual"]["triangles"] == 2
+        assert [r["code"] for r in risks] == (["small_components"] if offset else [])
+        if offset:
+            evidence = risks[0]["evidence"]
+            assert evidence["basis"] == "source"
+            assert evidence["components"] == 2 and evidence["small_components"] == 1
+    for fine in (False, True):
+        # Broad two-tone boundary vs narrow strokes in both directions.
+        def color(x, y):
+            return 255 * ((x % 9 < 2 or y % 9 < 2) if fine else x < 128)
+
+        pixels = [bytes(color(x, y) for x in range(256) for _ in range(3)) for y in range(256)]
+        (work / "pattern.glb").write_bytes(triangle(rgb_png(256, 256, pixels)))
+        pattern = dict(spec, input="pattern.glb", texture_bytes=65536, budget_only=True)
+        result = run("-", request={"fit": pattern})
+        risks = result["selected"]["decisions"]["visual_risks"]
+        assert [r["code"] for r in risks] == (["fine_texture_detail"] if fine else [])
     module = (work / chosen["module"]).read_bytes()
     assert b"CompiledScene" in module
     rows = run("-", request=[spec, dict(spec, parts=0), spec], code=1)["fits"]
@@ -190,6 +224,11 @@ def check(exe, work):
     solo = run("-", request=[twin])["fits"][0]["result"]["selected"]
     same = run("-", request=[spec, twin])["fits"][1]["result"]["selected"]
     assert solo["metrics"] == same["metrics"]
+    risks = solo["decisions"]["visual_risks"]
+    assert risks == same["decisions"]["visual_risks"]
+    assert [r["code"] for r in risks] == ["material_transparency"]
+    assert risks[0]["evidence"]["tiles_with_alpha_below_255"] == 1
+    assert risks[0]["uncertainty"] and risks[0]["check"]
     assert (work / solo["module"]).read_bytes() == (work / same["module"]).read_bytes()
     mixed = run("-", request=[spec, dict(spec, input="absent.glb"), spec], code=2)
     assert [r["exit"] for r in mixed["fits"]] == [0, 2, 0]
@@ -313,6 +352,12 @@ def check(exe, work):
         assert draft["selected"]["visual_passed"] is None
         assert draft["decision"]["status"] == "unscored"
         assert not draft["decision"]["blockers"]
+        for fast in (True, False):
+            result = call("brc_optimize", input=twin["input"], fast=fast)["structuredContent"]["result"]
+            decision = result["decision"]
+            assert decision["status"] == ("unscored" if fast else "passed")
+            assert "review_transparency" in decision["advisories"]
+            assert decision["visual_risks"] == result["selected"]["decisions"]["visual_risks"] == risks
         auto = call("brc_optimize", input=spec["input"])["structuredContent"]["result"]
         assert auto["selected"]["decisions"]["normal_transfer"] is False
         assert auto["visual"] == "coverage_control"
@@ -334,6 +379,7 @@ def check(exe, work):
         plan = call("brc_optimize", **named, plan=True)["structuredContent"]["result"]
         assert set((work / "runs").iterdir()) == runs_before
         assert plan["decision"]["status"] == "planned"
+        assert "visual_risks" not in plan["decision"]
         assert "jobs" not in plan["plan"] and plan["plan"]["route"]
         assert "import" in plan["plan"]["pending"]
         detailed = call("brc_optimize", **named, plan=True, full_plan=True)["structuredContent"]["result"]
@@ -381,15 +427,18 @@ def check(exe, work):
             and len(batch["structuredContent"]["result"]["fits"]) == 2
         )
         mixed = call("brc_fit_batch", jobs=[
-            spec, dict(spec, reference=white.name), dict(spec, packet_bytes=1)
+            spec, dict(spec, reference=white.name), dict(spec, packet_bytes=1), twin
         ])
         assert mixed["isError"]
         assert json.loads(mixed["content"][0]["text"]) == mixed["structuredContent"]
         rows = mixed["structuredContent"]["result"]["fits"]
-        assert [row["exit"] for row in rows] == [0, 1, 1]
+        assert [row["exit"] for row in rows] == [0, 1, 1, 0]
         decisions = [row["result"]["decision"] for row in rows]
-        assert [d["status"] for d in decisions] == ["passed", "blocked", "blocked"]
-        assert [d["blockers"] for d in decisions] == [[], ["visual"], ["resources"]]
+        assert [d["status"] for d in decisions] == ["passed", "blocked", "blocked", "passed"]
+        assert [d["blockers"] for d in decisions] == [[], ["visual"], ["resources"], []]
+        assert decisions[0]["visual_risks"] == []
+        assert decisions[3]["visual_risks"] == risks
+        assert all("visual_risks" not in d for d in decisions[1:3])
         result = call("brc_fit", **spec)
         assert (
             not result["isError"]

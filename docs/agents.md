@@ -12,6 +12,14 @@ Plans check paths and options without importing, rendering or verifying. For ind
 
 For static GLBs, `--multi-angle` adds [five source views](fit-glb.md#check-five-source-views). JSON and MCP accept `"multi_angle":true`. Inspect `selected.multi_angle.views` or the last measured view on rejected candidates. Keep the requested checks and limits on retries. For a [packet refit](project.md#packet-limits), inspect `selected.decisions.packet_choice`.
 
+### Review visual risks
+
+Successful fit and optimize builds include `selected.decisions.visual_risks`, also in brief output and MCP `decision.visual_risks`. Report each `code` with its `evidence`, `uncertainty` and suggested `check`. The list is advisory. An empty list cannot establish visual fidelity. Fast drafts and budget-only fits remain unscored.
+
+- `material_transparency` flags non-opaque texels in referenced material tiles or transmission channels. Check overlaps on light and dark backgrounds.
+- `small_components` flags position-welded islands spanning at most 5% of the largest island along their longest bounding-box axis. The basis is GLB source geometry or the first packed pose for Blender and large meshes. Simplification can remove or split islands.
+- `fine_texture_detail` flags protected contrast tiles or narrow, high-contrast features sampled along both axes within GLB base-color UV bounds. Patterns and unused texels can trigger it. Sampling can miss markings. Check any lettering manually.
+
 ## Related operations
 
 - [Inspect, repair, explain, verify and compare](automation.md) individual assets.

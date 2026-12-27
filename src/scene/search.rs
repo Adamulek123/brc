@@ -364,7 +364,7 @@ pub(crate) fn fit_profiles(
                 Prepared::Blender(dir, batch_ms, None, digest.clone())
             };
             job.fit_reference = reference.clone();
-            compile_profile(&job, input, prepared, scratch)?
+            compile_profile(&job, input, prepared, scratch, source.map(|s| &s.scene))?
         };
         if baseline {
             let path = PathBuf::from(result["reference"].as_str().context("missing control")?);
@@ -435,6 +435,18 @@ pub(crate) fn fit_profiles(
                 "review_transparency": glazing || hollow || has("paired_sheet")
                     || issues.iter().any(|i| matches!(i["channel"].as_str(), Some("Transmission Weight" | "Diffuse Transmission"))),
             });
+        }
+        if let Some(risks) = result.get_mut("visual_risks") {
+            let decisions = &mut row["decisions"];
+            for risk in risks.as_array().context("missing visual risk list")? {
+                let flag = if risk["code"] == "material_transparency" {
+                    "review_transparency"
+                } else {
+                    "review_fine_detail"
+                };
+                decisions[flag] = true.into();
+            }
+            decisions["visual_risks"] = risks.take();
         }
         if refining {
             row["decisions"]["packet_refit"] = true.into();

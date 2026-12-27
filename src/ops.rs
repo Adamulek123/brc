@@ -120,6 +120,9 @@ pub(super) enum Tool {
     /// Create an editable brc.json policy in this directory.
     Init,
     /// Fit a trusted GLB or saved Blender frame to a project profile or target.
+    #[command(
+        after_help = "Read selected.decisions.visual_risks for advisory evidence and suggested checks, including with --fast."
+    )]
     Optimize {
         #[arg(value_name = "FILE.glb|FILE.blend")]
         input: PathBuf,

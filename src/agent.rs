@@ -222,6 +222,12 @@ pub(super) fn capabilities(worker: bool) -> Value {
     caps["pack_preview_cli"] = json!("brc pack SPEC [--plan] [--against PREVIOUS_SPEC] --json");
 
     caps["optimize"] = crate::ops::optimize_capabilities();
+    caps["visual_risks"] = json!({
+        "operations":["fit","optimize"],"path":"selected.decisions.visual_risks",
+        "mcp_summary":"decision.visual_risks","advisory_only":true,"includes_fast":true,
+        "codes":["material_transparency","small_components","fine_texture_detail"],
+        "fields":["code","evidence","uncertainty","check"]
+    });
     caps
 }
 

@@ -20,6 +20,7 @@ mod lighting;
 mod normal_bake;
 mod raster;
 pub(crate) use raster::decode_vertex;
+mod risk;
 mod search;
 pub(crate) use search::{FitGroup, fit_profiles};
 pub(crate) const FIT_IOU: f64 = raster::IOU;
@@ -2410,7 +2411,13 @@ pub(super) fn verdicts(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Resul
 }
 
 fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> {
-    compile_profile(&args, input, prepared, &mut search::Scratch::default())
+    compile_profile(
+        &args,
+        input,
+        prepared,
+        &mut search::Scratch::default(),
+        None,
+    )
 }
 
 fn compile_profile(
@@ -2418,6 +2425,7 @@ fn compile_profile(
     input: &Path,
     prepared: Prepared,
     scratch: &mut search::Scratch,
+    fit_scene: Option<&direct::Scene>,
 ) -> Result<Value> {
     let start = Instant::now();
     let Options {
@@ -3049,6 +3057,8 @@ fn compile_profile(
             (write(), inspect())
         };
     let outputs = outputs?;
+    let visual_risks = (args.fit_search && outputs.is_some())
+        .then(|| risk::assess(&stage, &parts, &atlas, fit_scene));
     if static_fit
         && args.direct_glb
         && !sheet_alpha
@@ -3086,6 +3096,9 @@ fn compile_profile(
         "batch_extract_ms":batch_extract_ms,
         "extract_ms":extraction_ms,
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
+    if let Some(risks) = visual_risks {
+        report["visual_risks"] = Value::Array(risks);
+    }
     include_import_flags(args, &mut report);
     if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
         if scratch.packed.is_none() {
