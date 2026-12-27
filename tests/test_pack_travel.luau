@@ -290,6 +290,15 @@ local function compare(distance, pivots, positions)
     handle("clear")
 end
 
+-- Anchor a mixed pack at zero, then move the full reuse distance.
+-- The gap grows from 25 to 31 (switch to far) or shrinks from 32 to 26 (return to near).
+local band = table.create(64, V.zero)
+band[64] = V.xAxis * 90
+band[63] = V.xAxis * 25
+compare(30, band, {V.xAxis, V.zero, V.xAxis * -6})
+band[63] = V.xAxis * 32
+compare(30, band, {V.xAxis, V.zero, V.xAxis * 6})
+
 math.randomseed(631)
 local function point(scale)
     return V.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * scale
