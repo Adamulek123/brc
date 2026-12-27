@@ -4,13 +4,46 @@ local Http = game:GetService("HttpService")
 local Encoding = game:GetService("EncodingService")
 local Run = game:GetService("RunService")
 
-local function packet()
+-- Exact packet bytes distinguish even same-size edits during an asynchronous mount.
+local active = {}
+
+local function packet(shared)
     local root = assert(script:FindFirstChildWhichIsA("StringValue"), "Missing pack")
-    local chunks = {root.Value}
-    for i = 1, #root:GetChildren() do
+    local first = root.Value
+    local count = #root:GetChildren()
+    if count == 0 then return first end
+    local chunks = {first}
+    for i = 1, count do
         chunks[i + 1] = root[tostring(i)].Value
     end
-    return table.concat(chunks)
+
+    -- Keep table.concat's conversions and errors for non-string values.
+    local size = 0
+    for i = 1, count + 1 do
+        if type(chunks[i]) ~= "string" then return table.concat(chunks) end
+        size += #chunks[i]
+    end
+
+    -- Reuse a sole live key only after checking every byte. Match by offset
+    -- so the same packet can be split across different StringValues.
+    local bytes = shared and next(active)
+    if bytes and #bytes == size and not next(active, bytes) then
+        local start = 1
+        for _, chunk in chunks do
+            if string.sub(bytes, start, start + #chunk - 1) ~= chunk then break end
+            start += #chunk
+        end
+        if start == size + 1 then return bytes end
+    end
+
+    -- Allocate the exact join size once for cold and private mounts.
+    local data = buffer.create(size)
+    local offset = 0
+    for _, chunk in chunks do
+        buffer.writestring(data, offset, chunk)
+        offset += #chunk
+    end
+    return buffer.tostring(data)
 end
 
 local function decode(str)
@@ -209,9 +242,6 @@ local function dispose(resources)
     table.clear(resources)
 end
 
--- Exact packet bytes distinguish even same-size edits during an asynchronous mount.
-local active = {}
-
 local function acquire(state, bytes)
     local entry = active[bytes]
     if not entry then
@@ -241,7 +271,7 @@ local function release(state)
 end
 
 local function build(state, options)
-    local bytes = if options.shareStatic == true then packet() else nil
+    local bytes = if options.shareStatic == true then packet(true) else nil
     local source = if bytes then acquire(state, bytes) else prepare(state, decodeSource(packet()))
     local templates, surfaces = source.templates, source.surfaces
     local count, parts, proxies = 0, 0, 0
