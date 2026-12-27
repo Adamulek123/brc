@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import bpy
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender"))
@@ -259,6 +259,28 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(stage["obstacles"], [])
         obj = next(o for o in stage["objects"] if o["name"] == cylinder.name)
         self.assertTrue(obj["mesh_collider"])
+
+    def test_applied_rotation_preserves_collider_kind(self):
+        rotation = Vector((0, 0, 1)).rotation_difference(Vector((1, 1, 1)).normalized())
+        bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=1, depth=2)
+        cylinder = bpy.context.object
+        bpy.ops.mesh.primitive_uv_sphere_add()
+        sphere = bpy.context.object
+        for obj in (cylinder, sphere):
+            obj.rotation_euler = rotation.to_euler()
+            obj.modifiers.new("Collision", "COLLISION")
+            obj.select_set(True)
+        for applied in (False, True):
+            with self.subTest(applied=applied):
+                if applied:
+                    bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+                stage = self.export()
+                self.assertEqual(
+                    [(o["name"], o["shape"]) for o in stage["obstacles"]],
+                    [(sphere.name, "sphere")],
+                )
+                obj = next(o for o in stage["objects"] if o["name"] == cylinder.name)
+                self.assertTrue(obj["mesh_collider"])
 
     def test_unlinked_image(self):
         mat = bpy.data.materials.new("Plain")

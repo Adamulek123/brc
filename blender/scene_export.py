@@ -475,7 +475,7 @@ def export(
                     m.type == "COLLISION" and m.show_viewport for m in obj.modifiers
                 ):
                     colliders.setdefault(obj.name, []).append(
-                        collider_sample(local, transform)
+                        collider_sample(local, transform, topology)
                     )
                 v = local[ids[first]]
                 del local

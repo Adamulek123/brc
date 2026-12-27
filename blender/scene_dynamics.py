@@ -3,7 +3,7 @@
 import numpy as np
 
 
-def collider_sample(v, transform):
+def collider_sample(v, transform, topology=None):
     """Fit primitives in object space. A rotated cube also has equidistant corners."""
     lo, hi = v.min(0), v.max(0)
     local = (hi + lo) / 2
@@ -24,16 +24,28 @@ def collider_sample(v, transform):
         shape = "box"
     else:
         radius = np.linalg.norm(points, axis=1)
+        outer = radius.max()
         if (
             len(v) < 12
-            or radius.min() < 0.98 * radius.max()
+            or radius.min() < 0.98 * outer
             # Equal-radius cylinder rims can have a cubic bounding box.
             # A sphere must reach its fitted radius along every axis.
-            or min(extents) < 0.94 * radius.max()
+            or min(extents) < 0.94 * outer
         ):
             return None
+        # A tilted cylinder can reach all three axis bounds. Its caps or
+        # sides lie within radius / sqrt(2) of the center, while even an
+        # inscribed regular icosahedron's faces are beyond 0.79 * radius.
+        if topology is not None:
+            for start in range(0, len(topology.tri), 4096):
+                loops = topology.tri[start : start + 4096]
+                a, b, c = points[topology.ids[loops.T]]
+                normal = np.cross(b - a, c - a)
+                offset = np.abs(np.einsum("ij,ij->i", a, normal))
+                if np.any(offset < 0.75 * outer * np.linalg.norm(normal, axis=1)):
+                    return None
         shape = "sphere"
-        extents = np.repeat(radius.max(), 3)
+        extents = np.repeat(outer, 3)
     return shape, [*center, *transform.to_quaternion(), *extents]
 
 
