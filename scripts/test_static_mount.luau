@@ -160,6 +160,59 @@ assert(lit("lights").lamp and not unlit("lights").lamp)
 assert(lit("model").children[2].content==part(unlit).content)
 clear(lit,unlit)
 
+-- A zero-speed play still wraps the endpoint on its first Heartbeat.
+-- Once the sampled pose settles, further ticks need no key lookups.
+do
+    local beat=api.Heartbeat
+    api.Heartbeat={Connect=api.Connect,Disconnect=api.Disconnect}
+    local function tick() api.Heartbeat.callback(1/60) end
+    local reads=0
+    local clip=player(function(_,p)
+        p.poses[2]=string.rep("\0",36)
+        p.keys=setmetatable({},{__index=function(_,i) reads+=1 return i end})
+    end)
+    local h=clip("new")
+    local mesh=part(h).content
+    assert(h("seek",1)==1 and mesh.points[2]==rb.Vector3.zero)
+    assert(h("play",0)==1 and mesh.points[2]==rb.Vector3.zero)
+    tick()
+    assert(mesh.points[2]==rb.Vector3.xAxis)
+    tick()
+    local before=reads
+    tick()
+    assert(reads==before and h("stop")==0 and not api.Heartbeat.callback)
+    h("play",1)
+    tick()
+    assert(h("stop")==1/60)
+    clear(h)
+
+    local sim=cloth("new",{live=true})
+    sim("play",0)
+    tick()
+    tick()
+    assert(sim("stats").steps==2 and sim("stop")==0)
+    clear(sim)
+
+    local lit=rig("new")
+    lit("play",0)
+    tick()
+    lit("lights").lamp.Brightness=9
+    tick()
+    assert(lit("lights").lamp.Brightness==1)
+    clear(lit)
+
+    local emitter=player(function(s) s.particles={{{1,0,0,0,1}},{}} end)
+    local fx=emitter("new")
+    local particle=fx("model").children[2]
+    fx("play",0)
+    tick()
+    particle.Transparency=1
+    tick()
+    assert(particle.Transparency==0)
+    clear(fx)
+    api.Heartbeat=beat
+end
+
 -- A preceding animated mesh must stay private when a later part is cached.
 local mixed=player(function(s,p)
     s.rig={}
