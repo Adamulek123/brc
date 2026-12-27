@@ -130,7 +130,7 @@ class FirstUseTests(unittest.TestCase):
                 path = project / f"{i}.png"
                 path.write_bytes(bytes([i]))
                 images[path.name] = digest(path)
-            directions = [[1, i, 0] for i in range(5)]
+            directions = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-2, 1, 1]]
             ids["directions"] = directions
             metrics = dict(ious=[1.0] * 5, colors=[0.01] * 5, passed=True,
                            scope="opaque_base_color", flags=[])
