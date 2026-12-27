@@ -184,6 +184,13 @@ pub(crate) fn advice(code: &str) -> &'static str {
     }
 }
 
+pub(crate) fn failed_angle(row: &Value) -> Option<&Value> {
+    row["multi_angle"]["views"]
+        .as_array()?
+        .iter()
+        .find(|view| view["passed"] == false)
+}
+
 fn explain(p: &Path) -> Result<Value> {
     let report: Value = serde_json::from_slice(&read(p, 8 << 20)?)?;
     let result = report.get("result").unwrap_or(&report);
@@ -191,44 +198,42 @@ fn explain(p: &Path) -> Result<Value> {
     let mut worst: Option<&Value> = None;
     let mut note = |key: &str| *counts.entry(key.to_owned()).or_default() += 1;
     let mut failures = 0;
-    let mut inspect =
-        |violations: &Value, pass: &Value, metrics: &Value, coverage: &Value| -> Result<()> {
-            if let Some(items) = violations.as_array() {
-                for code in items {
-                    note(code.as_str().context("invalid resource violation")?);
+    let mut inspect = |violations: &Value, pass: &Value, row: &Value| -> Result<()> {
+        if let Some(items) = violations.as_array() {
+            for code in items {
+                note(code.as_str().context("invalid resource violation")?);
+            }
+        }
+        if pass == false {
+            failures += 1;
+            let angle = failed_angle(row);
+            let metrics = angle.unwrap_or(&row["metrics"]);
+            let iou = metrics["iou"].as_f64().context("missing IoU")?;
+            let color = metrics["color"].as_f64().context("missing color")?;
+            if iou < scene::FIT_IOU {
+                note("iou");
+                if angle.is_none()
+                    && let Some(mask) = row["coverage"]["iou"].as_f64()
+                {
+                    note(if mask >= scene::FIT_IOU {
+                        "lit_mask_difference"
+                    } else {
+                        "coverage_loss"
+                    });
                 }
             }
-            if pass == false {
-                failures += 1;
-                let iou = metrics["iou"].as_f64().context("missing IoU")?;
-                let color = metrics["color"].as_f64().context("missing color")?;
-                if iou < scene::FIT_IOU {
-                    note("iou");
-                    if let Some(mask) = coverage["iou"].as_f64() {
-                        note(if mask >= scene::FIT_IOU {
-                            "lit_mask_difference"
-                        } else {
-                            "coverage_loss"
-                        });
-                    }
-                }
-                if color > scene::FIT_COLOR {
-                    note("color");
-                }
+            if color > scene::FIT_COLOR {
+                note("color");
             }
-            Ok(())
-        };
+        }
+        Ok(())
+    };
     if result["fit"] == true {
         let candidates = result["candidates"]
             .as_array()
             .context("expected a completed fit, not a plan")?;
         for c in candidates {
-            inspect(
-                &c["violations"],
-                &c["visual_passed"],
-                &c["metrics"],
-                &c["coverage"],
-            )?;
+            inspect(&c["violations"], &c["visual_passed"], c)?;
         }
         if result["selected"]["module"].is_string() {
             note(if result["selected"]["visual_passed"] == true {
@@ -242,10 +247,11 @@ fn explain(p: &Path) -> Result<Value> {
         inspect(
             &result["resources"]["violations"],
             &comparison["passed"],
-            &comparison["metrics"],
-            &comparison["coverage"],
+            comparison,
         )?;
-        if let Some(regions) = comparison["regions"].as_array() {
+        if failed_angle(comparison).is_none()
+            && let Some(regions) = comparison["regions"].as_array()
+        {
             worst = regions.first()
         }
         if result["game_module"].is_string() && comparison["passed"].is_null() {
