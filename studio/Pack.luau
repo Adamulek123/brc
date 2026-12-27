@@ -54,14 +54,36 @@ local function template(state, src, data, indices)
     return part
 end
 
-local function display(model, piece, far)
+local function replace(state, previous, instance)
+    previous:Destroy()
+    if state.closed then
+        instance:Destroy()
+    else
+        instance.Parent = state.model
+    end
+end
+
+local function display(state, piece, far)
     local instance = (far and piece.template.far or piece.template.near):Clone()
     instance.Name = piece.name
     instance.CFrame = piece.pivot
     instance.DoubleSided = piece.doubleSided
     piece.surface:Clone().Parent = instance
-    if piece.current then piece.current:Destroy() end
-    instance.Parent = model
+    local previous = piece.current
+    if previous then
+        -- Removal and parenting can both fire synchronous updates. Only this
+        -- caller owns the swap until both signals have finished.
+        piece.current = nil
+        local ok, err = pcall(replace, state, previous, instance)
+        if not ok then
+            piece.current, piece.far = previous, nil
+            state.lastPosition = nil
+            instance:Destroy()
+            error(err, 0)
+        end
+    else
+        instance.Parent = state.model
+    end
     piece.current = instance
     piece.far = far
 end
@@ -115,7 +137,12 @@ local function update(state, position)
         local limit = state.distance * (piece.far and 0.9 or 1)
         local far = (piece.pivot.Position - position).Magnitude > limit
         if piece.far ~= far then
-            display(state.model, piece, far)
+            if piece.current then
+                display(state, piece, far)
+            else
+                -- Nested scans still report their own detail for a pending swap.
+                piece.far = far
+            end
             -- A synchronous callback may have cached a position before this swap finished.
             state.lastPosition = nil
         end
@@ -239,7 +266,7 @@ local function build(state, options)
                         if far then distant += 1 end
                     end
                 end
-                display(state.model, piece, far)
+                display(state, piece, far)
                 parts += 1
             end
             if asset.bounds then
