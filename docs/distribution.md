@@ -1,38 +1,60 @@
 # Install BRC
 
-**Windows x64 · unsigned alpha**. Linux x64 test kits are also available to testers. Review the [known limitations](release-readiness.md). Static GLBs only need the prebuilt kit. To import a trusted Blender scene, install Blender 4.5 too.
+Look for **v0.1.0-alpha** on [GitHub Releases](https://github.com/Adamulek123/brc/releases). If your platform's files aren't there yet, [build from source](#install-from-source). The download commands below work only after publication.
 
-## Private and offline installs
+The kits are unsigned. Run only installers you trust, as a regular user. Static GLBs need only the kit. For trusted `.blend` files, install Blender 4.5 too. Review the [known limitations](release-readiness.md).
 
-On Windows, get **brc-setup.ps1** from the maintainer or the Windows artifact of a successful full [CI run](../.github/workflows/ci.yml). Keep just this file. It includes the kit. Use a trusted copy and run it from its folder in Windows PowerShell 5.1 or PowerShell 7.
+## Windows x64
+
+Download **brc-setup.ps1** from the prerelease. It includes the entire kit and works offline. Run it from its folder in Windows PowerShell 5.1 or PowerShell 7. If scripts are blocked, use the [portable ZIP](#portable-install-on-restricted-windows-machines).
 
 ```powershell
 .\brc-setup.ps1
-brc doctor --json
 ```
 
-If your policy blocks scripts, use the manual install below. The smaller installers also work offline if you keep the matching archive beside them.
+Alternatively, this command downloads and runs the installer immediately.
+
+```powershell
+irm https://github.com/Adamulek123/brc/releases/download/v0.1.0-alpha/get.ps1 | iex
+```
+
+Both installers add `brc` to your user PATH and the current PowerShell session.
+
+## Linux x64 test kit
+
+Use `curl` and standard Ubuntu tools including GNU tar, gzip, diff and sha256sum. The first line downloads and runs the installer. Add the second line to your shell profile for future sessions.
+
+```sh
+curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.1.0-alpha/get.sh | sh
+export PATH="$HOME/.brc/bin:$PATH"
+```
+
+For portable use, verify the archive with `sha256sum`, extract it into a new folder and run `./brc` there.
+
+## Check the installation
+
+Run `brc doctor --json` from your asset project. For this kit, expect `result.version` to be `0.1.0` and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
+
+For an [MCP host](agents.md), use the absolute native executable path the installer prints. That path stays on the same version across upgrades.
+
+## Offline installs and updates
+
+For an offline install with the smaller scripts, keep both files from the same kit together.
 
 | Platform | Files | Run in that folder |
 | --- | --- | --- |
 | Windows x64 | `get.ps1` and `brc-0.1.0-windows-x86_64.zip` | `.\get.ps1` in Windows PowerShell 5.1 or PowerShell 7 |
 | Linux x64 | `get.sh` and `brc-0.1.0-linux-x86_64.tar.gz` | `sh get.sh` |
 
-Run as a regular user. Review the installer first. It checks the archive against the SHA-256 built into the script, tests the executable and activates it under `~/.brc/bin`. It keeps older versions. The checksum detects a mismatched archive. It cannot authenticate the installer itself.
+Each installer checks the archive against its built-in SHA-256, tests the executable and activates it under `~/.brc/bin`. The checksum detects a mismatched archive. It cannot authenticate the installer itself.
 
-Windows adds the launcher to your user PATH and the current PowerShell session. For Linux, add this line to your shell profile and run it once in the current terminal.
+Run the desired version's installer to update or switch back. Conversion never checks for updates. On Windows, `brc-rollback.ps1` switches between the last two managed kits offline if both ZIPs are cached. Windows keeps kits in `~/.brc/kits` and ZIPs in `~/.brc/archives`.
 
-```sh
-export PATH="$HOME/.brc/bin:$PATH"
-```
-
-Check the installation with `brc doctor --json`, then [convert your first model](quickstart.md). An MCP host can use the absolute native executable path the installer prints. That path stays on the same version across upgrades.
-
-**Updates and rollback.** Run the new release's installer to update. On Windows, run `brc-rollback.ps1` to switch back offline. Run it again to return to the newer build. The launcher tracks the last two managed kits. Each distinct kit and its ZIP stay under `~/.brc/kits` and `~/.brc/archives` for integrity checks. If an older install has no saved ZIP, or on Linux, rerun the installer for the desired version. Conversion never checks for updates. Set `BRC_HOME` to an absolute, private folder for a separate installation. With a custom folder Windows leaves the persistent PATH alone.
+For a separate installation, set `BRC_HOME` to an absolute, private folder. With a custom folder Windows leaves the persistent PATH alone.
 
 ## Portable install on restricted Windows machines
 
-If PowerShell blocks scripts, ask for the **separate Windows ZIP** and confirm its SHA-256 with the maintainer through a trusted channel. The single-file installer alone needs permission to run scripts. Leave the execution policy unchanged.
+Download the **separate Windows ZIP** from the prerelease and confirm its SHA-256 with the maintainer through a trusted channel. You can also use a trusted offline copy. Leave the execution policy unchanged.
 
 Open PowerShell in the download folder. Replace the placeholder with the 64-digit hash and paste the entire block. It uses Windows `tar.exe` and creates a fresh folder only after the checksum matches.
 
@@ -51,35 +73,29 @@ Open PowerShell in the download folder. Replace the placeholder with the 64-digi
 }
 ```
 
-Keep the extracted folder together. Open PowerShell in your **asset project** so BRC reads its `brc.json`. Replace the example executable path with the full path to your extracted kit and `prop.glb` with your model.
+Keep the extracted folder together. After the version prints, save the full executable path while still in the download folder.
 
 ```powershell
-& "C:\Tools\brc-portable\brc.exe" optimize prop.glb --target roblox-mobile --json
+$brc = (Get-Item -LiteralPath .\brc-portable\brc.exe).FullName
+```
+
+In the same PowerShell window, use `Set-Location` to switch to your **asset project** so BRC reads its `brc.json`. Replace `prop.glb` with your model. Quote the model path if it contains spaces.
+
+```powershell
+& $brc optimize prop.glb --target roblox-mobile --json
 ```
 
 Use the same executable for [verification and preview](quickstart.md). Neither needs a PowerShell script or a PATH change.
 
-For portable Linux use, verify the archive with `sha256sum`, extract it into a new folder and run `./brc` there. Both kits include `START.md`.
-
-## Public release commands
-
-These URLs require a published, public release. Use the private instructions above until then. Run downloaded code only if you trust the release. You can also save and inspect the script before running it.
-
-```powershell
-irm https://github.com/Adamulek123/brc/releases/download/v0.1.0-alpha/get.ps1 | iex
-```
-
-For a published Linux test kit, use `curl` with the standard Ubuntu shell tools, GNU tar, gzip, diff and sha256sum.
-
-```sh
-curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.1.0-alpha/get.sh | sh
-```
-
 ## Install from source
 
-From a trusted checkout on Windows or Linux x64, run `python scripts/kit.py --build` with Python 3.11+, Cargo and a C++ toolchain. Use `python3` on Linux if needed. The first build downloads locked dependencies. Windows also needs PowerShell 7. Linux needs `sh`, `tar` and `sha256sum`.
+Start in a trusted checkout with Python 3.11+, stable Rust and a C++ toolchain. Windows x64 also needs PowerShell 7. Linux x64 needs `sh`, `tar` and `sha256sum`. Use `python3` on Linux if needed.
 
-The command builds, packages and installs a versioned kit. Run the returned launcher directly or add its parent directory (`~/.brc/bin` by default) to PATH once. Run `brc doctor --json` from the asset project. To update, check out a reviewed revision and repeat the command. Use `--home PATH` for an isolated install. The locally computed digest checks the archive during installation and identifies the rollback version. It cannot authenticate the checkout.
+```sh
+python scripts/kit.py --build
+```
+
+The first build downloads locked dependencies. The command packages and installs BRC. Use the printed `launcher` path or add its folder (`~/.brc/bin` by default) to PATH. For an isolated install, add `--home PATH`. To update, check out a reviewed revision and repeat the command.
 
 The `--run ID --sha256 HASH` option uses GitHub CLI to download a kit from `Adamulek123/brc`. It accepts successful CI runs triggered manually on `main` or by pushing an alpha tag. For a fork, use `--build` above or install a trusted archive with `python scripts/kit.py --archive PATH --sha256 HASH`. Verify the archive digest independently.
 
@@ -142,4 +158,4 @@ During alpha, aim for a release every two weeks if there are useful changes. Shi
 
 `scripts/release.py` checks the exact Windows x64 ZIP, checksum and generated installer, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout. The proposed tag is `v0.1.0-alpha` for Cargo version `0.1.0`. The URLs are placeholders until an owner creates that release. The workflow never creates tags, drafts or releases.
 
-Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm a clean install from the Windows ZIP. Attach the tested single-file `target/brc-setup.ps1`, that ZIP, its checksum, the matching generated `target/dist/get.ps1` and `scripts/install.ps1` from the tested commit, then review the generated notes and download access. Keep the release marked as a prerelease.
+Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm clean installs on both platforms. Attach the archives and generated installers in the [offline install table](#offline-installs-and-updates), both `.sha256` files, the tested `target/brc-setup.ps1` and `scripts/install.ps1` from the tested commit. The generated notes cover Windows only. Add the Linux test kit instructions, check download access and keep the release marked as a prerelease.

@@ -4,7 +4,7 @@ import json
 import subprocess
 import sys
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import tempfile
 import unittest
 
@@ -409,16 +409,24 @@ with worker_slot(pool=sys.argv[1]) as slot:
                   dict(server="brc", tool="brc_timeline", result=dict(
                       structured_content=dict(exit=0, result=dict(op="timeline", fps=24))))]
         rows = native_results(events)
-        quoted = shell(r"& 'C:\Program Files\brc.exe' handoff manifest.json --json", audit, 1)
+        drive = PureWindowsPath("C:/")
+        install = drive / "Program Files"
+        brc = install / "brc.exe"
+        quoted = shell(f"& '{brc}' handoff manifest.json --json", audit, 1)
         self.assertEqual(native_results([quoted]), rows[:1])
-        wrapper = r'"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "{}"'
-        wrapped = wrapper.format(quoted["command"])
+        pwsh = install / "PowerShell" / "7" / "pwsh.exe"
+
+        def wrapper(command):
+            return f'"{pwsh}" -NoProfile -Command "{command}"'
+
+        wrapped = wrapper(quoted["command"])
         self.assertEqual(native_results([shell(wrapped, audit, 1)]), rows[:1])
         self.assertEqual(native_results([shell("brc --json handoff manifest.json", audit, 1)]), rows[:1])
         for bad in ("echo brc handoff", "brc handoff --help", "brc handoff; cat cached.json"):
-            self.assertFalse(native_results([shell(wrapper.format(bad), audit)]))
+            self.assertFalse(native_results([shell(wrapper(bad), audit)]))
         self.assertFalse(native_results([shell("echo -Command brc handoff", audit)]))
-        self.assertFalse(native_results([shell("echo C:/tools/pwsh -Command brc handoff", audit)]))
+        decoy = (drive / "tools" / "pwsh").as_posix()
+        self.assertFalse(native_results([shell(f"echo {decoy} -Command brc handoff", audit)]))
         self.assertEqual([(r["tool"], r["route"]) for r in rows],
                          [("handoff", "cli"), ("pack_diff", "cli"), ("timeline", "mcp")])
         self.assertTrue(rows[0]["saved_verdicts"])

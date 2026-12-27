@@ -4,13 +4,46 @@ local Http = game:GetService("HttpService")
 local Encoding = game:GetService("EncodingService")
 local Run = game:GetService("RunService")
 
-local function packet()
+-- Exact packet bytes distinguish even same-size edits during an asynchronous mount.
+local active = {}
+
+local function packet(shared)
     local root = assert(script:FindFirstChildWhichIsA("StringValue"), "Missing pack")
-    local chunks = {root.Value}
-    for i = 1, #root:GetChildren() do
+    local first = root.Value
+    local count = #root:GetChildren()
+    if count == 0 then return first end
+    local chunks = {first}
+    for i = 1, count do
         chunks[i + 1] = root[tostring(i)].Value
     end
-    return table.concat(chunks)
+
+    -- Keep table.concat's conversions and errors for non-string values.
+    local size = 0
+    for i = 1, count + 1 do
+        if type(chunks[i]) ~= "string" then return table.concat(chunks) end
+        size += #chunks[i]
+    end
+
+    -- Reuse a sole live key only after checking every byte. Match by offset
+    -- so the same packet can be split across different StringValues.
+    local bytes = shared and next(active)
+    if bytes and #bytes == size and not next(active, bytes) then
+        local start = 1
+        for _, chunk in chunks do
+            if string.sub(bytes, start, start + #chunk - 1) ~= chunk then break end
+            start += #chunk
+        end
+        if start == size + 1 then return bytes end
+    end
+
+    -- Allocate the exact join size once for cold and private mounts.
+    local data = buffer.create(size)
+    local offset = 0
+    for _, chunk in chunks do
+        buffer.writestring(data, offset, chunk)
+        offset += #chunk
+    end
+    return buffer.tostring(data)
 end
 
 local function decode(str)
@@ -74,9 +107,16 @@ local function display(state, piece, far, position)
         -- Removal and parenting can both fire synchronous updates. Only this
         -- caller owns the swap until both signals have finished.
         piece.pendingPosition = position
+        -- A single switch already determines its count. Larger packs only
+        -- track the active swap after a listener has requested a projection.
+        if #state.switches == 1 or state.projectedPiece then
+            state.projectedPiece = piece
+            state.projectedFar = far
+        end
         local ok, err = pcall(replace, state, previous, instance)
         piece.pendingPosition = nil
         if not ok then
+            state.projectedPiece = nil
             piece.far = nil
             state.lastPosition = nil
             instance:Destroy()
@@ -128,22 +168,37 @@ local function update(state, position)
             end
         end
     end
+    -- Reuse a projection only inside a live swap for this camera. Even a
+    -- failed Clone leaves the previous piece with no pending position.
+    if not state.lastPosition and state.projectedPiece then
+        local pending = state.projectedPiece
+        if pending.pendingPosition == position then
+            pending.far = state.projectedFar
+            state.scan += 1
+            return state.projected or (if pending.far then 1 else 0)
+        end
+        state.projectedPiece = nil
+    end
     -- A failed swap can leave only some pieces updated. Retry even at the old position.
     state.lastPosition = nil
     local scan = (state.scan or 0) + 1
     state.scan = scan
+    local pendingCount, transition = 0, nil
     local countOnly = false
     local distant = 0
     for _, piece in state.switches do
-        -- Earlier pieces may have changed in another callback. Once we reach
-        -- this camera's pending swap, its scan will handle the rest.
-        if piece.pendingPosition == position then countOnly = true end
+        local active = piece.pendingPosition
+        if active then
+            if active == position then countOnly = true end
+            pendingCount += 1
+        end
         -- Retain the current detail across a ten percent hysteresis band.
         local limit = state.distance * (piece.far and 0.9 or 1)
         local far = (piece.pivot.Position - position).Magnitude > limit
         if piece.far ~= far then
-            if piece.pendingPosition then
+            if active then
                 -- Nested scans still report their own detail for a pending swap.
+                transition = piece
                 piece.far = far
             elseif not countOnly then
                 display(state, piece, far, position)
@@ -154,7 +209,17 @@ local function update(state, position)
         if far then distant += 1 end
     end
     -- A projected count cannot certify the visible parts or the camera cache.
-    if countOnly then return distant end
+    if countOnly then
+        -- With one pending swap and no intervening scans the owner will
+        -- apply exactly this suffix. Another camera cancels reuse on entry.
+        if transition and pendingCount == 1 and state.scan == scan and #state.switches > 1 then
+            state.projectedPiece = transition
+            state.projectedFar = transition.far
+            state.projected = distant
+        end
+        return distant
+    end
+    state.projectedPiece = nil
     if state.scan == scan then
         state.lastPosition = position
     else
@@ -209,9 +274,6 @@ local function dispose(resources)
     table.clear(resources)
 end
 
--- Exact packet bytes distinguish even same-size edits during an asynchronous mount.
-local active = {}
-
 local function acquire(state, bytes)
     local entry = active[bytes]
     if not entry then
@@ -241,7 +303,7 @@ local function release(state)
 end
 
 local function build(state, options)
-    local bytes = if options.shareStatic == true then packet() else nil
+    local bytes = if options.shareStatic == true then packet(true) else nil
     local source = if bytes then acquire(state, bytes) else prepare(state, decodeSource(packet()))
     local templates, surfaces = source.templates, source.surfaces
     local count, parts, proxies = 0, 0, 0

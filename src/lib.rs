@@ -35,7 +35,9 @@ enum Command {
     #[command(flatten)]
     Tool(ops::Tool),
     /// Fit a GLB or Blender scene to a mobile budget, checking the first lit view.
-    #[command(after_help = "Use --json for a machine-readable exit and result envelope.")]
+    #[command(
+        after_help = "Use --json for a machine-readable exit and result envelope. Read selected.decisions.visual_risks for advisory evidence and suggested checks, including in budget-only mode."
+    )]
     Fit(fit::Fit),
     /// Expose local GLB fitting as an MCP tool on stdin and stdout.
     Mcp {

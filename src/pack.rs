@@ -112,14 +112,21 @@ fn plan(req: &Request) -> Result<(Vec<Source>, Vec<Group>)> {
     let mut sources: Vec<Source> = Vec::new();
     for (i, entry) in req.assets.iter().enumerate() {
         let input = &entry.input;
-        ensure!(
-            input
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("glb"))
-                && input.is_file(),
-            "assets[{i}].input must be a readable static GLB file"
-        );
-        fs::File::open(input).with_context(|| format!("assets[{i}].input"))?;
+        // Only an exact path already validated in this plan can skip the open.
+        // Identical GLB bytes in different directories can reference different textures.
+        let existing = sources
+            .iter()
+            .position(|s| s.input.as_os_str() == input.as_os_str());
+        if !req.plan || existing.is_none() {
+            ensure!(
+                input
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("glb"))
+                    && input.is_file(),
+                "assets[{i}].input must be a readable static GLB file"
+            );
+            fs::File::open(input).with_context(|| format!("assets[{i}].input"))?;
+        }
         ensure!(
             (1..=100).contains(&entry.weight),
             "assets[{i}].weight must be 1..100"
@@ -132,19 +139,14 @@ fn plan(req: &Request) -> Result<(Vec<Source>, Vec<Group>)> {
             );
             placements.push([p[0], p[1], p[2], p.get(3).copied().unwrap_or(0.)]);
         }
-        // Do not group files by GLB digest alone. Identical containers in
-        // different directories can refer to completely different textures.
-        let id = sources
-            .iter()
-            .position(|s| s.input.as_os_str() == input.as_os_str())
-            .unwrap_or_else(|| {
-                sources.push(Source {
-                    input: input.clone(),
-                    copies: 0,
-                    weight: 0,
-                });
-                sources.len() - 1
+        let id = existing.unwrap_or_else(|| {
+            sources.push(Source {
+                input: input.clone(),
+                copies: 0,
+                weight: 0,
             });
+            sources.len() - 1
+        });
         sources[id].weight = sources[id].weight.max(entry.weight);
         sources[id].copies += placements.len() as u64;
         groups.push(Group {

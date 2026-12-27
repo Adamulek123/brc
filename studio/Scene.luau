@@ -90,6 +90,7 @@ end
 local function indexParticles(frames)
     local indices = table.create(#frames)
     local previous,current,seen = {},{},{}
+    local retryAt,delay
     local misses,peak = 0,0
     for i,frame in frames do
         -- Keep the final hash for both the preceding interval and self-seeks.
@@ -97,6 +98,31 @@ local function indexParticles(frames)
             local row = {}
             for _,p in frame do row[p[1]] = p end
             indices[i] = row
+            -- Once the gap buffers spill, probe at doubling intervals. Only
+            -- try rebuilding once, when two IDs look stationary or slide by one.
+            if i==retryAt then
+                delay *= 2
+                retryAt += delay
+                if i>=#frames-1 or #frame<3 or #frame>65535 then continue end
+                local source = frames[i-1]
+                local id = source[2] and rawget(source[2],1)
+                local match = type(id)=="string" and row[id]
+                local slot = if match==frame[1] then 1 else 2
+                if not match or match~=frame[slot] or not source[3]
+                    or row[rawget(source[3],1)]~=frame[slot+1] then continue end
+                retryAt = nil
+                -- Keep this hash. Only a dense, unique row can seed shifts.
+                seen,current,peak,misses = {},{},#frame,0
+                previous = {}
+                for j,p in frame do
+                    local key = rawget(p,1)
+                    if j~=#previous+1 or type(key)~="string" or seen[key] then
+                        previous = nil
+                        break
+                    end
+                    previous[j],seen[key] = key,true
+                end
+            end
             continue
         end
         if #previous==0 and next(frame)==nil then
@@ -144,6 +170,7 @@ local function indexParticles(frames)
             local row = {}
             for j,p in frame do row[current[j]] = p end
             indices[i] = row
+            if misses==2 and not delay then retryAt,delay = i+1,1 end
             previous = nil
             continue
         end
@@ -399,14 +426,20 @@ local function player(opts)
                 pin.point.target=x
             end
         else
+            local interpolate = ka ~= kb and (weight ~= 0 or active.sim)
             if track.surface then track.surface.dirty,track.surface.moved=true,true end
             for _, piece in track.pieces do
                 for _, v in piece.vertices do
                     local p = vector(left,v.offset,16383)
                     local n = vector(left,v.offset+6,32767)
-                    if ka ~= kb then
+                    if interpolate then
                         p = p:Lerp(vector(right,v.offset,16383),weight)
                         n = n:Lerp(vector(right,v.offset+6,32767),weight)
+                    elseif ka ~= kb then
+                        -- At an exact key only the left vectors contribute. Read
+                        -- the last component so a truncated right pose still
+                        -- fails at the same vertex, before either mesh write.
+                        buffer.readi16(right,v.offset+10)
                     end
                     if track.surface then v.x=p end
                     piece.mesh:SetPosition(v.id,p)

@@ -180,6 +180,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "project":{"file":"brc.json","version":1,"default_profile":"standard"},
         "pack":crate::pack::schema(),
         "fit":{"inputs":["glb","blend"],"schema":crate::fit::schema(false),
+            "recovery":crate::fit::recovery::capabilities(),
             "keep_blender_jsonl":worker,
             "array":{"max_jobs":MAX_JOBS,"inputs":["glb"],"brief":true,"plan":false,"share":"adjacent_exact_paths"},
             "visual_default":"first_lit_vs_512px_compiler_preview","min_iou":crate::scene::FIT_IOU,"max_color":crate::scene::FIT_COLOR},
@@ -205,8 +206,12 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "conservative_lods":true, "direct_glb_decode_plan":true,
         "benchmark_suites":worker,"scores_only":worker,"keep_blender":worker,
         "focus":worker,
-        "exits":{"0":"success","1":"quality or resource miss","2":"error"}
+        "exits":{"0":"success","1":"failed quality, resource or doctor check","2":"error"}
     });
+    caps["doctor"] = json!({"probe_cli":crate::automation::doctor::PROBE_CLI,
+        "read_only_default":true,"probe_default":false,"probe_cli_only":true,
+        "probe_steps":["generate_glb","optimize_roblox_mobile","verify","cleanup"],
+        "blender_required":false});
     caps["preview_cli"] =
         json!("brc preview Scene.rbxmx [--output Preview.rbxlx] [--freeze-static] --json");
     caps["blend_timing"] =
@@ -217,6 +222,12 @@ pub(super) fn capabilities(worker: bool) -> Value {
     caps["pack_preview_cli"] = json!("brc pack SPEC [--plan] [--against PREVIOUS_SPEC] --json");
 
     caps["optimize"] = crate::ops::optimize_capabilities();
+    caps["visual_risks"] = json!({
+        "operations":["fit","optimize"],"path":"selected.decisions.visual_risks",
+        "mcp_summary":"decision.visual_risks","advisory_only":true,"includes_fast":true,
+        "codes":["material_transparency","small_components","fine_texture_detail"],
+        "fields":["code","evidence","uncertainty","check"]
+    });
     caps
 }
 

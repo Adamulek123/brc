@@ -8,6 +8,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) mod doctor;
 pub(crate) mod glb;
 pub(crate) mod handoff;
 mod place;
@@ -126,48 +127,20 @@ fn read(p: &Path, max: usize) -> Result<Vec<u8>> {
     Ok(v)
 }
 
-fn doctor() -> Value {
-    let runs = match fs::symlink_metadata("runs") {
-        Ok(meta) if meta.is_dir() => "directory",
-        Ok(_) => "blocked_or_redirected",
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "absent",
-        Err(_) => "inaccessible",
-    };
-    let command = scene::blender_command();
-    let found = command.as_ref().is_ok_and(|cmd| {
-        let binary = Path::new(cmd.get_program());
-        if binary.components().count() > 1 {
-            return binary.is_file();
-        }
-        std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path).any(|p| {
-                let full = p.join(binary);
-                full.is_file() || cfg!(windows) && full.with_extension("exe").is_file()
-            })
-        })
-    });
-    let issue = if command.is_err() {
-        Some("Install the blender directory beside brc or set BRC_ROOT to the trusted kit.")
-    } else if !found {
-        Some("Set BLENDER to a Blender 4.5 executable for .blend files.")
-    } else {
-        None
-    };
-    json!({"op":"doctor","version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,
-        "arch":std::env::consts::ARCH,"native_glb":true,"runs":runs,"blender_bridge":command.is_ok(),
-        "blender_executable_found":found,"blender_executed":false,"blender_advice":issue})
-}
-
 pub(crate) fn advice(code: &str) -> &'static str {
     match code {
         "atlas_too_small" => "Consolidate materials or split the scene into smaller groups.",
-        "triangles" => "Remove hidden surfaces or reduce dense geometry in the source.",
-        "mesh_parts" => "Merge compatible static parts and consolidate materials.",
+        "triangles" => {
+            "Remove hidden surfaces or reduce dense geometry in the source. Check the silhouette after simplification."
+        }
+        "mesh_parts" => {
+            "Merge compatible static parts and consolidate materials. Merging makes culling coarser."
+        }
         "packet_bytes" => {
-            "Reduce geometry or atlas resolution and check the serialized packet again."
+            "Simplify dense surfaces or remove unused texture channels. Check lost detail and remeasure the packet."
         }
         "texture_rgba_bytes" => {
-            "Reduce atlas resolution or replace uniform textures with material constants."
+            "Replace uniform maps with constants or simplify texture detail. Check labels and seams."
         }
         "iou" => "Check the failed view for silhouette changes and disconnected pieces.",
         "coverage_loss" => {
@@ -266,15 +239,18 @@ fn explain(p: &Path) -> Result<Value> {
         .into_iter()
         .map(|(code, count)| json!({"code":code,"count":count,"action":advice(&code)}))
         .collect();
-    Ok(
-        json!({"op":"explain","actions":actions,"visual_misses":failures,"top_region":worst,
-        "reported_gate":result["gate_passed"],"reported_error":report["error"]}),
-    )
+    let mut explanation = json!({"op":"explain","actions":actions,"visual_misses":failures,"top_region":worst,
+        "reported_gate":result["gate_passed"],"reported_error":report["error"]});
+    if result["fit"] == true && result["selected"].is_null() {
+        // Reconstruct from the original rows. A saved retry is untrusted input.
+        explanation["failures"] = json!(crate::fit::recovery::failures(result));
+    }
+    Ok(explanation)
 }
 
 pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {
     match serde_json::from_value(request.clone())? {
-        Request::Doctor {} => Ok(doctor()),
+        Request::Doctor {} => Ok(doctor::run(false)),
         Request::Timeline { input } => {
             let input = path(root, &input, "blend", false)?;
             let output = crate::scene::blender_command()?

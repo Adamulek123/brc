@@ -31,12 +31,12 @@ pub(crate) fn outputs(root: &Path) -> Result<()> {
 const TOOLS: &[(&str, &str, bool)] = &[
     (
         "fit",
-        "Fit a trusted GLB into a mobile Roblox module. Use plan=true before building.",
+        "Fit a trusted GLB into a mobile Roblox module. Use plan=true before building. Report decision.visual_risks separately from the gate.",
         false,
     ),
     (
         "optimize",
-        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first. Read decision.status for the active gate. Report advisories separately. Verify selected.module before handoff.",
+        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first. Read decision.status for the active gate. Report advisories and decision.visual_risks separately. Verify selected.module before handoff.",
         false,
     ),
     (
@@ -109,6 +109,7 @@ fn tools() -> Value {
                 "properties":{"input":{"type":"string","description":"Relative GLB path"},
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
                     "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
+                    "probe_recovery":{"type":"boolean","description":"Measure up to eight alternatives after rejection without publishing a module."},
                     "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference and multi_angle."},
                     "multi_angle":{"type":"boolean","description":"Require five extra opaque source views. Conflicts with fast and reference."},
                     "plan":{"type":"boolean"},"reference":{"type":"string","description":"Optional relative opaque PNG path"}}}),
@@ -119,6 +120,7 @@ fn tools() -> Value {
                     fields.remove("adaptive");
                     fields.remove("bake_normals");
                     fields.remove("multi_angle");
+                    fields.remove("probe_recovery");
                 }
                 schema
             }
@@ -205,10 +207,11 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                             | "profile"
                             | "plan"
                             | "reference"
+                            | "probe_recovery"
                             | "fast"
                             | "multi_angle"
                     )),
-                "expected input, optional profile or target, plan, fast, multi_angle and reference"
+                "expected input, optional profile or target, plan, fast, probe_recovery, multi_angle and reference"
             );
             local(
                 root,
@@ -299,14 +302,16 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                     .and_then(Value::as_array)
                     .context("missing assets array")?;
                 ensure!((1..=64).contains(&assets.len()), "expected 1..64 assets");
+                let plan = args.get("plan") == Some(&Value::Bool(true));
+                // Check each exact spelling once per plan, independently for each revision.
+                let mut checked = std::collections::HashSet::new();
                 for entry in assets {
-                    local(
-                        root,
-                        Path::new(entry["input"].as_str().context("missing input")?),
-                        "glb",
-                    )?;
+                    let input = entry["input"].as_str().context("missing input")?;
+                    if !plan || checked.insert(input) {
+                        local(root, Path::new(input), "glb")?;
+                    }
                 }
-                if args.get("plan") != Some(&Value::Bool(true)) {
+                if !plan {
                     outputs(root)?
                 }
                 pack::run(&request)
@@ -353,8 +358,12 @@ pub(crate) fn build_decision(report: &Value) -> Value {
             advisories.push(flag);
         }
     }
-    json!({"status": status, "active_visual": report["visual"],
-           "blockers": blockers, "advisories": advisories})
+    let mut decision = json!({"status": status, "active_visual": report["visual"],
+           "blockers": blockers, "advisories": advisories});
+    if let Some(risks) = selected["decisions"].get("visual_risks") {
+        decision["visual_risks"] = risks.clone();
+    }
+    decision
 }
 
 fn summarize_build(op: &str, reply: &mut Value) {

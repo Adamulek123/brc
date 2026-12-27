@@ -22,6 +22,16 @@ Check the source and build from the same camera. Look at the underside, letterin
 
 To find missing wires, blurred labels or color changes that whole-view averages can hide, [scan the five base-color review images](local-detail.md).
 
+## Benchmarks and known failures
+
+| Question | Evidence |
+| --- | --- |
+| Did a sampled frame regress? | [Preview suite and Windows timings](preview-benchmarks.md) · [Studio capture](studio.md) |
+| Which budget caused a refusal? | [Four textured models](mobile-benchmark.md) · [200 models at three budgets](mobile-matrix.md) |
+| Did a dense model lose detail? | [24-scene benchmark](production.md) · [Results and misses](production-results.md) · [Visual comparisons](gallery/README.md) |
+| Which props failed the mobile checks? | [30-model lighting and close-up screen](release-readiness.md#mobile-visual-reliability-on-windows) · [Separate 30-prop first-use set](production-props.md) |
+| What ran on a client? | [Desktop Studio results](production-results.md#studio-client-checks-on-the-previous-build) · [Phone probe](phone-probe.md) |
+
 ## Development
 
-[Build pipeline](generation.md) · [Benchmarks](mobile-benchmark.md) · [Production props](production-props.md) · [Contributing](../CONTRIBUTING.md)
+[Build pipeline](generation.md) · [Contributing](../CONTRIBUTING.md) · [Experiment queue and tools](workflow.md) · [Offline agent tests](../evals/fleet/README.md#offline-checks) · [Release checklist](release-readiness.md)

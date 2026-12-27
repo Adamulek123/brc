@@ -63,8 +63,15 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
 #[derive(clap::Subcommand, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Tool {
-    /// Check the local compiler, working directory and optional Blender bridge.
-    Doctor,
+    /// Check the working directory and optional Blender setup. Add --probe to test conversion.
+    #[command(
+        after_help = "Run brc doctor --probe --json for an offline conversion and verification check. Blender is optional. Exit 1 means a required check failed."
+    )]
+    Doctor {
+        /// Convert a built-in GLB and verify the module offline in temporary storage.
+        #[arg(long)]
+        probe: bool,
+    },
     /// Inspect a GLB before conversion without writing files.
     Inspect { input: PathBuf },
     /// Read the timeline of a trusted .blend without exporting or running its scripts.
@@ -100,7 +107,7 @@ pub(super) enum Tool {
     Handoff(automation::handoff::Options),
     /// Compare a reference PNG and a candidate PNG.
     Compare { input: PathBuf, other: PathBuf },
-    /// Diagnose an existing fit response or manifest.
+    /// Diagnose a receipt, including measured fit failures. Does not retry or verify.
     Explain { input: PathBuf },
     /// Build a packed scene. Use --against OLD.json to check changes in a revision.
     Pack {
@@ -115,6 +122,9 @@ pub(super) enum Tool {
     /// Create an editable brc.json policy in this directory.
     Init,
     /// Fit a GLB, saved Blender frame or directory of static GLBs. Directories share one profile by default.
+    #[command(
+        after_help = "Read selected.decisions.visual_risks for advisory evidence and suggested checks, including with --fast."
+    )]
     Optimize {
         #[arg(value_name = "FILE.glb|FILE.blend|DIR")]
         input: PathBuf,
@@ -132,6 +142,9 @@ pub(super) enum Tool {
         target: Option<String>,
         #[arg(long)]
         plan: bool,
+        /// On GLB refusal, probe up to eight lower-detail candidates without writing a module.
+        #[arg(long)]
+        probe_recovery: bool,
         /// Draft the first budget-compliant module without visual scoring or normal transfer.
         #[arg(long)]
         fast: bool,
@@ -180,6 +193,8 @@ pub(super) fn pack_spec(input: &Path) -> Result<Value> {
 impl Tool {
     pub fn execute(self) -> Result<Value> {
         match self {
+            // Only the CLI can safely re-run current_exe(). Embedded hosts and MCP stay read-only.
+            Self::Doctor { probe } => Ok(automation::doctor::run(probe)),
             Self::Preview {
                 input,
                 output,
@@ -271,6 +286,7 @@ pub(super) fn optimize_capabilities() -> Value {
         })
         .collect();
     json!({"directory":project::capabilities(),"targets":targets,"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
+        "recovery":fit::recovery::capabilities(),
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
         "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference","multi_angle"]},
         "multi_angle":crate::scene::angles::policy(),
@@ -320,6 +336,8 @@ struct Job {
     brief: bool,
     #[serde(default)]
     fast: bool,
+    #[serde(default)]
+    probe_recovery: bool,
     #[serde(default)]
     multi_angle: bool,
     reference: Option<PathBuf>,
@@ -388,6 +406,7 @@ impl Job {
         let mut spec = serde_json::to_value(budget)?;
         spec["input"] = json!(input);
         spec["plan"] = json!(self.op == "estimate" || self.plan);
+        spec["probe_recovery"] = json!(self.probe_recovery);
         spec["multi_angle"] = json!(self.multi_angle);
         if let Some(path) = &self.reference {
             spec["reference"] = json!(path);
@@ -427,6 +446,10 @@ fn policy(request: &Value) -> Result<Value> {
     ensure!(
         !estimate || request.get("multi_angle").is_none(),
         "multi_angle requires optimize"
+    );
+    ensure!(
+        !estimate || request.get("probe_recovery").is_none(),
+        "probe_recovery requires optimize"
     );
     let auto = job.target.as_deref() == Some("roblox-auto");
     ensure!(

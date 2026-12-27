@@ -20,6 +20,7 @@ mod lighting;
 mod normal_bake;
 mod raster;
 pub(crate) use raster::decode_vertex;
+mod risk;
 mod search;
 pub(crate) use search::{FitGroup, fit_profiles};
 pub(crate) const FIT_IOU: f64 = raster::IOU;
@@ -233,7 +234,7 @@ struct Part {
     #[serde(skip_serializing_if = "Option::is_none")]
     self_distance: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    skin: Option<Value>,
+    skin: Option<PackedSkin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cloth: Option<Vec<(u32, f32)>>,
     name: String,
@@ -425,7 +426,7 @@ pub(crate) const PLAYER: &str = concat!(
 
 const BLENDER_LAUNCH: &str = "Could not start Blender. Set BLENDER to the Blender 4.5 executable and check with brc doctor --json. Static .glb files can be optimized without Blender";
 
-pub(crate) fn blender_command() -> Result<Command> {
+pub(crate) fn blender_script() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe()?;
     let base = exe.parent().context("missing executable directory")?;
     // Never execute a same-named script from the input working directory.
@@ -443,12 +444,11 @@ pub(crate) fn blender_command() -> Result<Command> {
             }
             base.to_owned()
         });
-    let script = std::path::absolute(root.join("blender/scene_export.py"))?;
-    ensure!(
-        script.is_file(),
-        "missing Blender bridge. Install the blender directory next to brc or set BRC_ROOT to a trusted kit containing blender/scene_export.py. Check with brc doctor --json"
-    );
-    let bin = std::env::var_os("BLENDER")
+    Ok(std::path::absolute(root.join("blender/scene_export.py"))?)
+}
+
+pub(crate) fn blender_program() -> std::path::PathBuf {
+    std::env::var_os("BLENDER")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             #[cfg(windows)]
@@ -490,8 +490,16 @@ pub(crate) fn blender_command() -> Result<Command> {
                 return "/Applications/Blender.app/Contents/MacOS/Blender".into();
             }
             "blender".into()
-        });
-    let mut command = Command::new(bin);
+        })
+}
+
+pub(crate) fn blender_command() -> Result<Command> {
+    let script = blender_script()?;
+    ensure!(
+        script.is_file(),
+        "missing Blender bridge. Install the blender directory next to brc or set BRC_ROOT to a trusted kit containing blender/scene_export.py. Check with brc doctor --json"
+    );
+    let mut command = Command::new(blender_program());
     command
         .args([
             "-b",
@@ -1101,7 +1109,38 @@ fn compact_static(part: &mut Part, mut packed: Vec<u8>) {
 }
 
 // Rest positions can be far outside the animated bounds. Preserve their range.
-fn pack_skin(s: &Skin, ids: &[usize]) -> Value {
+#[derive(Clone, Serialize)]
+struct PackedSkin {
+    bind: String,
+    #[serde(flatten)]
+    joints: std::sync::Arc<PackedJoints>,
+}
+
+#[derive(Serialize)]
+struct PackedJoints {
+    max_error: f64,
+    names: Box<serde_json::value::RawValue>,
+    rest: Box<serde_json::value::RawValue>,
+}
+
+// Material and side splits change the vertex bindings, but every part of
+// the object carries the same joint table. Encode it once in packet order.
+fn skin_packer(s: &Skin) -> Result<impl Fn(&[usize]) -> PackedSkin + '_> {
+    use serde_json::value::to_raw_value;
+    // Match the f32-to-f64 promotion of the original json! packet exactly.
+    let rest: Vec<_> = s.rest.iter().map(|row| row.map(f64::from)).collect();
+    let joints = std::sync::Arc::new(PackedJoints {
+        max_error: f64::from(s.max_error),
+        names: to_raw_value(&s.names)?,
+        rest: to_raw_value(&rest)?,
+    });
+    Ok(move |ids: &[usize]| PackedSkin {
+        bind: pack_bind(s, ids),
+        joints: joints.clone(),
+    })
+}
+
+fn pack_bind(s: &Skin, ids: &[usize]) -> String {
     let mut bytes = Vec::with_capacity(ids.len() * 30);
     for &i in ids {
         let row = s.vertices[i];
@@ -1117,7 +1156,7 @@ fn pack_skin(s: &Skin, ids: &[usize]) -> Value {
             bytes.extend(((w * 65535.).round() as u16).to_le_bytes());
         }
     }
-    json!({"names":s.names,"rest":s.rest,"bind":BASE64_STANDARD.encode(bytes),"max_error":s.max_error})
+    BASE64_STANDARD.encode(bytes)
 }
 
 fn root(parent: &mut [usize], mut i: usize) -> usize {
@@ -1437,6 +1476,7 @@ fn geometry(
                 collapsed.retain(|tri| raster::degenerate(&pose, tri));
             }
         }
+        let pack_skin = obj.skin.as_ref().map(skin_packer).transpose()?;
         let mut tracks = vec![];
         for group in &obj.groups {
             let idx = &group.indices;
@@ -1732,7 +1772,7 @@ fn geometry(
                     ranges: vec![],
                     mesh_collider: obj.mesh_collider,
                     self_distance: obj.self_distance,
-                    skin: obj.skin.as_ref().map(|s| pack_skin(s, &ids)),
+                    skin: pack_skin.as_ref().map(|pack| pack(&ids)),
                     cloth: obj
                         .cloth
                         .as_ref()
@@ -2371,7 +2411,13 @@ pub(super) fn verdicts(jobs: Vec<Args>, recover: bool, fail_fast: bool) -> Resul
 }
 
 fn compile_scene(args: Args, input: &Path, prepared: Prepared) -> Result<Value> {
-    compile_profile(&args, input, prepared, &mut search::Scratch::default())
+    compile_profile(
+        &args,
+        input,
+        prepared,
+        &mut search::Scratch::default(),
+        None,
+    )
 }
 
 fn compile_profile(
@@ -2379,6 +2425,7 @@ fn compile_profile(
     input: &Path,
     prepared: Prepared,
     scratch: &mut search::Scratch,
+    fit_scene: Option<&direct::Scene>,
 ) -> Result<Value> {
     let start = Instant::now();
     let Options {
@@ -3010,6 +3057,8 @@ fn compile_profile(
             (write(), inspect())
         };
     let outputs = outputs?;
+    let visual_risks = (args.fit_search && outputs.is_some())
+        .then(|| risk::assess(&stage, &parts, &atlas, fit_scene));
     if static_fit
         && args.direct_glb
         && !sheet_alpha
@@ -3047,6 +3096,9 @@ fn compile_profile(
         "batch_extract_ms":batch_extract_ms,
         "extract_ms":extraction_ms,
         "issues":stage.issues,"comparison":comparison,"gate_passed":comparison["passed"]});
+    if let Some(risks) = visual_risks {
+        report["visual_risks"] = Value::Array(risks);
+    }
     include_import_flags(args, &mut report);
     if let Some((texture_bytes, packet_bytes, key, fixture)) = outputs {
         if scratch.packed.is_none() {
@@ -3199,6 +3251,28 @@ fn triangle_stage(indices: &[u32], count: usize, frames: usize) -> Stage {
         "fps":24,"bones":{},"particles":vec![Vec::<Particle>::new();frames],"clips":[]
     }))
     .unwrap()
+}
+
+#[test]
+fn split_skin_shares_joints_and_preserves_packet_bytes() {
+    let skin = Skin {
+        names: vec!["Łódź/🦊 ]]> \"\\".into(), "root".into()],
+        rest: vec![[0.1234567; 12], [-0.; 12]],
+        vertices: vec![[0.; 6], [1.; 6]],
+        weights: vec![vec![(1, 1.)], vec![(2, 1.)]],
+        max_error: 0.000123,
+    };
+    let pack = skin_packer(&skin).unwrap();
+    let parts = [pack(&[0]), pack(&[1])];
+    assert!(std::sync::Arc::ptr_eq(&parts[0].joints, &parts[1].joints));
+    assert_ne!(parts[0].bind, parts[1].bind);
+    for (i, part) in parts.iter().enumerate() {
+        let expected = json!({
+            "bind": pack_bind(&skin, &[i]), "max_error": skin.max_error,
+            "names": skin.names, "rest": skin.rest,
+        });
+        assert_eq!(serde_json::to_string(part).unwrap(), expected.to_string());
+    }
 }
 
 #[test]

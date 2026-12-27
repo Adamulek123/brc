@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -142,6 +144,77 @@ def assert_repaired(path, vertices, *, seam=False, tangent=False):
     assert [uv[i] for i in indices] == corners
 
 
+def check_doctor(exe, root):
+    from kit import BRIDGE_FILES
+
+    kit = root / "kit with spaces"
+    temp = root / "temporary files"
+    project = root / "asset project"
+    for folder in (kit, temp, project):
+        folder.mkdir()
+    binary = Path(shutil.copy2(exe, kit / exe.name))
+    sentinel = temp / "brc-doctor-preserve"
+    sentinel.write_bytes(b"keep")
+    policy = project / "brc.json"
+    policy.write_bytes(b"malformed user policy")
+    env = dict(
+        os.environ,
+        PATH="",
+        BRC_ROOT=str(kit),
+        BLENDER="no-such-blender",
+        TMP=str(temp),
+        TEMP=str(temp),
+        TMPDIR=str(temp),
+    )
+
+    def run(*args, code=0):
+        p = subprocess.run(
+            [binary, *args, "--json"],
+            env=env,
+            cwd=project,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        reply = json.loads(p.stdout)
+        assert p.returncode == reply["exit"] == code, reply
+        assert list(temp.iterdir()) == [sentinel] and sentinel.read_bytes() == b"keep"
+        assert policy.read_bytes() == b"malformed user policy"
+        return reply["result"]
+
+    quick = run("doctor")
+    assert quick["probe"] is None and not quick["runs_write_tested"]
+    assert not quick["blender_required"] and not quick["blender_executable_found"]
+    assert not quick["blender_bridge"] and "BRC_ROOT" in quick["blender_advice"]
+    caps = run("--capabilities")
+    assert quick["probe_cli"] == caps["doctor"]["probe_cli"]
+    assert "doctor" in caps["exits"]["1"]
+    probe = run("doctor", "--probe")["probe"]
+    assert probe["passed"] and probe["resource_passed"] and probe["visual_passed"]
+    assert probe["actual"]["triangles"] == 1 and probe["verify"]["packet_valid"]
+    assert len(probe["verify"]["module_sha256"]) == 64
+    assert list(project.iterdir()) == [policy]
+
+    (kit / "blender").mkdir()
+    for name in BRIDGE_FILES:
+        (kit / name).write_bytes(b"# discovery only")
+    env["BLENDER"] = str(binary)
+    complete = run("doctor")
+    assert complete["blender_bridge"] and complete["blender_executable_found"]
+    assert complete["blender_advice"] is None and not complete["blender_executed"]
+    (kit / "blender/light_fit.py").write_bytes(b"")
+    assert run("doctor")["blender_bridge_missing"] == ["light_fit.py"]
+
+    env.update(TMP=str(sentinel), TEMP=str(sentinel), TMPDIR=str(sentinel))
+    assert run("doctor")["gate_passed"]
+    failed = run("doctor", "--probe", code=1)["probe"]
+    assert not failed["passed"] and failed["error"] and failed["action"]
+    blocked = project / "runs"
+    blocked.write_bytes(b"user data")
+    assert run("doctor", code=1)["runs_advice"]
+    assert blocked.read_bytes() == b"user data"
+
+
 def exercise(exe, root):
     def cli(*args, code=0):
         result = subprocess.run(
@@ -156,6 +229,7 @@ def exercise(exe, root):
         assert reply["exit"] == code, reply
         return reply["error"] if code == 2 else reply.get("result")
 
+    check_doctor(exe, root)
     (root / "white.png").write_bytes(png(b"\xff" * 3))
     (root / "black.png").write_bytes(png(b"\0" * 3))
     (root / "input.glb").write_bytes(source(external="white.png"))
@@ -217,6 +291,7 @@ def exercise(exe, root):
             ask(2, op="repair", input="source.glb", output="bad.glb")
             assert not (root / "bad.glb").exists()
         ask(2, op="doctor", input="input.glb")
+        ask(2, op="doctor", probe=True)
         ask(2, op="repair", input="input.glb", output="no.glb", extra=True)
         assert not (root / "no.glb").exists()
         (root / "missing.glb").write_bytes(
