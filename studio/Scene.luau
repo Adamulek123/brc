@@ -426,14 +426,20 @@ local function player(opts)
                 pin.point.target=x
             end
         else
+            local interpolate = ka ~= kb and (weight ~= 0 or active.sim)
             if track.surface then track.surface.dirty,track.surface.moved=true,true end
             for _, piece in track.pieces do
                 for _, v in piece.vertices do
                     local p = vector(left,v.offset,16383)
                     local n = vector(left,v.offset+6,32767)
-                    if ka ~= kb then
+                    if interpolate then
                         p = p:Lerp(vector(right,v.offset,16383),weight)
                         n = n:Lerp(vector(right,v.offset+6,32767),weight)
+                    elseif ka ~= kb then
+                        -- At an exact key only the left vectors contribute. Read
+                        -- the last component so a truncated right pose still
+                        -- fails at the same vertex, before either mesh write.
+                        buffer.readi16(right,v.offset+10)
                     end
                     if track.surface then v.x=p end
                     piece.mesh:SetPosition(v.id,p)
