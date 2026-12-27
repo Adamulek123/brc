@@ -297,6 +297,18 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
                 if let Some(&j) = cache.get(&(key.clone(), budget)) {
                     row["reused_from"] = rows[j]["path"].clone();
                     row["fit"] = rows[j]["fit"].clone();
+                    let fit = &mut row["fit"];
+                    if fit["selected"].is_null() {
+                        // Share the measured evidence, but replay against this path.
+                        fit["input"] = json!(path);
+                        if let Some(input) = fit.pointer_mut("/recovery/retry/fit/input") {
+                            *input = json!(path);
+                        }
+                        fit["ms"] = Value::Null;
+                        if let Some(ms) = fit.pointer_mut("/recovery/ms") {
+                            *ms = Value::Null;
+                        }
+                    }
                 } else {
                     calls += 1;
                     row["fit"] = job.fit(path, budget)?;
@@ -304,10 +316,13 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
                         mcp::summarize_plan(&mut row["fit"], false)?;
                         return Ok("planned");
                     }
-                    if row["fit"]["selected"].is_null() {
-                        return Ok("failed");
+                    // A probe may fail even after finding a passing alternative.
+                    if row["fit"]["recovery"].get("probe_error").is_none() {
+                        cache.insert((key, budget), i);
                     }
-                    cache.insert((key, budget), i);
+                }
+                if row["fit"]["selected"].is_null() {
+                    return Ok("failed");
                 }
                 row["decision"] = mcp::build_decision(&row["fit"]);
                 Ok(if job.fast { "draft" } else { "ready" })
