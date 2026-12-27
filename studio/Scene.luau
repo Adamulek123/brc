@@ -664,9 +664,11 @@ local function player(opts)
         end
         -- clothState can attach moving rigid colliders to single-pose parts.
         -- Keep the remaining updates in their original order.
+        active.canSettle=not active.sim and active.lamps and #active.lamps==0
         local tracks=active.tracks
         local count=0
         for i,track in tracks do
+            if track.native then active.canSettle=false end
             if track.collider or needsPlayback(track.source,#scene.times) then
                 count+=1
                 if count~=i then tracks[count]=track end
@@ -704,15 +706,30 @@ local function player(opts)
             local times = active.scene.times
             local duration = (times[#times]-times[1])/active.scene.fps
             assert(duration>0 or active.sim,"Select multiple sample times or live cloth")
+            -- Paused playback still loops at the endpoint. Seek until time
+            -- round-trips exactly and no particle writes remain. Lamps, bones
+            -- and live cloth must keep updating even at a fixed clip time.
+            if arg==0 and active.canSettle then
+                active.settled=false
+                active.connection=Run.Heartbeat:Connect(function()
+                    if active.settled then return end
+                    local before=active.time
+                    seek(before%duration)
+                    active.settled=active.time==before and (active.visibleParticles or #active.pool)==0
+                end)
+                return duration
+            end
             local function advance(dt)
                 if duration>0 then
                     local nextTime=active.time+dt*(arg or 1)
                     seek(nextTime%duration,nextTime>=duration or nextTime<0)
                 end
             end
-            active.connection = Run.Heartbeat:Connect(function(dt)
-                if active.sim then stepCloth(active.sim,dt,advance) else advance(dt) end
-            end)
+            if active.sim then
+                active.connection = Run.Heartbeat:Connect(function(dt) stepCloth(active.sim,dt,advance) end)
+            else
+                active.connection = Run.Heartbeat:Connect(advance)
+            end
             return duration
         end
         -- Only private workers join sharedValue. Cancelling a public caller
