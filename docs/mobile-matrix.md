@@ -192,22 +192,7 @@ Each invocation uses fresh trial directories under `.local/mobile/compare/`. Set
 
 The final release build used for the [200-model matrix](mobile-matrix.md) repeated all 12 routes once. All module hashes and 60 silhouette scores matched the three-trial baseline below.
 
-Base `2be6556`, Windows 11, Ryzen 5 5600. The release executable matched the digest in the [original benchmark](measurements/mobile-windows.json). Each timing cell gives **median wall milliseconds / maximum peak working set in MiB** over three fresh process launches. The first stage of a Blender or gltfpack route writes a GLB. The module stage on those rows starts with that GLB. On BRC rows the module stage includes reduction of the original, atlas preparation and module writing in one process. There is no separate BRC GLB or reduction time. These boundaries and outputs differ, so the table supports no speedup claim.
-
-| Original (triangles) | Route | Reduced GLB | Module | GLB ms / MiB | Module ms / MiB |
-|---|---|---:|---:|---:|---:|
-| WaterBottle (4,510) | BRC | — | 3,000 | — | 164.0 / 63.3 |
-| | Blender | 2,999 | 2,999 | 2,217.7 / 288.5 | 202.3 / 63.1 |
-| | gltfpack | 3,000 | 3,000 | 139.5 / 38.0 | 171.3 / 63.2 |
-| BoomBox (6,036) | BRC | — | 3,000 | — | 200.6 / 64.9 |
-| | Blender | 3,000 | 3,000 | 2,241.5 / 290.6 | 195.6 / 64.9 |
-| | gltfpack | 2,999 | 2,999 | 180.8 / 39.2 | 205.9 / 64.7 |
-| Lantern (5,394) | BRC | — | 2,997 | — | 205.1 / 64.2 |
-| | Blender | 2,998 | 2,998 | 1,493.8 / 291.4 | 202.4 / 63.9 |
-| | gltfpack | 2,999 | 2,999 | 166.8 / 37.5 | 231.0 / 64.0 |
-| BarramundiFish (3,864) | BRC | — | 3,000 | — | 185.6 / 54.8 |
-| | Blender | 2,999 | 2,999 | 1,490.3 / 288.2 | 183.9 / 54.6 |
-| | gltfpack | 3,000 | 3,000 | 140.9 / 48.6 | 171.6 / 54.7 |
+The three trials used base `2be6556` on Windows 11 and a Ryzen 5 5600. The release executable matched the [original benchmark](measurements/mobile-windows.json). In the [recorded results](measurements/mobile-comparison-windows.json), look up a model and route such as `results.WaterBottle_blender`. Each stage reports median wall milliseconds and maximum peak working set in bytes. Blender and gltfpack write an intermediate GLB in `reduce`. Their `module` stage starts from that GLB, while BRC's includes reduction from the original. Comparing module times alone would omit the intermediate work.
 
 Trials reverse the source order on alternate passes and rotate the three routes for each asset. The timer spans process creation through exit, including startup, file I/O and writes. Hashing, counting, setup and verification are outside it. Each peak comes from the Windows process counter for that launch. It excludes the Python driver and any child processes. Sequential stage peaks cannot be added. Filesystem caches and concurrent host load were uncontrolled. The first WaterBottle gltfpack run took 2,124 ms, followed by 139 and 130 ms. All samples were retained.
 

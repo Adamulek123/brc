@@ -1,6 +1,6 @@
 # Production mobile benchmark
 
-See the [current benchmark and Studio checks](production-results.md) for updated results with [independent color checks](production.md#independent-material-checks-on-production-scenes). The measurements below are the original baseline. Add `--colors` to the suite commands to run the new checks.
+Use this guide to run the 24-scene benchmark and interpret its original baseline. For later builds, see [revision 4 and its remaining misses](production-results.md) and the [separate 30-prop screen](production-props.md).
 
 The [earlier mobile set](mobile-matrix.md) has 200 palette-textured props with a median of 210 triangles. These 24 static scenes have a median of 49,618.5 triangles, about **236× more geometry per median model**. They exercise high-resolution scans, thin structures, glass, emissive materials, cloth surfaces, repeated meshes and large material sets. These are deliberately difficult public assets. Pass rates describe this selection only.
 
@@ -20,29 +20,27 @@ python scripts/production_suite.py target/release/brc .local/production/saved.js
 python scripts/test_production.py
 ```
 
-Omit `--fetch` for offline asset verification. Add `--collection polyhaven` or `--collection khronos` to test one library. Repeat `--only` to select exact IDs. The runner verifies the collection manifests and every selected GLB before and after timing. With `--only`, unrelated GLBs can be absent. Omit the filter to check every file in the selected collections. It removes temporary scenes, modules and diagnostics after verification. The final command audits the two committed reports offline, without downloads.
+Omit `--fetch` for offline asset verification. Add `--collection polyhaven` or `--collection khronos` to test one library. Repeat `--only` to select exact IDs. The runner verifies the collection manifests and every selected GLB before and after timing. With `--only`, unrelated GLBs can be absent. Omit the filter to check every file in the selected collections. It removes temporary scenes, modules and diagnostics after verification. The final command audits the archived reports offline. Add `--colors` to the suite commands for [independent base-color checks](#independent-material-checks-on-production-scenes). For lighting and coverage controls use the [strict comparison](production-results.md#reproduce-the-strict-comparison).
 
-**Exit 1 is expected on this revision** and produces a report with all measured misses. Exit 0 requires every requested row to pass. Invalid evidence, unexpected compiler errors, hash changes and crashes stop the benchmark with exit 2. A completed native pack may report a known unsupported material with job exit 2. The benchmark records that job as `unsupported` and never credits it with a pass. Existing mobile tests still reject these errors.
+**Exit 1** saves the measured misses. The original run had failures at every tier. Exit 0 requires every requested row to pass. Invalid evidence, unexpected compiler errors, hash changes and crashes stop the benchmark with exit 2. A completed native pack may report a known unsupported material with job exit 2. The benchmark records that job as `unsupported` and never credits it with a pass. Existing mobile tests still reject these errors.
 
 ## Compare recorded statuses
 
-For repeated checks in a persistent Node REPL (Node 20+), load the helper once from the checkout root. It reads both reports afresh each time.
+In a [checkout REPL](workflow.md#checkout-tools), compare the [revision 3](measurements/production-v3-windows.json) and [revision 4](measurements/production-v4-windows.json) reports.
 
 ```js
-const { pathToFileURL } = await import("node:url")
-const { statusChanges } = await import(pathToFileURL("scripts/report-status.mjs").href)
 const measurements = "docs/measurements/"
-console.log(statusChanges(measurements + "production-v3-windows.json",
-                          measurements + "production-v4-windows.json"))
+console.log(brc.statusChanges(measurements + "production-v3-windows.json",
+                              measurements + "production-v4-windows.json"))
 ```
 
-The example shows three rows changing from `visual` to `passed`. A missing row on either side appears as `null`. For two reports with standard retries, compare those separately with `statusChanges(before, after, "standard_retry")`.
+The example shows three rows changing from `visual` to `passed`. A missing row on either side appears as `null`. For two reports with standard retries, compare those separately with `brc.statusChanges(before, after, "standard_retry")`.
 
 Use complete, trusted JSON reports up to 16 MiB. Check the corpus, budgets and flags before interpreting changes. This compares only recorded status strings. Scores, final selections and packet hashes can change even when the list is empty. Keep the independent checks and release gate.
 
 ## What counts as a pass
 
-The [three existing policies](mobile-matrix.md#run-it) are unchanged. Read `rows["ph-drill-press-01/standard"]` for an example. Each fit searches at most 12 combinations of triangle target and atlas size.
+The [three existing policies](mobile-matrix.md#run-it) are unchanged. Each fit searches at most 12 combinations of triangle target and atlas size.
 
 1. `unsupported` means native import stopped before a trustworthy reference or candidate existed.
 2. `budget` means no candidate met all four limits. Inspect each candidate's actual counts and violations. A null byte count indicates the search stopped before measuring that resource.
@@ -88,42 +86,11 @@ The saved-file route imports each original GLB into factory-startup Blender, pac
 
 For saved files only, `peak_bytes` samples the combined resident memory of the compiler and its descendants at approximately 10 ms intervals. The largest observed value was 1,374 MiB for ABeautifulGame. Short peaks may be missed and shared pages can be counted more than once. Scratch file hashes identify the exact saved inputs in this run. Re-saving a Blender project may produce different bytes even for identical source GLBs.
 
-## Next experiments
-
-- Six native imports stop at `KHR_materials_transmission`. Test explicit optical approximations against independent original-color renders before claiming support. The remaining four report diffuse transmission, emissive strength, texture transforms and a textured extension.
-- All eight standard native visual refusals miss coverage even at their best IoU. The hydrant reaches 0.9481. The antique camera reaches only 0.6639. Inspect geometry, lighting-dependent foreground masks and material boundaries before tuning color.
-- The drill press bottoms out at 6,320 triangles in the standard search. Measure seam-aware simplification and part consolidation against this case, retaining all five silhouette checks.
-
 ## Per-model results
 
-The two native times cover one three-budget request. The last column covers one standard fit from a saved file, including Blender startup. Times are milliseconds. A short time on an unsupported row measures a diagnostic.
+Look up one model in the [native](measurements/production-windows.json) and [saved Blender](measurements/production-blend-windows.json) reports. For example, `rows["ph-drill-press-01/standard"]` records a budget miss. The original native search bottomed out at 6,320 triangles. Under `samples`, use the transport (`cold` or native-only `ready`) and model ID without the tier for the individual wall times and peaks. The [Poly Haven](../assets/production/polyhaven.json) and [Khronos](../assets/production/khronos.json) manifests give the original triangle counts.
 
-| Model | Triangles | Compact | Tight | Standard | Cold | Ready | Saved standard | Saved cold |
-|---|---:|---|---|---|---:|---:|---|---:|
-| `khronos-abeautifulgame` | 1,499,072 | Unsupported | Unsupported | Unsupported | 209 | 95 | Budget | 29,547 |
-| `khronos-carconcept` | 213,347 | Unsupported | Unsupported | Unsupported | 196 | 32 | Budget | 130,630 |
-| `khronos-sheencloth` | 115,200 | Unsupported | Unsupported | Unsupported | 176 | 13 | Visual | 12,355 |
-| `ph-dead-tree-trunk` | 101,802 | Visual | Visual | Visual | 1,257 | 1,194 | Visual | 3,502 |
-| `khronos-flighthelmet` | 94,722 | Unsupported | Unsupported | Unsupported | 257 | 111 | Visual | 3,853 |
-| `ph-fire-hydrant` | 86,316 | Budget | Visual | Visual | 1,448 | 1,320 | Visual | 3,696 |
-| `ph-chess-set` | 76,920 | Budget | Budget | Visual | 1,271 | 1,099 | Budget | 4,009 |
-| `ph-book-encyclopedia-set-01` | 67,306 | Budget | Visual | Visual | 1,666 | 1,523 | Budget | 3,852 |
-| `ph-tree-stump-02` | 62,345 | Visual | Pass | Pass | 566 | 454 | Pass | 1,971 |
-| `ph-concrete-road-barrier` | 60,928 | Pass | Pass | Pass | 381 | 271 | Pass | 2,211 |
-| `ph-drill-press-01` | 58,526 | Budget | Budget | Budget | 1,111 | 1,009 | Budget | 2,898 |
-| `ph-spinning-wheel-01` | 52,023 | Budget | Visual | Visual | 1,083 | 962 | Visual | 8,373 |
-| `ph-lion-head` | 47,214 | Visual | Visual | Visual | 664 | 558 | Visual | 2,217 |
-| `ph-bananas` | 46,868 | Pass | Pass | Pass | 307 | 200 | Pass | 1,738 |
-| `ph-tea-set-01` | 40,296 | Visual | Visual | Pass | 508 | 414 | Pass | 1,729 |
-| `khronos-stainedglasslamp` | 35,132 | Unsupported | Unsupported | Unsupported | 212 | 81 | Visual | 30,790 |
-| `khronos-diffusetransmissionteacup` | 28,184 | Unsupported | Unsupported | Unsupported | 168 | 14 | Pass | 2,087 |
-| `ph-strawberry-chocolate-cake` | 27,054 | Visual | Visual | Pass | 491 | 377 | Pass | 1,653 |
-| `khronos-scifihelmet` | 23,358 | Budget | Budget | Visual | 1,444 | 1,416 | Visual | 2,872 |
-| `khronos-antiquecamera` | 20,066 | Budget | Budget | Visual | 539 | 424 | Budget | 2,009 |
-| `khronos-potofcoals` | 18,223 | Unsupported | Unsupported | Unsupported | 122 | 14 | Visual | 2,559 |
-| `khronos-mosquitoinamber` | 14,349 | Unsupported | Unsupported | Unsupported | 172 | 54 | Pass | 2,013 |
-| `khronos-glassvaseflowers` | 14,036 | Unsupported | Unsupported | Unsupported | 118 | 7 | Pass | 3,025 |
-| `khronos-glassbrokenwindow` | 987 | Unsupported | Unsupported | Unsupported | 120 | 5 | Pass | 2,310 |
+In that run six native imports stopped at `KHR_materials_transmission`. The other four unsupported imports reported diffuse transmission, emissive strength, texture transforms or a textured extension. All eight standard visual refusals missed coverage even at their best IoU, including the hydrant (0.9481) and antique camera (0.6639). See the [later coverage comparison](production-results.md) before attributing these misses to geometry.
 
 ## Independent checks for dense static meshes
 

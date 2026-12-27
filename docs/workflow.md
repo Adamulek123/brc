@@ -1,21 +1,6 @@
 # Experiment queue and ownership
 
-Start with the same local main commit for each worker. The coordinator records the commit, clean status, assigned files, case and baseline. Keep runs local to each checkout. Store a durable comparison before deleting a worktree. No external coordination service is required.
-
-## Search a source tree in a persistent Node session
-
-For repeated regex searches from the checkout root, load this helper once in a Node 20+ REPL. Each query lists and reads the current files, so it sees edits without reindexing.
-
-```js
-const { pathToFileURL } = await import("node:url")
-const { searchSource } = await import(pathToFileURL("scripts/search-source.mjs").href)
-console.log(await searchSource("src", /fn (verify|validate)_/))
-console.log(await searchSource("scripts", /^def (verify_fit|compile_fit|verify_geometry|packet_cost)\(/))
-```
-
-Results include the path, one-based line number and matching text. Paths sort as JavaScript strings using the platform's path separator. Search `src` for Rust, `scripts` or `blender` for Python and `docs` for Markdown. Use a JavaScript regex without `g` or `y`. The search skips dot entries and symlinks, including a linked source folder, but does not apply Git ignore rules. An empty string means no matches.
-
-Use this only for the small trusted source trees. It reads matching file types in parallel, up to 256 files, and rejects results whose JavaScript string length exceeds 32,768. Use `rg` for large files, other extensions or ignore rules.
+Follow the [checkout rules](../AGENTS.md#parallel-work) for authorization and worktree placement. Start workers from the same local commit. The coordinator records the commit, clean status, file owners, case and baseline. Assign one owner to shared contracts such as the CLI, packet format and fixture registry. Keep builds and runs separate. Preserve comparisons before retiring a checkout.
 
 ## Work in increasing cost order
 
@@ -24,120 +9,72 @@ Use this only for the small trusted source trees. It reads matching file types i
 3. Run the family, then smoke, then the full pinned regression check. The default tests are intentionally small. Assign `--all --shard 1/3`, `2/3` and `3/3` for larger corpora. Selection partitions whole cases by manifest index, never individual frames. Keep the same manifest revision and filters for all shards. The coordinator reruns the complete combined branch.
 4. Only promising changes enter the Studio queue. Test changed cases first. Validate on a second distinct case and all cases before advancing the shared baseline. Use the same backend for both sides. Retain the previous baseline in Git history. Promote scores separately from compiler changes, with a reason and before/after evidence.
 
-## Run checks while reviewing the diff
-
-In a persistent Node REPL (Node 20+), start the [contributor checks](../CONTRIBUTING.md#local-checks) from the checkout root. Use a trusted checkout, keep it unchanged during validation and coordinate with anyone sharing the build directory.
-
-```js
-const { pathToFileURL } = await import("node:url")
-const { startChecks } = await import(pathToFileURL("scripts/local-checks.mjs").href)
-const checks = startChecks()
-console.log(checks.directory)
-```
-
-Cargo and Python must be on the REPL's PATH, or pass their absolute executable paths as `startChecks({ cargo, python })`. Each check runs in sequence. Review the diff or do other independent work in the meantime. To see the current step and its log without waiting for more output, evaluate `checks.status()`. When ready, use `await checks.done` in the same session and inspect the returned status.
-
-Only `status: "passed"` means all checks passed. The first failure stops the sequence and reports its step, log and exit code, signal or startup error. Each run keeps its logs and final `result.json` in a fresh directory under `runs/`. If saving the result fails, `checks.done` reports failure even when the last command exited with code 0. Ignore any leftover `result.json.tmp`.
-
-Keep the REPL alive and save `checks.directory`. After a reset, import `readRun` from the same module and call `readRun(directory)`. It reads the final result or uses `pending.json` to identify the last step and log. A missing owner process means `interrupted`. If ownership or the result cannot be verified, it returns `incomplete`. A child may still be running in either case. Confirm it has exited before starting a fresh run.
-
-## Read source ranges during an investigation
-
-In a persistent Node REPL at the checkout root, use the [agent helpers](../scripts/agent.mjs) to read small UTF-8 files. Line numbers are one-based and inclusive. Each call reads the current file, up to 2 MiB. Use a streaming reader for large logs.
-
-```js
-var brc = (await import((await import("node:url")).pathToFileURL("scripts/agent.mjs").href)).default
-console.log(brc.lines("src/scene/direct.rs", 423, 482))
-console.log(brc.lines("src/scene/mod.rs", 1708, 1763))
-```
-
-## Search specific files and read live logs
-
-For repeated literal searches or quick progress checks, load the optional helpers once in a persistent Node REPL from the checkout root.
-
-```js
-const inspect = await import((await import("node:url")).pathToFileURL("scripts/inspect.mjs").href)
-console.log(inspect.findText("pub(super) fn", "src/focus.rs", "src/preview.rs"))
-console.log(inspect.tail("runs/example/clippy.log", 10)) // substitute your log path
-```
-
-Both helpers reopen the UTF-8 files on every call. `findText` searches explicit paths in argument order, matches case exactly and prints one-based line numbers. It rejects files over 2 MiB and marks results clipped at 100 matches or 32,768 UTF-16 code units. Use `rg` for recursive searches, regular expressions and larger files.
-
-`tail` reads at most the last 64 KiB and defaults to ten lines. It marks a clipped first line and includes any unfinished last line. Check the actual command exit status before reporting success.
-
-## Suggested parallel branches
-
-| Branch | Owns | First task |
-|---|---|---|
-| feature/texture | A new texture module and benchmarks | Deduplicate shared RGBA data between snapshots. Coordinate changes to the packet first. |
-| fixtures/cloth | blender/fabrics.py and new cloth fixture inputs | Add self-collision controls and held-out views. Stage outputs for review. |
-| experiments/particles | A separate experiment module and its tests | Measure edge errors by projected radius, then compare mesh snapshots with a native effect candidate. |
-| integration/studio | Shared packet contract, manifest, Luau adapter, baselines and Studio | Integrate in sequence and verify real captures. |
-
-Launch agents only when authorized. Keep changes to the shared entry point in `src/lib.rs`, CLI in `src/bin/brc.rs`, packet format and shared fixture registry under a single integration owner. Split lighting from compiler.rs before assigning a separate lighting worker. Use local feature branches and orchestrator-managed Git worktrees when placement is guaranteed. Shared mode is suitable only for disjoint files, and the coordinator serializes builds when the same checkout changes. A shared checkout cannot establish isolated attribution.
-
 ## Evidence per proposal
 
 Record base SHA, candidate SHA, family, exact commands, backend, first failing frame, worst score before and after, triangles or packet bytes, elapsed time and comparison path. Report adjacent regressions. Use separate held-out assets for major milestones. New model packs should include source URL, license, author, digest, semantic tags, camera, sample times and known unsupported features. Keep the most informative small examples in smoke and large assets in optional local caches. Do not let the optimizer train on the review set.
 
-The next major benchmark is a constrained motion representation. Keep dense evaluated Blender meshes as the oracle. Give the candidate a fixed bone, keyframe or byte budget, capture intermediate times outside training samples and score screen-space error and temporal changes. Track deformation in object space as a separate metric. This prevents a per-frame mesh dump from passing as compressed cloth animation.
+For motion compression, compare against dense evaluated meshes with a fixed bone, keyframe or byte budget. Capture intermediate times outside training samples. Measure screen-space error and temporal changes separately from object-space deformation.
 
-## Read committed files during review
+## Checkout tools
 
-For repeated `git show COMMIT:path` lookups in a persistent Node REPL (Node 20+), open one reader from the checkout root. It keeps a local `git cat-file --batch` process alive. Copy the full 40-character commit SHA from the revision under review. The reader rejects abbreviations because they can match branch or tag names, and ignores local Git replacement objects. The example uses a published BRC commit.
+Start a persistent Node 20+ REPL at the root of a trusted checkout. Load the [agent tools](../scripts/agent.mjs) once. Start a fresh REPL when switching checkouts.
 
 ```js
-const { pathToFileURL } = await import("node:url")
-const { revisionReader } = await import(pathToFileURL("scripts/revision-reader.mjs").href)
-const reader = revisionReader()
+var brc = (await import((await import("node:url")).pathToFileURL("scripts/agent.mjs").href)).default
+console.log(Object.keys(brc))
+console.log(await brc.searchSource("src", /fn (verify|validate)_/))
+console.log(brc.findText("pub(super) fn", "src/focus.rs", "src/preview.rs"))
+console.log(brc.lines("scripts/mobile_suite.py", 120, 143))
+```
+
+Reads reflect current files. Line numbers start at one and ranges include both endpoints. Use regexes without `g` or `y`.
+
+| Task | Limits |
+| --- | --- |
+| Search with `searchSource` | Rust in `src`, Python in `scripts` or `blender`, Markdown in `docs`. Skips dot entries and symlinks. Git ignore patterns do not apply. At most 256 files and 32,768 characters of output. |
+| Read UTF-8 with `lines` or search with `findText` | Up to 2 MiB per file. Literal searches are case sensitive, in argument order, clipped at 100 matches or 32,768 UTF-16 code units. Use `rg` for larger searches. |
+| Check the end of a log with `brc.tail(path, 10)` | Reads the last 64 KiB, marks a clipped first line and includes any unfinished last line. |
+| Find diagnostics with `await brc.logMatches(path, /error/i, { last: 3, context: 1 })` | Counts matches in a UTF-8 log up to 8 MiB and returns recent matches with line numbers and context. Up to 32,768 characters of line text. |
+
+To read a committed file, pass the full 40-character commit SHA and a repository-relative path with forward slashes. The reader ignores Git replacement objects, reads UTF-8 blobs up to 2 MiB and stops at EOF. Use one request at a time. Run `await brc.close()` after a reader or worker failure, before rebuilding and at session end.
+
+```js
 const revision = "6d4654da1e37fccb7295dd3b6d458cf631ea00ab"
-console.log(await reader.lines(revision, "scripts/mobile_suite.py", 120, 143))
+console.log(await brc.at(revision, "scripts/mobile_suite.py", 120, 143))
+await brc.close()
 ```
 
-Reuse the reader for later calls, then close it at the end of the review.
+See [compare recorded statuses](production.md#compare-recorded-statuses) for report comparisons and [the worker guide](agents.md#reuse-a-release-worker-from-node) for compiler requests.
+
+## Run checks while reviewing the diff
+
+Keep the checkout stable. Start the [contributor checks](../CONTRIBUTING.md#local-checks) with Cargo and Python on PATH or supply absolute paths in `brc.checks({ cargo, python })`. The checks run in sequence and stop at the first failure. Compare the steps in the [runner](../scripts/local-checks.mjs) with the contributor list and run any remaining checks separately.
 
 ```js
-console.log(await reader.lines(revision, "scripts/production_suite.py", 80, 103))
-await reader.close()
+var checks = await brc.checks()
+console.log(checks.directory)
+console.log(checks.status())
 ```
 
-Use one request at a time, repository-relative paths with forward slashes and one-based inclusive ranges. The reader joins the selected lines with LF and stops at the last available line. Each lookup reads the committed UTF-8 blob, including any lines outside the requested range, up to 2 MiB. A failed Git lookup or decoding error ends the session. Start a new reader to continue. Use a normal file read to inspect working changes.
+For a single command, use `var job = brc.run("cargo", ["test", "--release", "--locked"])` with a trusted executable and argument list. There is no interactive stdin or shell expansion. Check `job.log` and `job.status()` for progress.
 
-## Optional development tools
+Keep the session open and save the run directory. Inspect `await checks.done` or `await job.done` and the logs. Only `status: "passed"` counts. Each invocation writes logs and a final `result.json` under `runs/`. Failure to save the result counts as failure. Ignore temporary result files.
 
-### Tool and runtime tests
+After a reset, reload the tools and call `brc.readRun(directory)`. It reports `interrupted` if the owner exited without a result and `incomplete` if ownership or the result cannot be verified. Recovery never restarts work. Check for surviving children before retrying in a fresh directory.
 
-From the repository root, run `node --test "tests/test-*.mjs" tests/test-managed.js` for the Node helpers and capture adapters. On Windows, `pwsh -File tests/test-session.ps1` checks session ownership with simulated processes.
+## Tool and runtime tests
+
+With a release binary built, run the Node helper and capture adapter tests from the checkout root. On Node versions without quoted glob support, pass the matching filenames explicitly.
+
+```sh
+node --test "tests/test-*.mjs" "scripts/test-*.mjs" tests/test-managed.js
+```
+
+On Windows, `pwsh -File tests/test-session.ps1` checks session ownership with simulated processes.
 
 Run individual Luau tests with Lune 0.10.4, for example `lune run tests/test_pack_lod.luau`. The [contact](contacts.md), [advanced](advanced.md) and [runtime](runtime.md) probes require Studio. Python checks stay alongside the drivers they import in `scripts/`.
 
-### Run a long command without polling
-
-From a persistent Node 20+ REPL at the checkout root, use `brc.run` if the agent tools are loaded, or import the runner directly. Use a trusted executable and a separate argument list. Close any running compiler worker before rebuilding it.
-
-```js
-const { run } = await import((await import("node:url")).pathToFileURL("scripts/agent-jobs.mjs").href)
-const tests = run("cargo", ["test", "--release", "--locked"])
-console.log(tests.log)
-```
-
-Review the diff or do independent work while the command runs. Keep its inputs stable. Read `tests.status()` for current progress and `await tests.done` when you need the outcome. Only `status: "passed"` indicates a successful command. The rest of the local checks still apply.
-
-Each job writes combined output to its own `runs/job-*/output.log` and publishes `result.json` on completion. Keep the session open and save `tests.directory`. After a reset, call `brc.readRun(directory)` or import `readRun` from the same module. It reports `interrupted` if the original process is gone and `incomplete` if it cannot verify the result or process. Check for a surviving child before retrying in a fresh directory. Recovery never restarts the command. This runner has no interactive stdin or shell expansion.
-
-### Inspect recent diagnostics
-
-To check a saved UTF-8 log repeatedly in a persistent Node 20+ REPL, load the helper once from the checkout root. Substitute your actual log path.
-
-```js
-const { pathToFileURL } = await import("node:url")
-const { logMatches } = await import(pathToFileURL("scripts/log-matches.mjs").href)
-console.log(await logMatches("runs/check.log", /^error|^test result:/i, { last: 3, context: 1 }))
-```
-
-Each query counts matching lines in the current file and returns the last matches in order with one-based line numbers and neighboring lines. With a live writer the final line may be incomplete. Confirm the command's exit and review the complete log before sign-off. Use a JavaScript regex without `g` or `y`. The helper accepts files up to 8 MiB and returns at most 32,768 characters of line text. Use a streaming search for larger logs.
-
-### Reuse dependency builds in linked worktrees
+## Reuse dependency builds in linked worktrees
 
 An operator can enable [sccache](https://github.com/mozilla/sccache) once per trusted local repository. Each checkout keeps its own `target/` and `runs/`. The cache handles eligible Rust compiler calls. Linking still happens locally and simultaneous first builds can both miss. Never reuse another checkout's test verdict.
 

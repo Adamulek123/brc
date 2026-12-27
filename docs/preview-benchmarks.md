@@ -15,12 +15,11 @@ original pinned score files and byte-identical copies remain valid with the
 original catalog. Regenerate other older runs before using them with `--against`
 because they did not record those inputs. Keep the original evidence.
 
-
 The optional PowerShell helper `pwsh -File scripts/check.ps1 -All` handles local development on Windows.
 
 The first build downloads locked crates. Subsequent runs need no Blender, network, Python or Studio. To bypass Cargo startup, run `target/release/brc --help`. The binary checks absolute quality by default. The wrapper checks regressions by default. Use `-FailFast` to stop after the first failed case in the selected gate. Each case finishes its sequence so motion errors remain visible.
 
-Preview runs reuse verified per-frame artifacts in `.local/preview` and recompute every score. A different executable invalidates all entries. A changed input invalidates its affected frames. Pass `--no-cache` to the release binary for a clean run. Studio scoring always bypasses the preview cache. See [performance measurements](performance.md).
+Preview runs reuse verified per-frame artifacts in `.local/preview` and recompute every score. A different executable invalidates all entries. A changed input invalidates its affected frames. Pass `--no-cache` to the release binary for a clean run. Studio scoring always bypasses the preview cache. See [Windows timing and memory measurements](#fresh-generation-on-windows).
 
 Exit 0 passes the selected gate. Exit 1 means a quality miss or a regression. Exit 2 indicates broken input, missing evidence or a usage error. An interrupted or errored run without a report is incomplete. See [agent instructions](../AGENTS.md), [parallel workflow](workflow.md) and [Studio capture procedure](studio.md).
 
@@ -60,3 +59,61 @@ Each invocation writes a fresh `runs/<name>`. Use `--name` for a reproducible la
 With Blender 4.5.17 LTS and Python with Pillow, run `pwsh -File scripts/rebuild.ps1`. Set BLENDER to the executable if needed. The script fetches 18 SHA-256 verified GLBs if missing, renders into .local, rebuilds the sampling calibration and compares decoded pixels and exact source data. It leaves tracked fixtures alone. Different Blender versions or hardware can change results. Review drift explicitly.
 
 To expand the corpus, add one isolated diagnostic and one distinct model or camera per new failure family. Register provenance, then add a generator and manifest entry. Keep the smoke tier small. Store large downloaded assets in a verified local cache. Scale the full suite with independent model batches before increasing frame counts. The current snapshot format repeats geometry and texture bytes in each frame. For shared assets see [scene packs](pack.md). Check animation and effect playback separately on the target device.
+
+## Fresh generation on Windows
+
+Use `brc --all --no-cache --against baselines/preview.json` for fresh generation. The JSON Lines worker also bypasses artifact reuse while keeping the process and lighting thread pool alive. Each full job rereads inputs, builds packets, renders, scores and writes evidence and a Studio place.
+
+The archived comparison used release builds `cfbd5cd` (original) and `9810788` (candidate) on a Ryzen 5 5600 with 12 logical processors. Each mode ran five alternating trials with zero reused frames. Times include I/O, evidence, scores, HTML and place assembly. CLI time includes startup and exit. Worker time covers a line request through reply after startup and catalog loading. Peak is the median Windows process high-water mark after each trial. The same worker served all five trials.
+
+| Frames | Mode | Median wall time | Rust report | Peak working set | Wall reduction |
+|---:|---|---:|---:|---:|---:|
+| 111 | original | 5879.26 ms | 5653 ms | 19.03 MiB | baseline |
+| 111 | CLI | 610.70 ms | 528 ms | 26.61 MiB | 89.61% |
+| 111 | worker | 503.56 ms | 501 ms | 29.84 MiB | 91.43% |
+| 166 | original | 8789.64 ms | 8640 ms | 20.41 MiB | baseline |
+| 166 | CLI | 822.23 ms | 772 ms | 31.00 MiB | 90.65% |
+| 166 | worker | 780.30 ms | 778 ms | 34.10 MiB | 91.12% |
+
+All gates passed. The 335 deterministic files on the smaller suite and 500 on the expanded suite matched the control byte for byte. An earlier build (`f247203`) reduced fresh wall time by 79.6% on the smaller suite. The local trial labels were `ordered-*`. Host load affects these timings. They exclude compilation, offline Cycles renders and Studio capture.
+
+### Compare two builds
+
+On Windows, use Python 3.11+, two release binaries and a fresh label. Save the original binary as `.local/before.exe` before switching revisions. The [harness](../scripts/bench_fresh.py) rejects incomplete runs, failed gates and artifact reuse. It compares all output hashes except `report.json`, `timing.json` and `index.html`, which contain run-specific data.
+
+```powershell
+cargo build --release --locked
+python scripts/bench_fresh.py .local/before.exe target/release/brc.exe --label trial --repeat 5
+python scripts/test_worker.py target/release/brc.exe
+python scripts/test_incremental.py target/release/brc.exe
+```
+
+Allow about 313 MiB per expanded trial. The 111-frame comparison used the fixtures, manifest and baselines from `f247203` in a separate directory. Those revisions predate the public source snapshot. For a new comparison, run both binaries against the same 166-frame checkout.
+
+### Choosing the resource budget
+
+The fast configuration missed the simultaneous targets of 30% less memory and 90% less wall time. Three more uncached trials per setting under variable load gave these medians.
+
+| Frames | Case workers | Wall time | Peak working set |
+|---:|---:|---:|---:|
+| 111 | 2 | 1.367 s | 12.85 MiB |
+| 166 | 2 | 2.325 s | 14.81 MiB |
+| 166 | 1 | 4.967 s | 11.30 MiB |
+
+The original trial labels were `lowpeak-*` for two workers and `serialproof-*` for one. One case worker cut the full-suite peak by 44.6% relative to the original. Use `--jobs 2` (wrapper `-Jobs 2`) to limit concurrent case sequences. Uncached runs default to at most nine concurrent cases, cached previews to three and focused runs to one. Lighting can use up to four additional shared threads. Studio scoring and fail-fast use one case at a time.
+
+### Concurrent agents on Windows
+
+To queue checks across worktrees in one Windows login session, give each run a fresh name and use the shared wrapper.
+
+```powershell
+pwsh -File scripts/check.ps1 -Shared -All -ScoresOnly -Name shared-01
+```
+
+A named mutex covers the release build and preview. Each checkout keeps its own build and run directories. The build uses two Cargo jobs. Preview defaults to two case workers or one for a focused run. `-Jobs` changes the preview limit only. Compiler internals and lighting may use additional threads. Direct Cargo, Blender and BRC commands stay outside the queue.
+
+If you must force-stop a shared check, stop its whole process tree. Killing only PowerShell releases the mutex while Cargo or BRC may still be running.
+
+Across three trials per mode, queuing three simultaneous 166-frame scores-only checks reduced the median combined peak working set from 414 to 306 MiB. Batch time rose from 3.96 to 8.36 seconds. Scores matched. The measurements include PowerShell startup and exclude cold compilation.
+
+For an unchanged compiler, use the release binary directly. See the [experiment queue](workflow.md#work-in-increasing-cost-order) for sharding and integration checks.
