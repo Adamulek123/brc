@@ -434,6 +434,10 @@ fn policy(request: &Value) -> Result<Value> {
         "roblox-auto requires visual checks, omit fast or choose a fixed target"
     );
     if directory {
+        ensure!(
+            !job.fast || !job.multi_angle,
+            "fast conflicts with multi_angle"
+        );
         return project::run(&job, limits, policy);
     }
     let mut result = job.fit(&job.input, limits)?;

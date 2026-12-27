@@ -14,6 +14,7 @@ from test_kit import fixture, runner
 def check_directory(exe, work):
     from test_pack import grid
     from test_source import encode_glb, png, triangle
+    from test_worker import ask, text_worker
 
     run = runner(exe, work)
     args = ("optimize", "./assets", "--target", "roblox-mobile", "--brief")
@@ -21,11 +22,24 @@ def check_directory(exe, work):
     assets.mkdir()
     run(*args, "--plan", code=2)
     assert run("--capabilities")["optimize"]["directory"]["max_models"] == 64
+    # Manual-only directories never reach the individual fit option checks.
+    placeholder = assets / "placeholder.blend"
+    placeholder.touch()
+    directory = dict(op="optimize", input="assets", target="roblox-mobile")
+    conflict = dict(directory, fast=True, multi_angle=True)
+    for plan_only in (False, True):
+        error = run("-", request=dict(conflict, plan=plan_only), code=2)["error"]
+        assert "fast" in error and "multi_angle" in error
+    placeholder.unlink()
     for name, color in [("c", 210), ("b", 50), ("a", 210)]:
         folder = assets / name
         folder.mkdir()
         (folder / "tile.GLB").write_bytes(triangle())
         (folder / "foo.png").write_bytes(png(color, 120, 80))
+    with text_worker(exe, work) as worker:
+        ask(worker, conflict, code=2, error="multi_angle")
+        assert ask(worker, dict(directory, plan=True, fast=True))["status"] == "planned"
+        assert ask(worker, dict(directory, plan=True, multi_angle=True))["status"] == "planned"
     totals = work / "caps.json"
     shared = (*args, "--combined", totals.name)
     plan = run(*args, "--plan")
