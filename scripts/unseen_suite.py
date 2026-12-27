@@ -109,13 +109,18 @@ def check_refusal(row):
     require(expected <= attempts.keys(), "incomplete fit search")
     extra = attempts - Counter({pair: 2 for pair in expected})
     if extra:
+        require(extra.total() == 1, "unexpected fit retry")
+        pair = next(iter(extra))
+        indices = [
+            i for i, miss in enumerate(misses)
+            if (miss["budget"], miss["atlas_size"]) == pair
+        ]
+        # A compact refit is the third consecutive attempt after a normal fallback.
+        i = indices[-1]
         require(
-            extra.total() == 1
-            and any(
-                (miss["budget"], miss["atlas_size"]) in extra
-                and packet_refit(previous, miss)
-                for previous, miss in zip(misses, misses[1:])
-            ),
+            i > 0
+            and (pair not in expected or indices == [i - 2, i - 1, i])
+            and packet_refit(misses[i - 1], misses[i]),
             "unexpected fit retry",
         )
 

@@ -103,6 +103,16 @@ class PropReport(unittest.TestCase):
         misses[1] = deepcopy(first)
         retry["budget"] = first["budget"]
         self.check()
+        # A packet miss on the first attempt cannot justify a third after a visual miss.
+        with patch.dict(row, misses=[first, retry, deepcopy(retry), *misses[3:]]):
+            with self.assertRaisesRegex(ValueError, "unexpected fit retry"):
+                self.check()
+        # Neither the fallback nor the refit can be deferred past other grid cells.
+        for split in (1, 2):
+            detached = misses[:split] + misses[3:] + misses[split:3]
+            with self.subTest(split=split), patch.dict(row, misses=detached):
+                with self.assertRaisesRegex(ValueError, "unexpected fit retry"):
+                    self.check()
 
     def test_new_view_misses_on_existing_failures(self):
         for key in ("ph-digital-wrist-watch", "ph-exterior-aircon-unit"):
