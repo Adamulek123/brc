@@ -11,6 +11,9 @@ from first_grade import costs, grade, matched_review, placement_check, reported,
 from first_use import BOUNDARY, BRIEFS, OUT, digest, save
 
 
+CAMERAS = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-2, 1, 1]]
+
+
 class FirstUseTests(unittest.TestCase):
     def test_scoring_method_optional_on_brightness_control(self):
         auto = {"reference": r"runs\fit-123-control\first-lit.png"}
@@ -76,8 +79,7 @@ class FirstUseTests(unittest.TestCase):
                 path = project / f"{i}.png"
                 path.write_bytes(bytes([i]))
                 images[path.name] = digest(path)
-            directions = [[1, i, 0] for i in range(5)]
-            ids["directions"] = directions
+            ids["directions"] = CAMERAS
             metrics = dict(ious=[1.0] * 5, colors=[0.01] * 5, passed=True,
                            scope="opaque_base_color", flags=[])
             data = dict(gate_passed=True, geometry=dict(ids, ious=metrics["ious"], passed=True),
@@ -151,13 +153,16 @@ class FirstUseTests(unittest.TestCase):
                              manifest_sha256=digest(fit / "manifest.json"),
                              actual={"triangles": 1}, source_triangles=3, min_silhouette_iou=1.0,
                              min_color_iou=1.0, max_color_mae=0.01,
-                             views=[1.0] * 5, directions=[[1, i, 0] for i in range(5)],
+                             views=[1.0] * 5, directions=CAMERAS,
                              base_color=dict(ious=[1.0] * 5, colors=[0.01] * 5, passed=True))
                 save(case / "independent.json", dict(exit=0, result=proof))
                 save(review / "report.json", dict(exit=0, result=proof))
                 self.assertEqual(grade(root), 0)
                 for bad in (dict(proof, source_sha256="changed"), dict(proof, views=[0.8] * 5),
                             dict(proof, directions=[[i] for i in range(5)]),
+                            dict(proof, directions=[[1, i, 0] for i in range(5)]),
+                            dict(proof, directions=CAMERAS[::-1]),
+                            dict(proof, min_color_iou=True),
                             dict(proof, min_silhouette_iou=0.1), dict(proof, max_color_mae=0.99),
                             dict(proof, actual={"triangles": -1}), dict(proof, images=images[:-1]), dict(proof, manifest_sha256="changed")):
                     save(case / "independent.json", dict(exit=0, result=bad))

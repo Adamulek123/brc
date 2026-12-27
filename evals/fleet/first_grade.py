@@ -16,7 +16,7 @@ from first_use import BRIEFS, COSTS, ROOT, copy_inputs
 # Leave fleet test discovery ahead of the checkout's separate test_production.
 sys.path.insert(0, str(ROOT / "scripts"))
 try:
-    from compare_glb import validate as validate_review
+    from compare_glb import valid_directions, validate as validate_review
 finally:
     sys.path.pop(0)
 
@@ -150,12 +150,9 @@ def independent_proof(case, module, source_hash, packet_hash):
             raise ValueError(f"Invalid independent metrics in {case}")
     color_ok = min(rgb["ious"]) >= 0.95 and max(rgb["colors"]) <= 0.06
     passed = min(proof["views"]) >= 0.95 and color_ok
-    directions = proof["directions"]
-    if (not isinstance(directions, list) or len(directions) != 5
-            or any(not isinstance(d, list) or len(d) != 3 or not any(d)
-                   or not all(type(v) in (float, int) and math.isfinite(v) for v in d)
-                   for d in directions)
-            or len({tuple(d) for d in directions}) != 5
+    summary = (proof["min_silhouette_iou"], proof["min_color_iou"], proof["max_color_mae"])
+    if (not valid_directions(proof["directions"])
+            or not all(type(v) is int or (type(v) is float and math.isfinite(v)) for v in summary)
             or any(type(n) is not int or n <= 0 for n in (proof["source_triangles"], proof["actual"]["triangles"]))
             or proof["min_silhouette_iou"] != min(proof["views"])
             or proof["min_color_iou"] != min(rgb["ious"])
