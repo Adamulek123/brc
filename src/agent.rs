@@ -207,6 +207,10 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "focus":worker,
         "exits":{"0":"success","1":"quality or resource miss","2":"error"}
     });
+    caps["doctor"] = json!({"probe_cli":crate::automation::doctor::PROBE_CLI,
+        "read_only_default":true,"probe_default":false,"probe_cli_only":true,
+        "probe_steps":["generate_glb","optimize_roblox_mobile","verify","cleanup"],
+        "blender_required":false});
     caps["preview_cli"] =
         json!("brc preview Scene.rbxmx [--output Preview.rbxlx] [--freeze-static] --json");
     caps["blend_timing"] =
