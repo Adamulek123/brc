@@ -90,6 +90,7 @@ end
 local function indexParticles(frames)
     local indices = table.create(#frames)
     local previous,current,seen = {},{},{}
+    local retryAt,delay
     local misses,peak = 0,0
     for i,frame in frames do
         -- Keep the final hash for both the preceding interval and self-seeks.
@@ -97,6 +98,31 @@ local function indexParticles(frames)
             local row = {}
             for _,p in frame do row[p[1]] = p end
             indices[i] = row
+            -- Once the gap buffers spill, probe at doubling intervals. Only
+            -- try rebuilding once, when two IDs look stationary or slide by one.
+            if i==retryAt then
+                delay *= 2
+                retryAt += delay
+                if i>=#frames-1 or #frame<3 or #frame>65535 then continue end
+                local source = frames[i-1]
+                local id = source[2] and rawget(source[2],1)
+                local match = type(id)=="string" and row[id]
+                local slot = if match==frame[1] then 1 else 2
+                if not match or match~=frame[slot] or not source[3]
+                    or row[rawget(source[3],1)]~=frame[slot+1] then continue end
+                retryAt = nil
+                -- Keep this hash. Only a dense, unique row can seed shifts.
+                seen,current,peak,misses = {},{},#frame,0
+                previous = {}
+                for j,p in frame do
+                    local key = rawget(p,1)
+                    if j~=#previous+1 or type(key)~="string" or seen[key] then
+                        previous = nil
+                        break
+                    end
+                    previous[j],seen[key] = key,true
+                end
+            end
             continue
         end
         if #previous==0 and next(frame)==nil then
@@ -144,6 +170,7 @@ local function indexParticles(frames)
             local row = {}
             for j,p in frame do row[current[j]] = p end
             indices[i] = row
+            if misses==2 and not delay then retryAt,delay = i+1,1 end
             previous = nil
             continue
         end
