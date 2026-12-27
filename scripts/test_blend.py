@@ -192,6 +192,15 @@ def make(root):
     twin = bpy.data.objects.new("Shared point", light.data)
     twin.location = (1.0, 0.1, 0.4)
     bpy.context.scene.collection.objects.link(twin)
+    # Exercise clipping diagnostics independently of brightness in both readers.
+    bpy.ops.object.light_add(type="AREA")
+    panel = bpy.context.object.data
+    panel.energy = 0
+    panel.shape = "RECTANGLE"
+    panel.size = 3000
+    panel.size_y = 0.0001
+    panel.use_custom_distance = True
+    panel.cutoff_distance = 0.001
     save("shared")
     sphere.data.uv_layers.active.data[0].uv.x = 2
     save("uv")

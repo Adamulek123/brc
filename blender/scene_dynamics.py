@@ -27,7 +27,9 @@ def collider_sample(v, transform):
         if (
             len(v) < 12
             or radius.min() < 0.98 * radius.max()
-            or min(extents) < 0.94 * max(extents)
+            # Equal-radius cylinder rims can have a cubic bounding box.
+            # A sphere must reach its fitted radius along every axis.
+            or min(extents) < 0.94 * radius.max()
         ):
             return None
         shape = "sphere"

@@ -4,7 +4,7 @@ import json
 import struct
 from pathlib import Path
 
-from scene_materials import surface
+from scene_materials import active_link, surface
 
 
 def gltf_features(source):
@@ -82,19 +82,19 @@ def source_blockers(source, materials):
                 ("Transmission Weight", 0),
             ]:
                 s = node.inputs.get(label)
-                if s and (s.is_linked or abs(s.default_value - default) > 1e-5):
+                if s and (active_link(s) or abs(s.default_value - default) > 1e-5):
                     blockers.add(m.name + " " + label)
             tint = node.inputs.get("Specular Tint")
             emission = node.inputs["Emission Color"]
             strength = node.inputs["Emission Strength"]
-            if (strength.is_linked or strength.default_value > 0) and (
-                emission.is_linked or max(emission.default_value[:3]) > 0
+            if (active_link(strength) or strength.default_value > 0) and (
+                active_link(emission) or max(emission.default_value[:3]) > 0
             ):
                 blockers.add(m.name + " Emission")
-            if tint and (tint.is_linked or min(tint.default_value[:3]) < 0.99999):
+            if tint and (active_link(tint) or min(tint.default_value[:3]) < 0.99999):
                 blockers.add(m.name + " Specular Tint")
         for label in ["Volume", "Displacement"]:
-            if output.inputs[label].is_linked:
+            if active_link(output.inputs[label]):
                 blockers.add(m.name + " " + label)
         visited = set()
         stack = [node]
@@ -119,6 +119,8 @@ def source_blockers(source, materials):
                 blockers.add(m.name + " " + n.type)
             for s in n.inputs:
                 for link in s.links:
+                    if link.is_muted:
+                        continue
                     if link.from_node.type == "TEX_COORD" and link.from_socket.name in {
                         "Reflection",
                         "Camera",
