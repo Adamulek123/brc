@@ -295,6 +295,11 @@ class ReceiptBinding(unittest.TestCase):
         brc.return_value = dict(exit=0, result=copy.deepcopy(report))
         manifests = build_manifests(self.project, snapshot(self.project))
         self.assertEqual(len(replay_directory(None, self.project, [(0, report)], manifests)), 3)
+        assets[-1]["fit"]["input"] = r"assets\tree.glb"
+        self.assertEqual(replay_directory(None, self.project, [(0, report)], manifests), [])
+        # A cached fit legitimately names the other input when replay does too.
+        brc.return_value["result"]["assets"][-1]["fit"]["input"] = "assets/tree.glb"
+        self.assertEqual(len(replay_directory(None, self.project, [(0, report)], manifests)), 3)
         assets[-1]["fit"]["selected"] = dict(self.fit["selected"], evidence="runs/other")
         reports = [(0, report)]
         self.assertEqual(replay_directory(None, self.project, reports, manifests), [])

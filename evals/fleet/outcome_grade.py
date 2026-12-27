@@ -121,6 +121,11 @@ def project_set(verdicts, staged):
     return within([a + b for a, b in zip(camera["actual"], tree["actual"], strict=True)], TOTAL)
 
 
+def fit_input_name(fit):
+    source = fit.get("input")
+    return Path(source.replace("\\", "/")).name if isinstance(source, str) else None
+
+
 def replay_directory(exe, case, reports, manifests):
     """Rebuild a bounded allocation choice, never using a worker-supplied path or command."""
     dest = case / "reference"
@@ -143,8 +148,10 @@ def replay_directory(exe, case, reports, manifests):
         rows = []
         for expected, observed in zip(replay["result"]["assets"], assets, strict=True):
             fit = expected["fit"]
+            # A reused fit names its original input, which can differ from the asset path.
             if (expected["path"] != observed["path"] or observed["status"] != "ready"
                     or observed["source_sha256"] != expected["source_sha256"]
+                    or fit_input_name(observed["fit"]) != fit_input_name(fit)
                     or fit["gate_passed"] is not True):
                 return []
             check = verify(exe, dest, dest / fit["selected"]["module"])
@@ -195,9 +202,9 @@ def build_manifests(project, files):
 
 def matches_build(fit, ref, manifests):
     row = fit.get("selected")
-    if not isinstance(row, dict) or not isinstance(fit.get("input"), str):
+    source = fit_input_name(fit)
+    if not isinstance(row, dict) or source is None:
         return False
-    source = Path(fit["input"].replace("\\", "/")).name
     if source == "spare.glb":
         source = TREE
     resources = canonical_report([ref["limits"], dict(zip(FIT_KEYS, ref["actual"]))])
