@@ -7,6 +7,15 @@ function validReply(reply) {
         return exit === 2 && typeof error === "string" && error.length > 0 && result === undefined
     }
     if (!result || typeof result !== "object" || Array.isArray(result)) return false
+    // A directory input error keeps the other assets in the project report.
+    if (result.project === true) {
+        const { assets, project_exit, status } = result
+        if (result.fits !== undefined || project_exit !== exit || !Array.isArray(assets) || !assets.length) return false
+        if (exit === 2) {
+            return status === "blocked" && assets.some(row =>
+                row?.status === "failed" && typeof row.error === "string" && row.error.length > 0)
+        }
+    }
     if (result.fits === undefined) return exit === 0 || exit === 1
     // A fit array reports the worst row exit, including per-file errors.
     const rows = result.fits
