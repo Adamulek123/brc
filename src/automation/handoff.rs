@@ -272,10 +272,13 @@ impl Options {
         let mut rows = json!({});
         let mut verdicts = json!({});
         let mut passed = true;
+        // Only listed paths are stationary throughout the loop. Key by the
+        // original spelling so each variant gets its own containment check.
+        let mut verified = BTreeMap::<std::ffi::OsString, Value>::new();
         for (sku, entry) in entries {
             let key = entry.sha256;
             let source = if self.search.is_empty() {
-                Some(root.join(entry.path))
+                Some(root.join(&entry.path))
             } else {
                 found.get(&key).cloned()
             };
@@ -291,7 +294,22 @@ impl Options {
             } else if self.deduplicate && used.contains(&key) {
                 json!({"status":"duplicate"})
             } else if let Some(path) = source {
-                let mut row = audit(&root, &path, &key);
+                let mut row = if !self.search.is_empty() {
+                    // Staging may change the filesystem between SKUs.
+                    audit(&root, &path, &key)
+                } else if let Some(previous) = verified.get(entry.path.as_os_str()) {
+                    let mut row = previous.clone();
+                    if row["sha256"] != key {
+                        row["status"] = json!("swapped");
+                    }
+                    row
+                } else {
+                    let row = audit(&root, &path, &key);
+                    if row["status"] == "ok" {
+                        verified.insert(entry.path.into_os_string(), row.clone());
+                    }
+                    row
+                };
                 row["source"] = json!(path.strip_prefix(&root)?);
                 if row["status"] == "ok" {
                     for (field, cap) in [

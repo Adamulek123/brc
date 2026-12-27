@@ -278,6 +278,16 @@ def exercise(exe, root):
         assert json.loads((root / "report.json").read_bytes()) == audit["verdicts"]
         assert audit["verdicts"] == dict(good="ok", missing="missing", invalid="corrupt", wrong="swapped")
         assert audit["items"]["good"]["packet_bytes"] == actual["packet_bytes"]
+        # A shared module still has independent identity and budget verdicts per SKU.
+        wrong = dict(entry, sha256="0" * 64)
+        manifest.write_text(json.dumps(dict(a=wrong, b=entry, c=wrong, d=entry)))
+        repeated = cli("handoff", manifest, "--packet-bytes", str(actual["packet_bytes"] - 1), code=1)
+        assert repeated["verdicts"] == dict(a="swapped", b="over_budget", c="swapped", d="over_budget")
+        items = repeated["items"]
+        assert items["a"] == items["c"] == audit["items"]["wrong"]
+        assert items["b"] == items["d"] == dict(
+            audit["items"]["good"], status="over_budget", excess={"packet_bytes": 1}
+        )
         manifest.write_text(json.dumps(dict(good=entry, second=entry)))
         options = ("handoff", manifest, "--search", "runs", "--stage", "shipment", "--deduplicate")
         assert cli(*options, "--revoke", pin)["verdicts"] == dict(good="revoked", second="revoked")
