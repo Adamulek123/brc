@@ -175,13 +175,13 @@ fn bake(
         let ab = b - a;
         let ac = c - a;
         let det = ab.perp_dot(ac);
-        if det.abs() <= 1e-10 {
+        let degenerate = det.abs() <= 1e-10;
+        if degenerate {
             ensure!(
                 rgb[0] == rgb[1] && rgb[0] == rgb[2],
                 "varying COLOR_0 on degenerate UVs"
             );
-            // These samples have no interior, so the ordinary overlap check
-            // below cannot distinguish conflicts from harmless bleed ties.
+            // Shared collapsed vertices can fall between texel centers.
             for point in [a, b, c] {
                 let key = point.to_array().map(f32::to_bits);
                 ensure!(
@@ -208,34 +208,41 @@ fn bake(
             for x in lo.x..=hi.x {
                 let p = Vec2::new(x as f32, y as f32);
                 let j = y as usize * width + x as usize;
-                let bary = if det.abs() > 1e-10 {
+                let mut covered = None;
+                if !degenerate {
                     let b1 = (p - a).perp_dot(ac) / det;
                     let b2 = ab.perp_dot(p - a) / det;
-                    [1. - b1 - b2, b1, b2]
-                } else {
-                    [-1.; 3]
-                };
-                if bary.into_iter().all(|w| w >= 0.) {
-                    let [b0, b1, b2] = bary;
-                    let color = rgb[0] * b0 + rgb[1] * b1 + rgb[2] * b2;
-                    ensure!(
-                        distances[j] != 0. || (result[j] - color).abs().max_element() <= 0.001,
-                        "conflicting COLOR_0 on overlapping UVs"
-                    );
-                    distances[j] = 0.;
-                    result[j] = color;
-                } else if distances[j] > 0. {
+                    let b0 = 1. - b1 - b2;
+                    if b0 >= 0. && b1 >= 0. && b2 >= 0. {
+                        covered = Some(rgb[0] * b0 + rgb[1] * b1 + rgb[2] * b2);
+                    }
+                }
+                if covered.is_none() {
                     // Bleed the closest edge through the bilinear footprint.
                     for (l, r, s, t) in [(a, b, 0, 1), (b, c, 1, 2), (c, a, 2, 0)] {
                         let e = r - l;
                         let k = ((p - l).dot(e) / e.length_squared().max(f32::MIN_POSITIVE))
                             .clamp(0., 1.);
                         let d = (p - l - e * k).length_squared();
+                        // Rounding can put an exact edge hit just outside the
+                        // barycentric test. Check it even on occupied texels.
+                        if d == 0. {
+                            covered = Some(rgb[s].lerp(rgb[t], k));
+                            break;
+                        }
                         if d < distances[j] {
                             distances[j] = d;
                             result[j] = rgb[s].lerp(rgb[t], k);
                         }
                     }
+                }
+                if let Some(color) = covered {
+                    ensure!(
+                        distances[j] != 0. || (result[j] - color).abs().max_element() <= 0.001,
+                        "conflicting COLOR_0 on overlapping UVs"
+                    );
+                    distances[j] = 0.;
+                    result[j] = color;
                 }
             }
         }
@@ -436,6 +443,37 @@ mod tests {
             let error = bake(&colors, &uv, &idx, 8, 8, false, &mut 1000).unwrap_err();
             assert_eq!(error.to_string(), "conflicting COLOR_0 on degenerate UVs");
             assert!(bake(&[Vec3::X; 6], &uv, &idx, 8, 8, false, &mut 1000).is_ok());
+        }
+    }
+
+    #[test]
+    fn collapsed_uv_and_triangle_check_the_same_texel_in_either_order() {
+        let mut uv = [[0.375; 2]; 6];
+        uv[3..].copy_from_slice(&[[0., 0.], [1., 0.], [0., 1.]]);
+        let colors = [Vec3::X, Vec3::X, Vec3::X, Vec3::Z, Vec3::Z, Vec3::Z];
+        for idx in [[0, 1, 2, 3, 4, 5], [3, 4, 5, 0, 1, 2]] {
+            // The point lands on texel (12, 12) inside the blue triangle.
+            let error = bake(&colors, &uv, &idx, 32, 32, false, &mut 2000).unwrap_err();
+            assert_eq!(error.to_string(), "conflicting COLOR_0 on overlapping UVs");
+            let tile = bake(&[Vec3::Z; 6], &uv, &idx, 32, 32, false, &mut 2000).unwrap();
+            assert_eq!(tile[12 * 32 + 12], Vec3::Z);
+        }
+    }
+
+    #[test]
+    fn collapsed_uv_on_interpolated_edge_checks_both_orders() {
+        let mut uv = [[0.375, 0.625]; 6];
+        uv[3..].copy_from_slice(&[[0., 0.], [0.875, 0.125], [0.125, 0.875]]);
+        // Texel (12, 19) is two thirds along the green-blue edge, but
+        // computing the opposite weight as 1 - 1/3 - 2/3 gives a negative f32.
+        let edge = Vec3::new(0., 1. / 3., 2. / 3.);
+        for idx in [[0, 1, 2, 3, 4, 5], [3, 4, 5, 0, 1, 2]] {
+            let mut colors = [Vec3::X, Vec3::X, Vec3::X, Vec3::X, Vec3::Y, Vec3::Z];
+            let error = bake(&colors, &uv, &idx, 32, 32, false, &mut 2000).unwrap_err();
+            assert_eq!(error.to_string(), "conflicting COLOR_0 on overlapping UVs");
+            colors[..3].fill(edge);
+            let tile = bake(&colors, &uv, &idx, 32, 32, false, &mut 2000).unwrap();
+            assert!(tile[19 * 32 + 12].abs_diff_eq(edge, 1e-6));
         }
     }
 
