@@ -121,6 +121,37 @@ for _, event in {"onDestroy", "onParent"} do
     handle("clear")
 end
 
+-- A persistent listener must not start another swap for each remaining piece.
+for _, event in {"onDestroy", "onParent"} do
+    local create, signals = loadPack("studio/Pack.luau", table.create(128, {0, 0, 0, 0}), 30)
+    local handle = create("new")
+    local calls, depth, peak = 0, 0, 0
+    for _, position in {far.Position, V.zero} do
+        local expected = if position == V.zero then 0 else 128
+        signals[event] = function()
+            calls += 1
+            depth += 1
+            peak = math.max(peak, depth)
+            assert(handle("update", position) == expected)
+            depth -= 1
+        end
+        assert(handle("update", position) == expected)
+        assert(handle("stats").farParts == expected)
+    end
+    assert(peak == 1, "recursive LOD swap")
+    assert(calls == 256 and signals.clones == 384 and signals.swaps == 256)
+    -- A different camera can change pieces the original scan already visited.
+    signals[event] = function()
+        if signals.swaps == 384 then
+            signals[event] = nil
+            assert(handle("update", V.zero) == 0)
+            assert(handle("update", far.Position) == 128)
+        end
+    end
+    assert(handle("update", far.Position) == 128 and not signals[event])
+    handle("clear")
+end
+
 -- A removed model must not receive the prepared replacement.
 local create, signals = loadPack("studio/Pack.luau", {{0, 0, 0, 0}}, 30)
 local removed = create("new")
