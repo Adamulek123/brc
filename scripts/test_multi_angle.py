@@ -158,6 +158,32 @@ def check(exe, work):
         assert reason["visual_misses"] == len(rejected)
         assert any(a["code"] == "color" for a in reason["actions"])
 
+    # Only the extra camera lost silhouette coverage. The lit view passed.
+    comparison = {
+        "metrics": {"iou": 1, "color": 0},
+        "coverage": {"iou": 1},
+        "multi_angle": {
+            "passed": False,
+            "views": [
+                {"direction": [1, 0, 0], "passed": True, "iou": 1, "color": 0},
+                {"direction": [0, 1, 0], "passed": False, "iou": 0.8, "color": 0},
+            ],
+        },
+    }
+    for report in (
+        {"fit": True, "candidates": [dict(comparison, visual_passed=False)]},
+        {
+            "source_triangles": 100,
+            "triangles": [80],
+            "comparison": dict(comparison, passed=False),
+        },
+    ):
+        (work / "silhouette.json").write_text(json.dumps(report))
+        reason = run("explain", "silhouette.json")
+        assert reason["visual_misses"] == 1 and reason["top_region"] is None
+        assert [a["code"] for a in reason["actions"]] == ["iou"]
+        assert "failed view" in reason["actions"][0]["action"]
+
 
 def mobile(exe, work):
     """Run the pinned palette corpus through one worker, checking actual output bytes."""

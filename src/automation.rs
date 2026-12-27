@@ -169,7 +169,7 @@ pub(crate) fn advice(code: &str) -> &'static str {
         "texture_rgba_bytes" => {
             "Reduce atlas resolution or replace uniform textures with material constants."
         }
-        "iou" => "Check silhouettes, disconnected pieces and dark regions in the lit view.",
+        "iou" => "Check the failed view for silhouette changes and disconnected pieces.",
         "coverage_loss" => {
             "Check thin geometry, disconnected pieces and occlusion before reducing triangles further."
         }
