@@ -167,32 +167,33 @@ local function player(opts)
     end
 
     local function clear(external)
+        local state=active
+        if not state then return end
         stop()
-        if active then
-            if active.lightConnection then active.lightConnection:Disconnect() end
-            if active.cleanup then active.cleanup:Disconnect() end
-            if not external then active.model:Destroy() end
-            if active.shared then
-                local shared=active.shared
-                local lod=shared.levels[active.level]
-                lod.count-=1
-                -- A failed or abandoned first mount must not leave a partial
-                -- LOD in the cache just because another level is still live.
-                if lod.count==0 and not lod.ready then
-                    shared.levels[active.level]=nil
-                    destroyAll(lod.resources)
-                end
-                shared.count-=1
-                if shared.count==0 then
-                    if active.scene[active.slot]==shared then active.scene[active.slot]=nil end
-                    for _,level in shared.levels do destroyAll(level.resources) end
-                    destroyAll(shared.resources)
-                end
+        -- Destroying listeners can synchronously clear this same handle.
+        active = nil
+        handle = closed
+        if state.lightConnection then state.lightConnection:Disconnect() end
+        if state.cleanup then state.cleanup:Disconnect() end
+        if not external then state.model:Destroy() end
+        if state.shared then
+            local shared=state.shared
+            local lod=shared.levels[state.level]
+            lod.count-=1
+            -- A failed or abandoned first mount must not leave a partial
+            -- LOD in the cache just because another level is still live.
+            if lod.count==0 and not lod.ready then
+                shared.levels[state.level]=nil
+                destroyAll(lod.resources)
             end
-            destroyAll(active.resources)
-            active = nil
-            handle = closed
+            shared.count-=1
+            if shared.count==0 then
+                if state.scene[state.slot]==shared then state.scene[state.slot]=nil end
+                for _,level in shared.levels do destroyAll(level.resources) end
+                destroyAll(shared.resources)
+            end
         end
+        destroyAll(state.resources)
     end
 
     local function own(resource,kind)
@@ -386,8 +387,9 @@ local function player(opts)
         if track.firstKey == ka and track.lastKey == kb and (ka == kb or track.weight == weight) then return end
         local left = pose(track,ka)
         local right = ka == kb and left or pose(track,kb)
-        track.firstKey,track.lastKey,track.weight = ka,kb,weight
-        track.first,track.last = left,right
+        -- Partial writes invalidate even the old pose. Only skip a seek
+        -- after all pins or mesh vertices have been updated successfully.
+        track.firstKey,track.first = nil,nil
         if track.pins then
             -- The evaluated pin positions include skeletal deformation. Only
             -- anchors follow the clip. Free vertices remain in the solver.
@@ -396,22 +398,26 @@ local function player(opts)
                 if ka~=kb then x=x:Lerp(vector(right,pin.offset,16383),weight) end
                 pin.point.target=x
             end
-            return
-        end
-        if track.surface then track.surface.dirty,track.surface.moved=true,true end
-        for _, piece in track.pieces do
-            for _, v in piece.vertices do
-                local p = vector(left,v.offset,16383)
-                local n = vector(left,v.offset+6,32767)
-                if ka ~= kb then
-                    p = p:Lerp(vector(right,v.offset,16383),weight)
-                    n = n:Lerp(vector(right,v.offset+6,32767),weight)
+        else
+            if track.surface then track.surface.dirty,track.surface.moved=true,true end
+            for _, piece in track.pieces do
+                for _, v in piece.vertices do
+                    local p = vector(left,v.offset,16383)
+                    local n = vector(left,v.offset+6,32767)
+                    if ka ~= kb then
+                        p = p:Lerp(vector(right,v.offset,16383),weight)
+                        n = n:Lerp(vector(right,v.offset+6,32767),weight)
+                    end
+                    if track.surface then v.x=p end
+                    piece.mesh:SetPosition(v.id,p)
+                    -- Opposite normals can cancel. Match AddNormal instead of
+                    -- retaining a normal from a partially uploaded pose.
+                    piece.mesh:SetNormal(v.normal,if n.Magnitude > 0 then n.Unit else Vector3.yAxis)
                 end
-                if track.surface then v.x=p end
-                piece.mesh:SetPosition(v.id,p)
-                if n.Magnitude > 0 then piece.mesh:SetNormal(v.normal,n.Unit) end
             end
         end
+        track.firstKey,track.lastKey,track.weight = ka,kb,weight
+        track.first,track.last = left,right
     end
 
     local function createTrack(source, level, surface, static)

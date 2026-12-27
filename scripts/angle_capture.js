@@ -2,7 +2,7 @@
 (async function angles({studio_id, session, root, run, renew}) {
     const dir=(root ? root+"/" : "")+"runs/"+run
     const studios=JSON.parse((await tools.mcp__Roblox_Studio__list_roblox_studios({})).content[0].text).studios
-    if(!studios.some(s=>s.id===studio_id && s.mode==="Edit" && !s.persistedToCloud && s.file==="Benchmark-"+session+".rbxlx")) throw Error("wrong session")
+    if(!studios.some(s=>s.id===studio_id && s.mode==="Edit" && s.persistedToCloud===false && s.file==="Benchmark-"+session+".rbxlx")) throw Error("wrong session")
     const views=JSON.parse((await tools.exec_command({cmd:"Get-Content -Raw -LiteralPath '"+dir+"/views.json'",max_output_tokens:50000})).output)
     const exec=async code=>{
         const res=await tools.mcp__Roblox_Studio__execute_luau({studio_id,datamodel_type:"Edit",code})
@@ -60,7 +60,7 @@
             if(!image) throw Error("missing JPEG for "+id)
             const file=dir+"/"+id
             const saved=await tools.apply_patch("*** Begin Patch\n*** Add File: "+file+".b64\n+"+image.data+"\n*** End Patch")
-            if(saved?.error) throw Error("cannot save "+id)
+            if(saved?.error || typeof saved==="string" && saved.includes("Failed")) throw Error("cannot save "+id)
             const decoded=await tools.exec_command({cmd:"[IO.File]::WriteAllBytes('"+file+".jpg',[Convert]::FromBase64String((Get-Content -Raw '"+file+".b64')))"})
             if(decoded.exit_code!==0) throw Error(decoded.output)
         }

@@ -19,10 +19,11 @@ async function testAdapters(args) {
     const digest = "a".repeat(64)
     let packet = digest
     let saved
+    let persistedToCloud = false
     const mock = {
         mcp__Roblox_Studio__list_roblox_studios: async () => ({content:[{text:JSON.stringify({studios:[
-            {id:1,mode:"Edit",file:"Benchmark-"+args.session+".rbxlx",persistedToCloud:false},
-            {id:2,mode:playing?"Play":"Edit",file:"ClientProbe-"+args.session+".rbxlx",persistedToCloud:false}
+            {id:1,mode:"Edit",file:"Benchmark-"+args.session+".rbxlx",persistedToCloud},
+            {id:2,mode:playing?"Play":"Edit",file:"ClientProbe-"+args.session+".rbxlx",persistedToCloud}
         ]})}]}),
         exec_command:async ()=>({output:JSON.stringify({backend:"preview",frames:{"Foo/1":{packet}}})}),
         mcp__Roblox_Studio__execute_luau:async ()=>({content:[{text:"Foo/1-"+digest}]}),
@@ -49,6 +50,34 @@ async function testAdapters(args) {
         const json = saved.split("\n").slice(2,-1).map(line=>line.slice(1)).join("\n")
         assert.deepEqual(JSON.parse(json),hash ? {preset:"default",place_sha256:digest,trials} : data)
         assert.equal(playing,false)
+    }
+    const client = {...args,studio_id:2,presets:["default"]}
+    mock.exec_command = async ()=>({exit_code:0,output:digest})
+    mock.mcp__Roblox_Studio__execute_luau = async ()=>({content:[{text:playing?JSON.stringify(trials):"default"}]})
+    persistedToCloud = undefined
+    await assert.rejects(profile(client),/expected idle default device/)
+    persistedToCloud = false
+    mock.apply_patch = async ()=>"Failed to add file"
+    await assert.rejects(profile(client),/cannot save/)
+    assert.equal(playing,false)
+    mock.apply_patch = async ()=>"Success"
+    mock.mcp__Roblox_Studio__start_stop_play = async ()=>{playing=true; return {}}
+    await assert.rejects(profile(client),/return to Edit/)
+
+    const job = {name:"view",module:"R1mobile",key:"model/1-"+digest,pivot:Array(9).fill(0),
+        pose:Array(12).fill(0),scale:1,steps:["day"]}
+    mock.exec_command = async ({cmd})=>({exit_code:0,output:JSON.stringify(
+        cmd.includes("views.json") ? [job] : {jobs:[job],sun:{day:[0,1,0]}})})
+    mock.mcp__Roblox_Studio__execute_luau = async ()=>({content:[{text:"ok"}]})
+    mock.mcp__Roblox_Studio__screen_capture = async ()=>({content:[{type:"image",mimeType:"image/jpeg",data:"image"}]})
+    mock.apply_patch = async ()=>"Failed to add file"
+    for (const name of ["angle_capture","relight_capture"]) {
+        const run = adapter(name,mock)
+        const probe = {...options,renew:async ()=>{}}
+        persistedToCloud = undefined
+        await assert.rejects(run(probe),/wrong session/)
+        persistedToCloud = false
+        await assert.rejects(run(probe),/cannot save/)
     }
 }
 async function test(){

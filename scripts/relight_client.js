@@ -7,7 +7,7 @@
     const pause=()=>new Promise(resolve=>setTimeout(resolve,1000))
     async function mode() {
         const studios=JSON.parse((await tools.mcp__Roblox_Studio__list_roblox_studios({})).content[0].text).studios
-        return studios.find(s=>s.id===studio_id && s.file==="ClientProbe-"+session+".rbxlx" && !s.persistedToCloud)?.mode
+        return studios.find(s=>s.id===studio_id && s.file==="ClientProbe-"+session+".rbxlx" && s.persistedToCloud===false)?.mode
     }
     const lua=async (datamodel_type,code)=>{
         const result=await tools.mcp__Roblox_Studio__execute_luau({studio_id,datamodel_type,code:"assert(game.PlaceId==0);"+code})
@@ -39,7 +39,8 @@
             $manifest='runs/${run}/probe.json'
             if (${phone ? "$false" : "$true"} -and (Test-Path -LiteralPath $manifest)) {
                 $probe=Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
-                if ($probe.capture_format -cin 'edge-v1','relight-v1' -and !$probe.phone -and !$probe.order) {
+                # Mount probes identify the instrumented run by its ordered suite.
+                if (!$probe.phone -and ($probe.order -or $probe.capture_format -cin 'edge-v1','relight-v1')) {
                     if ($probe.place_sha256 -ne $s.BuildHash) { throw 'client probe hash mismatch' }
                     $s.BuildHash.ToLowerInvariant()
                 }
@@ -75,7 +76,7 @@
                 const capture=place_sha256 ? {preset,place_sha256,trials:data} : data
                 const saved=await tools.apply_patch("*** Begin Patch\n*** Add File: "+path+"\n+"+
                     JSON.stringify(capture,null,2).split("\n").join("\n+")+"\n*** End Patch")
-                if(saved?.error)throw Error("cannot save "+preset)
+                if(saved?.error || typeof saved==="string" && saved.includes("Failed"))throw Error("cannot save "+preset)
                 profiles[preset]=(phone ? data.trials : data).map(row=>row.ok ?
                     [row.scene,row.result.viewport,row.result.stepMs.p95,row.result.frameMs.p95,row.result.shadows] : row)
                 break
@@ -83,7 +84,10 @@
             if(!profiles[preset])throw Error("client timed out")
         } finally {
             if(started && await mode()==="Play")await play(false)
-            for(let i=0;i<15 && await mode()!=="Edit";i++)await pause()
+            for(let i=0;await mode()!=="Edit";i++){
+                if(i===15)throw Error("ClientProbe did not return to Edit")
+                await pause()
+            }
             if(preset!=="default")await device("default")
         }
     }

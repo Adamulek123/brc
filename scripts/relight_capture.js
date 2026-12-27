@@ -2,7 +2,7 @@
 (async function relight({studio_id, session, root, run, renew}) {
     const dir=(root ? root+"/" : "")+"runs/"+run
     const studios=JSON.parse((await tools.mcp__Roblox_Studio__list_roblox_studios({})).content[0].text).studios
-    if(!studios.some(s=>s.id===studio_id && s.mode==="Edit" && !s.persistedToCloud && s.file==="Benchmark-"+session+".rbxlx")) throw Error("wrong session")
+    if(!studios.some(s=>s.id===studio_id && s.mode==="Edit" && s.persistedToCloud===false && s.file==="Benchmark-"+session+".rbxlx")) throw Error("wrong session")
     const read=async f=>(await tools.exec_command({cmd:"Get-Content -Raw -LiteralPath '"+dir+"/"+f+"'",max_output_tokens:50000})).output
     const plan=JSON.parse(await read("relight.json"))
     const adapter=await read("../../scripts/relight_view.luau")
@@ -26,7 +26,7 @@
             const image=res.content.find(c=>c.type==="image"&&c.mimeType==="image/jpeg")
             if(!image)throw Error("missing "+id)
             const saved=await tools.apply_patch("*** Begin Patch\n*** Add File: "+dir+"/"+id+".b64\n+"+image.data+"\n*** End Patch")
-            if(saved?.error)throw Error("cannot save "+id)
+            if(saved?.error || typeof saved==="string" && saved.includes("Failed"))throw Error("cannot save "+id)
         }
         await exec('workspace.BrcLights.Change:Invoke("clear");return "ok"')
     }
