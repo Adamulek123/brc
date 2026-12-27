@@ -425,7 +425,7 @@ pub(crate) const PLAYER: &str = concat!(
 
 const BLENDER_LAUNCH: &str = "Could not start Blender. Set BLENDER to the Blender 4.5 executable and check with brc doctor --json. Static .glb files can be optimized without Blender";
 
-pub(crate) fn blender_command() -> Result<Command> {
+pub(crate) fn blender_script() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe()?;
     let base = exe.parent().context("missing executable directory")?;
     // Never execute a same-named script from the input working directory.
@@ -443,12 +443,11 @@ pub(crate) fn blender_command() -> Result<Command> {
             }
             base.to_owned()
         });
-    let script = std::path::absolute(root.join("blender/scene_export.py"))?;
-    ensure!(
-        script.is_file(),
-        "missing Blender bridge. Install the blender directory next to brc or set BRC_ROOT to a trusted kit containing blender/scene_export.py. Check with brc doctor --json"
-    );
-    let bin = std::env::var_os("BLENDER")
+    Ok(std::path::absolute(root.join("blender/scene_export.py"))?)
+}
+
+pub(crate) fn blender_program() -> std::path::PathBuf {
+    std::env::var_os("BLENDER")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             #[cfg(windows)]
@@ -490,8 +489,16 @@ pub(crate) fn blender_command() -> Result<Command> {
                 return "/Applications/Blender.app/Contents/MacOS/Blender".into();
             }
             "blender".into()
-        });
-    let mut command = Command::new(bin);
+        })
+}
+
+pub(crate) fn blender_command() -> Result<Command> {
+    let script = blender_script()?;
+    ensure!(
+        script.is_file(),
+        "missing Blender bridge. Install the blender directory next to brc or set BRC_ROOT to a trusted kit containing blender/scene_export.py. Check with brc doctor --json"
+    );
+    let mut command = Command::new(blender_program());
     command
         .args([
             "-b",

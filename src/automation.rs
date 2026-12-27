@@ -8,6 +8,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) mod doctor;
 pub(crate) mod glb;
 pub(crate) mod handoff;
 mod place;
@@ -126,38 +127,6 @@ fn read(p: &Path, max: usize) -> Result<Vec<u8>> {
     Ok(v)
 }
 
-fn doctor() -> Value {
-    let runs = match fs::symlink_metadata("runs") {
-        Ok(meta) if meta.is_dir() => "directory",
-        Ok(_) => "blocked_or_redirected",
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "absent",
-        Err(_) => "inaccessible",
-    };
-    let command = scene::blender_command();
-    let found = command.as_ref().is_ok_and(|cmd| {
-        let binary = Path::new(cmd.get_program());
-        if binary.components().count() > 1 {
-            return binary.is_file();
-        }
-        std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path).any(|p| {
-                let full = p.join(binary);
-                full.is_file() || cfg!(windows) && full.with_extension("exe").is_file()
-            })
-        })
-    });
-    let issue = if command.is_err() {
-        Some("Install the blender directory beside brc or set BRC_ROOT to the trusted kit.")
-    } else if !found {
-        Some("Set BLENDER to a Blender 4.5 executable for .blend files.")
-    } else {
-        None
-    };
-    json!({"op":"doctor","version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,
-        "arch":std::env::consts::ARCH,"native_glb":true,"runs":runs,"blender_bridge":command.is_ok(),
-        "blender_executable_found":found,"blender_executed":false,"blender_advice":issue})
-}
-
 pub(crate) fn advice(code: &str) -> &'static str {
     match code {
         "atlas_too_small" => "Consolidate materials or split the scene into smaller groups.",
@@ -274,7 +243,7 @@ fn explain(p: &Path) -> Result<Value> {
 
 pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {
     match serde_json::from_value(request.clone())? {
-        Request::Doctor {} => Ok(doctor()),
+        Request::Doctor {} => Ok(doctor::run(false)),
         Request::Timeline { input } => {
             let input = path(root, &input, "blend", false)?;
             let output = crate::scene::blender_command()?

@@ -61,8 +61,15 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
 #[derive(clap::Subcommand, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Tool {
-    /// Check the local compiler, working directory and optional Blender bridge.
-    Doctor,
+    /// Check the working directory and optional Blender setup. Add --probe to test conversion.
+    #[command(
+        after_help = "Run brc doctor --probe --json for an offline conversion and verification check. Blender is optional. Exit 1 means a required check failed."
+    )]
+    Doctor {
+        /// Convert a built-in GLB and verify the module offline in temporary storage.
+        #[arg(long)]
+        probe: bool,
+    },
     /// Inspect a GLB before conversion without writing files.
     Inspect { input: PathBuf },
     /// Read the timeline of a trusted .blend without exporting or running its scripts.
@@ -174,6 +181,8 @@ pub(super) fn pack_spec(input: &Path) -> Result<Value> {
 impl Tool {
     pub fn execute(self) -> Result<Value> {
         match self {
+            // Only the CLI can safely re-run current_exe(). Embedded hosts and MCP stay read-only.
+            Self::Doctor { probe } => Ok(automation::doctor::run(probe)),
             Self::Preview {
                 input,
                 output,
