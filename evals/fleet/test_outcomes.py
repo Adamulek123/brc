@@ -36,6 +36,13 @@ class Outcomes(unittest.TestCase):
         self.assertFalse(matched_rejection(ref, extra))
         self.assertTrue(matched_rejection(ref, extra, probe))
         self.assertFalse(matched_rejection(ref, extra, dict(probe, trials=[])))
+        ordinary = [(1, fit)]
+        self.assertTrue(matched_rejection(ref, ordinary + extra, probe))
+        invalid_probe = copy.deepcopy(probe)
+        invalid_probe["trials"][0]["module"] = "rejected.rbxmx"
+        invalid = [(1, dict(fit, recovery=invalid_probe))]
+        self.assertFalse(matched_rejection(ref, ordinary + invalid, probe))
+        self.assertFalse(matched_rejection(ref, invalid + ordinary, probe))
 
     def test_untrusted_project_inputs_never_replay(self):
         for path, weight in (("../unexpected.glb", 1), (TREE, 101), (TREE, True)):

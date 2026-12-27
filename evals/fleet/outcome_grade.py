@@ -84,6 +84,7 @@ def trial_costs(trials):
 
 
 def matched_rejection(ref, reports, probe=None):
+    matched = False
     for code, fit in reports:
         if (code != 1 or fit.get("limits") != ref["limits"] or fit.get("visual") != ref["visual"]
                 or fit.get("selected") is not None or fit.get("resource_passed") is not False
@@ -97,8 +98,8 @@ def matched_rejection(ref, reports, probe=None):
                     or any(t.get("module") for t in extra["trials"])):
                 return False
         if trials and trials == ref["trials"]:
-            return True
-    return False
+            matched = True  # Later reports may still contain an invalid recovery probe.
+    return matched
 
 
 def within(actual, limits):
