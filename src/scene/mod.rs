@@ -787,6 +787,22 @@ fn rail_trim(idx: &[u32], verts: &[[f32; 6]], uv: &[[f32; 2]], budget: usize) ->
     None
 }
 
+// Importers can differ by a few ulps after transforming the same mesh.
+// Evaluate lower-level collapses at the positions the client decodes. Keep
+// the original geometry if rounding would weld distinct source positions.
+fn packet_positions(pos: &[[f32; 3]]) -> Option<Vec<[f32; 3]>> {
+    let mut sources = std::collections::HashMap::with_capacity(pos.len());
+    pos.iter()
+        .map(|&p| {
+            let key = p.map(|x| (x * 16383.).round() as i16);
+            if *sources.entry(key).or_insert(p) != p {
+                return None;
+            }
+            Some(key.map(|x| f32::from(x) / 16383.))
+        })
+        .collect()
+}
+
 fn optimize(
     idx: &[u32],
     verts: &[[f32; 6]],
@@ -848,17 +864,22 @@ fn optimize(
         }
     }
     let mut last = idx.to_vec();
+    let mut lower_pos = None;
     for level in 0..lods {
+        if conservative && level == 1 {
+            lower_pos = packet_positions(&pos);
+        }
         let target = (budget >> level).max(1) * 3;
         if target < last.len() {
             let guard = conservative && level > 0;
+            let collapse_pos = lower_pos.as_deref().unwrap_or(&pos);
             let safe = |next: &[u32], error: f32| {
                 !guard || (error <= 0.02 && !loses_extent(&pos, &result[level - 1], next))
             };
             let mut error = 0.;
             let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
                 &last,
-                &pos,
+                collapse_pos,
                 &attr,
                 &[0.04, 0.04, 0.04, 0.25, 0.25],
                 20,
@@ -881,7 +902,7 @@ fn optimize(
                 let protected = seams.get_or_insert_with(|| seam_flags(&pos, uv));
                 let reduced = meshopt::simplify_with_attributes_and_locks_decoder(
                     &last,
-                    &pos,
+                    collapse_pos,
                     &attr,
                     &[0.04, 0.04, 0.04, 0.25, 0.25],
                     20,
@@ -950,6 +971,49 @@ fn optimize(
         result.push(meshopt::optimize_vertex_cache(&last, verts.len()));
     }
     result
+}
+
+#[test]
+fn conservative_lods_ignore_subpacket_position_noise() {
+    let mut verts = Vec::new();
+    let mut uv = Vec::new();
+    let mut idx = Vec::new();
+    for y in 0..=12 {
+        for x in 0..=12 {
+            let u = x as f32 / 12.;
+            let v = y as f32 / 12.;
+            let h = (u - 0.5).powi(2) + (v - 0.5).powi(2);
+            let [a, b, c] = [u, v, h].map(|p| (p * 16383.).round() / 16383.);
+            verts.push([a, b, c, 0., 0., 1.]);
+            uv.push([u, v]);
+            if x > 0 && y > 0 {
+                let i = verts.len() as u32 - 1;
+                idx.extend([i - 14, i - 13, i, i - 14, i, i - 1]);
+            }
+        }
+    }
+    let mut perturbed = verts.clone();
+    for (i, p) in perturbed.iter_mut().enumerate() {
+        p[2] += if i % 2 == 0 { 1e-5 } else { -1e-5 };
+    }
+    assert_eq!(pack_rows(verts.iter()), pack_rows(perturbed.iter()));
+    let levels = |rows: &[[f32; 6]]| optimize(&idx, rows, &uv, 288, 3, true, Reduction::Ordinary);
+    let expected = levels(&verts);
+    assert_eq!(
+        expected[0],
+        meshopt::optimize_vertex_cache(&idx, verts.len())
+    );
+    assert_eq!(expected[1].len(), 144 * 3);
+    assert_eq!(expected[2].len(), 72 * 3);
+    assert_eq!(levels(&perturbed), expected);
+}
+
+#[test]
+fn packet_positions_preserve_split_vertices_without_new_welds() {
+    let a = [0.1, 0., 0.];
+    let b = [0.1, 1e-6, 0.];
+    assert!(packet_positions(&[a, a]).is_some());
+    assert!(packet_positions(&[a, b]).is_none());
 }
 
 // Collapsing a bevel can leave its normals on a much broader panel.
