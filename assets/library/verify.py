@@ -36,6 +36,11 @@ def verify(case, stage):
 
 
 cases = json.loads(Path(__file__).with_name("cases.json").read_text())
-changed = [path for case in cases for path in verify(case, Path(sys.argv[1]))]
+if not isinstance(cases, list) or not cases or any(not case["frames"] for case in cases):
+    sys.exit("Expected a nonempty pack with frames for every case")
+stage = Path(sys.argv[1])
+if not stage.is_dir():
+    sys.exit(f"Missing staging directory: {stage}")
+changed = [path for case in cases for path in verify(case, stage)]
 print(f"{len(changed)} differences", *changed, sep="\n")
 sys.exit(int(bool(changed)))

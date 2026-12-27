@@ -57,8 +57,11 @@ const { startChecks } = await optional("local-checks")
 if (startChecks) {
     tools.checks = async options => {
         await close()
-        if (!options?.cargo && spawnSync("cargo", ["-V"], { windowsHide: true }).error?.code === "ENOENT") {
-            const cargo = resolve(homedir(), ".cargo/bin", platform() === "win32" ? "cargo.exe" : "cargo")
+        // The standalone launcher sees CARGO_HOME even in REPLs without process.
+        if (!options?.cargo && !existsSync(new URL("./agent-cargo.mjs", import.meta.url)) &&
+            spawnSync("cargo", ["-V"], { windowsHide: true }).error?.code === "ENOENT") {
+            const home = globalThis.process?.env?.CARGO_HOME || resolve(homedir(), ".cargo")
+            const cargo = resolve(home, "bin", platform() === "win32" ? "cargo.exe" : "cargo")
             if (existsSync(cargo)) return startChecks({ ...options, cargo })
         }
         return startChecks(options)

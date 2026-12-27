@@ -1,6 +1,7 @@
 """Offline regression checks for Blender generators. Requires NumPy."""
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -16,6 +17,23 @@ class GeneratorTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(sys, "path", [str(BLENDER), *sys.path]))
         self.enterContext(patch.dict(sys.modules, bpy=MagicMock(), mathutils=MagicMock()))
+
+    def test_pack_verifiers_require_cases_frames_and_staging(self):
+        with TemporaryDirectory() as folder:
+            script = Path(folder) / "verify.py"
+            for pack in ("library", "rigs"):
+                script.write_bytes((BLENDER.parent / "assets" / pack / "verify.py").read_bytes())
+                for cases, error in [
+                    ("[]", "nonempty pack"),
+                    ('[{"id":"empty","frames":[]}]', "nonempty pack"),
+                    ('[{"id":"one","frames":[1]}]', "Missing staging directory"),
+                ]:
+                    with self.subTest(pack=pack, cases=cases):
+                        script.with_name("cases.json").write_text(cases)
+                        result = subprocess.run([sys.executable, script, "absent"], cwd=folder,
+                                                capture_output=True, text=True)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(error, result.stderr)
 
     def test_snapshot_requires_a_face_across_all_meshes(self):
         empty = dict(vertices=[], triangles=[], colors=[])
