@@ -158,7 +158,7 @@ def exercise(exe, root):
         assert result.returncode == code, result
         reply = json.loads(result.stdout)
         assert reply["exit"] == code, reply
-        return reply.get("result")
+        return reply["error"] if code == 2 else reply.get("result")
 
     (root / "white.png").write_bytes(png(b"\xff" * 3))
     (root / "black.png").write_bytes(png(b"\0" * 3))
@@ -252,8 +252,9 @@ def exercise(exe, root):
         pin = sha(path)
         entry = dict(path=full["game_module"], sha256=pin.upper())
         (root / "bad.rbxmx").write_bytes(b"broken")
-        place = root / "preview [1].rbxlx"
+        place = root / "préview [1].rbxlx"
         made = cli("preview", path, "--output", place, "--freeze-static")
+        assert made["output"] == str(place)
         assert made["module_sha256"] == pin and not made["studio_opened"]
         assert b"local freezeStatic = true" in place.read_bytes()
         assert path.read_bytes()[len(b'<roblox version="4">'):-len(b"</roblox>")] in place.read_bytes()
@@ -261,6 +262,14 @@ def exercise(exe, root):
         cli("preview", path, "--output", place, code=2)
         cli("preview", "bad.rbxmx", code=2)
         assert not (root / "bad.rbxlx").exists() and sha(place) == existing
+        if sys.platform != "win32":
+            # POSIX permits paths that cannot round-trip through a JSON string.
+            invalid = root / "preview-\udcff.rbxmx"
+            invalid.write_bytes(path.read_bytes())
+            before_files = set(root.iterdir())
+            for args in [(path, "--output", invalid.with_suffix(".rbxlx")), (invalid,)]:
+                assert "output path must be UTF-8" in cli("preview", *args, code=2)
+                assert set(root.iterdir()) == before_files
         manifest = root / "approved.json"
         manifest.write_text(json.dumps(dict(
             good=entry, missing=dict(entry, path="lost.rbxmx"),

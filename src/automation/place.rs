@@ -4,6 +4,9 @@ use std::io::Write;
 
 pub(crate) fn preview(input: &Path, output: Option<PathBuf>, freeze_static: bool) -> Result<Value> {
     let output = output.unwrap_or_else(|| input.with_extension("rbxlx"));
+    let output_name = output
+        .to_str()
+        .context("preview output path must be UTF-8")?;
     let destination = path(None, &output, "rbxlx", true)?;
     let source = path(None, input, "rbxmx", false)?;
     // Verify the exact bytes that will be embedded, even if the source is replaced.
@@ -23,7 +26,7 @@ pub(crate) fn preview(input: &Path, output: Option<PathBuf>, freeze_static: bool
         .context("invalid module envelope")?;
     let client = include_str!("../../studio/Preview.client.luau");
     let mut file = fs::File::create_new(&destination)
-        .with_context(|| format!("Cannot create {}. Choose a new --output", output.display()))?;
+        .with_context(|| format!("Cannot create {output_name}. Choose a new --output"))?;
     let result = write!(
         file,
         r#"<roblox version="4"><Item class="Players" referent="Players"><Properties><bool name="CharacterAutoLoads">false</bool></Properties></Item>
@@ -40,7 +43,7 @@ local freezeStatic = {freeze_static}
         return Err(error.into());
     }
     Ok(
-        json!({"op":"preview","gate_passed":true,"output":output,"module_sha256":check["module_sha256"],
+        json!({"op":"preview","gate_passed":true,"output":output_name,"module_sha256":check["module_sha256"],
         "frames":frames,"kind":check["kind"],"freeze_static":freeze_static,"studio_opened":false}),
     )
 }
