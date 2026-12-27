@@ -49,7 +49,8 @@ class KitReview(unittest.TestCase):
                 job = json.loads((work / "job.json").read_bytes())
                 geo = dict(source_sha256=job["source_sha256"], module_sha256=job["module_sha256"],
                            packet_sha256="a" * 64, source_triangles=2, module_triangles=2,
-                           directions=[[i, 1, 0] for i in range(5)], ious=[1.0] * 5, passed=True)
+                           directions=[[1, -2, 3], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-2, 1, 1]],
+                           ious=[1.0] * 5, passed=True)
                 rgb = dict(geo, scope="opaque_base_color", colors=[0.0] * 5)
                 images = work / "images"
                 images.mkdir()
@@ -68,6 +69,13 @@ class KitReview(unittest.TestCase):
                     rgb["module_sha256"] = "b" * 64
                 elif fault == "duplicate":
                     geo["directions"][4] = geo["directions"][0]
+                elif fault == "scaled":
+                    geo["directions"] = rgb["directions"] = [[i, i, i] for i in range(1, 6)]
+                elif fault == "boolean triangles":
+                    geo["source_triangles"] = 1
+                    rgb["source_triangles"] = True
+                elif fault == "float triangles":
+                    rgb["module_triangles"] = 2.0
                 elif fault in ("miss", "false pass"):
                     rgb["colors"][4] = 0.1
                     if fault == "miss":
@@ -77,7 +85,8 @@ class KitReview(unittest.TestCase):
                 (work / "result.json").write_text(json.dumps(report))
 
             for fault in ("pass", "miss", "missing", "changed", "input", "digest",
-                          "duplicate", "false pass", "malformed", "blender"):
+                          "duplicate", "scaled", "boolean triangles", "float triangles",
+                          "false pass", "malformed", "blender"):
                 output = root / fault
                 source.write_bytes(b"source")
                 module.write_bytes(b"module")
@@ -337,6 +346,7 @@ class Production(unittest.TestCase):
             views[:-1],
             [views[0]] * 6,
             [dict(views[0], iou=float("nan")), *views[1:]],
+            [views[0], dict(views[1], light_scale=True), *views[2:]],
             [dict(views[0], passed=not views[0]["passed"]), *views[1:]],
         ):
             row["cycles"]["views"] = invalid
@@ -588,6 +598,64 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 suite.refusal({"misses": [visual, bad]}, result)
 
+    def test_packed_refusal_requires_measured_coverage(self):
+        model = {"path": "test.glb", "triangles": 10}
+        metrics = {"iou": 0.94, "color": 0}
+        candidate = dict(
+            actual=self.limits,
+            metrics=metrics,
+            violations=[],
+            coverage=dict(metrics, union_samples=100),
+            brightness=1,
+        )
+        result = dict(
+            input=str(suite.ROOT / model["path"]),
+            visual="coverage_control",
+            limits=self.limits,
+            selected=None,
+            control=dict(source_triangles=10, texture_rgba_bytes=4, rgb_sha256="test"),
+            candidates=[candidate],
+            gate_passed=False,
+            resource_passed=True,
+        )
+        args = (model, ["standard"], self.work, self.work, 1, [{"exit": 1, "result": result}])
+        self.assertEqual(suite.verify_pack(*args, coverage=True)["standard"]["status"], "visual")
+        candidate["coverage"]["union_samples"] = 0
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            suite.verify_pack(*args, coverage=True)
+
+    def test_packed_budget_refusal_has_no_coverage(self):
+        model = {"path": "test.glb", "triangles": 10}
+        candidate = dict(
+            actual=dict(self.limits, packet_bytes=self.limits["packet_bytes"] + 1),
+            metrics=None,
+            violations=["packet_bytes"],
+        )
+        result = dict(
+            input=str(suite.ROOT / model["path"]),
+            limits=self.limits,
+            selected=None,
+            control=dict(source_triangles=10, texture_rgba_bytes=4, rgb_sha256="test"),
+            candidates=[candidate],
+            gate_passed=None,
+            resource_passed=False,
+        )
+        args = (model, ["standard"], self.work, self.work, 1, [{"exit": 1, "result": result}])
+        for coverage in (False, True):
+            result["visual"] = "coverage_control" if coverage else "compiler_control"
+            for fields in ({}, {"coverage": None}):
+                with patch.dict(candidate, fields):
+                    row = suite.verify_pack(*args, coverage=coverage)["standard"]
+                    self.assertEqual(row["status"], "budget")
+            for samples in (0, 100):
+                fake = dict(iou=1, color=0, union_samples=samples)
+                with (
+                    self.subTest(coverage=coverage, samples=samples),
+                    patch.dict(candidate, coverage=fake),
+                    self.assertRaisesRegex(ValueError, "coverage"),
+                ):
+                    suite.verify_pack(*args, coverage=coverage)
+
     def test_diagnostic_requires_real_budget_misses(self):
         model = {"id": "test", "triangles": 10, "path": "test.glb"}
         result = {
@@ -646,7 +714,7 @@ class Evidence(unittest.TestCase):
         ):
             suite.verify_geometry(None, self.work, [job], {"test": row}, colors=True)
 
-    def test_changed_report_stops_build(self):
+    def test_invalid_or_changed_report_stops_build(self):
         report = self.work / "report.json"
         exe = Path(__file__)
         data = json.loads(
@@ -655,7 +723,6 @@ class Evidence(unittest.TestCase):
             ).read_bytes()
         )
         data["binary_sha256"] = suite.sha(exe)
-        report.write_text(json.dumps(data))
         name, row = next(
             (k.split("/")[0], v)
             for k, v in data["rows"].items()
@@ -674,12 +741,23 @@ class Evidence(unittest.TestCase):
                 "load",
                 return_value=(data["manifests"], [{"id": name, "path": "test.glb"}]),
             ),
-            patch.object(client, "invoke", return_value=(0, {"fits": []}, {})),
+            patch.object(client, "invoke", return_value=(0, {"fits": []}, {})) as invoke,
             patch.object(client, "verify_pack", side_effect=replay),
             patch.object(client, "build") as build,
-            self.assertRaisesRegex(ValueError, "report changed"),
         ):
-            client.prepare(exe, report, self.work / "probe", [name], "standard")
+            for change in (
+                {"views": [True, *row["views"][1:]]},
+                {"directions": [[i, 0, 0] for i in range(5)]},
+                {"directions": [[i, i, i] for i in range(1, 6)]},
+            ):
+                with self.subTest(change=change), patch.dict(row, change):
+                    report.write_text(json.dumps(data))
+                    with self.assertRaisesRegex(ValueError, "silhouette"):
+                        client.prepare(exe, report, self.work / "probe", [name], "standard")
+                    invoke.assert_not_called()
+            report.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "report changed"):
+                client.prepare(exe, report, self.work / "probe", [name], "standard")
         build.assert_not_called()
 
     def test_changed_blender_invalidates_diagnostic(self):

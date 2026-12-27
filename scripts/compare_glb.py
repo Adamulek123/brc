@@ -4,7 +4,6 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -42,6 +41,25 @@ def measure(work):
     (work / "result.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
 
 
+# Independently check the ordered slots and edge-on substitutions in mobile-matrix.md.
+VIEW_SLOTS = (
+    ((1, 0, 0), (1, -2, 3)),
+    ((0, 1, 0), (3, 1, -2)),
+    ((0, 0, 1), (-2, 3, 1)),
+    ((1, 1, 1), (2, 1, 3)),
+    ((-2, 1, 1), (1, 3, 2)),
+)
+
+
+def valid_directions(directions):
+    return isinstance(directions, (list, tuple)) and len(directions) == len(VIEW_SLOTS) and all(
+        isinstance(direction, (list, tuple))
+        and all(type(x) is int for x in direction)
+        and tuple(direction) in slot
+        for direction, slot in zip(directions, VIEW_SLOTS, strict=True)
+    )
+
+
 def validate(report, job):
     """Check the Blender handoff against the same gates as the checkout verifier."""
     geo, rgb = report["geometry"], report["base_color"]
@@ -51,14 +69,13 @@ def validate(report, job):
     for key in ("source_triangles", "module_triangles", "packet_sha256", "directions"):
         if geo[key] != rgb[key]:
             raise ValueError(f"inconsistent views: {key}")
-    if any(type(geo[key]) is not int or geo[key] <= 0 for key in ("source_triangles", "module_triangles")):
-        raise ValueError("invalid triangle count")
+    for view in (geo, rgb):
+        if any(type(view[key]) is not int or view[key] <= 0 for key in ("source_triangles", "module_triangles")):
+            raise ValueError("invalid triangle count")
+        if not valid_directions(view["directions"]):
+            raise ValueError("expected five different views")
     if not re.fullmatch("[0-9a-f]{64}", geo["packet_sha256"]):
         raise ValueError("invalid packet digest")
-    directions = geo["directions"]
-    if (len(directions) != 5 or len({tuple(d) for d in directions}) != 5
-            or any(len(d) != 3 or not any(d) or not all(map(math.isfinite, d)) for d in directions)):
-        raise ValueError("expected five different views")
     for values in (geo["ious"], rgb["ious"], rgb["colors"]):
         if len(values) != 5 or not all(type(v) in (float, int) and 0 <= v <= 1 for v in values):
             raise ValueError("invalid five-view metrics")

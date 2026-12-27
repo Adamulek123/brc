@@ -149,6 +149,7 @@ def score(row, light):
         light["scope"] == "cycles_agx_straight_alpha"
         and light["samples"] == 16
         and len(views) == 6
+        and all(type(v["light_scale"]) in (int, float) for v in views)
         and {(v["pitch"], v["yaw"], v["light_scale"]) for v in views} == VIEWS,
         "missing or unexpected lighting view",
     )

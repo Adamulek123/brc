@@ -37,6 +37,7 @@ def check_lighting(evidence):
     require(
         evidence["scope"] == "cycles_agx_rgba"
         and evidence["samples"] == 16
+        and all(type(v["light_scale"]) in (int, float) for v in views)
         and [(v["pitch"], v["yaw"], v["light_scale"]) for v in views] == expected,
         "invalid lighting trials",
     )

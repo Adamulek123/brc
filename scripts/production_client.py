@@ -9,6 +9,7 @@ from pathlib import Path
 
 from bench_mobile import ROOT, invoke
 from client_probe import build
+from mobile_suite import silhouette_passed
 from production_diagnostic import check_lighting
 from production_suite import (
     POLICIES,
@@ -99,11 +100,9 @@ def prepare(exe, report, dest, names, tier, lighting_report=None):
             )
             require(
                 expected["status"] == checked["status"] == "passed"
-                and len(expected["views"])
-                == len(set(map(tuple, directions)))
-                == len(directions)
-                == 5
-                and all(0.95 <= v <= 1 for v in expected["views"]),
+                and silhouette_passed(
+                    dict(ious=expected["views"], directions=directions, passed=True)
+                ),
                 "need a passing --colors report for " + name,
             )
             job = dict(POLICIES[tier], input=str(ROOT / model["path"]))

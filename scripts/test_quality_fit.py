@@ -279,6 +279,10 @@ class QualitySearch(unittest.TestCase):
         row = {}
         geometry(row)
         fake = lighting()
+        fake["views"][1]["light_scale"] = True
+        with self.assertRaisesRegex(ValueError, "lighting view"):
+            fit.score(row, fake)
+        fake = lighting()
         fake["views"][1]["iou"] = 0.8
         with self.assertRaises(ValueError):
             fit.score(row, fake)
