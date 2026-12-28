@@ -58,7 +58,7 @@ pub(crate) fn schema(op: &str) -> Value {
             "compare"=>"Reference opaque 256px PNG on black",
             "explain"=>"Fit response or scene manifest JSON",
             "timeline"=>"Trusted local Blender file (.blend)",
-            "verify"=>"Scene.rbxmx produced by this compiler version",
+            "verify"=>"Scene.rbxmx or Scene.glb produced by this compiler version",
             _=>"Static GLB with one embedded buffer",
         }});
         required.push("input");
@@ -73,7 +73,7 @@ pub(crate) fn schema(op: &str) -> Value {
             required.push("other");
         }
         "verify" => {
-            props["sha256"] = json!({"type":"string","pattern":"^[a-fA-F0-9]{64}$","description":"Independently trusted SHA-256 of the entire module"})
+            props["sha256"] = json!({"type":"string","pattern":"^[a-fA-F0-9]{64}$","description":"Independently trusted SHA-256 of the entire file"})
         }
         _ => (),
     }
@@ -151,6 +151,7 @@ pub(crate) fn advice(code: &str) -> &'static str {
         }
         "color" => "Inspect UV seams, small atlas tiles, shader approximations and normals.",
         "unscored" => "Run a scored fit or compare an independent reference before delivery.",
+        "glb_fit" => "Verify the GLB with its SHA-256 and inspect it in Studio after import.",
         "verified_fit" => "Verify the selected module and validate it in a target client.",
         "execution" => "Correct the reported input or execution error before retrying.",
         _ => "Inspect the candidate manifest for details.",
@@ -208,7 +209,13 @@ fn explain(p: &Path) -> Result<Value> {
         for c in candidates {
             inspect(&c["violations"], &c["visual_passed"], c)?;
         }
-        if result["selected"]["module"].is_string() {
+        if result["selected"]["glb"].is_string() {
+            note(if result["selected"]["visual_passed"] == true {
+                "glb_fit"
+            } else {
+                "unscored"
+            });
+        } else if result["selected"]["module"].is_string() {
             note(if result["selected"]["visual_passed"] == true {
                 "verified_fit"
             } else {
@@ -227,7 +234,11 @@ fn explain(p: &Path) -> Result<Value> {
         {
             worst = regions.first()
         }
-        if result["game_module"].is_string() && comparison["passed"].is_null() {
+        if result["glb"].is_string() && comparison["passed"] == true {
+            note("glb_fit");
+        } else if (result["game_module"].is_string() || result["glb"].is_string())
+            && comparison["passed"].is_null()
+        {
             note("unscored");
         }
     } else if report["exit"] == 2 && report["error"].is_string() {
@@ -295,7 +306,14 @@ pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {
             Ok(r)
         }
         Request::Verify { input, sha256 } => {
-            verify::check(&path(root, &input, "rbxmx", false)?, sha256)
+            if input
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("glb"))
+            {
+                verify::check_glb(&path(root, &input, "glb", false)?, sha256)
+            } else {
+                verify::check(&path(root, &input, "rbxmx", false)?, sha256)
+            }
         }
         Request::Compare { input, other } => {
             let a = agent::reference(&path(root, &input, "png", false)?)?;

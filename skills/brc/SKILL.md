@@ -1,13 +1,15 @@
 ---
 name: brc
-description: Use BRC to fit a trusted static GLB or saved Blender frame to Roblox mobile resource limits, diagnose rejected fits, and verify the selected Scene.rbxmx before a local Studio handoff.
+description: Use BRC to fit a trusted static GLB or saved Blender frame to Roblox mobile resource limits, diagnose rejected fits, and verify the selected Scene.rbxmx or Scene.glb before a local Studio handoff.
 ---
 
-# Fit a Roblox module
+# Fit a Roblox asset
 
 Work in a trusted, writable asset directory. Use the installed `brc` binary or its absolute path. Keep inputs and dependencies stable. Run `brc --capabilities --json` and `brc doctor --json`. Check `result.operations`, `result.fit.schema` and available targets. For GLB, run `brc inspect prop.glb --json` and review issues even on exit 0.
 
 GLBs use the native importer. A trusted .blend needs the bundled bridge and Blender 4.5 (`BLENDER` can specify its executable). Auto-execution is disabled, but linked files may be read outside the workspace. Fit evaluates one saved frame. For animation or cloth playback, use a frame-range export and test motion separately.
+
+For a static opaque prop intended for manual Studio import, add `--format glb` to single-file optimize or fit (JSON or MCP `"format":"glb"`). Verify `selected.glb` with `--sha256` and `selected.glb_sha256`. Report file size from `selected.glb_bytes` separately from the equivalent packet budget. Inspect the imported scale, pivot and shading in Studio. Module preview and comparison tools require the default module output.
 
 ## Choose the budget
 
@@ -26,7 +28,7 @@ For a visual review of a verified, self-contained static GLB fit, use Python 3.1
 
 - **Exit 2** — Correct the reported error before retrying. Ignore partial output.
 - **Exit 1** — No selection. Save the JSON reply to a fresh file and run `brc explain fit.json --json`. Inspect candidate violations and metrics. Simplify a copy for triangle or part overruns, reduce unused maps for texture or packet overruns, and inspect silhouette or shading losses for visual misses. For supported GLB defects, use `brc repair prop.glb --output prop-fixed.glb --json` with an unused sibling name and inspect the copy. Retry only after a relevant change. If blocked, report the miss. Never silently loosen limits or skip scoring.
-- **Exit 0** — For a scored build require `resource_passed`, `gate_passed` and `selected.module` under `result`. Null means unmeasured. Run `brc verify "PATH" --json` on that exact module relative to the build directory. Report actual costs from `selected.actual`, visual method and metrics, material warnings, verification status and only the selected module path. Structural verification cannot prove visual fidelity or device performance.
+- **Exit 0** — For a scored build require `resource_passed`, `gate_passed` and the requested `selected.module` or `selected.glb` under `result`. Null means unmeasured. Run `brc verify "PATH" --json` on that exact file relative to the build directory. Report actual costs from `selected.actual`, visual method and metrics, material warnings, verification status and only the selected file path. Structural verification cannot prove visual fidelity or device performance.
 
 ## MCP and Studio
 

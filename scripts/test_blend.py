@@ -150,6 +150,11 @@ def make(root):
     cube.scale = (1.15, 0.56, 0.91)
     cube.rotation_euler = (0.1, 0.2, 0.34)
     save("flat")
+    units = bpy.context.scene.unit_settings
+    units.system = "METRIC"
+    units.scale_length = 0.01
+    save("centimeters")
+    units.scale_length = 1
     bpy.ops.mesh.primitive_uv_sphere_add(
         segments=16, ring_count=10, location=(-0.7, 0.15, 1)
     )
@@ -161,6 +166,57 @@ def make(root):
     shader.inputs["Base Color"].default_value = (0.14, 0.31, 0.62, 1)
     shader.inputs["Metallic"].default_value = 0.76
     sphere.data.materials.append(mat)
+    shader.inputs["Alpha"].default_value = 0.5
+    save("transparent")
+    shader.inputs["Alpha"].default_value = 1
+    sphere.keyframe_insert("location", frame=1)
+    save("moving")
+    sphere.animation_data_clear()
+    for modifier in ("WAVE", "BUILD"):
+        dynamic = sphere.modifiers.new("Timed", modifier)
+        save(modifier.lower())
+        sphere.modifiers.remove(dynamic)
+    follow = sphere.constraints.new("COPY_LOCATION")
+    follow.target = cube
+    save("constraint")
+    sphere.constraints.remove(follow)
+    sphere.hide_render = True
+    sphere.keyframe_insert("hide_render", frame=1)
+    sphere.hide_render = False
+    sphere.keyframe_insert("hide_render", frame=10)
+    bpy.context.scene.frame_set(1)
+    save("hidden")
+    sphere.animation_data_clear()
+    sphere.hide_render = False
+    target = bpy.data.objects.new("Hook target", None)
+    bpy.context.collection.objects.link(target)
+    target.keyframe_insert("location", frame=1)
+    target.location.x = 3
+    target.keyframe_insert("location", frame=10)
+    hook = sphere.modifiers.new("Hook", "HOOK")
+    hook.object = target
+    hook.vertex_indices_set([0, 1, 2])
+    save("hook")
+    sphere.modifiers.remove(hook)
+    bpy.data.objects.remove(target, do_unlink=True)
+    hair = bpy.data.hair_curves.new("Fur")
+    obj = bpy.data.objects.new("Hair", hair)
+    bpy.context.collection.objects.link(obj)
+    save("hair")
+    bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.data.hair_curves.remove(hair)
+    tree = mat.node_tree
+    output = tree.nodes.new("ShaderNodeOutputMaterial")
+    output.target = "CYCLES"
+    output.is_active_output = True
+    glow = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    glow.inputs["Emission Color"].default_value = (1, 0, 0, 1)
+    glow.inputs["Emission Strength"].default_value = 1
+    tree.links.new(glow.outputs[0], output.inputs["Surface"])
+    save("outputs")
+    tree.nodes.remove(output)
+    tree.nodes.remove(glow)
+    tree.nodes.get("Material Output").is_active_output = True
     bpy.ops.object.light_add(type="POINT", location=(0, -1.7, 1))
     light = bpy.context.object
     light.data.color = (0.19, 0.81, 0.59)
@@ -343,6 +399,30 @@ def test(binary, rig, stress_seed):
         assert kept == original
         fresh = fit("flat", False)
         assert fresh == original
+
+        def static(name, code=0):
+            spec = dict(policy, input=job(name)["input"], format="glb")
+            return ask(w, {"fit": spec, "keep_blender": True}, code,
+                       error="Static GLB" if code else None)
+
+        for unsupported in (
+            "transparent", "moving", "wave", "build", "constraint", "hidden", "hook", "hair", "outputs",
+        ):
+            static(unsupported, 2)
+        assert not list(Path("runs").rglob("Scene.glb"))
+        for name, scale in (("flat", 1), ("centimeters", 0.01)):
+            result = static(name)
+            item = result["selected"]
+            assert item["metrics"] == original[1] and "module" not in item
+            data = Path(item["glb"]).read_bytes()
+            assert hashlib.sha256(data).hexdigest() == item["glb_sha256"]
+            checked = ask(w, {"op": "verify", "input": item["glb"]})
+            assert checked["gate_passed"] and checked["triangles"] == 12
+            doc = json.loads(data[20 : 20 + struct.unpack_from("<I", data, 12)[0]])
+            pos = doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
+            bounds = doc["accessors"][pos]
+            for a, b, origin in zip(bounds["min"], bounds["max"], (0.2, -1, -0.3)):
+                assert abs((a + b) / 2 - origin * scale) < 1e-5
 
         for name, reason in [
             ("broken", "truncated"),

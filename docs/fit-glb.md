@@ -2,6 +2,24 @@
 
 For explicit limits on a static GLB, start with the example below when the scoring method is open. Choose coverage before testing to avoid treating dark surfaces as background. Preserve a specified method, external reference and every cap throughout a comparison. Static GLB fitting and packet verification need only the kit.
 
+## Export a static GLB
+
+Use this for one opaque prop you want to place and duplicate in Studio.
+
+```sh
+brc optimize prop.glb --target roblox-mobile --format glb --json
+brc verify "PATH" --sha256 "DIGEST" --json
+```
+
+On success take `PATH` and `DIGEST` from `result.selected.glb` and `result.selected.glb_sha256`. Import the verified `Scene.glb` in [Studio’s 3D Importer](https://create.roblox.com/docs/studio/importer), check the scale, pivot, shading and fine detail, then duplicate the imported model for repeated placements. BRC makes no uploads. This route needs no BRC runtime. `brc preview` and the module comparison script below take the default module output.
+
+- `fit` and single-file `optimize` take `--format glb`. JSON and MCP use `"format":"glb"`. Use a static GLB or a trusted Blender 4.5 scene. Apply animation, constraints and modifiers referencing other objects to a static copy first. Use one material output for all renderers. Use modules for animation, translucent materials, transmission or emission. Unsupported exports return exit 2.
+- The file contains the selected geometry in meters, with transforms baked relative to the scene origin. Individual object pivots, hierarchy and instance links are flattened. The fit may combine parts. Varying base color, normal and metallic/roughness maps are embedded. Uniform channels can use factors.
+- The same triangle, part, decoded RGBA and equivalent packet limits apply in both formats. The packet cost is calculated without writing a module. `selected.glb_bytes` gives the actual file size. Neither figure measures runtime device memory.
+- The visual gate checks the fitted scene before encoding. `verify` checks the exported structure, geometry, material bindings, embedded PNGs and optional digest. Reimport to check appearance independently.
+
+## Review a module
+
 **For a visual review**, inspect the compiled module. The control image alone cannot show lost detail. After a successful fit and `brc verify`, run the [five-view comparison](verify-asset.md) on a self-contained GLB with the actual module path. Inspect the five strips and report visible defects, including on a pass.
 
 ```sh
@@ -28,25 +46,25 @@ The mobile optimizer makes these decisions from the source geometry and material
 
 Static GLBs also support [adaptive fitting and independent quality search](quality-search.md). Use these when preserving small features matters more than a single fast conversion.
 
-Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The deliverable is an insertable Roblox module. Use a glTF optimizer if you need a smaller GLB. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.
+Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The default deliverable is an insertable Roblox module. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.
 
 ```sh
 brc fit prop.glb --adaptive --coverage-control --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json
 brc fit prop.glb --adaptive --coverage-control --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --brief --json
 ```
 
-These example limits apply to the emitted module. Get the policy from the game. Keep source files and adjacent images stable during a request. Use a writable work directory. There is no publishing step.
+These example limits apply to the selected fit. Get the policy from the game. Keep source files and adjacent images stable during a request. Use a writable work directory. There is no publishing step.
 
 1. Preflight checks options, paths and any provided reference. It makes no writes and cannot guarantee source compatibility, Blender availability or quality.
 2. The native GLB importer decodes once per fit. Blender runs headless once and shares evaluation across the requested atlas sizes. It leaves extraction stages under `runs`. A fit can stop early during compilation even though Blender already painted the atlases.
 3. The default control is a 512px atlas, one level and a high triangle target of two million. This checks loss from reduction within the compiler. It can share importer errors with every candidate. Supply `--reference expected.png` to replace it with an approved opaque 256×256 PNG on black matching the first lit camera. Use `--budget-only` only when a visual verdict is explicitly unnecessary.
 4. Candidates use 256, 128, 64 and 32 pixel atlases in that order. The target starts at the caller's triangle ceiling, then halves and quarters with a floor of 16. The maximum is 6,000. Duplicate targets are removed. Atlas sizes without room for all materials are skipped. The search favors geometry and stops at the first passing variant. This finite search does not establish that no other configuration could fit.
-5. The compiler checks actual triangles and runtime mesh chunks, decoded RGBA map bytes, then serialized packet bytes. Null cost means an earlier check ruled the candidate out. The packet excludes the XML and runtime code. The optional part limit counts runtime chunks including splits at 16,000 triangles per mesh. Resource-eligible candidates must also clear first-view silhouette IoU ≥ 0.95 and foreground color error ≤ 0.06 when scored. A miss emits no module.
-6. Read `result.selected.module` relative to the working directory. Report actual costs, visual status and issue codes. Look in the evidence directory for the complete manifest. Brief responses keep the winner under `selected` and only earlier misses under `candidates`. Full responses include the winner in both. `resource_passed` means at least one candidate met every resource limit. A null visual gate means unscored.
+5. The compiler checks actual triangles and runtime mesh chunks, decoded RGBA map bytes, then serialized packet bytes. Null cost means an earlier check ruled the candidate out. The packet excludes the XML and runtime code. The optional part limit counts runtime chunks including splits at 16,000 triangles per mesh. Resource-eligible candidates must also clear first-view silhouette IoU ≥ 0.95 and foreground color error ≤ 0.06 when scored. A miss produces no deliverable.
+6. Read `result.selected.module` or `result.selected.glb` relative to the working directory. Report actual costs, visual status and issue codes. Look in the evidence directory for the complete manifest. Brief responses keep the winner under `selected` and only earlier misses under `candidates`. Full responses include the winner in both. `resource_passed` means at least one candidate met every resource limit. A null visual gate means unscored.
 
 | Exit | Agent action |
 |---|---|
-| 0 | Report the read-only plan or the selected profile, costs and module path. |
+| 0 | Report the read-only plan or the selected profile, costs and output path. |
 | 1 | No candidate passed. Inspect violations, metrics and the suggested next step. Preserve caller limits. |
 | 2 | Correct paths, malformed options or unsupported input. If static import fails, open the asset in Blender and save a .blend copy for evaluation. |
 
@@ -56,7 +74,7 @@ For several assets or multiple budgets, [group GLB fits](agents.md#fit-an-asset-
 
 Use `brc optimize prop.glb --target roblox-mobile --multi-angle --json` or add `--multi-angle` to a static GLB fit. The option requires a generated lit control and conflicts with `--fast`, `--budget-only` and `--reference`. The default remains one lit view.
 
-Candidates that pass the budget and lit check must also match the decoded GLB in five 512×512 orthographic views. Each needs silhouette IoU ≥ 0.95 and mean absolute sRGB error ≤ 0.06 over shared pixels. Black counts as covered. The plan lists directions and fixed fallbacks for empty edge-on projections. A failed view stops that candidate before module output. Its direction and scores appear in `multi_angle.views` on the candidate and in the manifest comparison.
+Candidates that pass the budget and lit check must also match the decoded GLB in five 512×512 orthographic views. Each needs silhouette IoU ≥ 0.95 and mean absolute sRGB error ≤ 0.06 over shared pixels. Black counts as covered. The plan lists directions and fixed fallbacks for empty edge-on projections. A failed view stops that candidate before output. Its direction and scores appear in `multi_angle.views` on the candidate and in the manifest comparison.
 
 These extra CPU renders treat surfaces as opaque and compare base color. They share the importer and its texture limits. Use the [independent verifier](verify-asset.md) for sign-off and inspect transparency, lighting and fine detail separately.
 
@@ -87,7 +105,7 @@ On exit 1, `result.recovery.failures` cites an example candidate for each failed
 
 For a static GLB, add `--probe-recovery` to `fit` or `optimize` (JSON or MCP `probe_recovery: true`). Only a refusal triggers probes. They try at most two explicit configurations, up to four atlas sizes each, stopping at the first pass per configuration. Smaller meshes can lose outlines. Using source normals can flatten fine relief. The original caps and scoring mode still apply, including unscored drafts. Trials retain manifests and never write modules.
 
-The original request still exits 1 with no selection. `smallest_tested_pass` ranks passing trials by measured packet bytes only. It makes no claim about untested configurations. If `recovery.retry` is present, pass that JSON object to `brc --json -` in the same project with unchanged inputs. It uses explicit fit limits, so recheck the project policy if it changed. Check the new verdict and verify the resulting module. A null retry means no tested alternative is offered.
+The original request still exits 1 with no selection. `smallest_tested_pass` ranks passing trials by measured packet bytes only. It makes no claim about untested configurations. If `recovery.retry` is present, pass that JSON object to `brc --json -` in the same project with unchanged inputs. It uses explicit fit limits, so recheck the project policy if it changed. Check the new verdict and verify the selected file. A null retry means no tested alternative is offered.
 
 If a probe stops early, `recovery.probe_error` explains why. The status is `probe_error` unless an earlier trial passed. In that case the status stays `tested_pass` and the measured retry remains available.
 

@@ -12,7 +12,7 @@ import numpy as np
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
-from material_audit import audit, audit_issues, source_blockers
+from material_audit import audit, audit_issues, check_static_export, source_blockers
 from scene_dynamics import (
     bone_key, cloth, collider_sample, collider_tracks, matrix, skin, verify_skin,
 )
@@ -293,6 +293,7 @@ def export(
     *,
     profiles=(),
     fit_search=False,
+    fit_glb=False,
 ):
     targets = [(out, side), *profiles]
     scene = load(path, clip)
@@ -338,10 +339,12 @@ def export(
             (out / "material-blockers.json").write_text(json.dumps(blockers))
             raise ValueError("Unsupported native material inputs")
     for o in objects:
-        if (o.type in ("VOLUME", "GREASEPENCIL")) or o.is_instancer:
+        if o.type in ("VOLUME", "GREASEPENCIL", "CURVES", "POINTCLOUD") or o.is_instancer:
             issues.append(
                 {"code": "unsupported_object", "object": o.name, "kind": o.type}
             )
+    if fit_glb:
+        check_static_export(bpy.context.view_layer.objects, meshes, materials, issues)
     mat_ids = {m: i for i, m in enumerate(materials)}
     bounds = {}
     if combined or fit:
@@ -572,6 +575,9 @@ def export(
             "particles": particles,
             "clips": [a.name for a in bpy.data.actions],
         }
+        if fit_glb:
+            units = scene.unit_settings
+            result["meters_per_unit"] = units.scale_length if units.system != "NONE" else 1.0
         (directory / "scene.brcstage").write_text(
             json.dumps(result, separators=(",", ":"), allow_nan=False), encoding="utf8"
         )
@@ -602,7 +608,7 @@ def export_batch(path):
                 raise ValueError("Profiles must use one Blender evaluation")
             profiles.append((Path(dest), size))
         export(Path(source), Path(directory), frames, side, clip, profiles=profiles,
-               fit_search=requests.get("fit_search", False))
+               fit_search=requests.get("fit_search", False), fit_glb=requests.get("fit_glb", False))
         return
     for source, directory, frames, side, clip in requests:
         export(Path(source), Path(directory), frames, side, clip)

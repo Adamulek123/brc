@@ -1,5 +1,5 @@
-//! Verify only the compiler's canonical local module format. No XML evaluator
-//! or Luau interpreter runs. An expected digest can pin the complete artifact.
+//! Verify the compiler's local modules and static GLBs without running code
+//! or fetching resources. An expected digest pins the complete artifact.
 use super::*;
 use crate::studio::CHUNK_SIZE;
 use base64::prelude::*;
@@ -128,6 +128,286 @@ fn packet(xml: &str) -> Result<(String, bool, String)> {
 pub(super) fn check(p: &Path, expected: Option<String>) -> Result<Value> {
     let xml = read(p, 128 << 20)?;
     check_bytes(&xml, expected)
+}
+
+fn check_png(data: &[u8]) -> Result<()> {
+    let mut cursor = std::io::Cursor::new(data);
+    let mut options = png::DecodeOptions::default();
+    options.set_ignore_checksums(false);
+    options.set_skip_ancillary_crc_failures(false);
+    let mut decoder = png::Decoder::new_with_options(&mut cursor, options);
+    decoder.set_limits(png::Limits { bytes: 8 << 20 });
+    let (w, h) = decoder.read_header_info()?.size();
+    ensure!(w == h && (1..=1024).contains(&w), "invalid GLB map size");
+    let mut reader = decoder.read_info()?;
+    let info = reader.info();
+    ensure!(
+        info.animation_control.is_none()
+            && info.frame_control.is_none()
+            && info.trns.is_none()
+            && info.bit_depth == png::BitDepth::Eight
+            && info.color_type == png::ColorType::Rgb,
+        "expected a static RGB8 PNG"
+    );
+    while reader.next_row()?.is_some() {}
+    reader.finish()?;
+    ensure!(cursor.position() == data.len() as u64, "trailing PNG data");
+    Ok(())
+}
+
+fn check_primitive(p: gltf::Primitive<'_>, bin: &[u8], textured: bool) -> Result<(usize, usize)> {
+    use glam::Vec3;
+    use gltf::{
+        Semantic,
+        accessor::{DataType as T, Dimensions as D},
+    };
+    let pos = p.get(&Semantic::Positions).context("missing positions")?;
+    let index = p.indices().context("missing indices")?;
+    let mapped = p.material().normal_texture().is_some();
+    let attrs = 2 + usize::from(textured) + usize::from(mapped);
+    let n = pos.count();
+    ensure!(
+        p.mode() == gltf::mesh::Mode::Triangles
+            && p.morph_targets().len() == 0
+            && p.material().index().is_some()
+            && p.attributes().len() == attrs
+            && glb::valid_indices(&index)
+            && index.data_type() == T::U16
+            && index.count().is_multiple_of(3)
+            && index.count() <= 48_000
+            && (3..=index.count()).contains(&n),
+        "invalid static GLB primitive or triangle count"
+    );
+    let view = pos.view().context("missing GLB vertices")?;
+    let elements = index.view().context("missing GLB indices")?;
+    // Interleaved position + normal, with UVs for textures and tangents for normal maps.
+    let stride = 24 + 8 * usize::from(textured) + 16 * usize::from(mapped);
+    ensure!(
+        view.stride() == Some(stride)
+            && view.length() == n * stride
+            && index.offset() == 0
+            && elements.index() == view.index() + 1
+            && elements.stride().is_none()
+            && elements.length() == 2 * index.count(),
+        "invalid GLB mesh views"
+    );
+    for (kind, a) in p.attributes() {
+        let (offset, shape) = match kind {
+            Semantic::Positions => (0, D::Vec3),
+            Semantic::Normals => (12, D::Vec3),
+            Semantic::TexCoords(0) if textured && glb::valid_uv(&a) => (24, D::Vec2),
+            Semantic::Tangents if mapped => (32, D::Vec4),
+            _ => bail!("unexpected GLB attribute"),
+        };
+        ensure!(
+            a.count() == n
+                && a.data_type() == T::F32
+                && !a.normalized()
+                && a.dimensions() == shape
+                && a.offset() == offset
+                && a.view().is_some_and(|v| v.index() == view.index()),
+            "invalid GLB vertex attribute"
+        );
+    }
+    let reader = p.reader(|_| Some(bin));
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = -min;
+    let positions: Vec<_> = reader
+        .read_positions()
+        .context("positions")?
+        .map(Vec3::from_array)
+        .collect();
+    for &v in &positions {
+        ensure!(v.is_finite(), "non-finite GLB position");
+        min = min.min(v);
+        max = max.max(v);
+    }
+    let bounds = p.bounding_box();
+    ensure!(
+        min.to_array() == bounds.min && max.to_array() == bounds.max,
+        "invalid position bounds"
+    );
+    let mut normals = reader.read_normals().context("normals")?;
+    ensure!(
+        normals.all(|v| Vec3::from_array(v).is_normalized()),
+        "invalid GLB normal"
+    );
+    if textured {
+        let uv = reader.read_tex_coords(0).context("UVs")?;
+        ensure!(
+            uv.into_f32().flatten().all(f32::is_finite),
+            "invalid GLB UV"
+        );
+    }
+    let mut signs = Vec::new();
+    if mapped {
+        let tangents = reader.read_tangents().context("tangents")?;
+        for (t, normal) in tangents.zip(reader.read_normals().context("normals")?) {
+            let axis = Vec3::from_slice(&t);
+            ensure!(
+                axis.is_normalized()
+                    && t[3].abs() == 1.
+                    && axis.dot(Vec3::from_array(normal)).abs() <= 1e-4,
+                "invalid GLB tangent"
+            );
+            signs.push(t[3]);
+        }
+    }
+    let mut used = vec![false; n];
+    let mut ids = reader.read_indices().context("indices")?.into_u32();
+    while let Some(a) = ids.next() {
+        let b = ids.next().context("incomplete GLB triangle")?;
+        let c = ids.next().context("incomplete GLB triangle")?;
+        let ids = [a, b, c].map(|i| i as usize);
+        for i in ids {
+            *used.get_mut(i).context("GLB index out of range")? = true;
+        }
+        let [a, b, c] = ids.map(|i| positions[i].as_dvec3());
+        ensure!(
+            (b - a).cross(c - a) != glam::DVec3::ZERO,
+            "collapsed GLB triangle"
+        );
+        if mapped {
+            let [a, b, c] = ids.map(|i| signs[i]);
+            ensure!(a == b && b == c, "inconsistent GLB tangent handedness");
+        }
+    }
+    ensure!(used.into_iter().all(|v| v), "unused GLB vertex");
+    Ok((n, index.count() / 3))
+}
+
+pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
+    let bytes = read(p, 256 << 20)?;
+    // gltf 1.4 subtracts the header size before checking the declared length.
+    ensure!(
+        bytes.len() >= 28 && bytes[8..12] == (bytes.len() as u32).to_le_bytes(),
+        "invalid GLB length"
+    );
+    let file = gltf::binary::Glb::from_slice(&bytes)?;
+    let bin = file.bin.as_deref().context("missing GLB binary chunk")?;
+    ensure!(
+        file.json.len() <= 8 << 20
+            && file.json.len().is_multiple_of(4)
+            && bin.len().is_multiple_of(4)
+            && file.json.len() + bin.len() + 28 == bytes.len(),
+        "invalid GLB chunks"
+    );
+    let doc = glb::document(&file.json)?;
+    let root = doc.as_json();
+    let scene = doc.default_scene().context("missing default GLB scene")?;
+    ensure!(
+        root.asset.version == "2.0"
+            && root.animations.is_empty()
+            && root.skins.is_empty()
+            && root.cameras.is_empty()
+            && root.extensions_used.is_empty()
+            && root.extensions_required.is_empty()
+            && root.scenes.len() == 1
+            && root.samplers.is_empty()
+            && !root.meshes.is_empty()
+            && root
+                .meshes
+                .iter()
+                .all(|m| m.weights.is_none() && m.primitives.len() == 1)
+            && root.nodes.iter().all(|n| n.matrix.is_none()
+                && n.scale.is_none()
+                && n.rotation.is_none()
+                && n.translation.is_none())
+            && root.meshes.len() == root.nodes.len()
+            && scene.nodes().len() == root.nodes.len()
+            && scene.nodes().enumerate().all(|(i, n)| n.index() == i
+                && n.mesh().is_some_and(|m| m.index() == i)
+                && n.children().len() == 0
+                && n.weights().is_none()),
+        "expected a static BRC GLB scene"
+    );
+    let buffer = doc.buffers().next().context("missing GLB buffer")?;
+    let len = buffer.length();
+    ensure!(
+        root.buffers.len() == 1
+            && matches!(buffer.source(), gltf::buffer::Source::Bin)
+            && len <= bin.len()
+            && bin.len() - len <= 3
+            && bin[len..].iter().all(|&b| b == 0),
+        "invalid embedded GLB buffer"
+    );
+    let mut end = 0usize;
+    for v in doc.views() {
+        ensure!(
+            v.offset() == end.next_multiple_of(4)
+                && v.offset() <= len
+                && v.length() > 0
+                && v.length() <= len - v.offset()
+                && bin[end..v.offset()].iter().all(|&b| b == 0),
+            "invalid GLB buffer view"
+        );
+        end = v.offset() + v.length();
+    }
+    ensure!(end == len, "unused GLB buffer data");
+    glb::validate_accessors(&doc, "missing GLB accessor view")?;
+    let maps = root.images.len();
+    ensure!(
+        maps <= 3
+            && root.textures.len() == maps
+            && (1..=2).contains(&root.materials.len())
+            && root.textures.iter().map(|t| t.source.value()).eq(0..maps),
+        "invalid GLB texture bindings"
+    );
+    for m in doc.materials() {
+        let pbr = m.pbr_metallic_roughness();
+        let slots = [pbr.base_color_texture(), pbr.metallic_roughness_texture()]
+            .into_iter()
+            .flatten()
+            .map(|t| (t.tex_coord(), t.texture().index()))
+            .chain(
+                m.normal_texture()
+                    .map(|t| (t.tex_coord(), t.texture().index())),
+            );
+        let [r, g, b, a] = pbr.base_color_factor();
+        let factors = [r, g, b, pbr.metallic_factor(), pbr.roughness_factor()];
+        ensure!(
+            m.alpha_mode() == gltf::material::AlphaMode::Opaque
+                && a == 1.
+                && factors.into_iter().all(|x| (0.0..=1.0).contains(&x))
+                && m.normal_texture().is_none_or(|t| t.scale() == 1.)
+                && m.emissive_texture().is_none()
+                && m.emissive_factor() == [0.; 3]
+                && m.occlusion_texture().is_none()
+                && m.extensions().is_none()
+                && slots.eq((0..maps).map(|i| (0, i))),
+            "expected opaque BRC materials"
+        );
+    }
+    for (i, image) in root.images.iter().enumerate() {
+        ensure!(
+            image.uri.is_none()
+                && image.mime_type.as_ref().is_some_and(|m| m.0 == "image/png")
+                && image.buffer_view.is_some_and(|id| id.value() == i),
+            "expected embedded PNG"
+        );
+        let view = doc.views().nth(i).context("invalid PNG view")?;
+        ensure!(
+            view.length() <= 8 << 20 && view.stride().is_none(),
+            "invalid PNG view size or stride"
+        );
+        check_png(&bin[view.offset()..view.offset() + view.length()])?;
+    }
+    let (mut vertices, mut triangles) = (0, 0);
+    for primitive in doc.meshes().flat_map(|m| m.primitives()) {
+        let (n, faces) = check_primitive(primitive, bin, maps != 0)?;
+        vertices += n;
+        triangles += faces;
+        ensure!(
+            vertices <= 4_000_000 && triangles <= 3_000_000,
+            "GLB geometry exceeds inspection limits"
+        );
+    }
+    let digest = hash(&bytes);
+    Ok(
+        json!({"op":"verify","glb_sha256":digest,"glb_bytes":bytes.len(),
+        "triangles":triangles,"mesh_parts":root.meshes.len(),"expected_sha256":expected,
+        "gate_passed":expected.as_ref().is_none_or(|s| *s == digest),"visual_passed":null}),
+    )
 }
 
 pub(super) fn check_bytes(xml: &[u8], expected: Option<String>) -> Result<Value> {

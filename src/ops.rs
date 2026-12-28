@@ -82,8 +82,8 @@ pub(super) enum Tool {
         #[arg(long)]
         output: PathBuf,
     },
-    /// Verify a Roblox module against the embedded runtime and optional hash.
-    /// For a manifest of approved files, use brc handoff instead.
+    /// Verify a Roblox module or exported GLB and optionally compare its SHA-256.
+    /// For a manifest of approved Roblox modules, use brc handoff instead.
     Verify {
         input: PathBuf,
         #[arg(long)]
@@ -128,6 +128,10 @@ pub(super) enum Tool {
     Optimize {
         #[arg(value_name = "FILE.glb|FILE.blend|DIR")]
         input: PathBuf,
+        /// For one prop, choose a Roblox module (default) or an opaque static GLB.
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        format: Option<fit::Format>,
         /// Directory totals JSON (triangles, parts, texture_bytes, packet_bytes, optional path weights).
         #[arg(long, value_name = "FILE")]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,7 +149,7 @@ pub(super) enum Tool {
         /// On GLB refusal, probe up to eight lower-detail candidates without writing a module.
         #[arg(long)]
         probe_recovery: bool,
-        /// Draft the first budget-compliant module without visual scoring or normal transfer.
+        /// Draft the first budget-compliant asset without visual scoring or normal transfer.
         #[arg(long)]
         fast: bool,
         /// Require five additional opaque silhouette and base-color checks for a static GLB.
@@ -285,7 +289,9 @@ pub(super) fn optimize_capabilities() -> Value {
             (name, json!({"profile":profile,"fallback":fallback}))
         })
         .collect();
-    json!({"directory":project::capabilities(),"targets":targets,"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
+    json!({"directory":project::capabilities(),"targets":targets,
+        "format":fit::format_schema(),
+        "glb":{"inputs":["glb","blend"],"scope":"one opaque static prop","output":"selected.glb","digest":"selected.glb_sha256","bytes":"selected.glb_bytes","packet_bytes":"equivalent BRC packet, not GLB size"},"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
         "recovery":fit::recovery::capabilities(),
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
         "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference","multi_angle"]},
@@ -330,6 +336,7 @@ struct Job {
     profile: Option<String>,
     target: Option<String>,
     combined: Option<PathBuf>,
+    format: Option<fit::Format>,
     #[serde(default)]
     plan: bool,
     #[serde(default)]
@@ -405,6 +412,9 @@ impl Job {
     fn fit(&self, input: &Path, budget: Budget) -> Result<Value> {
         let mut spec = serde_json::to_value(budget)?;
         spec["input"] = json!(input);
+        if let Some(format) = self.format {
+            spec["format"] = json!(format);
+        }
         spec["plan"] = json!(self.op == "estimate" || self.plan);
         spec["probe_recovery"] = json!(self.probe_recovery);
         spec["multi_angle"] = json!(self.multi_angle);
@@ -426,6 +436,14 @@ fn policy(request: &Value) -> Result<Value> {
     );
     let job: Job = serde_json::from_value(request.clone())?;
     let directory = job.op == "optimize" && job.input.is_dir();
+    ensure!(
+        job.format.is_none() || job.op == "optimize",
+        "format requires optimize"
+    );
+    ensure!(
+        !directory || job.format != Some(fit::Format::Glb),
+        "GLB export requires a single .glb or .blend file"
+    );
     ensure!(
         directory || job.combined.is_none(),
         "combined requires optimize DIR"
@@ -531,6 +549,7 @@ fn clean(days: u64, apply: Option<String>) -> Result<Value> {
             if report["module_only"] == true
                 && report["profile"] == "mobile"
                 && report.get("game_module").is_none()
+                && report.get("glb").is_none()
                 && report["evidence"] == json!(Path::new("runs").join(name))
                 && (report["gate_passed"] == false || report["resources"]["passed"] == false)
             {

@@ -330,6 +330,17 @@ impl Layers {
         .into_iter()
         .flatten()
     }
+    pub(super) fn opaque(&self, has_alpha_plane: bool) -> bool {
+        // Some exporters mark an RGB JPEG as BLEND even when base and
+        // vertex opacity are exactly one. Do not infer this from fitted
+        // texels, which can miss small transparent regions in the source.
+        let solid = match self.mode {
+            AlphaMode::Opaque => true,
+            AlphaMode::Blend => !has_alpha_plane && self.opacity == 1.,
+            AlphaMode::Mask => !has_alpha_plane && self.opacity >= self.cutoff,
+        };
+        solid && self.transmission == 0. && self.diffuse == 0.
+    }
     pub fn simple(&self) -> bool {
         self.mode == AlphaMode::Opaque && self.textures().next().is_none()
     }

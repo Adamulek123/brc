@@ -33,9 +33,14 @@ pub(super) fn configure(job: &mut Args, row: &Value, target: usize) {
     }
 }
 
+pub(super) enum Output {
+    Packet(String),
+    Glb(Export),
+}
+
 pub(super) struct Candidate {
     pub row: Value,
-    pub data: String,
+    pub data: Output,
     pub manifest: Value,
 }
 
@@ -57,7 +62,7 @@ impl Candidate {
         }
     }
 
-    pub fn publish(self) -> Result<Value> {
+    pub fn publish(self, compared: bool) -> Result<Value> {
         let Self {
             mut row,
             data,
@@ -68,23 +73,73 @@ impl Candidate {
                 .as_str()
                 .context("missing candidate path")?,
         );
-        let digest = hash(data.as_bytes());
-        ensure!(
-            manifest["studio_key"] == format!("model/1-{digest}")
-                && manifest["resources"]["passed"] == true
-                && manifest["gate_passed"] == true,
-            "unverified packet choice"
-        );
-        studio::game_module(
-            dir,
-            &format!("local runtimeOnly=true\n{PLAYER}"),
-            &digest,
-            data.as_bytes(),
-        )?;
         let path = dir.join("manifest.json");
-        manifest["game_module"] = json!(dir.join("Scene.rbxmx"));
-        fs::write(path, serde_json::to_vec_pretty(&manifest)?)?;
-        row["module"] = manifest["game_module"].take();
+        ensure!(
+            manifest["resources"]["passed"] == true && manifest["gate_passed"] != false,
+            "unverified candidate"
+        );
+        let mut published = None;
+        match data {
+            Output::Packet(data) => {
+                let digest = hash(data.as_bytes());
+                ensure!(
+                    manifest["studio_key"] == format!("model/1-{digest}")
+                        && manifest["gate_passed"] == true,
+                    "unverified packet choice"
+                );
+                studio::game_module(
+                    dir,
+                    &format!("local runtimeOnly=true\n{PLAYER}"),
+                    &digest,
+                    data.as_bytes(),
+                )?;
+                row["module"] = json!(dir.join("Scene.rbxmx"));
+                manifest["game_module"] = row["module"].clone();
+            }
+            Output::Glb(scene) => {
+                use std::io::Write;
+                let start = Instant::now();
+                let bytes = glb::encode(
+                    &scene.parts,
+                    scene.center,
+                    scene.scale,
+                    &scene.atlas,
+                    scene.size,
+                    scene.basis,
+                )?;
+                let dest = dir.join("Scene.glb");
+                let digest = hash(&bytes);
+                let mut file = fs::File::create_new(&dest)?;
+                if let Err(e) = file.write_all(&bytes).and_then(|_| file.flush()) {
+                    drop(file);
+                    let _ = fs::remove_file(&dest);
+                    return Err(e.into());
+                }
+                published = Some(dest.clone());
+                for (field, value) in [
+                    ("glb", json!(dest)),
+                    ("glb_sha256", json!(digest)),
+                    ("glb_bytes", json!(bytes.len())),
+                ] {
+                    row[field] = value.clone();
+                    manifest[field] = value;
+                }
+                manifest["elapsed_ms"] = json!(
+                    manifest["elapsed_ms"].as_u64().unwrap_or_default()
+                        + start.elapsed().as_millis() as u64
+                );
+            }
+        }
+        let save = || -> Result<()> { Ok(fs::write(path, serde_json::to_vec_pretty(&manifest)?)?) };
+        if let Err(e) = save() {
+            if let Some(dest) = published {
+                let _ = fs::remove_file(dest);
+            }
+            return Err(e);
+        }
+        if !compared {
+            return Ok(row);
+        }
         row["decisions"]["packet_choice"] = if row["decisions"]["packet_refit"] == true {
             "texture"
         } else {
@@ -99,6 +154,49 @@ impl Candidate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_failure_removes_only_our_glb() -> Result<()> {
+        let dir = crate::reserve_run(Path::new("."), 1)?;
+        let manifest = dir.join("manifest.json");
+        fs::create_dir(&manifest)?;
+        let publish =
+            || {
+                let mut part = super::super::tests::triangle(0, false, 1);
+                part.poses[0] = pack_rows(
+                    [
+                        [0., 0., 0., 0., 0., 1.],
+                        [1., 0., 0., 0., 0., 1.],
+                        [0., 1., 0., 0., 0., 1.],
+                    ]
+                    .iter(),
+                );
+                Candidate {
+                row: json!({}),
+                manifest: json!({"evidence":dir,"resources":{"passed":true},"gate_passed":true}),
+                data: Output::Glb(Export {
+                    parts: vec![part], atlas: vec![255,255,255,255,128,128,255,0,255,0],
+                    size: 1, center: [0.;3], scale:1.,
+                    basis: Some(glam::Mat4::IDENTITY.to_cols_array_2d()),
+                }),
+            }.publish(false)
+            };
+        let dest = dir.join("Scene.glb");
+        assert!(
+            publish()
+                .unwrap_err()
+                .downcast_ref::<std::io::Error>()
+                .is_some()
+        );
+        assert!(!dest.exists());
+        fs::write(&dest, b"existing")?;
+        assert!(publish().is_err());
+        assert_eq!(fs::read(&dest)?, b"existing");
+        fs::remove_file(dest)?;
+        fs::remove_dir(manifest)?;
+        fs::remove_dir(dir)?;
+        Ok(())
+    }
 
     #[test]
     fn strip_retry_keeps_geometry_and_ordinary_retry_trims_it() {
@@ -152,7 +250,7 @@ mod tests {
     fn require_absolute_and_relative_color_gain_and_preserve_outline() {
         let candidate = |size: usize, color: f64, iou: f64| Candidate {
             row: json!({"atlas_size":size,"metrics":{"color":color,"iou":iou}}),
-            data: String::new(),
+            data: Output::Packet(String::new()),
             manifest: Value::Null,
         };
         let wins = |color, iou, baseline| {

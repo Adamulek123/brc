@@ -230,6 +230,16 @@ def packet_limits(exe, root):
         selected = tight["selected"]
         assert selected["decisions"]["packet_choice"] == choice
         assert selected["decisions"]["review_other_angles"]
+        # A deferred fit must export only the winner, whichever strategy won.
+        prior = set(root.rglob("Scene.glb"))
+        exported = run("-", request=dict(request, format="glb"))
+        winner = exported["selected"]
+        for key in ("actual", "metrics", "decisions", "atlas_size", "budget"):
+            assert winner[key] == selected[key], key
+        assert set(root.rglob("Scene.glb")) - prior == {root / winner["glb"]}
+        assert sum("glb" in c for c in exported["candidates"]) == 1
+        assert all("module" not in c for c in exported["candidates"])
+        run("verify", winner["glb"], "--sha256", winner["glb_sha256"])
         if step == 2:
             assert selected["budget"] == 600 and selected["atlas_size"] == 256
             assert any(

@@ -16,6 +16,49 @@ const JSON_LIMIT: usize = 8 << 20;
 const VERTEX_LIMIT: usize = 4_000_000;
 const INDEX_LIMIT: usize = 9_000_000;
 
+// gltf-json 1.4 narrows references with `as u32`. Check before validation
+// can resolve a wrapped index. Preserve arbitrary exporter metadata in extras.
+pub(crate) fn document(bytes: &[u8]) -> Result<Document> {
+    fn bounded(v: &Value) -> bool {
+        match v {
+            Value::Array(values) => values.iter().all(bounded),
+            Value::Object(fields) => fields.iter().all(|(k, v)| k == "extras" || bounded(v)),
+            Value::Number(n) => n.as_u64().is_none_or(|x| u32::try_from(x).is_ok()),
+            _ => true,
+        }
+    }
+    ensure!(
+        bytes.trim_ascii_start().starts_with(b"{"),
+        "expected GLB JSON object"
+    );
+    // Only uncommon headers containing a possible out-of-range literal
+    // need a second parse. Large decimals and strings are harmless.
+    if bytes
+        .split(|b| !b.is_ascii_digit())
+        .any(|digits| digits.len() > 10 || (digits.len() == 10 && digits > b"4294967295"))
+    {
+        ensure!(
+            bounded(&serde_json::from_slice(bytes)?),
+            "GLB integer out of range"
+        );
+    }
+    let root: gltf::json::Root = gltf::json::deserialize::from_slice(bytes)?;
+    // The crate indexes POSITION while validating it.
+    ensure!(
+        root.meshes.iter().flat_map(|m| &m.primitives).all(|p| p
+            .attributes
+            .values()
+            .all(|a| a.value() < root.accessors.len())),
+        "invalid GLB attribute reference"
+    );
+    ensure!(
+        root.nodes.iter().all(|node| node.matrix.is_none()
+            || (node.rotation.is_none() && node.translation.is_none() && node.scale.is_none())),
+        "GLB node has conflicting transforms"
+    );
+    Ok(Document::from_json(root)?)
+}
+
 fn validate(doc: &Document, len: usize) -> Result<usize> {
     let mut buffers = doc.buffers();
     let buffer = buffers.next().context("missing buffer")?;
@@ -447,7 +490,7 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
         container.json.len() <= JSON_LIMIT,
         "JSON chunk exceeds 8 MiB"
     );
-    let doc = Document::from_json(gltf::json::deserialize::from_slice(&container.json)?)?;
+    let doc = document(&container.json)?;
     let size = validate(&doc, bin.len())?;
     let raw: Value = serde_json::from_slice(&container.json)?;
     let mut report = Report::default();

@@ -336,6 +336,7 @@ fn parse(bytes: &[u8], mut times: Vec<i32>) -> Result<Scene<'_>> {
         .collect::<Result<_>>()?;
     let particles = vec![Vec::new(); times.len()];
     let stage = Stage {
+        meters_per_unit: None,
         basis: Some(glam::Mat4::from_mat3(BASIS).transpose().to_cols_array_2d()),
         lamps,
         probes: vec![],
