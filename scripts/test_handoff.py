@@ -113,6 +113,40 @@ def check(exe, work):
     delivered = dest / "mesh.glb"
     assert digest(delivered) == glb["glb_sha256"]
     assert run(*options)["items"]["mesh"]["stage"] == "verified_existing"
+    # A previous shipment may already contain the second SKU before it becomes an alias.
+    for entry, ext, other in ((mesh, "glb", "rbxmx"), (script, "rbxmx", "glb")):
+        approve(A=entry, B=entry)
+        alias = dest / f"B.{ext}"
+        alias.write_bytes(b"stale")
+        failed = run(*options, code=1)
+        assert failed["verdicts"] == dict(A="ok", B="stage_failed")
+        # Excluding B cannot hide a recalled copy from an earlier manifest.
+        excluded = (*options, "--exclude", "B")
+        recalled = run(*excluded, "--revoke", digest(alias), code=1)
+        assert recalled["verdicts"] == dict(A="ok", B="revoked_staged")
+        assert recalled["items"]["B"]["sha256"] == digest(alias)
+        assert not recalled["gate_passed"]
+        assert run(*excluded, "--revoke", "0" * 64)["verdicts"]["B"] == "excluded"
+        assert alias.read_bytes() == b"stale"
+        alias.write_bytes((work / entry["path"]).read_bytes())
+        assert run(*options)["verdicts"]["B"] == "duplicate"
+        alias.unlink()
+        alias.mkdir()
+        assert run(*excluded, "--revoke", "0" * 64, code=1)["verdicts"]["B"] == "stage_failed"
+        alias.rmdir()
+        assert run(*excluded, "--revoke", "0" * 64)["verdicts"]["B"] == "excluded"
+        if os.name != "nt":
+            alias.symlink_to(work / entry["path"])
+            assert run(*options, code=1)["verdicts"]["B"] == "stage_failed"
+            assert run(*excluded, "--revoke", "0" * 64, code=1)["verdicts"]["B"] == "stage_failed"
+            assert alias.is_symlink()
+            alias.unlink()
+        opposite = dest / f"B.{other}"
+        opposite.write_bytes(b"old format")
+        assert run(*options, code=1)["verdicts"]["B"] == "stage_failed"
+        assert not alias.exists() and opposite.read_bytes() == b"old format"
+        opposite.unlink()
+        (dest / f"A.{ext}").unlink()
     approve(mesh=script)
     assert run(*options, code=1)["verdicts"] == {"mesh": "stage_failed"}
     assert run(*options, "--revoke", script["sha256"], code=1)["verdicts"] == {"mesh": "revoked_staged"}

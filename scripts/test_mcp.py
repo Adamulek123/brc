@@ -173,6 +173,16 @@ def check(exe, work):
         assert ask(worker, dict(op="handoff", manifest=manifest))["gate_passed"]
         one = run("optimize", "prop set/glass.glb", "--out", "One", "--brief")["delivery"]
         assert one["files"] == 1 and run("handoff", one["manifest"])["gate_passed"]
+        source = assets / "glass.glb"
+        same = run("optimize", str(source), "--out", "Same", "--brief")["delivery"]
+        assert same["sources"] == one["sources"]
+        (work / "glass.glb").write_bytes(source.read_bytes())
+        moved = call("optimize", input="./glass.glb", format="auto", out="Moved")["result"]["delivery"]
+        changes = run("handoff", moved["manifest"], "--against", one["manifest"])["manifest_changes"]
+        assert changes == dict(
+            added=[moved["sources"]["glass.glb"]], removed=list(one["items"]), changed=[], unchanged=[]
+        )
+        assert list(one["sources"]) == ["prop set/glass.glb"]
 
         # Re-export the same relative path after a material change. The ID survives
         # switching from module to GLB, and the unchanged source needs no reimport.

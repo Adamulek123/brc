@@ -206,6 +206,32 @@ fn staged_entry_exists(dest: &Path) -> std::io::Result<bool> {
     }
 }
 
+// An excluded SKU can still have an older revision in a reused shipment.
+// Check the bytes on disk against recalls without following redirects.
+fn excluded_digest(dest: &Path, format: Format) -> Result<Option<String>> {
+    let meta = match fs::symlink_metadata(dest) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    ensure!(
+        meta.is_file() && dest.canonicalize()? == dest,
+        "expected regular staged file"
+    );
+    ensure!(
+        meta.len() <= format.max_bytes() as u64,
+        "staged file exceeds handoff limit"
+    );
+    scene::digest_file(dest).map(Some)
+}
+
+fn verify_existing(root: &Path, dest: &Path, format: Format, key: &str) -> Result<()> {
+    ensure!(
+        dest.canonicalize()? == dest && inspect(root, dest, format, key)?["status"] == "ok",
+        "existing destination does not match"
+    );
+    Ok(())
+}
+
 fn stage(
     root: &Path,
     dest: &Path,
@@ -221,10 +247,7 @@ fn stage(
     {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-            ensure!(
-                dest.canonicalize()? == dest && inspect(root, dest, format, key)?["status"] == "ok",
-                "existing destination does not match"
-            );
+            verify_existing(root, dest, format, key)?;
             return Ok("verified_existing");
         }
         Err(e) => return Err(e.into()),
@@ -426,11 +449,31 @@ impl Options {
             } else if conflict {
                 json!({"status":"stage_failed","error":"A different format already exists for this SKU. Choose a new staging folder or review the old copy."})
             } else if self.exclude.contains(&sku) {
-                json!({"status":"excluded"})
+                if !revoked.is_empty()
+                    && let Some(dest) = &dest
+                {
+                    match excluded_digest(dest, format) {
+                        Ok(Some(digest)) if revoked.contains(&digest) => {
+                            json!({"status":"revoked_staged","sha256":digest,"error":"Remove the recalled staged file before delivery"})
+                        }
+                        Err(e) => json!({"status":"stage_failed","error":format!("{e:#}")}),
+                        _ => json!({"status":"excluded"}),
+                    }
+                } else {
+                    json!({"status":"excluded"})
+                }
             } else if revoked.contains(&key) {
                 json!({"status":"revoked"})
             } else if self.deduplicate && used.contains(&identity) {
-                json!({"status":"duplicate"})
+                // Skip creating aliases, but never silently accept an old staged copy.
+                if let Some(dest) = &dest
+                    && staged_entry_exists(dest)?
+                    && let Err(e) = verify_existing(&root, dest, format, &key)
+                {
+                    json!({"status":"stage_failed","error":format!("{e:#}")})
+                } else {
+                    json!({"status":"duplicate"})
+                }
             } else if let Some(path) = source {
                 let mut row = if !self.search.is_empty() {
                     // Staging may change the filesystem between SKUs.

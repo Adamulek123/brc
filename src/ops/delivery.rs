@@ -150,13 +150,17 @@ impl Delivery<'_> {
                 )?;
             }
         } else {
-            self.collect(
-                input
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .context("expected UTF-8 input name")?,
-                report,
-            )?;
+            // A single file uses the project as its root. Keep the supplied
+            // path for external CLI inputs instead of exposing a resolved path.
+            let root = std::env::current_dir()?.canonicalize()?;
+            let name = input
+                .canonicalize()?
+                .strip_prefix(root)
+                .unwrap_or(input)
+                .to_str()
+                .context("expected UTF-8 input path")?
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            self.collect(&name, report)?;
         }
         let manifest = self.out.join("handoff.json");
         report["delivery"] = json!({"directory":self.out,"manifest":manifest,"files":self.copies.len(),
@@ -214,6 +218,22 @@ impl Delivery<'_> {
     }
 }
 
+fn cleanup(out: &Path, files: &[PathBuf], mut failure: anyhow::Error) -> anyhow::Error {
+    for path in files {
+        if let Err(e) = fs::remove_file(path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            failure = failure.context(format!("cleanup failed for {}: {e}", path.display()));
+        }
+    }
+    if let Err(e) = fs::remove_dir(out)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        failure = failure.context(format!("cleanup failed for {}: {e}", out.display()));
+    }
+    failure
+}
+
 pub(super) fn publish(job: &Job, report: &mut Value) -> Result<()> {
     let Some(out) = &job.out else { return Ok(()) };
     if job.plan
@@ -232,11 +252,32 @@ pub(super) fn publish(job: &Job, report: &mut Value) -> Result<()> {
         copies: BTreeMap::new(),
     };
     if let Err(e) = delivery.finish(&job.input, report, job.compact_reply) {
-        for path in &delivery.files {
-            let _ = fs::remove_file(path);
-        }
-        let _ = fs::remove_dir(out);
-        return Err(e).context("export failed, retain the original run evidence");
+        return Err(cleanup(out, &delivery.files, e))
+            .context("export failed, retain the original run evidence");
     }
+    Ok(())
+}
+
+#[test]
+fn cleanup_reports_residual_paths_and_preserves_the_export_error() -> Result<()> {
+    let out = crate::reserve_run(&std::env::temp_dir(), line!() as u128)?;
+    let blocked = out.join("blocked.glb");
+    let removable = out.join("removable.glb");
+    // A directory in a file's place makes remove_file fail on every platform.
+    fs::create_dir(&blocked)?;
+    fs::write(&removable, b"partial")?;
+    let err = cleanup(
+        &out,
+        &[blocked.clone(), removable.clone()],
+        anyhow::anyhow!("manifest write failed"),
+    );
+    let message = format!("{err:#}");
+    assert!(message.contains("manifest write failed"));
+    for path in [&blocked, &out] {
+        assert!(message.contains(&format!("cleanup failed for {}:", path.display())));
+    }
+    assert!(!removable.try_exists()?);
+    fs::remove_dir(blocked)?;
+    fs::remove_dir(out)?;
     Ok(())
 }
