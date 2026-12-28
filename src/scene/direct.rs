@@ -13,7 +13,9 @@ pub(super) mod surface;
 mod texture_png;
 mod tint;
 use super::{Group, Object, Stage, Tile};
-use crate::automation::glb::{valid_image_uri, valid_indices, valid_uv, validate_accessors};
+use crate::automation::glb::{
+    known_layer, valid_image_uri, valid_indices, valid_uv, validate_accessors,
+};
 use anyhow::{Context, Result, bail, ensure};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use layers::{Layers, Map, Sample, texture};
@@ -995,7 +997,7 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         // A variant set does not affect the default material bindings.
         // Validate the extensions on each selected material below as well.
         ensure!(
-            layers::known(ext)
+            known_layer(ext)
                 || matches!(ext, "KHR_materials_variants" | "KHR_materials_iridescence"),
             "unsupported extension {ext}"
         );
@@ -1105,7 +1107,7 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                     ids.insert(key, i);
                     for (key, value) in mat.extensions().into_iter().flatten() {
                         ensure!(
-                            layers::known(key) && value.is_object(),
+                            known_layer(key) && value.is_object(),
                             "unsupported material extension {key}"
                         );
                         if !audit.contains(key) {
