@@ -150,13 +150,17 @@ impl Delivery<'_> {
                 )?;
             }
         } else {
-            self.collect(
-                input
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .context("expected UTF-8 input name")?,
-                report,
-            )?;
+            // A single file uses the project as its root. Keep the supplied
+            // path for external CLI inputs instead of exposing a resolved path.
+            let root = std::env::current_dir()?.canonicalize()?;
+            let name = input
+                .canonicalize()?
+                .strip_prefix(root)
+                .unwrap_or(input)
+                .to_str()
+                .context("expected UTF-8 input path")?
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            self.collect(&name, report)?;
         }
         let manifest = self.out.join("handoff.json");
         let mut file = self.create(&manifest)?;
