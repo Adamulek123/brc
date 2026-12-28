@@ -206,6 +206,14 @@ fn staged_entry_exists(dest: &Path) -> std::io::Result<bool> {
     }
 }
 
+fn verify_existing(root: &Path, dest: &Path, format: Format, key: &str) -> Result<()> {
+    ensure!(
+        dest.canonicalize()? == dest && inspect(root, dest, format, key)?["status"] == "ok",
+        "existing destination does not match"
+    );
+    Ok(())
+}
+
 fn stage(
     root: &Path,
     dest: &Path,
@@ -221,10 +229,7 @@ fn stage(
     {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-            ensure!(
-                dest.canonicalize()? == dest && inspect(root, dest, format, key)?["status"] == "ok",
-                "existing destination does not match"
-            );
+            verify_existing(root, dest, format, key)?;
             return Ok("verified_existing");
         }
         Err(e) => return Err(e.into()),
@@ -430,7 +435,15 @@ impl Options {
             } else if revoked.contains(&key) {
                 json!({"status":"revoked"})
             } else if self.deduplicate && used.contains(&identity) {
-                json!({"status":"duplicate"})
+                // Skip creating aliases, but never silently accept an old staged copy.
+                if let Some(dest) = &dest
+                    && staged_entry_exists(dest)?
+                    && let Err(e) = verify_existing(&root, dest, format, &key)
+                {
+                    json!({"status":"stage_failed","error":format!("{e:#}")})
+                } else {
+                    json!({"status":"duplicate"})
+                }
             } else if let Some(path) = source {
                 let mut row = if !self.search.is_empty() {
                     // Staging may change the filesystem between SKUs.
