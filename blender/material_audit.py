@@ -48,14 +48,29 @@ def check_static_export(objects, meshes, materials, issues):
     # this before any recoverable animation or material incompatibility.
     if any(issue["code"] == "unsupported_object" for issue in issues):
         raise ValueError("Static GLB requires realized mesh objects without hair, volumes or strokes")
-    for obj in meshes:
+
+    def drives_transform(child, driver):
+        return child.parent_type in {"VERTEX", "VERTEX_3"} or (
+            driver.type == "CURVE" and driver.data.use_path
+        )
+
+    def check_modifiers(obj, *, exported):
         for modifier in obj.modifiers:
             # to_mesh() reads the viewport and cannot include unrealized
             # instances. A module built from the same mesh would lose them too.
             if modifier.show_render != modifier.show_viewport:
                 raise ValueError(f"Static GLB requires matching render and viewport modifiers on {obj.name}")
-            if modifier.show_viewport and modifier.type == "NODES":
+            if exported and modifier.show_viewport and modifier.type == "NODES":
                 raise ValueError(f"Static GLB requires realizing instances and applying Geometry Nodes on {obj.name}")
+
+    for obj in meshes:
+        check_modifiers(obj, exported=True)
+        # A hidden parent's evaluated geometry can move a visible descendant.
+        child = obj
+        while driver := child.parent:
+            if drives_transform(child, driver):
+                check_modifiers(driver, exported=False)
+            child = driver
 
     # Inspect potentially animated visibility before using the saved frame's
     # filtered set. Hidden geometry can become visible later in the timeline.
@@ -75,8 +90,6 @@ def check_static_export(objects, meshes, materials, issues):
         ):
             raise StaticExportError(f"Static GLB requires applied static geometry on {obj.name}")
         for modifier in obj.modifiers:
-            if modifier.show_render != modifier.show_viewport:
-                raise StaticExportError(f"Static GLB requires matching render and viewport modifiers on {obj.name}")
             if not modifier.show_viewport:
                 continue
             # A static-looking mesh can be driven by another object, e.g.
@@ -96,10 +109,8 @@ def check_static_export(objects, meshes, materials, issues):
                 raise StaticExportError(f"Static GLB requires applied constraints on {parent.name}")
             if parent.rigid_body or parent.type == "ARMATURE":
                 raise StaticExportError(f"Static GLB cannot export a dynamic parent on {obj.name}")
-            # A hidden parent's evaluated geometry can drive the child's transform.
             driver = parent.parent
-            if driver and (parent.parent_type in {"VERTEX", "VERTEX_3"}
-                           or (driver.type == "CURVE" and driver.data.use_path)):
+            if driver and drives_transform(parent, driver):
                 check_geometry(driver)
             elif driver and driver.type == "CURVE":
                 # The path itself can be keyed off at the saved frame.

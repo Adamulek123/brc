@@ -314,6 +314,21 @@ def make(root):
     anchor.parent_vertices = (0, 1, 2)
     anchor.parent_type = "VERTEX"
     save("fixed-vertex")
+    # A hidden vertex parent can move the child relative to another mesh.
+    displacement = plane.modifiers.new("Render displacement", "DISPLACE")
+    displacement.direction = "Z"
+    displacement.strength = 16
+    displacement.show_viewport = False
+    bpy.ops.mesh.primitive_cube_add(location=(4, 0, 0))
+    other = bpy.context.object
+    save("vertex-render")
+    other.keyframe_insert("location", frame=1)
+    save("vertex-render-animated")
+    bpy.data.objects.remove(other, do_unlink=True)
+    anchor.parent_type = "OBJECT"
+    save("object-render")
+    anchor.parent_type = "VERTEX"
+    plane.modifiers.remove(displacement)
     wave = plane.modifiers.new("Timed", "WAVE")
     save("vertex-wave")
     anchor.parent_type = "OBJECT"
@@ -521,9 +536,12 @@ def test(binary, rig, stress_seed):
         for name, message in (
             ("hair", "realized mesh objects"), ("instance", "realized mesh objects"),
             ("render-array", "matching render and viewport"), ("unrealized", "Geometry Nodes"),
+            ("vertex-render", "matching render and viewport modifiers on Plane"),
+            ("vertex-render-animated", "matching render and viewport modifiers on Plane"),
         ):
             error = run("optimize", name + ".blend", code=2)
             assert message in error["error"], error
+        assert run("optimize", "object-render.blend")["selected"]["glb"]
         for name, blocker in (("many-materials", "animation"), ("many-with-rig", "rig")):
             exhausted = run("optimize", name + ".blend", "--fast", code=1)
             assert exhausted["selected"] is None and exhausted["format"] == "module"
