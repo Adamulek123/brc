@@ -249,7 +249,22 @@ def check_inspect_hints(root, ask):
     assert report["cost_drivers"]["largest_image"]["image"] == 0
     doc["scene"] = 1
     check(None, "missing_normals", "emission")
+
+    # A strip still binds its image even though it contributes no triangles.
+    primitives = doc["meshes"][0]["primitives"]
+    primitives[0]["mode"] = 5
+    inactive = check(None, "missing_normals", "emission")
+    assert inactive["cost_drivers"]["largest_image"] is None
     doc["scene"] = 0
+    strip = check(None, "unsupported_topology")
+    assert strip["triangles"] == 0
+    assert strip["cost_drivers"]["largest_image"] == report["cost_drivers"]["largest_image"]
+    primitives.append({"attributes": attrs})
+    mixed = check(None, "unsupported_topology")
+    assert mixed["triangles"] == 4
+    assert mixed["cost_drivers"]["largest_image"] == report["cost_drivers"]["largest_image"]
+    primitives.pop()
+    del primitives[0]["mode"]
 
     mat.update(alphaMode="BLEND", emissiveTexture={"index": 0})
     check("glb")

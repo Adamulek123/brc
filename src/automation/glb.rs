@@ -609,6 +609,19 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
         for p in mesh.primitives() {
             let pi = p.index();
             report.primitives += 1;
+            // Active image costs apply even when geometry inspection skips the topology.
+            let bindings = p.material().index().map(|index| {
+                let bindings = materials.entry(index).or_insert_with(|| {
+                    let mut bindings = Bindings::default();
+                    texcoords(&builder.doc["materials"][index], &mut bindings);
+                    bindings
+                });
+                if active && !bindings.checked {
+                    report.hints.material(&doc, p.material(), bindings);
+                    bindings.checked = true;
+                }
+                bindings
+            });
             if p.mode() != gltf::mesh::Mode::Triangles {
                 report.repair_blocked = true;
                 report.add("unsupported_topology", 1);
@@ -629,16 +642,7 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
             let g = read_geometry(&p, bin, &mut report)?;
             let obj = &builder.doc["meshes"][mi]["primitives"][pi];
             let mut textured = false;
-            if let Some(index) = p.material().index() {
-                let bindings = materials.entry(index).or_insert_with(|| {
-                    let mut bindings = Bindings::default();
-                    texcoords(&builder.doc["materials"][index], &mut bindings);
-                    bindings
-                });
-                if active && !bindings.checked {
-                    report.hints.material(&doc, p.material(), bindings);
-                    bindings.checked = true;
-                }
+            if let Some(bindings) = bindings {
                 textured = !bindings.textures.is_empty();
                 for &set in &bindings.sets {
                     let Some(uv) = p.get(&Semantic::TexCoords(set)) else {
