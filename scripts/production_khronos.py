@@ -6,9 +6,10 @@ import json
 import re
 import struct
 import tempfile
-import urllib.request
 from functools import partial
 from pathlib import Path
+
+from pinned_download import open_pinned
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "assets/production/khronos.json"
@@ -110,7 +111,7 @@ def matches(raw, record):
 
 
 def download(url, pin):
-    with urllib.request.urlopen(url, timeout=90) as response:
+    with open_pinned(url, timeout=90) as response:
         raw = response.read(pin["bytes"] + 1)
     check(matches(raw, pin), f"Source mismatch at {url}")
     return raw

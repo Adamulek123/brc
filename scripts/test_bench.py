@@ -18,6 +18,7 @@ import bench_drafts as drafts
 import bench_mobile as mobile
 import bench_visual_pair as pair
 import holdout
+import production_khronos as khronos
 import score_holdout as scorer
 
 
@@ -118,6 +119,17 @@ class MobileSourceTests(unittest.TestCase):
         self.assertTrue(busy.closed)
         url = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/rev/Models/Box/glTF-Binary/Box.glb"
         self.assertEqual(self.urlopen.call_args_list, [call(url, timeout=60)] * 2)
+        self.sleep.assert_called_once_with(1)
+
+    def test_production_component(self):
+        pin = dict(self.row, bytes=3)
+        busy = HTTPError("url", 503, "busy", {}, io.BytesIO())
+        self.urlopen.side_effect = [busy, io.BytesIO(b"glb"), io.BytesIO(b"bad")]
+        self.assertEqual(khronos.download("url", pin), b"glb")
+        self.assertTrue(busy.closed)
+        with self.assertRaisesRegex(ValueError, "Source mismatch"):
+            khronos.download("url", pin)
+        self.assertEqual(self.urlopen.call_args_list, [call("url", timeout=90)] * 3)
         self.sleep.assert_called_once_with(1)
 
     def test_http_failure(self):
