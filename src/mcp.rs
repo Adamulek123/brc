@@ -106,7 +106,7 @@ fn tools() -> Value {
         let mut schema=match op{
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
-                "properties":{"input":{"type":"string","description":"Relative GLB path, or a trusted .blend for format glb"},
+                "properties":{"input":{"type":"string","description":"Relative GLB path, or a trusted .blend for format glb or auto"},
                     "format":fit::format_schema(),
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
                     "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
@@ -220,10 +220,12 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                     .and_then(Value::as_str)
                     .context("missing input")?,
             );
-            let blend = args.get("format").and_then(Value::as_str) == Some("glb")
-                && input
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("blend"));
+            let blend = matches!(
+                args.get("format").and_then(Value::as_str),
+                Some("glb" | "auto")
+            ) && input
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("blend"));
             local(root, input, if blend { "blend" } else { "glb" })?;
             if let Some(path) = args.get("reference") {
                 local(

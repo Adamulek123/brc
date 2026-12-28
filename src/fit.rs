@@ -5,11 +5,13 @@ use serde_json::{Value, json};
 
 pub(super) const STEPS: [usize; 4] = [1500, 6000, 10000, 16000];
 
-#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase", try_from = "String")]
 pub(super) enum Format {
+    #[default]
     Module,
     Glb,
+    Auto,
 }
 
 // Match the CLI and the string-only JSON schema. Serde's default enum
@@ -23,8 +25,8 @@ impl TryFrom<String> for Format {
 }
 
 pub(super) fn format_schema() -> Value {
-    json!({"type":"string","enum":["module","glb"],"default":"module",
-        "description":"Choose a Roblox module or a self-contained GLB for manual import of opaque static props."})
+    json!({"type":"string","enum":["module","glb","auto"],"default":"module",
+        "description":"auto prefers an opaque static GLB and reports format_reason for a module fallback. glb requires static export. A .blend fit captures only the saved frame."})
 }
 
 #[derive(Clone, clap::Args, Deserialize, Serialize)]
@@ -32,7 +34,7 @@ pub(super) fn format_schema() -> Value {
 pub(super) struct Fit {
     /// Static GLB or a Blender scene evaluated at its saved frame.
     pub input: PathBuf,
-    /// Output a Roblox module (default) or an opaque static GLB for manual import.
+    /// Output a Roblox module (default), require a static GLB, or prefer one with auto.
     #[arg(long)]
     #[serde(
         default,
@@ -236,7 +238,11 @@ impl Fit {
     ) -> Result<Value> {
         let direct = self.validate()?;
         // Recovery captures an in-memory packet. Its retry carries the requested format.
-        let export_glb = self.format == Some(Format::Glb) && !probe;
+        let format = if probe {
+            Format::Module
+        } else {
+            self.format.unwrap_or_default()
+        };
         if let Some(path) = &self.reference {
             agent::reference(path)?;
         }
@@ -314,7 +320,7 @@ impl Fit {
                         module_only: true,
                         resource_limits: Some(step_limits.clone()),
                         fit_coverage: self.coverage_control,
-                        fit_glb: export_glb,
+                        fit_format: format,
                         fit_adaptive: self.adaptive,
                         fit_bake_normals: self.bake_normals && retry == 0,
                         fit_search: true,
@@ -328,8 +334,11 @@ impl Fit {
             "visual":if self.coverage_control {"coverage_control"} else if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
             "reference":self.reference,"gate_passed":null,"resource_passed":null,
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
-        if self.format == Some(Format::Glb) {
-            report["format"] = json!("glb");
+        if format != Format::Module {
+            report["format"] = json!(format);
+        }
+        if format == Format::Auto {
+            report["requested_format"] = json!("auto");
         }
         if self.multi_angle {
             report["multi_angle"] = scene::angles::policy();

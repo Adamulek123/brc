@@ -1,4 +1,4 @@
-"""Exercise opt-in static GLB export through the CLI, JSON worker and MCP."""
+"""Exercise automatic and explicit static output through the CLI, JSON worker and MCP."""
 
 import base64
 import hashlib
@@ -6,6 +6,7 @@ import io
 import json
 import math
 import struct
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -178,13 +179,14 @@ def check(exe, work):
     blend = run("optimize", "saved.blend", *flags, "--plan")
     assert blend["optimization"]["layout"] == "blender"
     run("optimize", "assets", *flags, "--plan", code=2)
+    run("optimize", "assets", *target, "--format", "auto", "--plan", code=2)
     run(*export, "--profile", "standard", code=2)
     run(*export, "--format", "glb", code=2)
 
     with mcp_server(exe, work) as rpc, text_worker(exe, work) as worker:
         tools = rpc("tools/list")["tools"]
         schema = next(t["inputSchema"] for t in tools if t["name"] == "brc_optimize")
-        assert "glb" in schema["properties"]["format"]["enum"]
+        assert set(schema["properties"]["format"]["enum"]) == {"glb", "auto", "module"}
 
         def mcp(code=0, **changes):
             call = rpc("tools/call", {"name": "brc_optimize", "arguments": dict(opts, **changes)})
@@ -196,6 +198,9 @@ def check(exe, work):
         mcp(2, format="invalid")
         mcp(2, format={"glb": None})
         assert mcp(plan=True)["decision"]["status"] == "planned"
+        pending = mcp(plan=True, input="saved.blend", format="auto")
+        assert pending["format"] == "auto" and "format_reason" not in pending
+        assert pending["plan"]["route"] == "blender"
         for invalid in (
             {"format": "invalid"},
             {"format": None},
@@ -219,7 +224,15 @@ def check(exe, work):
         source_doc, source_bin = chunks(source)
         (work / "wrapped.glb").write_bytes(encode_glb(dict(source_doc, scene=2**32), source_bin))
         ask(worker, dict(req, input="wrapped.glb"), 2)
+        ask(worker, dict(req, input="wrapped.glb", format="auto"), 2)
+        run("optimize", "wrapped.glb", code=2)
         ask(worker, {"op": "inspect", "input": "wrapped.glb"}, 2)
+        # Neither format can safely choose which scene the developer meant.
+        ambiguous = dict(source_doc, scenes=[*source_doc["scenes"], {"nodes": []}])
+        ambiguous.pop("scene", None)
+        (work / "ambiguous.glb").write_bytes(encode_glb(ambiguous, source_bin))
+        for fmt in ("glb", "auto"):
+            ask(worker, dict(req, input="ambiguous.glb", format=fmt), 2, error="multiple scenes")
 
         for name, hints in [
             ("alpha.glb", ("alpha", "transparen", "opaque")),
@@ -359,15 +372,49 @@ def check(exe, work):
         result = mcp()
         assert result["decision"]["status"] == "passed"
         assert artifact(result) == data
+        bare = json.loads(subprocess.check_output([exe, "optimize", opts["input"]], cwd=work))
+        for automatic in (
+            bare,
+            run("optimize", opts["input"]),
+            ask(worker, dict(req, format="auto")),
+            mcp(format="auto"),
+        ):
+            assert automatic["requested_format"] == "auto" and automatic["format"] == "glb"
+            assert "format_reason" not in automatic and artifact(automatic) == data
+        assert artifact(run("optimize", opts["input"], "--format", "glb")) == data
+        assert artifact(run("optimize", "opaque-rgb.glb"), rgb) == data
         assert list(work.rglob("*.rbxmx")) == [module]
+        explicit = run("optimize", opts["input"], "--format", "module")
+        assert (work / explicit["selected"]["module"]).read_bytes() == module.read_bytes()
+        # Inspect source opacity before 0.9999 rounds up to 255 in the atlas.
+        glbs = set(work.rglob("Scene.glb"))
+        for name in ("alpha.glb", "almost.glb", "glow.glb"):
+            plain = run("optimize", name, "--format", "module")
+            for fallback in (run("optimize", name, "--brief"), mcp(input=name, format="auto")):
+                row = fallback["selected"]
+                assert fallback["format"] == "module" and "opaque" in fallback["format_reason"]
+                assert "glb" not in row and row["actual"] == plain["selected"]["actual"]
+                path = work / row["module"]
+                assert path.read_bytes() == (work / plain["selected"]["module"]).read_bytes()
+                manifest = json.loads(path.with_name("manifest.json").read_bytes())
+                assert manifest["format_reason"] == fallback["format_reason"]
+        assert set(work.rglob("Scene.glb")) == glbs
         legacy = ask(worker, dict(base, op="optimize"))["selected"]
         assert "glb" not in legacy
         assert (work / legacy["module"]).read_bytes() == module.read_bytes()
-        mixed = ask(worker, [dict(fit, format=fmt) for fmt in ("glb", "module", "glb")])
+        mixed = ask(worker, [dict(fit, format=fmt) for fmt in ("glb", "module", "auto")])
         outputs = [row["result"]["selected"] for row in mixed["fits"]]
         assert (work / outputs[0]["glb"]).read_bytes() == (work / outputs[2]["glb"]).read_bytes()
         assert "glb" not in outputs[1] and (work / outputs[1]["module"]).is_file()
         assert outputs[0]["actual"] == outputs[1]["actual"] == outputs[2]["actual"]
+        # Reuse a single decoded source across both formats and a strict error.
+        jobs = [dict(fit, format=fmt, input="alpha.glb") for fmt in ("auto", "module", "glb", "auto")]
+        mixed = ask(worker, jobs, 2)["fits"]
+        assert [row["exit"] for row in mixed] == [0, 0, 2, 0]
+        assert "format_reason" not in mixed[1]["result"]
+        assert mixed[0]["result"]["format_reason"] == mixed[3]["result"]["format_reason"]
+        assert len({(work / row["result"]["selected"]["module"]).read_bytes()
+                    for row in mixed if row["exit"] == 0}) == 1
 
         # Distinct sidedness keeps the two triangles in separate mesh pieces.
         pair = work / "pair.glb"

@@ -185,8 +185,72 @@ pub(super) struct Export {
     pub basis: Option<[[f32; 4]; 4]>,
 }
 
+// One choice per fit, including packet refits. Only explicit feature
+// incompatibilities select a module. Import, validation and I/O errors propagate.
+#[derive(Default)]
+pub(super) struct Delivery {
+    requested: Format,
+    pub reason: Option<String>,
+}
+
+impl Delivery {
+    pub fn glb(&self) -> bool {
+        self.requested != Format::Module && self.reason.is_none()
+    }
+
+    pub fn incompatible(&mut self, reason: String) -> Result<()> {
+        ensure!(self.requested == Format::Auto, "{reason}");
+        self.reason = Some(reason);
+        Ok(())
+    }
+
+    pub fn check_stage(
+        &mut self,
+        stage: &Stage,
+        atlas: &[u8],
+        direct: bool,
+        static_fit: bool,
+    ) -> Result<()> {
+        ensure!(
+            direct
+                || stage
+                    .meters_per_unit
+                    .is_some_and(|s| s.is_finite() && s > 0.),
+            "missing static GLB audit from Blender, update the Blender bridge shipped with brc"
+        );
+        if !static_fit
+            || stage.particles.iter().any(|p| !p.is_empty())
+            || stage.bones.as_object().is_some_and(|b| !b.is_empty())
+            || !stage.colliders.is_empty()
+            || !stage.obstacles.is_empty()
+            || !stage.probes.is_empty()
+        {
+            return self.incompatible("GLB export requires a single static pose without rigs, simulation, colliders or probes. This fit contains only the saved frame.".into());
+        }
+        // A transmission proxy can look opaque after fitting. Check both the
+        // original diagnostics and the final alpha and emission channels.
+        if stage.issues.iter().any(|issue| {
+            matches!(
+                issue["channel"].as_str(),
+                Some("Transmission Weight" | "Diffuse Transmission")
+            )
+        }) || stage.tiles.iter().any(|tile| {
+            let [x, y, w] = tile.rect;
+            (y..y + tile.height()).any(|v| {
+                atlas[(v * stage.size + x) * 10..(v * stage.size + x + w) * 10]
+                    .chunks_exact(10)
+                    .any(|p| p[3] != 255 || p[9] != 0)
+            })
+        }) {
+            return self.incompatible("GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Scratch {
+    pub delivery: Delivery,
     pub glb: Option<Export>,
     pub packed: Option<String>,
     pub control: Option<(Value, Vec<u8>)>,
@@ -268,15 +332,23 @@ pub(crate) fn fit_profiles(
     let mut stages = std::collections::BTreeMap::new();
     let mut batch_ms = 0;
     let mut digest = None;
-    let export = jobs.iter().any(|j| j.fit_glb);
+    // The optional first control doesn't request a deliverable.
+    let requested = jobs.last().context("missing fit jobs")?.fit_format;
+    let scratch = &mut group.scratch;
+    scratch.delivery = Delivery {
+        requested,
+        reason: None,
+    };
     let source = if jobs[0].direct_glb {
         if group.source.is_none() {
             group.source = Some(direct::decode(input, 512).context(
                 "static GLB import failed, try Blender evaluation with --input or save as .blend",
             )?);
         }
-        if export {
-            group.source.as_ref().unwrap().scene.check_export()?;
+        if scratch.delivery.glb()
+            && let Some(reason) = group.source.as_ref().unwrap().scene.check_export()?
+        {
+            scratch.delivery.incompatible(reason)?;
         }
         group.source.as_ref()
     } else {
@@ -289,7 +361,7 @@ pub(crate) fn fit_profiles(
                 input: job.input.clone(),
                 atlas_size: job.atlas_size,
                 fit_search: true,
-                fit_glb: export,
+                fit_format: requested,
                 module_only: true,
                 name: Some(format!("{}-extract", job.name.as_ref().unwrap())),
                 ..Default::default()
@@ -303,6 +375,17 @@ pub(crate) fn fit_profiles(
         );
         digest = Some(before);
         batch_ms = batch.ms;
+        if requested == Format::Auto {
+            // Read the shared audit once, including when every atlas was too small.
+            let reason = fs::read_to_string(batch.jobs[0].2.join("stage/glb-blocker")).context(
+                "missing automatic GLB audit, update the Blender bridge shipped with brc",
+            )?;
+            if !reason.is_empty() {
+                scratch.delivery.incompatible(format!(
+                    "{reason}. A module fit captures only the saved Blender frame."
+                ))?;
+            }
+        }
         for (job, _, dir) in batch.jobs {
             stages.insert(job.atlas_size.unwrap(), dir.join("stage"));
         }
@@ -313,7 +396,6 @@ pub(crate) fn fit_profiles(
     let mut candidates = vec![];
     let mut selected = Value::Null;
     let mut eligible = false;
-    let scratch = &mut group.scratch;
     scratch.automatic = jobs[0].fit_baseline;
     let auto = report.get("optimization").is_some();
     let multi_angle = report.get("multi_angle").is_some();
@@ -364,7 +446,7 @@ pub(crate) fn fit_profiles(
         // A passing refit must compete with the first ordinary winner. Defer
         // writing either module until both searches have finished.
         let comparing = refining || held.is_some();
-        if comparing && !export {
+        if comparing {
             scratch.packed = Some(String::new());
         }
         let mut result = if baseline && let Some((saved, png)) = &scratch.control {
@@ -402,18 +484,17 @@ pub(crate) fn fit_profiles(
             report["control"] = result;
             continue;
         }
-        let deferred = if export {
-            scratch.glb.take().map(refine::Output::Glb)
-        } else if comparing {
-            scratch
-                .packed
-                .take()
-                .filter(|data| !data.is_empty())
-                .map(refine::Output::Packet)
-        } else {
-            None
-        }
-        .map(|data| (data, result.clone()));
+        let packet = comparing.then(|| scratch.packed.take()).flatten();
+        let deferred = scratch
+            .glb
+            .take()
+            .map(refine::Output::Glb)
+            .or_else(|| {
+                packet
+                    .filter(|data| !data.is_empty())
+                    .map(refine::Output::Packet)
+            })
+            .map(|data| (data, result.clone()));
         eligible |= result["resources"]["passed"] == true;
         if auto {
             let issues = result["issues"]
@@ -493,7 +574,7 @@ pub(crate) fn fit_profiles(
                 row[key] = value.take();
             }
         }
-        if !export {
+        if !scratch.delivery.glb() {
             row["module"] = result["game_module"].take();
         }
         row["evidence"] = result["evidence"].take();
@@ -562,6 +643,17 @@ pub(crate) fn fit_profiles(
     report["resource_passed"] = eligible.into();
     if eligible && reference.is_some() {
         report["gate_passed"] = (!selected.is_null()).into();
+    }
+    if requested == Format::Auto {
+        // A held packet refit can win even if a later candidate was blocked.
+        if let Some(reason) = &scratch.delivery.reason
+            && !selected["glb"].is_string()
+        {
+            report["format"] = json!("module");
+            report["format_reason"] = json!(reason);
+        } else {
+            report["format"] = json!("glb");
+        }
     }
     report["selected"] = selected;
     report["candidates"] = Value::Array(candidates);

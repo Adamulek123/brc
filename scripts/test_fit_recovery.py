@@ -82,6 +82,9 @@ def check(exe, root):
     denied = run("-", request={"fit": dict(probe, format="glb")}, code=1)
     replay = denied["recovery"]["retry"]
     assert replay["fit"]["format"] == "glb" and not list(root.rglob("Scene.glb"))
+    auto = run("-", request={"fit": dict(probe, format="auto")}, code=1)
+    assert auto["format"] == "glb" and auto["recovery"]["retry"] == replay
+    assert not list(root.rglob("Scene.glb")) and set(root.rglob("*.rbxmx")) == before
     winner = run("-", request=replay)["selected"]
     assert winner["actual"] == best["actual"] and "module" not in winner
     run("verify", winner["glb"], "--sha256", winner["glb_sha256"])

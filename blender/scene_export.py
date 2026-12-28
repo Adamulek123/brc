@@ -12,12 +12,30 @@ import numpy as np
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).parent))
-from material_audit import audit, audit_issues, check_static_export, source_blockers
+from material_audit import (
+    StaticExportError,
+    audit,
+    audit_issues,
+    check_static_export,
+    source_blockers,
+)
 from scene_dynamics import (
-    bone_key, cloth, collider_sample, collider_tracks, matrix, skin, verify_skin,
+    bone_key,
+    cloth,
+    collider_sample,
+    collider_tracks,
+    matrix,
+    skin,
+    verify_skin,
 )
 from scene_lamps import finish_lamps, sample_lamp
-from scene_materials import ProfileImages, atlas, full_atlas_tiles, simplify_material, surface
+from scene_materials import (
+    ProfileImages,
+    atlas,
+    full_atlas_tiles,
+    simplify_material,
+    surface,
+)
 
 BASIS = Matrix.Rotation(math.radians(18), 4, "X") @ Matrix.Rotation(
     math.radians(-28), 4, "Z"
@@ -294,6 +312,7 @@ def export(
     profiles=(),
     fit_search=False,
     fit_glb=False,
+    prefer_glb=False,
 ):
     targets = [(out, side), *profiles]
     scene = load(path, clip)
@@ -343,8 +362,14 @@ def export(
             issues.append(
                 {"code": "unsupported_object", "object": o.name, "kind": o.type}
             )
+    glb_blocker = None
     if fit_glb:
-        check_static_export(bpy.context.view_layer.objects, meshes, materials, issues)
+        try:
+            check_static_export(bpy.context.view_layer.objects, meshes, materials, issues)
+        except StaticExportError as error:
+            if not prefer_glb:
+                raise ValueError(str(error)) from None
+            glb_blocker = str(error)
     mat_ids = {m: i for i, m in enumerate(materials)}
     bounds = {}
     if combined or fit:
@@ -534,6 +559,24 @@ def export(
     # each target's atlas diagnostics, just as in an independent export.
     lamp_issues = []
     light_tracks = finish_lamps(lamps, float(scale), lamp_issues)
+    if prefer_glb:
+        # Match the stage checks even if no target atlas fits. A collider
+        # can be represented as a track or as a flag on the extracted mesh.
+        if not glb_blocker:
+            if bones:
+                glb_blocker = "Static GLB cannot include a rig"
+            elif obstacles or any(r.get("mesh_collider") for r, _ in tracks.values()):
+                glb_blocker = "Static GLB cannot include colliders"
+            elif samples or any(particles) or any(
+                r.get("skin") or r.get("cloth") for r, _ in tracks.values()
+            ):
+                glb_blocker = "Static GLB cannot include simulation, skinning or probes"
+            elif light_tracks:
+                glb_blocker = "Static GLB cannot include scene lights"
+        # An empty marker confirms the bridge performed the automatic audit.
+        (out / "glb-blocker").write_text(glb_blocker or "", encoding="utf8")
+    elif fit_glb and light_tracks:
+        lamp_issues.append({"code": "ignored_lights", "count": len(light_tracks)})
     if profiles:
         engine = scene.render.engine
         device, count = scene.cycles.device, scene.cycles.samples
@@ -575,7 +618,7 @@ def export(
             "particles": particles,
             "clips": [a.name for a in bpy.data.actions],
         }
-        if fit_glb:
+        if fit_glb and not glb_blocker:
             units = scene.unit_settings
             result["meters_per_unit"] = units.scale_length if units.system != "NONE" else 1.0
         (directory / "scene.brcstage").write_text(
@@ -608,7 +651,8 @@ def export_batch(path):
                 raise ValueError("Profiles must use one Blender evaluation")
             profiles.append((Path(dest), size))
         export(Path(source), Path(directory), frames, side, clip, profiles=profiles,
-               fit_search=requests.get("fit_search", False), fit_glb=requests.get("fit_glb", False))
+               fit_search=requests.get("fit_search", False), fit_glb=requests.get("fit_glb", False),
+               prefer_glb=requests.get("prefer_glb", False))
         return
     for source, directory, frames, side, clip in requests:
         export(Path(source), Path(directory), frames, side, clip)

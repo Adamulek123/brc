@@ -85,7 +85,7 @@ struct Args {
     fit_compact_uv: bool,
     #[arg(skip)]
     #[serde(skip)]
-    fit_glb: bool,
+    fit_format: fit::Format,
     #[arg(skip)]
     #[serde(skip)]
     fit_stage: Option<PathBuf>,

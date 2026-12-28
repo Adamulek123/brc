@@ -128,7 +128,8 @@ pub(super) enum Tool {
     Optimize {
         #[arg(value_name = "FILE.glb|FILE.blend|DIR")]
         input: PathBuf,
-        /// For one prop, choose a Roblox module (default) or an opaque static GLB.
+        /// A single file defaults to auto (GLB if eligible, otherwise module).
+        /// Explicit targets and profiles default to module. Directories support module only.
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<fit::Format>,
@@ -235,6 +236,7 @@ impl Tool {
                 Ok(result)
             }
             Self::Clean { days, apply } => clean(days, apply),
+            Self::Optimize { .. } => policy(&serde_json::to_value(self)?, true),
             _ => run(&serde_json::to_value(self)?),
         }
     }
@@ -291,6 +293,8 @@ pub(super) fn optimize_capabilities() -> Value {
         .collect();
     json!({"directory":project::capabilities(),"targets":targets,
         "format":fit::format_schema(),
+        "single_file_cli":{"command":"brc optimize FILE","format":"auto","profile":"standard",
+            "fallback":"roblox-mobile","with_target_or_profile":"module"},
         "glb":{"inputs":["glb","blend"],"scope":"one opaque static prop","output":"selected.glb","digest":"selected.glb_sha256","bytes":"selected.glb_bytes","packet_bytes":"equivalent BRC packet, not GLB size"},"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
         "recovery":fit::recovery::capabilities(),
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
@@ -350,7 +354,7 @@ struct Job {
     reference: Option<PathBuf>,
 }
 
-fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
+fn resolve_policy(job: &Job, allow_builtin: bool) -> Result<(Budget, Value)> {
     let path = Path::new("brc.json");
     let preset = job.target.as_deref().map(target_policy).transpose()?;
     let profile = preset
@@ -362,13 +366,19 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
     if let Some(target) = &job.target {
         ensure!(job.op == "optimize", "target requires optimize");
         ensure!(job.profile.is_none(), "target conflicts with profile");
-        let (_, fallback) = preset.as_ref().context("missing target")?;
         policy["target"] = json!(target);
+    }
+    // The standalone shortcut respects an existing standard profile, even
+    // when it is larger than the explicit mobile target's triangle ceiling.
+    if let Some(fallback) = preset
+        .map(|(_, budget)| budget)
+        .or(allow_builtin.then_some(STANDARD))
+    {
         // A broken link or unreadable project must not bypass the user's limits.
         match path.symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 policy["source"] = json!("builtin");
-                return Ok((*fallback, policy));
+                return Ok((fallback, policy));
             }
             Err(e) => return Err(e).context("check brc.json"),
             Ok(_) => policy["source"] = json!("brc.json"),
@@ -429,20 +439,27 @@ impl Job {
     }
 }
 
-fn policy(request: &Value) -> Result<Value> {
+fn policy(request: &Value, cli: bool) -> Result<Value> {
     ensure!(
         !request.as_object().unwrap().values().any(Value::is_null),
         "omit unused options instead of passing null"
     );
-    let job: Job = serde_json::from_value(request.clone())?;
+    let mut job: Job = serde_json::from_value(request.clone())?;
     let directory = job.op == "optimize" && job.input.is_dir();
+    // Keep named policies, directory builds and existing wire requests
+    // reproducible. --json on a positional command only changes the envelope.
+    let standalone =
+        !directory && job.op == "optimize" && job.target.is_none() && job.profile.is_none();
+    if cli && standalone {
+        job.format.get_or_insert(fit::Format::Auto);
+    }
     ensure!(
         job.format.is_none() || job.op == "optimize",
         "format requires optimize"
     );
     ensure!(
-        !directory || job.format != Some(fit::Format::Glb),
-        "GLB export requires a single .glb or .blend file"
+        !directory || job.format.unwrap_or_default() == fit::Format::Module,
+        "GLB or auto export requires a single .glb or .blend file"
     );
     ensure!(
         directory || job.combined.is_none(),
@@ -451,7 +468,10 @@ fn policy(request: &Value) -> Result<Value> {
     if directory && Path::new("brc.json").symlink_metadata().is_ok() {
         project::regular(Path::new("brc.json"))?;
     }
-    let (limits, policy) = resolve_policy(&job)?;
+    let (limits, policy) = resolve_policy(
+        &job,
+        standalone && (cli || job.format == Some(fit::Format::Auto)),
+    )?;
     let estimate = job.op == "estimate";
     ensure!(
         !estimate || !request.as_object().unwrap().contains_key("fast"),
@@ -502,7 +522,7 @@ pub(super) fn run(request: &Value) -> Result<Value> {
             );
             init()
         }
-        Some("optimize" | "estimate") => policy(request),
+        Some("optimize" | "estimate") => policy(request, false),
         _ => automation::run(request, None),
     }
 }

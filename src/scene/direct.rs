@@ -1605,7 +1605,8 @@ impl Scene {
         None
     }
 
-    pub(super) fn check_export(&self) -> Result<()> {
+    pub(super) fn check_export(&self) -> Result<Option<String>> {
+        // A module cannot reconstruct missing instances or disambiguate a scene.
         if let Some(reason) = self.export_blocker {
             anyhow::bail!("Static GLB cannot export {reason}. Supply a single static prop");
         }
@@ -1615,14 +1616,16 @@ impl Scene {
                     .as_ref()
                     .is_none_or(|p| !p.alpha.is_empty())
             });
-            ensure!(
-                m.layers.opaque(has_alpha)
-                    && (m.emission == Vec3::ZERO || m.layers.emissive_strength == 0.),
-                "GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission on {:?}",
-                m.name
-            );
+            if !m.layers.opaque(has_alpha)
+                || (m.emission != Vec3::ZERO && m.layers.emissive_strength != 0.)
+            {
+                return Ok(Some(format!(
+                    "GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission on {:?}",
+                    m.name
+                )));
+            }
         }
-        Ok(())
+        Ok(None)
     }
 
     // Two small models can share the worker pool. Check actual retained
