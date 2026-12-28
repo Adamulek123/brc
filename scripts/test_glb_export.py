@@ -352,6 +352,27 @@ def check(exe, work):
         assert "glb" not in outputs[1] and (work / outputs[1]["module"]).is_file()
         assert outputs[0]["actual"] == outputs[1]["actual"] == outputs[2]["actual"]
 
+        # Distinct sidedness keeps the two triangles in separate mesh pieces.
+        pair = work / "pair.glb"
+        fixture(pair)
+        doc, raw = chunks(pair.read_bytes())
+        doc["materials"] = [{"doubleSided": False}, {"doubleSided": True}]
+        prim = doc["meshes"][0]["primitives"][0]
+        doc["meshes"] = [{"primitives": [dict(prim, material=i)]} for i in range(2)]
+        doc["nodes"].append({"mesh": 1, "translation": [2, 0, 0]})
+        doc["scenes"][0]["nodes"].append(1)
+        pair.write_bytes(encode_glb(doc, raw))
+        result = run("optimize", pair.name, *flags, "--fast")["selected"]
+        assert run("verify", result["glb"])["mesh_parts"] == 2
+        doc, raw = chunks((work / result["glb"]).read_bytes())
+        extra = dict(doc, accessors=[*doc["accessors"], doc["accessors"][0]])
+        (work / "unused.glb").write_bytes(encode_glb(extra, raw))
+        run("verify", "unused.glb", code=2)
+        first, second = [m["primitives"][0] for m in doc["meshes"]]
+        second.update(attributes=first["attributes"], indices=first["indices"])
+        (work / "redirect.glb").write_bytes(encode_glb(doc, raw))
+        run("verify", "redirect.glb", code=2)
+
 
 if __name__ == "__main__":
     if not __debug__:

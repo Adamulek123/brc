@@ -155,7 +155,12 @@ fn check_png(data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn check_primitive(p: gltf::Primitive<'_>, bin: &[u8], textured: bool) -> Result<(usize, usize)> {
+fn check_primitive(
+    p: gltf::Primitive<'_>,
+    bin: &[u8],
+    textured: bool,
+    vertex_view: usize,
+) -> Result<(usize, usize)> {
     use glam::Vec3;
     use gltf::{
         Semantic,
@@ -183,7 +188,8 @@ fn check_primitive(p: gltf::Primitive<'_>, bin: &[u8], textured: bool) -> Result
     // Interleaved position + normal, with UVs for textures and tangents for normal maps.
     let stride = 24 + 8 * usize::from(textured) + 16 * usize::from(mapped);
     ensure!(
-        view.stride() == Some(stride)
+        view.index() == vertex_view
+            && view.stride() == Some(stride)
             && view.length() == n * stride
             && index.offset() == 0
             && elements.index() == view.index() + 1
@@ -392,9 +398,16 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
         );
         check_png(&bin[view.offset()..view.offset() + view.length()])?;
     }
-    let (mut vertices, mut triangles) = (0, 0);
-    for primitive in doc.meshes().flat_map(|m| m.primitives()) {
-        let (n, faces) = check_primitive(primitive, bin, maps != 0)?;
+    // The encoder appends one vertex/index pair per mesh after the images.
+    // Distinct views and attribute offsets make every accessor single-use.
+    ensure!(
+        doc.views().len() == maps + 2 * root.meshes.len(),
+        "unexpected GLB buffer view count"
+    );
+    let (mut vertices, mut triangles, mut accessors) = (0, 0, 0);
+    for (i, primitive) in doc.meshes().flat_map(|m| m.primitives()).enumerate() {
+        accessors += primitive.attributes().len() + 1;
+        let (n, faces) = check_primitive(primitive, bin, maps != 0, maps + 2 * i)?;
         vertices += n;
         triangles += faces;
         ensure!(
@@ -402,6 +415,7 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
             "GLB geometry exceeds inspection limits"
         );
     }
+    ensure!(accessors == root.accessors.len(), "unused GLB accessor");
     let digest = hash(&bytes);
     Ok(
         json!({"op":"verify","glb_sha256":digest,"glb_bytes":bytes.len(),
