@@ -172,6 +172,22 @@ impl Delivery<'_> {
     }
 }
 
+fn cleanup(out: &Path, files: &[PathBuf], mut failure: anyhow::Error) -> anyhow::Error {
+    for path in files {
+        if let Err(e) = fs::remove_file(path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            failure = failure.context(format!("cleanup failed for {}: {e}", path.display()));
+        }
+    }
+    if let Err(e) = fs::remove_dir(out)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        failure = failure.context(format!("cleanup failed for {}: {e}", out.display()));
+    }
+    failure
+}
+
 pub(super) fn publish(job: &Job, report: &mut Value) -> Result<()> {
     let Some(out) = &job.out else { return Ok(()) };
     if job.plan
@@ -192,12 +208,33 @@ pub(super) fn publish(job: &Job, report: &mut Value) -> Result<()> {
     match delivery.finish(&job.input, report) {
         Ok(info) => report["delivery"] = info,
         Err(e) => {
-            for path in &delivery.files {
-                let _ = fs::remove_file(path);
-            }
-            let _ = fs::remove_dir(out);
-            return Err(e).context("export failed, retain the original run evidence");
+            return Err(cleanup(out, &delivery.files, e))
+                .context("export failed, retain the original run evidence");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn cleanup_reports_residual_paths_and_preserves_the_export_error() -> Result<()> {
+    let out = crate::reserve_run(&std::env::temp_dir(), line!() as u128)?;
+    let blocked = out.join("blocked.glb");
+    let removable = out.join("removable.glb");
+    // A directory in a file's place makes remove_file fail on every platform.
+    fs::create_dir(&blocked)?;
+    fs::write(&removable, b"partial")?;
+    let err = cleanup(
+        &out,
+        &[blocked.clone(), removable.clone()],
+        anyhow::anyhow!("manifest write failed"),
+    );
+    let message = format!("{err:#}");
+    assert!(message.contains("manifest write failed"));
+    for path in [&blocked, &out] {
+        assert!(message.contains(&format!("cleanup failed for {}:", path.display())));
+    }
+    assert!(!removable.try_exists()?);
+    fs::remove_dir(blocked)?;
+    fs::remove_dir(out)?;
     Ok(())
 }
