@@ -53,5 +53,7 @@ install_brc() (
         *) printf 'Add %s to PATH to use brc by name.\n' "$bin";;
     esac
     printf 'Run "%s" doctor --json to check your setup.\n' "$launcher"
+    printf 'Build a prop with "%s" optimize prop.glb --json\n' "$launcher"
+    printf 'Verify result.selected.glb or result.selected.module with "%s" verify PATH --json\n' "$launcher"
 )
 install_brc

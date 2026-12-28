@@ -1,8 +1,8 @@
 # BRC documentation
 
-[Install or update](distribution.md) → [Convert a model](quickstart.md) → [Use it in Studio](runtime.md)
+[Install or update](distribution.md) → [Convert a model](quickstart.md) → [Import a GLB](fit-glb.md#export-a-static-glb) or [run a module](runtime.md)
 
-Start with `brc optimize prop.glb --target roblox-mobile --json`. A successful build returns the module path in `result.selected.module`. Run from your asset project so BRC sees its budget.
+Run `brc optimize prop.glb --json` from your asset project. For a static prop, import `result.selected.glb` once and duplicate it in Studio. If BRC selects a module, check `result.format_reason` and use `result.selected.module`. On v0.2.0-alpha, add `--target roblox-mobile --format glb` for static import.
 
 ## Choose a workflow
 
