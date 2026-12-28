@@ -120,13 +120,25 @@ def check(exe, work):
         alias.write_bytes(b"stale")
         failed = run(*options, code=1)
         assert failed["verdicts"] == dict(A="ok", B="stage_failed")
+        # Excluding B cannot hide a recalled copy from an earlier manifest.
+        excluded = (*options, "--exclude", "B")
+        recalled = run(*excluded, "--revoke", digest(alias), code=1)
+        assert recalled["verdicts"] == dict(A="ok", B="revoked_staged")
+        assert recalled["items"]["B"]["sha256"] == digest(alias)
+        assert not recalled["gate_passed"]
+        assert run(*excluded, "--revoke", "0" * 64)["verdicts"]["B"] == "excluded"
         assert alias.read_bytes() == b"stale"
         alias.write_bytes((work / entry["path"]).read_bytes())
         assert run(*options)["verdicts"]["B"] == "duplicate"
         alias.unlink()
+        alias.mkdir()
+        assert run(*excluded, "--revoke", "0" * 64, code=1)["verdicts"]["B"] == "stage_failed"
+        alias.rmdir()
+        assert run(*excluded, "--revoke", "0" * 64)["verdicts"]["B"] == "excluded"
         if os.name != "nt":
             alias.symlink_to(work / entry["path"])
             assert run(*options, code=1)["verdicts"]["B"] == "stage_failed"
+            assert run(*excluded, "--revoke", "0" * 64, code=1)["verdicts"]["B"] == "stage_failed"
             assert alias.is_symlink()
             alias.unlink()
         opposite = dest / f"B.{other}"
