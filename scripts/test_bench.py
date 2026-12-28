@@ -132,6 +132,17 @@ class MobileSourceTests(unittest.TestCase):
         self.assertEqual(self.urlopen.call_args_list, [call("url", timeout=90)] * 3)
         self.sleep.assert_called_once_with(1)
 
+    def test_production_header_timeout(self):
+        pin = dict(self.row, bytes=3)
+        self.urlopen.side_effect = [TimeoutError(), io.BytesIO(b"glb")]
+        self.assertEqual(khronos.download("url", pin), b"glb")
+        self.sleep.assert_called_once_with(1)
+        self.sleep.reset_mock()
+        self.urlopen.side_effect = [TimeoutError()] * 3
+        with self.assertRaises(TimeoutError):
+            khronos.download("url", pin)
+        self.assertEqual(self.sleep.call_args_list, [call(1), call(2)])
+
     def test_http_failure(self):
         for codes, delays in [((503, 503, 503), [1, 2]), ((404,), []), ((501,), [])]:
             with self.subTest(codes=codes):
