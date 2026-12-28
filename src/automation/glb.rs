@@ -9,12 +9,30 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 
+mod hints;
 mod repair;
+use hints::{Bindings, Hints, ImageInfo};
 use repair::Builder;
+
 const FILE_LIMIT: usize = 256 << 20;
 const JSON_LIMIT: usize = 8 << 20;
 const VERTEX_LIMIT: usize = 4_000_000;
 const INDEX_LIMIT: usize = 9_000_000;
+
+// Keep the importer and preflight on the same material extension list.
+pub(crate) fn known_layer(ext: &str) -> bool {
+    matches!(
+        ext,
+        "KHR_materials_specular"
+            | "KHR_materials_clearcoat"
+            | "KHR_materials_sheen"
+            | "KHR_materials_ior"
+            | "KHR_materials_emissive_strength"
+            | "KHR_materials_transmission"
+            | "KHR_materials_volume"
+            | "KHR_materials_diffuse_transmission"
+    )
+}
 
 // gltf-json 1.4 narrows references with `as u32`. Check before validation
 // can resolve a wrapped index. Preserve arbitrary exporter metadata in extras.
@@ -121,15 +139,32 @@ pub(crate) fn valid_image_uri(uri: &str) -> bool {
     })
 }
 
-fn texture_size(data: &[u8]) -> Result<(usize, usize)> {
+fn texture_header(data: &[u8], mime: &str) -> Result<ImageInfo> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         let mut reader = png::Decoder::new(std::io::Cursor::new(data));
-        let info = reader.read_header_info()?;
-        Ok((info.width as usize, info.height as usize))
+        reader.set_ignore_text_chunk(true);
+        reader.set_ignore_iccp_chunk(true);
+        reader.set_transformations(png::Transformations::EXPAND);
+        let (w, h) = reader.read_header_info()?.size();
+        let mut header = ImageInfo::new(w as usize, h as usize, mime == "image/png");
+        // Preserve the dimension estimate even if metadata after IHDR is
+        // invalid. EXPAND includes palette and color-key transparency (tRNS).
+        if header.issue.is_none() {
+            match reader.read_info().map(|r| r.output_color_type()) {
+                Ok((color, png::BitDepth::Eight)) => {
+                    header.alpha =
+                        matches!(color, png::ColorType::Rgba | png::ColorType::GrayscaleAlpha);
+                }
+                Ok(_) => header.issue = Some("unsupported_png_depth"),
+                Err(_) => header.issue = Some("unsupported_image"),
+            }
+        }
+        Ok(header)
     } else {
         let mut jpeg = zune_jpeg::JpegDecoder::new(zune_core::bytestream::ZCursor::new(data));
         jpeg.decode_headers()?;
-        jpeg.dimensions().context("missing image dimensions")
+        let (w, h) = jpeg.dimensions().context("missing image dimensions")?;
+        Ok(ImageInfo::new(w, h, mime == "image/jpeg"))
     }
 }
 
@@ -163,10 +198,11 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
     ensure!(doc.images().len() <= 2048, "too many images");
     for image in doc.images() {
         let bytes;
-        let raw = match image.source() {
-            gltf::image::Source::View { view, .. } => {
-                &bin[view.offset()..view.offset() + view.length()]
-            }
+        let (raw, mime) = match image.source() {
+            gltf::image::Source::View { view, mime_type } => (
+                &bin[view.offset()..view.offset() + view.length()],
+                mime_type,
+            ),
             gltf::image::Source::Uri { uri, .. } => {
                 ensure!(valid_image_uri(uri), "expected a relative local image path");
                 let path = dir.join(uri);
@@ -176,6 +212,7 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
                         unreadable += 1;
                         let code = image_path_issue(error.kind());
                         report.add(code, 1);
+                        report.hints.images.push(ImageInfo::failed(code));
                         failures.push(json!({"index":image.index(),"uri":uri,"code":code}));
                         continue;
                     }
@@ -186,7 +223,18 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
                 );
                 bytes = read(&target, 64 << 20)?;
                 external += 1;
-                bytes.as_slice()
+                let mime = match target
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "png" => "image/png",
+                    "jpg" | "jpeg" => "image/jpeg",
+                    _ => "",
+                };
+                (bytes.as_slice(), mime)
             }
         };
         scanned += raw.len();
@@ -194,11 +242,13 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
         if !unique.insert(hash(raw)) {
             duplicate += 1;
         }
-        if let Ok((w, h)) = texture_size(raw)
-            && (1..=65535).contains(&w)
-            && (1..=65535).contains(&h)
+        if let Ok(header) = texture_header(raw, mime)
+            && (1..=65535).contains(&header.width)
+            && (1..=65535).contains(&header.height)
         {
-            rgba += w as u64 * h as u64 * 4;
+            let (w, h) = (header.width, header.height);
+            rgba += header.rgba_bytes();
+            report.hints.images.push(header);
             pixels = pixels.max(w.max(h));
             if w > 4096 || h > 4096 {
                 report.add("oversized_texture", 1);
@@ -206,6 +256,10 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
         } else {
             unreadable += 1;
             report.add("unsupported_image", 1);
+            report
+                .hints
+                .images
+                .push(ImageInfo::failed("unsupported_image"));
             if let gltf::image::Source::Uri { uri, .. } = image.source() {
                 failures.push(json!({"index":image.index(),"uri":uri,"code":"unsupported_image"}));
             }
@@ -220,6 +274,7 @@ fn images(doc: &Document, bin: &[u8], dir: &Path, report: &mut Report) -> Result
 
 #[derive(Default)]
 struct Report {
+    hints: Hints,
     issues: BTreeMap<&'static str, usize>,
     triangles: usize,
     vertices: usize,
@@ -230,6 +285,7 @@ struct Report {
     boundary: usize,
     repair_blocked: bool,
     repair_possible: bool,
+    has_surface: bool,
 }
 impl Report {
     fn add(&mut self, code: &'static str, n: usize) {
@@ -250,7 +306,10 @@ impl Report {
                     }
                     "missing_uv" => "Unwrap the required UV layer in Blender before fitting.",
                     "singular_transform" => "Correct zero-scale or invalid transforms in Blender.",
-                    "animated" | "morph_targets" | "vertex_colors" | "unsupported_topology" => {
+                    "vertex_colors" => {
+                        "Check the baked COLOR_0 tint. Varying BLEND or MASK opacity requires Blender."
+                    }
+                    "animated" | "morph_targets" | "unsupported_topology" => {
                         "Use the evaluated Blender route."
                     }
                     "oversized_texture" => "Downsample maps above 4096 pixels per side.",
@@ -285,9 +344,17 @@ fn instances(doc: &Document, report: &mut Report) -> Result<Vec<usize>> {
             "cyclic or repeated node"
         );
         let transform = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        if node.extension_value("EXT_mesh_gpu_instancing").is_some() {
+            report
+                .hints
+                .block("gpu_instancing", json!({"node":node.index()}));
+        }
         if let Some(mesh) = node.mesh() {
             if !transform.is_finite() || transform.determinant().abs() <= 1e-20 {
                 report.add("singular_transform", 1);
+                report
+                    .hints
+                    .block("singular_transform", json!({"node":node.index()}));
             }
             counts[mesh.index()] += 1;
             report.instances += 1;
@@ -297,17 +364,23 @@ fn instances(doc: &Document, report: &mut Report) -> Result<Vec<usize>> {
     Ok(counts)
 }
 
-fn texcoords(value: &Value, sets: &mut BTreeSet<u64>) {
+fn texcoords(value: &Value, bindings: &mut Bindings) {
     if let Some(table) = value.as_object() {
         for (k, v) in table {
-            if k.ends_with("Texture") && v["index"].is_u64() {
+            if k.ends_with("Texture")
+                && let Some(index) = v["index"].as_u64()
+            {
                 let set = v["extensions"]["KHR_texture_transform"]["texCoord"]
                     .as_u64()
                     .or_else(|| v["texCoord"].as_u64())
-                    .unwrap_or(0);
-                sets.insert(set);
+                    .unwrap_or(0) as u32;
+                bindings.sets.insert(set);
+                if k != "occlusionTexture" {
+                    bindings.primary.insert(set);
+                }
+                bindings.textures.insert(index as usize);
             } else if k != "extras" {
-                texcoords(v, sets);
+                texcoords(v, bindings);
             }
         }
     }
@@ -321,7 +394,7 @@ struct Geometry {
     indices: Vec<u32>,
 }
 
-fn read_geometry(p: gltf::Primitive<'_>, bin: &[u8], report: &mut Report) -> Result<Geometry> {
+fn read_geometry(p: &gltf::Primitive<'_>, bin: &[u8], report: &mut Report) -> Result<Geometry> {
     let pos = p.get(&Semantic::Positions).context("missing positions")?;
     ensure!(
         pos.count() <= VERTEX_LIMIT - report.vertices,
@@ -420,7 +493,12 @@ fn invalid(n: [f32; 3]) -> bool {
 
 // Count indexed edges. Seams intentionally stay distinct. Never infer
 // watertightness or weld solely by position.
-fn classify(g: &Geometry, report: &mut Report, can_edit: bool) -> bool {
+fn classify(
+    g: &Geometry,
+    report: &mut Report,
+    can_edit: bool,
+    active: Option<(usize, usize)>,
+) -> bool {
     let mut edges = Vec::<u64>::with_capacity(g.indices.len());
     let mut used = vec![false; g.positions.len()];
     let mut dead = 0;
@@ -447,12 +525,15 @@ fn classify(g: &Geometry, report: &mut Report, can_edit: bool) -> bool {
     }
     drop(edges);
     let mut bad = 0;
+    let mut unusable = false;
     let mut repeated = 0;
     let mut unique = std::collections::HashSet::new();
     if let Some(normals) = &g.normals {
         for (idx, &n) in normals.iter().enumerate() {
             if invalid(n) {
                 bad += 1;
+                // Direct import normalizes finite non-unit normals.
+                unusable |= !Vec3::from_array(n).is_finite() || n == [0.; 3];
             }
             if used[idx] && can_edit && !unique.insert(repair::vertex(g, idx, n)) {
                 repeated += 1;
@@ -460,6 +541,19 @@ fn classify(g: &Geometry, report: &mut Report, can_edit: bool) -> bool {
         }
     } else {
         report.add("missing_normals", 1);
+    }
+    if let Some((mesh, primitive)) = active {
+        report.has_surface |= dead * 3 < g.indices.len();
+        if g.normals.is_none() || unusable {
+            let code = if unusable {
+                "invalid_normals"
+            } else {
+                "missing_normals"
+            };
+            report
+                .hints
+                .block(code, json!({"mesh":mesh,"primitive":primitive}));
+        }
     }
     let unused = used.iter().filter(|&&b| !b).count();
     report.add("invalid_normals", bad);
@@ -496,8 +590,13 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
     let mut report = Report::default();
     let image = images(&doc, bin, dir, &mut report)?;
     let counts = instances(&doc, &mut report)?;
+    report.hints.document(&doc);
     if doc.animations().len() > 0 || doc.skins().len() > 0 {
         report.add("animated", 1);
+        report.hints.block(
+            "animated",
+            json!({"animations":doc.animations().len(),"skins":doc.skins().len()}),
+        );
         report.repair_blocked = true;
     }
     // Inspection needs only the JSON. Copy the original buffer only for a repair.
@@ -505,12 +604,19 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
     let mut materials = BTreeMap::new();
     for mesh in doc.meshes() {
         let mi = mesh.index();
+        let start = report.scene_triangles;
+        let active = counts[mi] != 0;
         for p in mesh.primitives() {
             let pi = p.index();
             report.primitives += 1;
             if p.mode() != gltf::mesh::Mode::Triangles {
                 report.repair_blocked = true;
                 report.add("unsupported_topology", 1);
+                if active {
+                    report
+                        .hints
+                        .block("unsupported_topology", json!({"mesh":mi,"primitive":pi}));
+                }
                 continue;
             }
             if p.morph_targets().len() > 0 {
@@ -520,27 +626,50 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
             if p.get(&Semantic::Colors(0)).is_some() {
                 report.add("vertex_colors", 1);
             }
+            let g = read_geometry(&p, bin, &mut report)?;
             let obj = &builder.doc["meshes"][mi]["primitives"][pi];
+            let mut textured = false;
             if let Some(index) = p.material().index() {
-                let required = materials.entry(index).or_insert_with(|| {
-                    let mut sets = BTreeSet::new();
-                    texcoords(&builder.doc["materials"][index], &mut sets);
-                    sets
+                let bindings = materials.entry(index).or_insert_with(|| {
+                    let mut bindings = Bindings::default();
+                    texcoords(&builder.doc["materials"][index], &mut bindings);
+                    bindings
                 });
-                if required
-                    .iter()
-                    .any(|set| obj["attributes"].get(format!("TEXCOORD_{set}")).is_none())
-                {
-                    report.add("missing_uv", 1);
+                if active && !bindings.checked {
+                    report.hints.material(&doc, p.material(), bindings);
+                    bindings.checked = true;
+                }
+                textured = !bindings.textures.is_empty();
+                for &set in &bindings.sets {
+                    let Some(uv) = p.get(&Semantic::TexCoords(set)) else {
+                        report.add("missing_uv", 1);
+                        if active {
+                            report.hints.block(
+                                "missing_uv",
+                                json!({"mesh":mi,"primitive":pi,"texcoord":set}),
+                            );
+                        }
+                        break;
+                    };
+                    if active && (!valid_uv(&uv) || uv.count() != g.positions.len()) {
+                        report.hints.block(
+                            "invalid_uv",
+                            json!({"mesh":mi,"primitive":pi,"texcoord":set}),
+                        );
+                    }
                 }
             }
             let can_edit = obj["attributes"].as_object().is_some_and(|a| {
                 a.keys()
                     .all(|k| matches!(k.as_str(), "POSITION" | "NORMAL" | "TANGENT" | "TEXCOORD_0"))
             }) && obj.get("extensions").is_none();
-            let g = read_geometry(p, bin, &mut report)?;
             report.scene_triangles += (g.indices.len() / 3) * counts[mi];
-            if classify(&g, &mut report, can_edit) && repair {
+            if active {
+                report
+                    .hints
+                    .primitive(mi, &p, &g, bin, counts[mi], textured);
+            }
+            if classify(&g, &mut report, can_edit, active.then_some((mi, pi))) && repair {
                 ensure!(
                     !report.repair_blocked,
                     "cannot safely repair mesh {mi} primitive {pi} with this structure"
@@ -549,8 +678,12 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
                 report.changed += 1;
             }
         }
+        report
+            .hints
+            .mesh(mi, counts[mi], report.scene_triangles - start);
     }
     ensure!(report.instances != 0, "empty scene");
+    report.hints.check_surface(report.has_surface);
     let output = if repair {
         ensure!(
             !report.repair_blocked,
@@ -566,6 +699,7 @@ fn analyze_inner(bytes: &[u8], dir: &Path, repair: bool) -> Result<(Value, Optio
        "mesh_instances":report.instances,"meshes":doc.meshes().len(),"primitives":report.primitives,
        "materials":doc.materials().len(),"textures":image,"boundary_edges":report.boundary,
        "repairable":report.repair_possible&&!report.repair_blocked,"issues":report.issues(),
+       "static_glb":report.hints.summary(),"cost_drivers":report.hints.cost_drivers(),
        "changed_primitives":report.changed});
     Ok((summary, output))
 }
