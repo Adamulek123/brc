@@ -165,6 +165,7 @@ fn check_primitive(
     use gltf::{
         Semantic,
         accessor::{DataType as T, Dimensions as D},
+        buffer::Target,
     };
     let pos = p.get(&Semantic::Positions).context("missing positions")?;
     let index = p.indices().context("missing indices")?;
@@ -189,10 +190,12 @@ fn check_primitive(
     let stride = 24 + 8 * usize::from(textured) + 16 * usize::from(mapped);
     ensure!(
         view.index() == vertex_view
+            && view.target() == Some(Target::ArrayBuffer)
             && view.stride() == Some(stride)
             && view.length() == n * stride
             && index.offset() == 0
             && elements.index() == view.index() + 1
+            && elements.target() == Some(Target::ElementArrayBuffer)
             && elements.stride().is_none()
             && elements.length() == 2 * index.count(),
         "invalid GLB mesh views"
@@ -393,8 +396,8 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
         );
         let view = doc.views().nth(i).context("invalid PNG view")?;
         ensure!(
-            view.length() <= 8 << 20 && view.stride().is_none(),
-            "invalid PNG view size or stride"
+            view.length() <= 8 << 20 && view.stride().is_none() && view.target().is_none(),
+            "invalid PNG view size, stride or target"
         );
         check_png(&bin[view.offset()..view.offset() + view.length()])?;
     }

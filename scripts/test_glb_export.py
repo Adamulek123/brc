@@ -318,7 +318,24 @@ def check(exe, work):
         transform = dict(
             doc["nodes"][0], matrix=[int(i % 5 == 0) for i in range(16)], scale=[0, 0, 0]
         )
+
+        def retarget(view_id, target):
+            views = doc["bufferViews"].copy()
+            views[view_id] = views[view_id].copy()
+            if target is None:
+                del views[view_id]["target"]
+            else:
+                views[view_id]["target"] = target
+            return encode_glb(dict(doc, bufferViews=views), raw)
+
+        vertices = doc["accessors"][attrs["POSITION"]]["bufferView"]
+        indices = doc["accessors"][index]["bufferView"]
         for malformed in (
+            retarget(vertices, 34963),
+            retarget(indices, 34962),
+            retarget(vertices, None),
+            retarget(indices, None),
+            retarget(doc["images"][0]["bufferView"], 34962),
             encode_glb(dict(doc, nodes=[transform]), raw),
             data[:-1],
             data.replace(b"IHDR", b"ihdr", 1),
