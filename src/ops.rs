@@ -83,7 +83,7 @@ pub(super) enum Tool {
         output: PathBuf,
     },
     /// Verify a Roblox module or exported GLB and optionally compare its SHA-256.
-    /// For a manifest of approved Roblox modules, use brc handoff instead.
+    /// For a manifest of approved files, use brc handoff instead.
     Verify {
         input: PathBuf,
         #[arg(long)]
@@ -515,6 +515,13 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
 pub(super) fn run(request: &Value) -> Result<Value> {
     match request["op"].as_str() {
         Some("pack") => pack::run(request),
+        Some("handoff") => {
+            let mut args = request.clone();
+            args.as_object_mut()
+                .context("expected a handoff object")?
+                .remove("op");
+            automation::handoff::request(None, &args)
+        }
         Some("init") => {
             ensure!(
                 request.as_object().unwrap().len() == 1,

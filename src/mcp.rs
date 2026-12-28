@@ -61,7 +61,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "verify",
-        "Verify one compiled module or exported GLB and optional SHA-256. For a manifest of approved Roblox modules use brc_handoff.",
+        "Verify one compiled module or exported GLB and optional SHA-256. For an approved GLB or module manifest use brc_handoff.",
         true,
     ),
     (
@@ -71,7 +71,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "handoff",
-        "Batch verify a module manifest by SKU, path and SHA-256. Audit exact paths by default. Optionally save verdicts to a new file, or search approved directories and stage verified copies. Exit 1 still returns per-item results.",
+        "Batch verify a GLB or module manifest by SKU, path and SHA-256. Audit exact paths by default. Compare with a previous manifest using against. Optionally save verdicts to a new file, or search approved directories and stage verified copies. Exit 1 still returns per-item results.",
         false,
     ),
     (
@@ -256,7 +256,7 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
             }
             spec.run(true)
         }
-        "handoff" => automation::handoff::mcp(root, &Value::Object(args.clone())),
+        "handoff" => automation::handoff::request(Some(root), &Value::Object(args.clone())),
         "pack_diff" => {
             ensure!(args.len() == 2, "expected input and against");
             let plan = |key: &str| -> Result<Value> {

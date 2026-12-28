@@ -176,7 +176,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
     let mut caps = json!({
         "protocol":1, "version":env!("CARGO_PKG_VERSION"),
         "requests":["input","batch","fit","list","capabilities","op"],
-        "operations":["doctor","inspect","timeline","repair","verify","compare","explain","pack","init","optimize","estimate"],
+        "operations":["doctor","inspect","timeline","repair","verify","handoff","compare","explain","pack","init","optimize","estimate"],
         "project":{"file":"brc.json","version":1,"default_profile":"standard"},
         "pack":crate::pack::schema(),
         "fit":{"inputs":["glb","blend"],"schema":crate::fit::schema(false),
@@ -217,7 +217,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
     caps["blend_timing"] =
         json!({"frames":"START:END[:STEP]","fps":"optional native rate assertion, no retiming"});
     caps["handoff_cli"] = json!(
-        "brc handoff MANIFEST [--verdicts-out REPORT.json | --search DIR ... --stage DIR] --json"
+        "brc handoff MANIFEST [--against PREVIOUS.json] [--glb-bytes LIMIT] [--verdicts-out REPORT.json | --search DIR ... --stage DIR] --json"
     );
     caps["pack_preview_cli"] = json!("brc pack SPEC [--plan] [--against PREVIOUS_SPEC] --json");
 
