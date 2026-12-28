@@ -106,6 +106,8 @@ def check(exe, work):
     assert caps["fit"]["array"]["max_jobs"] == 64
     assert caps["fit"]["keep_blender_jsonl"]
     assert caps["fit"]["schema"]["properties"]["bake_normals"]["default"] is False
+    assert caps["fit"]["schema"]["properties"]["format"]["default"] == "module"
+    assert caps["optimize"]["format"]["enum"] == ["module", "glb"]
     worker_caps = run("-", request={"capabilities": True})
     assert worker_caps == caps
     listing = run("--list")

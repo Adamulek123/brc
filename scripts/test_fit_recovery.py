@@ -79,6 +79,13 @@ def check(exe, root):
     assert "recovery" not in built
     assert run("verify", built["selected"]["module"])["packet_valid"]
     before = set(root.rglob("*.rbxmx"))
+    denied = run("-", request={"fit": dict(probe, format="glb")}, code=1)
+    replay = denied["recovery"]["retry"]
+    assert replay["fit"]["format"] == "glb" and not list(root.rglob("Scene.glb"))
+    winner = run("-", request=replay)["selected"]
+    assert winner["actual"] == best["actual"] and "module" not in winner
+    run("verify", winner["glb"], "--sha256", winner["glb_sha256"])
+    assert list(root.rglob("Scene.glb")) == [root / winner["glb"]]
     for parts in (0, 2):
         refused = run("-", request={"fit": dict(probe, parts=parts, packet_bytes=1)}, code=1)
         rec = refused["recovery"]

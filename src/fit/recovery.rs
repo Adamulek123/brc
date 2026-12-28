@@ -227,13 +227,13 @@ impl Fit {
         }
         let follow = match recovery["status"].as_str() {
             Some("tested_pass") if self.budget_only => {
-                "Only resource limits were tested. Rebuild with recovery.retry on brc --json - using unchanged inputs and policy, then verify the module. Visual quality is unmeasured."
+                "Only resource limits were tested. Rebuild with recovery.retry on brc --json - using unchanged inputs and policy, then verify the output. Visual quality is unmeasured."
             }
             Some("tested_pass") => {
-                "The smallest tested passing packet is in recovery.smallest_tested_pass. Rebuild with recovery.retry on brc --json - using unchanged inputs and policy, then verify the module."
+                "The smallest tested passing packet is in recovery.smallest_tested_pass. Rebuild with recovery.retry on brc --json - using unchanged inputs and policy, then verify the output."
             }
             Some("not_probed") => {
-                "Add --probe-recovery to test alternatives under the same limits without publishing a module."
+                "Add --probe-recovery to test alternatives under the same limits without publishing an asset."
             }
             Some("probe_error") => {
                 "The recovery search stopped early. Check recovery.probe_error before retrying with the same limits and scoring mode."

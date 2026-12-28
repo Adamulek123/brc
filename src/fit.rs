@@ -1,16 +1,46 @@
-//! A deterministic, bounded search for a relightable mobile module.
+//! A deterministic, bounded search for a mobile module or static GLB.
 use super::*;
 pub(crate) mod recovery;
 use serde_json::{Value, json};
 
 pub(super) const STEPS: [usize; 4] = [1500, 6000, 10000, 16000];
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub(super) enum Format {
+    Module,
+    Glb,
+}
+
+// Match the CLI and the string-only JSON schema. Serde's default enum
+// decoder would also accept {"glb":null} and start writing files.
+impl TryFrom<String> for Format {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        <Self as clap::ValueEnum>::from_str(&value, false)
+    }
+}
+
+pub(super) fn format_schema() -> Value {
+    json!({"type":"string","enum":["module","glb"],"default":"module",
+        "description":"Choose a Roblox module or a self-contained GLB for manual import of opaque static props."})
+}
+
 #[derive(Clone, clap::Args, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Fit {
     /// Static GLB or a Blender scene evaluated at its saved frame.
     pub input: PathBuf,
-    /// Maximum triangles in the resulting module (16 to 6000).
+    /// Output a Roblox module (default) or an opaque static GLB for manual import.
+    #[arg(long)]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    format: Option<Format>,
+    /// Maximum triangles in the resulting asset (16 to 6000).
     #[arg(long)]
     triangles: usize,
     /// Maximum bytes in decoded RGBA maps.
@@ -102,6 +132,7 @@ pub(super) fn schema(mcp: bool) -> Value {
     "required":["input","triangles","texture_bytes","packet_bytes"],
     "properties":{
         "input":{"type":"string","description":source},
+        "format":format_schema(),
         "triangles":{"type":"integer","minimum":16,"maximum":6000},
         "texture_bytes":{"type":"integer","minimum":0,"description":"Total decoded RGBA map bytes"},
         "packet_bytes":{"type":"integer","minimum":0,"description":"Scene JSON packet bytes"},
@@ -204,6 +235,8 @@ impl Fit {
         probe: bool,
     ) -> Result<Value> {
         let direct = self.validate()?;
+        // Recovery captures an in-memory packet. Its retry carries the requested format.
+        let export_glb = self.format == Some(Format::Glb) && !probe;
         if let Some(path) = &self.reference {
             agent::reference(path)?;
         }
@@ -281,6 +314,7 @@ impl Fit {
                         module_only: true,
                         resource_limits: Some(step_limits.clone()),
                         fit_coverage: self.coverage_control,
+                        fit_glb: export_glb,
                         fit_adaptive: self.adaptive,
                         fit_bake_normals: self.bake_normals && retry == 0,
                         fit_search: true,
@@ -294,6 +328,9 @@ impl Fit {
             "visual":if self.coverage_control {"coverage_control"} else if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
             "reference":self.reference,"gate_passed":null,"resource_passed":null,
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
+        if self.format == Some(Format::Glb) {
+            report["format"] = json!("glb");
+        }
         if self.multi_angle {
             report["multi_angle"] = scene::angles::policy();
         }

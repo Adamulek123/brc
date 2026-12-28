@@ -879,6 +879,7 @@ pub(super) struct Source {
 
 #[derive(Clone)]
 pub(super) struct Scene {
+    export_blocker: Option<&'static str>,
     objects: std::sync::Arc<[Object]>,
     pub(super) samples: std::sync::Arc<[Vec<[f32; 6]>]>,
     audit: Vec<String>,
@@ -961,7 +962,7 @@ fn embedded_buffer<'a>(file: &gltf::Document, bin: &'a [u8]) -> Result<&'a [u8]>
 fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<Value>)> {
     // Gltf::from_slice would copy the entire BIN. Borrow it through image decode.
     let glb = gltf::binary::Glb::from_slice(bytes)?;
-    let file = gltf::Document::from_json(gltf::json::deserialize::from_slice(&glb.json)?)?;
+    let file = crate::automation::glb::document(&glb.json)?;
     let bin = embedded_buffer(
         &file,
         glb.bin.as_deref().context("missing GLB binary chunk")?,
@@ -1001,6 +1002,8 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
     let transform = basis * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let mut stack: Vec<_> = scene.nodes().map(|n| (n, transform)).collect();
     stack.reverse();
+    let mut export_blocker = (file.scenes().len() > 1 && file.default_scene().is_none())
+        .then_some("multiple scenes without a default scene");
     let mut seen = vec![false; file.nodes().len()];
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
@@ -1018,6 +1021,9 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         let start = stack.len();
         stack.extend(node.children().map(|c| (c, world)));
         stack[start..].reverse();
+        if node.extension_value("EXT_mesh_gpu_instancing").is_some() {
+            export_blocker = Some("unrealized GPU instances");
+        }
         let Some(mesh) = node.mesh() else { continue };
         let axes = Mat3::from_mat4(world);
         let determinant = axes.determinant();
@@ -1027,6 +1033,11 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         );
         let transpose = axes.inverse().transpose();
         for p in mesh.primitives() {
+            if p.attributes()
+                .any(|(s, _)| matches!(s, gltf::Semantic::Joints(_) | gltf::Semantic::Weights(_)))
+            {
+                export_blocker = Some("joint or weight attributes");
+            }
             ensure!(
                 p.mode() == gltf::mesh::Mode::Triangles && p.morph_targets().len() == 0,
                 "unsupported primitive"
@@ -1301,6 +1312,7 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
     }
     Ok((
         Scene {
+            export_blocker,
             objects: objects.into(),
             samples: samples.into(),
             audit,
@@ -1444,6 +1456,7 @@ fn variable_tile_rows_use_all_whole_pixels_in_each_column() {
 #[test]
 fn stretched_column_and_partial_row_retain_two_pixel_gutters() {
     let scene = Scene {
+        export_blocker: None,
         objects: [].into(),
         samples: [].into(),
         images: [].into(),
@@ -1536,6 +1549,26 @@ impl Scene {
         None
     }
 
+    pub(super) fn check_export(&self) -> Result<()> {
+        if let Some(reason) = self.export_blocker {
+            anyhow::bail!("Static GLB cannot export {reason}. Supply a single static prop");
+        }
+        for m in self.materials.iter() {
+            let has_alpha = m.color.is_some_and(|map| {
+                self.images[map.index]
+                    .as_ref()
+                    .is_none_or(|p| !p.alpha.is_empty())
+            });
+            ensure!(
+                m.layers.opaque(has_alpha)
+                    && (m.emission == Vec3::ZERO || m.layers.emissive_strength == 0.),
+                "GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission on {:?}",
+                m.name
+            );
+        }
+        Ok(())
+    }
+
     // Two small models can share the worker pool. Check actual retained
     // allocations, including the alpha capacity of compacted RGBA images.
     pub(super) fn compact_fit(&self) -> bool {
@@ -1604,6 +1637,7 @@ impl Scene {
         adaptive: bool,
     ) -> Result<Import> {
         let Scene {
+            export_blocker: _,
             objects,
             samples,
             audit,
@@ -1931,6 +1965,7 @@ impl Scene {
             samples,
             atlas: reuse.unwrap_or_else(|| atlas.into_flattened()),
             stage: Stage {
+                meters_per_unit: None,
                 basis: Some(basis.transpose().to_cols_array_2d()),
                 size,
                 tiles,

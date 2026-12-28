@@ -31,12 +31,12 @@ pub(crate) fn outputs(root: &Path) -> Result<()> {
 const TOOLS: &[(&str, &str, bool)] = &[
     (
         "fit",
-        "Fit a trusted GLB into a mobile Roblox module. Use plan=true before building. Report decision.visual_risks separately from the gate.",
+        "Fit a trusted GLB into a mobile Roblox module or static GLB. Use plan=true before building. Report decision.visual_risks separately from the gate.",
         false,
     ),
     (
         "optimize",
-        "Optimize a static GLB using a named project profile or the default mobile budget. Use profile for brc.json budgets and plan=true first. Read decision.status for the active gate. Report advisories and decision.visual_risks separately. Verify selected.module before handoff.",
+        "Optimize a static prop under a named project profile or the default mobile budget. Use plan=true first. Read decision.status for the active gate. Report advisories and decision.visual_risks separately. Verify selected.module or selected.glb before handoff.",
         false,
     ),
     (
@@ -61,7 +61,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "verify",
-        "Verify one compiled module and optional SHA-256. For a manifest or multiple signed modules use brc_handoff.",
+        "Verify one compiled module or exported GLB and optional SHA-256. For a manifest of approved Roblox modules use brc_handoff.",
         true,
     ),
     (
@@ -106,7 +106,8 @@ fn tools() -> Value {
         let mut schema=match op{
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
-                "properties":{"input":{"type":"string","description":"Relative GLB path"},
+                "properties":{"input":{"type":"string","description":"Relative GLB path, or a trusted .blend for format glb"},
+                    "format":fit::format_schema(),
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
                     "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
                     "probe_recovery":{"type":"boolean","description":"Measure up to eight alternatives after rejection without publishing a module."},
@@ -203,6 +204,7 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                     && args.keys().all(|k| matches!(
                         k.as_str(),
                         "input"
+                            | "format"
                             | "target"
                             | "profile"
                             | "plan"
@@ -211,17 +213,18 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                             | "fast"
                             | "multi_angle"
                     )),
-                "expected input, optional profile or target, plan, fast, probe_recovery, multi_angle and reference"
+                "expected input, optional profile or target, format, plan, fast, probe_recovery, multi_angle and reference"
             );
-            local(
-                root,
-                Path::new(
-                    args.get("input")
-                        .and_then(Value::as_str)
-                        .context("missing input")?,
-                ),
-                "glb",
-            )?;
+            let input = Path::new(
+                args.get("input")
+                    .and_then(Value::as_str)
+                    .context("missing input")?,
+            );
+            let blend = args.get("format").and_then(Value::as_str) == Some("glb")
+                && input
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("blend"));
+            local(root, input, if blend { "blend" } else { "glb" })?;
             if let Some(path) = args.get("reference") {
                 local(
                     root,
@@ -338,7 +341,7 @@ pub(crate) fn build_decision(report: &Value) -> Value {
         "planned"
     } else if report["gate_passed"] == true
         && report["resource_passed"] == true
-        && selected["module"].is_string()
+        && (selected["module"].is_string() || selected["glb"].is_string())
     {
         "passed"
     } else {

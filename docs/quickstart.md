@@ -10,6 +10,8 @@ Replace `prop.glb` with your model. Static GLBs need only BRC. For a trusted `.b
 brc optimize prop.glb --target roblox-mobile --json
 ```
 
+For a static opaque prop, add [`--format glb`](fit-glb.md#export-a-static-glb) to export a file for Studio’s 3D Importer. Use `result.selected.glb` for verification and skip the module preview step.
+
 BRC uses the standard profile in the current folder's `brc.json`. Without that file the example limits are 6,000 triangles, 24 mesh parts, 1,310,720 decoded texture bytes and 3,200,000 packet bytes. Check `result.policy.source` and `result.limits`.
 
 For a named [project budget](project.md), replace the target with `--profile NAME`. Use [fit](fit-glb.md) for explicit caps. Add `--plan` to check the budget without building.

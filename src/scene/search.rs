@@ -174,8 +174,20 @@ pub(super) fn small(parts: &[Part], issues: &[Value]) -> bool {
 }
 
 type Camera = std::sync::Arc<std::sync::OnceLock<Vec<(glam::Vec4, glam::Vec4)>>>;
+// Hold the winning fit until packet refinement is decided. No second
+// simplification, source read or ModuleScript parsing during GLB export.
+pub(super) struct Export {
+    pub parts: Vec<Part>,
+    pub atlas: Vec<u8>,
+    pub size: usize,
+    pub center: [f32; 3],
+    pub scale: f32,
+    pub basis: Option<[[f32; 4]; 4]>,
+}
+
 #[derive(Default)]
 pub(super) struct Scratch {
+    pub glb: Option<Export>,
     pub packed: Option<String>,
     pub control: Option<(Value, Vec<u8>)>,
     pub control_image: Option<Image>,
@@ -256,11 +268,15 @@ pub(crate) fn fit_profiles(
     let mut stages = std::collections::BTreeMap::new();
     let mut batch_ms = 0;
     let mut digest = None;
+    let export = jobs.iter().any(|j| j.fit_glb);
     let source = if jobs[0].direct_glb {
         if group.source.is_none() {
             group.source = Some(direct::decode(input, 512).context(
                 "static GLB import failed, try Blender evaluation with --input or save as .blend",
             )?);
+        }
+        if export {
+            group.source.as_ref().unwrap().scene.check_export()?;
         }
         group.source.as_ref()
     } else {
@@ -273,6 +289,7 @@ pub(crate) fn fit_profiles(
                 input: job.input.clone(),
                 atlas_size: job.atlas_size,
                 fit_search: true,
+                fit_glb: export,
                 module_only: true,
                 name: Some(format!("{}-extract", job.name.as_ref().unwrap())),
                 ..Default::default()
@@ -347,7 +364,7 @@ pub(crate) fn fit_profiles(
         // A passing refit must compete with the first ordinary winner. Defer
         // writing either module until both searches have finished.
         let comparing = refining || held.is_some();
-        if comparing {
+        if comparing && !export {
             scratch.packed = Some(String::new());
         }
         let mut result = if baseline && let Some((saved, png)) = &scratch.control {
@@ -385,15 +402,18 @@ pub(crate) fn fit_profiles(
             report["control"] = result;
             continue;
         }
-        let deferred = if comparing {
+        let deferred = if export {
+            scratch.glb.take().map(refine::Output::Glb)
+        } else if comparing {
             scratch
                 .packed
                 .take()
                 .filter(|data| !data.is_empty())
-                .map(|data| (data, result.clone()))
+                .map(refine::Output::Packet)
         } else {
             None
-        };
+        }
+        .map(|data| (data, result.clone()));
         eligible |= result["resources"]["passed"] == true;
         if auto {
             let issues = result["issues"]
@@ -406,7 +426,11 @@ pub(crate) fn fit_profiles(
             let anchors = has("attachment_anchors");
             let hollow = has("hollow_glass_proxy");
             let strips = has("directional_texture_strips");
-            retry = !refining && transferred && !fallback && !result["studio_key"].is_string();
+            retry = !refining
+                && transferred
+                && !fallback
+                && deferred.is_none()
+                && !result["studio_key"].is_string();
             let metrics = &result["comparison"]["metrics"];
             // A single control view cannot clear transmission, small text or occlusion.
             // Surface borderline scores without changing the caller's acceptance limits.
@@ -469,7 +493,9 @@ pub(crate) fn fit_profiles(
                 row[key] = value.take();
             }
         }
-        row["module"] = result["game_module"].take();
+        if !export {
+            row["module"] = result["game_module"].take();
+        }
         row["evidence"] = result["evidence"].take();
         row["source_triangles"] = result["source_triangles"].take();
         if brief {
@@ -491,6 +517,13 @@ pub(crate) fn fit_profiles(
                 data,
                 manifest,
             };
+            if !comparing {
+                selected = candidate.publish(false)?;
+                if !brief {
+                    candidates.push(selected.clone());
+                }
+                break;
+            }
             if refining {
                 held = Some(candidate);
                 continue;
@@ -521,7 +554,7 @@ pub(crate) fn fit_profiles(
         candidates.push(row);
     }
     if let Some(winner) = held {
-        selected = winner.publish()?;
+        selected = winner.publish(true)?;
         if !brief {
             candidates.push(selected.clone());
         }

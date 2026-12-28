@@ -6,6 +6,8 @@ Give the agent the executable path, asset project and delivery requirements. Kee
 
 Follow the [quick start](quickstart.md) for a mobile build. Report the verified module, actual costs against limits, warnings and views checked. Use `brc preview PATH --json` to create a [local Studio place](runtime.md) when requested.
 
+For a [static Studio import](fit-glb.md#export-a-static-glb), add `"format":"glb"` to a single-file optimize or fit request. Pass `selected.glb` and `selected.glb_sha256` to `brc_verify` as `input` and `sha256`. Report `selected.glb_bytes` separately from the packet budget. Keep the default module for runtime playback.
+
 Use [project profiles](project.md) for named budgets and [fit](fit-glb.md) for explicit caps. For automatic detail selection, review the [project ceilings](project.md#choose-detail) first. Without a project, `roblox-auto` can exceed the mobile target's 6,000 triangles.
 
 Plans check paths and options without importing, rendering or verifying. For individual MCP candidate jobs set both `plan` and `full_plan` to true. A plan or a passing alternative in `candidates` has no deliverable module.
@@ -91,7 +93,7 @@ Two adjacent groups of small opaque models can run together on the existing work
 
 1. Validate policies before submitting. Malformed specifications reject the whole array before any output. Plans and Blender scenes require the individual request form.
 2. Read `result.fits` in input order even on nonzero process exit. Each row has its own compact `exit` and `result` or `error`. The outer exit is the largest row exit. Missing files and conversion failures produce a row with exit 2 and later jobs still run.
-3. Use only a successful row's `result.selected.module`. Retry only affected rows. Use the outer `result.ms` for the whole pack and include launch and transport time when measuring agent latency.
+3. Use only a successful row's `result.selected.module` or `result.selected.glb`. Verify each GLB separately. `brc handoff` accepts module manifests. Retry only affected rows. Use the outer `result.ms` for the whole pack and include launch and transport time when measuring agent latency.
 
 ## Repeat Blender fits
 
@@ -120,7 +122,7 @@ On servers whose schema lacks `profile`, run `brc optimize props/chair.glb --pro
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 
-Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. The last two tools can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
+Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. `brc_fit_blend`, `brc_timeline` and `brc_optimize` with a `.blend` input and `format: "glb"` can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
 
 BRC writes builds under `runs` and repairs beside the source. It cannot upload, publish or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
 
@@ -135,7 +137,7 @@ For `brc_optimize`, `brc_fit`, `brc_fit_blend` and `brc_pack`, read `result.deci
 | `planned` | Preflight only. Import, resource usage and visual quality remain unmeasured. |
 | `unscored` | No measured visual verdict. A budget-only draft still needs its quality checks. |
 | `blocked` | The active resource or visual check failed. Read `blockers` and the attempt details. Do not deliver a rejected fit. |
-| `passed` | The selected module passed the requested resource and visual checks. Verify the module before handoff. |
+| `passed` | The selected file passed the requested resource and visual checks. Verify it before handoff. |
 
 For example, a dark asset can pass coverage control while a brightness threshold misses its silhouette.
 

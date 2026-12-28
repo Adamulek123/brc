@@ -1,6 +1,6 @@
 # BRC · Blender to Roblox
 
-BRC turns trusted Blender scenes and GLBs into Roblox modules under explicit resource limits. Protect those limits and preserve evidence when a model fails. Keep this file as the single checkout guide. Put user instructions in the [documentation index](docs/README.md) and contributor setup in [CONTRIBUTING.md](CONTRIBUTING.md).
+BRC turns trusted Blender scenes and GLBs into Roblox modules or static GLBs under explicit resource limits. Protect those limits and preserve evidence when a model fails. Keep this file as the single checkout guide. Put user instructions in the [documentation index](docs/README.md) and contributor setup in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Deliver a mobile asset
 
@@ -12,6 +12,7 @@ Run BRC from the asset project with trusted inputs. Honor the user's caps and lo
 |---|---|
 | Fit a static GLB or saved Blender frame | `brc optimize prop.glb --target roblox-mobile --json` |
 | Select detail when no mobile cap was requested | `brc optimize prop.glb --target roblox-auto --json` checks increasing [triangle ceilings](docs/project.md#choose-detail) up to 16,000, bounded by the project standard |
+| Import one opaque prop without a runtime script | Add [`--format glb`](docs/fit-glb.md#export-a-static-glb). Verify `result.selected.glb` using `--sha256` with `selected.glb_sha256`. |
 | Named project budget | Replace the target with `--profile NAME` |
 | Explicit limits | Use [fit](docs/fit-glb.md) with the actual triangle, part, decoded texture and packet caps |
 | Quick draft | Add `--fast` only when an unchecked draft is wanted. Keep every cap. |
@@ -22,7 +23,7 @@ Run BRC from the asset project with trusted inputs. Honor the user's caps and lo
 
 Check `brc --capabilities --json` for supported options. Add `--plan` before building to check the resolved limits without writing files. For repeated requests use [JSON Lines or MCP](docs/agents.md). Use `--brief` in loops.
 
-- **Exit 0** · For a build, verify `result.selected.module` with `brc verify PATH --json`. Report the module, actual costs against limits, warnings and what was checked. Read `selected.decisions`. A plan has no module and a null score means unmeasured.
+- **Exit 0** · For a build, verify `result.selected.module` or `result.selected.glb` with `brc verify PATH --json`. Report the file, actual costs against limits, warnings and what was checked. Read `selected.decisions`. A plan has no module and a null score means unmeasured.
 - **Exit 1** · Report the failed check and measured cost. Keep the limits and scoring mode. Never deliver a rejected fit.
 - **Exit 2** · Preserve the diagnostic and fix the input or invocation. Never infer success from partial files or directory timestamps.
 
