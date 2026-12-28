@@ -123,21 +123,29 @@ impl Fit {
             return vec![];
         }
         let rows = report["candidates"].as_array().unwrap();
-        let Some(low) = rows
+        let Some((low, source)) = rows
             .iter()
-            .filter(|row| row["source_triangles"].as_u64().is_some_and(|n| n > 16))
-            .filter_map(|row| row["budget"].as_u64())
+            .filter_map(|row| {
+                let source = row["source_triangles"].as_u64().filter(|&n| n > 16)?;
+                Some((row["budget"].as_u64()?, source))
+            })
             .min()
         else {
             return vec![];
         };
-        let low = low as usize;
+        let (low, source) = (low as usize, source as usize);
         let visual = report["resource_passed"] == true;
         let targets = if visual {
             // Search between existing steps for a better detail/cost balance.
             [self.triangles * 3 / 4, self.triangles * 3 / 8]
         } else {
-            [low / 2, low / 4]
+            // Keep existing reductions, but don't spend probes repeating
+            // the full mesh when even the lowest ceiling exceeds the source.
+            let first = [low / 2, low / 4]
+                .into_iter()
+                .find(|&n| n < source)
+                .unwrap_or(source / 2);
+            [first, first / 2]
         };
         let mut targets = targets.map(|n| n.clamp(16, 6000)).to_vec();
         targets.dedup();
@@ -180,6 +188,12 @@ impl Fit {
                 let retry = Fit {
                     triangles,
                     bake_normals,
+                    // Replay the selected route. Probes themselves never write an asset.
+                    format: match report["format"].as_str() {
+                        Some("glb") => Some(Format::Glb),
+                        Some("module") => Some(Format::Module),
+                        _ => self.format,
+                    },
                     automatic: false,
                     ascending: false,
                     probe_recovery: false,

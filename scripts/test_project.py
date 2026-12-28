@@ -101,6 +101,32 @@ def check_refusal_reuse(exe, work):
         assert "reused_from" not in row and row["fit"]["recovery"]["probe_error"]
 
 
+def check_mixed_texture_budget(exe, work):
+    from test_source import rgb_png, triangle
+
+    run = runner(exe, work)
+    assets = work / "assets"
+    assets.mkdir()
+    (assets / "color.glb").write_bytes(triangle())
+    (assets / "rough.glb").write_bytes(triangle(multiple=True))
+    # Vary green only. The second material also reads it as roughness.
+    gradient = rgb_png(2, 1, [bytes([180, 80, 150, 180, 180, 150])])
+    for name in ("foo.png", "bar.png", "unused.png"):
+        (assets / name).write_bytes(gradient)
+    args = ("optimize", "assets", "--target", "roblox-mobile", "--brief")
+    limits = run(*args, "--plan")["limits"]
+    for cap, code in ((12308, 0), (12307, 1)):
+        (work / "caps.json").write_text(json.dumps(dict(limits, texture_bytes=cap)))
+        report = run(*args, "--combined", "caps.json", code=code)
+        if code:
+            assert report["status"] == "blocked" and report["resource_passed"] is False
+            continue
+        assert report["gate_passed"] and report["actual"]["texture_bytes"] == cap
+        for row, expected in zip(report["assets"], (4108, 8200), strict=True):
+            module = row["fit"]["selected"]["module"]
+            assert run("verify", module)["texture_rgba_bytes"] == expected
+
+
 def check_directory(exe, work):
     from test_pack import grid
     from test_source import encode_glb, png, triangle
@@ -280,6 +306,7 @@ def check_detail_targets(exe, work):
         assert all(j["resource_limits"]["triangles"] == j["budget"] <= maximum for j in jobs)
     run(*args, "roblox-mobile", "--plan", code=2)
     assert run("optimize", "prop.glb", "--profile", "standard", "--plan")["limits"]["triangles"] == 8500
+    assert run("optimize", "prop.glb", "--plan")["limits"]["triangles"] == 8500
     standard["triangles"] = 16001
     config.write_text(json.dumps(policy))
     run(*auto, "--plan", code=2)
@@ -306,7 +333,13 @@ def check_mobile_target(exe, work):
     assert caps["profile"] == "standard"
     missing_input = run("optimize", "--target", mobile, code=2)
     assert ".glb" in missing_input["error"] and ".blend" in missing_input["error"]
-    missing_policy = run("optimize", "prop.glb", code=2)
+    single = run("optimize", "prop.glb", "--plan")
+    assert single["format"] == "auto" and "format_reason" not in single
+    assert single["policy"] == {"profile": "standard", "source": "builtin"}
+    assert single["plan"]["source_evaluations"] == 1
+    assert all(j["format"] == "auto" for j in single["plan"]["jobs"][1:])
+    # Existing JSON requests still require a policy or a target.
+    missing_policy = run("-", request={"op": "optimize", "input": "prop.glb"}, code=2)
     assert "--target roblox-mobile" in missing_policy["error"]
     named = run("optimize", "prop.glb", "--profile", "tight", code=2)
     assert "brc init" in named["error"] and "--target" not in named["error"]
@@ -337,6 +370,7 @@ def check_mobile_target(exe, work):
         "source": "builtin",
     }
     assert plan["gate_passed"] is None and plan["plan"]["control"]
+    assert single["limits"] == plan["limits"]
     assert plan["limits"] == {
         "triangles": 6000,
         "mesh_parts": 24,
@@ -376,6 +410,15 @@ def check_mobile_target(exe, work):
     dark = run("optimize", "black.glb", "--target", mobile)
     assert dark["gate_passed"] and dark["selected"]["coverage"]["iou"] == 1
     run("verify", built["selected"]["module"])
+    # Keep both single-file outcomes in the dependency-free PR smoke suite.
+    prop = run("optimize", "prop.glb", "--brief")
+    assert prop["format"] == "glb" and prop["gate_passed"]
+    assert prop["selected"]["actual"] == built["selected"]["actual"]
+    run("verify", prop["selected"]["glb"], "--sha256", prop["selected"]["glb_sha256"])
+    fixture(work / "glass.glb", alpha=True)
+    glass = run("optimize", "glass.glb", "--brief")
+    assert glass["format"] == "module" and "transparency" in glass["format_reason"]
+    run("verify", glass["selected"]["module"])
     # A bad target must leave the worker usable for a scored reference build.
     jobs = [
         dict(spec, fast=True, reference=built["control"]["reference"]),
@@ -432,12 +475,16 @@ def check_mobile_target(exe, work):
     )
     request_plan = run("-", request=spec)
     assert request_plan["limits"] == rejected["limits"]
+    denied = run("optimize", "prop.glb", "--brief", code=1)
+    assert denied["selected"] is None and denied["limits"] == rejected["limits"]
+    assert denied["format"] == "glb" and "format_reason" not in denied
     assert config.read_bytes() == data
     del policy["profiles"]["standard"]
     for bad in [json.dumps(policy), "not json"]:
         config.write_text(bad)
         failure = run(*args, code=2)
         assert "brc.json" in failure["error"] and "--target" not in failure["error"]
+        assert "brc.json" in run("optimize", "prop.glb", code=2)["error"]
         assert config.read_text() == bad
 
 
@@ -529,7 +576,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
     for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory,
-                 check_refusal_reuse, check_variants):
+                 check_refusal_reuse, check_mixed_texture_budget, check_variants):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")

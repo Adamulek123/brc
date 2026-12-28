@@ -22,6 +22,8 @@ use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
+pub(super) const SMALL_FIT_BYTES: usize = 384 * 1024;
+
 pub(super) struct Import {
     pub stage: Stage,
     pub atlas: Vec<u8>,
@@ -567,7 +569,6 @@ impl Material {
                 if repeat { span } else { Vec2::ONE },
                 [width, height],
             );
-        let mut pixels = vec![[0u8; 10]; width * height];
         let sheets = panel.and_then(|plan| self.panel_images(plan, images, width - 4, height - 4));
         let filtered_panel = sheets.is_some();
         let mips = if let Some(maps) = sheets {
@@ -592,10 +593,17 @@ impl Material {
             [[0; 256]; 3]
         } else {
             std::array::from_fn(|c| {
-                std::array::from_fn(|i| {
+                let encode = |i: usize| {
                     let x = decode[i] * self.base[c];
                     byte(srgb(x + (sheen[c] - x * tint) * 0.15))
-                })
+                };
+                // Without a base map every lookup uses white, even when
+                // other bindings vary across the tile.
+                if color.is_none() {
+                    [encode(255); 256]
+                } else {
+                    std::array::from_fn(encode)
+                }
             })
         };
         let textured_volume = glass_reflection && self.textured_volume(images);
@@ -791,9 +799,9 @@ impl Material {
             ]
         };
         if colors.is_empty() && self.textures().next().is_none() {
-            pixels.fill(paint(Vec2::ZERO, None, Vec3::ONE));
-            return pixels;
+            return vec![paint(Vec2::ZERO, None, Vec3::ONE); width * height];
         }
+        let mut pixels = vec![[0u8; 10]; width * height];
         let w = width - 4;
         let center =
             |p: usize, extent: usize| (p.clamp(2, extent + 1) as f32 - 1.5) / extent as f32;
@@ -1162,6 +1170,11 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                 m.min = m.min.min(p);
                 m.max = m.max.max(p);
             }
+            // Separate primitives often share a large accessor while using
+            // disjoint ranges. Release the unused tail after validation, but
+            // leave small-input pairing (which checks capacity) unchanged.
+            let trim =
+                bytes.len() > SMALL_FIT_BYTES && kept <= v.len() / 2 && v.len() - kept >= 8192;
             v.truncate(kept);
             uv.truncate(kept);
             for corner in &mut idx {
@@ -1174,12 +1187,19 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                     tint::unwrap(&mut v, &mut uv, &mut colors, &mut idx)?;
                 }
                 if m.tint.is_none() {
+                    if trim {
+                        colors.shrink_to_fit();
+                    }
                     m.tint = Some(tint::Field {
                         object: objects.len(),
                         colors,
                         generated,
                     });
                 }
+            }
+            if trim {
+                v.shrink_to_fit();
+                uv.shrink_to_fit();
             }
             // Generate UVs in source order so mirrored instances can share
             // the same color bake. Only reverse the final triangle winding.
@@ -1328,6 +1348,48 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
 }
 
 #[test]
+fn shared_accessors_keep_only_drawn_rows_but_validate_all() -> Result<()> {
+    let rows = 16_384;
+    let stride = 44;
+    let mut raw = Vec::new();
+    for i in 0..rows {
+        let x = f32::from(i == rows / 2);
+        let y = f32::from(i == rows - 1);
+        let row = [x, y, 0., 0., 0., 1., x, y, x, y, 1.];
+        raw.extend(row.into_iter().flat_map(f32::to_le_bytes));
+    }
+    let offset = raw.len();
+    raw.extend(
+        [0u32, rows / 2, rows - 1]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+    );
+    let doc = json!({
+        "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":3},"indices":4}]}],
+        "buffers":[{"byteLength":raw.len()}],
+        "bufferViews":[{"buffer":0,"byteLength":offset,"byteStride":stride},{"buffer":0,"byteOffset":offset,"byteLength":12}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":rows,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":0,"byteOffset":12,"componentType":5126,"count":rows,"type":"VEC3"},
+            {"bufferView":0,"byteOffset":24,"componentType":5126,"count":rows,"type":"VEC2"},
+            {"bufferView":0,"byteOffset":32,"componentType":5126,"count":rows,"type":"VEC3"},
+            {"bufferView":1,"componentType":5125,"count":3,"type":"SCALAR"}
+        ]
+    });
+    let load = |bytes: &[u8]| read_scene(Path::new("."), &super::test_glb(&doc, bytes), 32);
+    let (scene, _) = load(&raw)?;
+    let object = &scene.objects[0];
+    assert_eq!(object.groups[0].indices, [0, 1, 2]);
+    assert_eq!(object.uv, [[0., 0.], [1., 0.], [0., 1.]]);
+    assert!(scene.samples[0].capacity() < 64 && object.uv.capacity() < 64);
+    assert!(scene.materials[0].tint.as_ref().unwrap().colors.capacity() < 64);
+    raw[stride..stride + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(load(&raw).is_err());
+    Ok(())
+}
+
+#[test]
 fn views_must_end_before_bin_padding() {
     let doc = |length| {
         gltf::Document::from_json(
@@ -1376,6 +1438,46 @@ fn validate_unit_factors_before_vertex_tint() {
     let m =
         load(json!({"baseColorFactor":[1,0,1,1],"metallicFactor":0,"roughnessFactor":1})).unwrap();
     assert_eq!(m.alpha, 64);
+}
+
+#[test]
+fn implicit_white_matches_a_white_base_map_with_sheen() {
+    let images = [
+        Some(Pixels {
+            width: 1,
+            height: 1,
+            data: vec![255; 3],
+            alpha: vec![],
+        }),
+        Some(Pixels {
+            width: 2,
+            height: 1,
+            data: vec![0, 0, 255, 0, 255, 0],
+            alpha: vec![],
+        }),
+    ];
+    let mut m = tinted_material(
+        json!({
+            "pbrMetallicRoughness":{
+                "baseColorFactor":[0.03,0.42,0.87,1],
+                "baseColorTexture":{"index":0},
+                "metallicRoughnessTexture":{"index":1}
+            },
+            "extensions":{"KHR_materials_sheen":{"sheenColorFactor":[0.7,0.1,0.3]}}
+        }),
+        glam::Vec4::ONE,
+    )
+    .unwrap();
+    let paint = |m: &Material| m.paint(&images, [16, 16], &[], ADAPTIVE, false, (None, None));
+    let white = m.color.take();
+    let varying = paint(&m);
+    assert_ne!(varying[4][7], varying[11][7]);
+    m.color = white;
+    assert_eq!(paint(&m), varying);
+    m.mr = None;
+    let uniform = paint(&m);
+    m.color = None;
+    assert_eq!(paint(&m), uniform);
 }
 
 #[test]
@@ -1549,7 +1651,8 @@ impl Scene {
         None
     }
 
-    pub(super) fn check_export(&self) -> Result<()> {
+    pub(super) fn check_export(&self) -> Result<Option<String>> {
+        // A module cannot reconstruct missing instances or disambiguate a scene.
         if let Some(reason) = self.export_blocker {
             anyhow::bail!("Static GLB cannot export {reason}. Supply a single static prop");
         }
@@ -1559,14 +1662,16 @@ impl Scene {
                     .as_ref()
                     .is_none_or(|p| !p.alpha.is_empty())
             });
-            ensure!(
-                m.layers.opaque(has_alpha)
-                    && (m.emission == Vec3::ZERO || m.layers.emissive_strength == 0.),
-                "GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission on {:?}",
-                m.name
-            );
+            if !m.layers.opaque(has_alpha)
+                || (m.emission != Vec3::ZERO && m.layers.emissive_strength != 0.)
+            {
+                return Ok(Some(format!(
+                    "GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission on {:?}",
+                    m.name
+                )));
+            }
         }
-        Ok(())
+        Ok(None)
     }
 
     // Two small models can share the worker pool. Check actual retained
@@ -1600,7 +1705,7 @@ impl Scene {
                 .map(|v| v.capacity() * 24)
                 .sum::<usize>();
         texture <= 1024 * 1024
-            && geometry <= 384 * 1024
+            && geometry <= SMALL_FIT_BYTES
             && self
                 .objects
                 .iter()

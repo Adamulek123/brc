@@ -18,6 +18,7 @@ import bench_drafts as drafts
 import bench_mobile as mobile
 import bench_visual_pair as pair
 import holdout
+import production_khronos as khronos
 import score_holdout as scorer
 
 
@@ -119,6 +120,28 @@ class MobileSourceTests(unittest.TestCase):
         url = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/rev/Models/Box/glTF-Binary/Box.glb"
         self.assertEqual(self.urlopen.call_args_list, [call(url, timeout=60)] * 2)
         self.sleep.assert_called_once_with(1)
+
+    def test_production_component(self):
+        pin = dict(self.row, bytes=3)
+        busy = HTTPError("url", 503, "busy", {}, io.BytesIO())
+        self.urlopen.side_effect = [busy, io.BytesIO(b"glb"), io.BytesIO(b"bad")]
+        self.assertEqual(khronos.download("url", pin), b"glb")
+        self.assertTrue(busy.closed)
+        with self.assertRaisesRegex(ValueError, "Source mismatch"):
+            khronos.download("url", pin)
+        self.assertEqual(self.urlopen.call_args_list, [call("url", timeout=90)] * 3)
+        self.sleep.assert_called_once_with(1)
+
+    def test_production_header_timeout(self):
+        pin = dict(self.row, bytes=3)
+        self.urlopen.side_effect = [TimeoutError(), io.BytesIO(b"glb")]
+        self.assertEqual(khronos.download("url", pin), b"glb")
+        self.sleep.assert_called_once_with(1)
+        self.sleep.reset_mock()
+        self.urlopen.side_effect = [TimeoutError()] * 3
+        with self.assertRaises(TimeoutError):
+            khronos.download("url", pin)
+        self.assertEqual(self.sleep.call_args_list, [call(1), call(2)])
 
     def test_http_failure(self):
         for codes, delays in [((503, 503, 503), [1, 2]), ((404,), []), ((501,), [])]:

@@ -180,11 +180,11 @@ if (![IO.File]::Exists($tool)) { throw 'The active kit has no Studio preview. Up
     if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$bin;$env:Path" }
     Write-Output "Installed $version at $exe"
     Write-Output 'Run brc doctor --json to check your setup.'
-    # A rollback can activate a kit that predates the native preview command.
+    # A rollback can activate a kit that predates automatic GLB selection.
     if (-not $offline) {
-        Write-Output 'Build a prop with brc optimize prop.glb --target roblox-mobile --json'
-        Write-Output 'Run brc preview PATH --json with the path from result.selected.module.'
-        Write-Output 'Open the new place in Studio and press F5.'
+        Write-Output 'Build a prop with brc optimize prop.glb --json'
+        Write-Output 'Verify the selected file with brc verify PATH --json.'
+        Write-Output 'Import result.selected.glb in Studio, or run brc preview PATH --json for result.selected.module.'
     }
     if ($previous) {
         Write-Output 'Run brc-rollback.ps1 to switch back offline.'

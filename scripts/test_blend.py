@@ -171,6 +171,32 @@ def make(root):
     shader.inputs["Alpha"].default_value = 1
     sphere.keyframe_insert("location", frame=1)
     save("moving")
+    # A recoverable animation warning must not mask missing instance geometry.
+    props = bpy.data.collections.new("Props")
+    props.objects.link(cube)
+    instance = bpy.data.objects.new("Repeated prop", None)
+    instance.instance_type = "COLLECTION"
+    instance.instance_collection = props
+    instance.location.x = 5
+    bpy.context.collection.objects.link(instance)
+    save("instance")
+    bpy.data.objects.remove(instance, do_unlink=True)
+    bpy.data.collections.remove(props)
+    array = cube.modifiers.new("Render-only copies", "ARRAY")
+    array.count = 5
+    array.show_viewport = False
+    save("render-array")
+    cube.modifiers.remove(array)
+    nodes = cube.modifiers.new("Instances", "NODES")
+    tree = nodes.node_group = bpy.data.node_groups.new("Instances", "GeometryNodeTree")
+    for direction in ("INPUT", "OUTPUT"):
+        tree.interface.new_socket(name="Geometry", in_out=direction, socket_type="NodeSocketGeometry")
+    instances = tree.nodes.new("GeometryNodeGeometryToInstance")
+    tree.links.new(tree.nodes.new("NodeGroupInput").outputs[0], instances.inputs[0])
+    tree.links.new(instances.outputs[0], tree.nodes.new("NodeGroupOutput").inputs[0])
+    save("unrealized")
+    cube.modifiers.remove(nodes)
+    bpy.data.node_groups.remove(tree)
     sphere.animation_data_clear()
     for modifier in ("WAVE", "BUILD"):
         dynamic = sphere.modifiers.new("Timed", modifier)
@@ -263,6 +289,18 @@ def make(root):
     light.light_linking.receiver_collection = bpy.data.collections.new("Receivers")
     save("linked")
 
+    # All four candidate atlases are too small for 33 tiles per row.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add()
+    obj = bpy.context.object
+    obj.keyframe_insert("location", frame=1)
+    for i in range(1025):
+        obj.data.materials.append(bpy.data.materials.new(f"Tile {i}"))
+    save("many-materials")
+    obj.animation_data_clear()
+    bpy.ops.object.armature_add()
+    save("many-with-rig")
+
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.mesh.primitive_cube_add()
     child = bpy.context.object
@@ -276,6 +314,21 @@ def make(root):
     anchor.parent_vertices = (0, 1, 2)
     anchor.parent_type = "VERTEX"
     save("fixed-vertex")
+    # A hidden vertex parent can move the child relative to another mesh.
+    displacement = plane.modifiers.new("Render displacement", "DISPLACE")
+    displacement.direction = "Z"
+    displacement.strength = 16
+    displacement.show_viewport = False
+    bpy.ops.mesh.primitive_cube_add(location=(4, 0, 0))
+    other = bpy.context.object
+    save("vertex-render")
+    other.keyframe_insert("location", frame=1)
+    save("vertex-render-animated")
+    bpy.data.objects.remove(other, do_unlink=True)
+    anchor.parent_type = "OBJECT"
+    save("object-render")
+    anchor.parent_type = "VERTEX"
+    plane.modifiers.remove(displacement)
     wave = plane.modifiers.new("Timed", "WAVE")
     save("vertex-wave")
     anchor.parent_type = "OBJECT"
@@ -379,6 +432,8 @@ def address_cases(root):
 
 
 def test(binary, rig, stress_seed):
+    from test_kit import runner
+    from test_pack import payload
     from test_worker import ask, text_worker
 
     binary = binary.resolve()
@@ -452,18 +507,21 @@ def test(binary, rig, stress_seed):
 
         for unsupported in (
             "transparent", "moving", "wave", "build", "constraint", "hidden", "hook", "hair", "outputs",
-            "vertex-wave", "vertex-keys", "curve-path", "keyed-path-off",
+            "vertex-wave", "vertex-keys", "curve-path", "keyed-path-off", "instance",
+            "render-array", "unrealized",
         ):
             static(unsupported, 2)
         assert not list(Path("runs").rglob("Scene.glb"))
         for name in ("fixed-vertex", "fixed-object", "fixed-path-off"):
             assert static(name)["selected"]["glb"]
+        static_digests = {}
         for name, scale in (("flat", 1), ("centimeters", 0.01)):
             result = static(name)
             item = result["selected"]
             assert item["metrics"] == original[1] and "module" not in item
             data = Path(item["glb"]).read_bytes()
             assert hashlib.sha256(data).hexdigest() == item["glb_sha256"]
+            static_digests[name] = item["glb_sha256"]
             checked = ask(w, {"op": "verify", "input": item["glb"]})
             assert checked["gate_passed"] and checked["triangles"] == 12
             doc = json.loads(data[20 : 20 + struct.unpack_from("<I", data, 12)[0]])
@@ -471,6 +529,45 @@ def test(binary, rig, stress_seed):
             bounds = doc["accessors"][pos]
             for a, b, origin in zip(bounds["min"], bounds["max"], (0.2, -1, -0.3)):
                 assert abs((a + b) / 2 - origin * scale) < 1e-5
+
+        # A positional optimize resolves the format during its one extraction.
+        run = runner(binary, root)
+        run("optimize", "broken.blend", code=2)
+        for name, message in (
+            ("hair", "realized mesh objects"), ("instance", "realized mesh objects"),
+            ("render-array", "matching render and viewport"), ("unrealized", "Geometry Nodes"),
+            ("vertex-render", "matching render and viewport modifiers on Plane"),
+            ("vertex-render-animated", "matching render and viewport modifiers on Plane"),
+        ):
+            error = run("optimize", name + ".blend", code=2)
+            assert message in error["error"], error
+        assert run("optimize", "object-render.blend")["selected"]["glb"]
+        for name, blocker in (("many-materials", "animation"), ("many-with-rig", "rig")):
+            exhausted = run("optimize", name + ".blend", "--fast", code=1)
+            assert exhausted["selected"] is None and exhausted["format"] == "module"
+            assert blocker in exhausted["format_reason"]
+            assert all(r["violations"] == ["atlas_too_small"] for r in exhausted["candidates"])
+        for name in ("moving", "transparent", "constraint", "curved", *static_digests):
+            before = set(Path("runs").rglob("batch.json"))
+            auto = run("optimize", name + ".blend", "--brief")
+            assert len(set(Path("runs").rglob("batch.json")) - before) == 1
+            row = auto["selected"]
+            if name in static_digests:
+                assert auto["format"] == "glb" and row["glb_sha256"] == static_digests[name]
+                assert "format_reason" not in auto and "module" not in row
+            else:
+                assert auto["format"] == "module" and "glb" not in row
+                assert "saved Blender frame" in auto["format_reason"]
+                explicit = run("optimize", name + ".blend", "--format", "module")["selected"]
+                assert row["actual"] == explicit["actual"] and row["metrics"] == explicit["metrics"]
+                assert Path(row["module"]).read_bytes() == Path(explicit["module"]).read_bytes()
+                run("verify", row["module"])
+                if name == "curved":
+                    assert "lights" in auto["format_reason"]
+                    packet, _ = payload(Path(row["module"]))
+                    assert [lamp["kind"] for lamp in packet["rig"]] == ["POINT"]
+                    geometry = static(name)["selected"]
+                    assert any(issue["code"] == "ignored_lights" for issue in geometry["issues"])
 
         for name, reason in [
             ("broken", "truncated"),

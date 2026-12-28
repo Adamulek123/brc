@@ -8,14 +8,14 @@
 
 ## Get started
 
-Choose **v0.2.0-alpha** from [GitHub Releases](https://github.com/Adamulek123/brc/releases). If a download is unavailable, [build from source](docs/distribution.md#install-from-source) with `python scripts/kit.py --build` and use the printed launcher path in place of `brc`.
+Choose **v0.2.1-alpha** from [GitHub Releases](https://github.com/Adamulek123/brc/releases). If a download is unavailable, [build from source](docs/distribution.md#install-from-source) with `python scripts/kit.py --build` and use the printed launcher path in place of `brc`.
 
 **Windows x64** · The prebuilt kit handles static GLBs without Blender, Python, Rust, npm or admin rights.
 
 If you trust the unsigned prerelease, download `brc-setup.ps1` and run `.\brc-setup.ps1` from its folder in PowerShell, or use this one-line installer.
 
 ```powershell
-irm https://github.com/Adamulek123/brc/releases/download/v0.2.0-alpha/get.ps1 | iex
+irm https://github.com/Adamulek123/brc/releases/download/v0.2.1-alpha/get.ps1 | iex
 ```
 
 [Windows with restricted scripts](docs/distribution.md#portable-install-on-restricted-windows-machines) · [Linux x64 test kit](docs/distribution.md#linux-x64-test-kit) · [Agent setup](docs/agents.md)
@@ -24,14 +24,14 @@ In your asset project, check the installation and build a trusted model. Replace
 
 ```sh
 brc doctor --json
-brc optimize prop.glb --target roblox-mobile --json
+brc optimize prop.glb --json
 ```
 
-**For a static prop**, add [`--format glb`](docs/fit-glb.md#export-a-static-glb) to the optimize command. Verify the file at `result.selected.glb` with `brc verify "PATH" --json`, then import it in Studio. The prop needs no BRC runtime script.
+**If BRC selects a GLB**, verify the file at `result.selected.glb` with `brc verify "PATH" --json`. [Import it once in Studio](docs/fit-glb.md#export-a-static-glb) and duplicate the model as needed. No BRC script runs in your game.
 
-**For a [Roblox module](docs/runtime.md)**, use the command as shown. Verify `result.selected.module`, run `brc preview "PATH" --json`, open the new place and press **F5**.
+**If BRC selects a [Roblox module](docs/runtime.md)**, check `result.format_reason`. Run `brc preview "PATH" --json` on `result.selected.module`, open the new place and press **F5**.
 
-For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
+Use `--format glb` or `--format module` if your workflow requires a specific format. For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
 
 The default fit checks one CPU view. Inspect fine details and glass from other angles. Add `--fast` for an unchecked draft with the same resource limits.
 

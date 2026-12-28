@@ -240,6 +240,12 @@ def packet_limits(exe, root):
         assert sum("glb" in c for c in exported["candidates"]) == 1
         assert all("module" not in c for c in exported["candidates"])
         run("verify", winner["glb"], "--sha256", winner["glb_sha256"])
+        auto = run("-", request=dict(request, format="auto"))
+        assert auto["selected"]["glb_sha256"] == winner["glb_sha256"]
+        assert auto["selected"]["decisions"] == winner["decisions"]
+        assert set(root.rglob("Scene.glb")) - prior == {
+            root / winner["glb"], root / auto["selected"]["glb"]
+        }
         if step == 2:
             assert selected["budget"] == 600 and selected["atlas_size"] == 256
             assert any(

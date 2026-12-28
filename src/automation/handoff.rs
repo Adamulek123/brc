@@ -145,6 +145,16 @@ fn index(
     Ok(found)
 }
 
+// Check the directory entry itself. A dangling link can become live when
+// a later SKU is copied into the same shipment.
+fn staged_entry_exists(dest: &Path) -> std::io::Result<bool> {
+    match fs::symlink_metadata(dest) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn stage(root: &Path, dest: &Path, source: &Path, key: &str) -> Result<&'static str> {
     use std::io::Write;
     let mut out = match fs::OpenOptions::new()
@@ -284,7 +294,7 @@ impl Options {
             };
             let mut row = if revoked.contains(&key)
                 && let Some(dir) = &stage_dir
-                && dir.join(format!("{sku}.rbxmx")).try_exists()?
+                && staged_entry_exists(&dir.join(format!("{sku}.rbxmx")))?
             {
                 json!({"status":"revoked_staged","error":"Remove the existing staged file for this revoked SKU before delivery"})
             } else if self.exclude.contains(&sku) {
@@ -371,4 +381,22 @@ impl Options {
         }
         Ok(report)
     }
+}
+
+#[test]
+fn revoked_destination_counts_even_before_its_link_target_exists() -> Result<()> {
+    let dir = crate::reserve_run(&std::env::temp_dir(), line!() as u128)?;
+    let dest = dir.join("revoked.rbxmx");
+    assert!(!staged_entry_exists(&dest)?);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("later.rbxmx", &dest)?;
+        assert!(staged_entry_exists(&dest)?);
+        fs::remove_file(&dest)?;
+    }
+    fs::write(&dest, b"existing")?;
+    assert!(staged_entry_exists(&dest)?);
+    fs::remove_file(dest)?;
+    fs::remove_dir(dir)?;
+    Ok(())
 }

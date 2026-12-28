@@ -4,16 +4,21 @@ For explicit limits on a static GLB, start with the example below when the scori
 
 ## Export a static GLB
 
-Use this for one opaque prop you want to place and duplicate in Studio.
+For one prop, `brc optimize prop.glb --json` prefers a Studio import. It uses the project’s standard limits or the built-in mobile limits if there is no `brc.json`. A `--plan` reports `format: "auto"` until BRC evaluates the source.
+
+- If the build selects `glb`, import the result in Studio. If it selects `module`, read `result.format_reason` and use `result.selected.module`. A Blender fit captures only the saved frame. Use a [frame range](scenes.md) for motion.
+- With a target, a profile or `fit`, add `--format auto` to request the same selection. Those commands and JSON or MCP requests otherwise default to modules. Directories support modules only.
+- Choose `--format module` for a module preview. To require a GLB under the mobile limits, run the following commands.
 
 ```sh
 brc optimize prop.glb --target roblox-mobile --format glb --json
 brc verify "PATH" --sha256 "DIGEST" --json
 ```
 
-On success take `PATH` and `DIGEST` from `result.selected.glb` and `result.selected.glb_sha256`. Import the verified `Scene.glb` in [Studio’s 3D Importer](https://create.roblox.com/docs/studio/importer), check the scale, pivot, shading and fine detail, then duplicate the imported model for repeated placements. BRC makes no uploads. This route needs no BRC runtime. `brc preview` and the module comparison script below take the default module output.
+On success take `PATH` and `DIGEST` from `result.selected.glb` and `result.selected.glb_sha256`. Import the verified `Scene.glb` in [Studio’s 3D Importer](https://create.roblox.com/docs/studio/importer), check the scale, pivot, shading and fine detail, then duplicate the imported model for repeated placements. BRC makes no uploads. This route needs no BRC runtime.
 
-- `fit` and single-file `optimize` take `--format glb`. JSON and MCP use `"format":"glb"`. Use a static GLB or a trusted Blender 4.5 scene. Apply animation, constraints and modifiers referencing other objects to a static copy first. Use one material output for all renderers. Use modules for animation, translucent materials, transmission or emission. Unsupported exports return exit 2.
+- GLB export requires opaque, non-emissive geometry. For a trusted Blender 4.5 scene, apply animation, constraints and modifiers referencing other objects to a static copy first. Use one material output for all renderers. Auto keeps scene lights in a module. Explicit GLB export omits the lights and reports `ignored_lights`.
+- Realize instances, apply Geometry Nodes and match render and viewport modifiers before fitting. Auto stops if either output could omit that geometry or a GLB has multiple scenes without a default. Animated GLB input still requires Blender. A failed import, budget or visual check never triggers a retry in a different format.
 - The file contains the selected geometry in meters, with transforms baked relative to the scene origin. Individual object pivots, hierarchy and instance links are flattened. The fit may combine parts. Varying base color, normal and metallic/roughness maps are embedded. Uniform channels can use factors.
 - The same triangle, part, decoded RGBA and equivalent packet limits apply in both formats. The packet cost is calculated without writing a module. `selected.glb_bytes` gives the actual file size. Neither figure measures runtime device memory.
 - The visual gate checks the fitted scene before encoding. `verify` checks the exported structure, geometry, material bindings, embedded PNGs and optional digest. Reimport to check appearance independently.
@@ -74,7 +79,7 @@ The mobile optimizer makes these decisions from the source geometry and material
 
 Static GLBs also support [adaptive fitting and independent quality search](quality-search.md). Use these when preserving small features matters more than a single fast conversion.
 
-Use [the quick start](quickstart.md) for a trusted static GLB or a .blend file evaluated at its saved frame. The default deliverable is an insertable Roblox module. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.
+Use [the quick start](quickstart.md) with `--format module` for a trusted static GLB or the saved frame of a `.blend` file. Use [scene import](scenes.md) for animation, rigs, unusual shaders and explicit frame ranges.
 
 ```sh
 brc fit prop.glb --adaptive --coverage-control --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json

@@ -33,20 +33,50 @@ def gltf_features(source):
     return blockers
 
 
+class StaticExportError(ValueError):
+    """A known limitation of static GLB export, separate from evaluation errors."""
+
+
 def check_static_export(objects, meshes, materials, issues):
     """Reject dynamic data and hidden opacity before sampling a single frame."""
     def check_animation(data):
         tracks = getattr(data, "animation_data", None)
         if tracks and (tracks.action or tracks.drivers or tracks.nla_tracks):
-            raise ValueError(f"Static GLB cannot export animation on {data.name}")
+            raise StaticExportError(f"Static GLB cannot export animation on {data.name}")
+
+    # Neither output can recover geometry omitted by the extractor. Check
+    # this before any recoverable animation or material incompatibility.
+    if any(issue["code"] == "unsupported_object" for issue in issues):
+        raise ValueError("Static GLB requires realized mesh objects without hair, volumes or strokes")
+
+    def drives_transform(child, driver):
+        return child.parent_type in {"VERTEX", "VERTEX_3"} or (
+            driver.type == "CURVE" and driver.data.use_path
+        )
+
+    def check_modifiers(obj, *, exported):
+        for modifier in obj.modifiers:
+            # to_mesh() reads the viewport and cannot include unrealized
+            # instances. A module built from the same mesh would lose them too.
+            if modifier.show_render != modifier.show_viewport:
+                raise ValueError(f"Static GLB requires matching render and viewport modifiers on {obj.name}")
+            if exported and modifier.show_viewport and modifier.type == "NODES":
+                raise ValueError(f"Static GLB requires realizing instances and applying Geometry Nodes on {obj.name}")
+
+    for obj in meshes:
+        check_modifiers(obj, exported=True)
+        # A hidden parent's evaluated geometry can move a visible descendant.
+        child = obj
+        while driver := child.parent:
+            if drives_transform(child, driver):
+                check_modifiers(driver, exported=False)
+            child = driver
 
     # Inspect potentially animated visibility before using the saved frame's
     # filtered set. Hidden geometry can become visible later in the timeline.
     for obj in objects:
         if obj.type not in {"CAMERA", "LIGHT", "SPEAKER", "EMPTY"} or obj.is_instancer:
             check_animation(obj)
-    if any(issue["code"] == "unsupported_object" for issue in issues):
-        raise ValueError("Static GLB requires realized mesh objects without hair, volumes or strokes")
 
     def check_geometry(obj):
         check_animation(obj.data)
@@ -58,10 +88,8 @@ def check_static_export(objects, meshes, materials, issues):
             }
             for mod in obj.modifiers
         ):
-            raise ValueError(f"Static GLB requires applied static geometry on {obj.name}")
+            raise StaticExportError(f"Static GLB requires applied static geometry on {obj.name}")
         for modifier in obj.modifiers:
-            if modifier.show_render != modifier.show_viewport:
-                raise ValueError(f"Static GLB requires matching render and viewport modifiers on {obj.name}")
             if not modifier.show_viewport:
                 continue
             # A static-looking mesh can be driven by another object, e.g.
@@ -70,7 +98,7 @@ def check_static_export(objects, meshes, materials, issues):
                 if prop.type == "POINTER" and prop.identifier != "rna_type":
                     target = getattr(modifier, prop.identifier, None)
                     if hasattr(target, "animation_data"):
-                        raise ValueError(f"Static GLB requires applying {modifier.name} on {obj.name}")
+                        raise StaticExportError(f"Static GLB requires applying {modifier.name} on {obj.name}")
 
     for obj in meshes:
         check_geometry(obj)
@@ -78,13 +106,11 @@ def check_static_export(objects, meshes, materials, issues):
         while parent:
             check_animation(parent)
             if any(not c.mute and c.influence > 0 for c in parent.constraints):
-                raise ValueError(f"Static GLB requires applied constraints on {parent.name}")
+                raise StaticExportError(f"Static GLB requires applied constraints on {parent.name}")
             if parent.rigid_body or parent.type == "ARMATURE":
-                raise ValueError(f"Static GLB cannot export a dynamic parent on {obj.name}")
-            # A hidden parent's evaluated geometry can drive the child's transform.
+                raise StaticExportError(f"Static GLB cannot export a dynamic parent on {obj.name}")
             driver = parent.parent
-            if driver and (parent.parent_type in {"VERTEX", "VERTEX_3"}
-                           or (driver.type == "CURVE" and driver.data.use_path)):
+            if driver and drives_transform(parent, driver):
                 check_geometry(driver)
             elif driver and driver.type == "CURVE":
                 # The path itself can be keyed off at the saved frame.
@@ -97,16 +123,16 @@ def check_static_export(objects, meshes, materials, issues):
         check_animation(mat)
         if not mat.use_nodes:
             if mat.diffuse_color[3] < 1:
-                raise ValueError(f"Static GLB requires an opaque material on {mat.name}")
+                raise StaticExportError(f"Static GLB requires an opaque material on {mat.name}")
             continue
         check_animation(mat.node_tree)
         outputs = [n for n in mat.node_tree.nodes
                    if n.type == "OUTPUT_MATERIAL" and n.is_active_output]
         if len(outputs) != 1 or outputs[0].target != "ALL":
-            raise ValueError(f"Static GLB requires one material output for all renderers on {mat.name}")
+            raise StaticExportError(f"Static GLB requires one material output for all renderers on {mat.name}")
         output, node = surface(mat)
         if not node or node.type != "BSDF_PRINCIPLED" or node.mute or active_link(output.inputs["Volume"]):
-            raise ValueError(f"Static GLB requires a Principled surface without volume on {mat.name}")
+            raise StaticExportError(f"Static GLB requires a Principled surface without volume on {mat.name}")
         inputs = node.inputs
         alpha = inputs["Alpha"]
         transmission = inputs["Transmission Weight"]
@@ -115,10 +141,10 @@ def check_static_export(objects, meshes, materials, issues):
                 or active_link(transmission) or transmission.default_value > 0
                 or ((active_link(strength) or strength.default_value > 0)
                     and (active_link(emission) or max(emission.default_value[:3]) > 0))):
-            raise ValueError(f"Static GLB requires opaque, non-emissive materials on {mat.name}")
+            raise StaticExportError(f"Static GLB requires opaque, non-emissive materials on {mat.name}")
         if any(n.type == "TEX_IMAGE" and n.image and n.image.source in {"MOVIE", "SEQUENCE"}
                for n in mat.node_tree.nodes):
-            raise ValueError(f"Static GLB cannot export animated textures on {mat.name}")
+            raise StaticExportError(f"Static GLB cannot export animated textures on {mat.name}")
 
 
 def audit(source, materials, issues):

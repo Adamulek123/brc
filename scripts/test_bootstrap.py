@@ -85,6 +85,8 @@ def check(dist, work):
             check=True, capture_output=True, timeout=90,
         )
         assert (single_home / "archives" / f"{digest}.zip").read_bytes() == kit.read_bytes()
+        assert b"brc optimize prop.glb --json" in setup.stdout
+        assert b"result.selected.glb" in setup.stdout
         assert b"result.selected.module" in setup.stdout
         assert b"brc preview PATH --json" in setup.stdout
         first_conversion(single_home, single_home / "bin/brc.cmd", single_env)
@@ -138,6 +140,7 @@ def check(dist, work):
                 param([switch]$UseBasicParsing, $Uri, $OutFile)
                 if ($Uri -cne $env:TEST_URL) {throw $Uri}
                 [IO.File]::Copy($env:TEST_KIT, $OutFile)
+                if ($env:TEST_INTERRUPT -eq '1') { throw 'download interrupted' }
             }
             [Console]::In.ReadToEnd() | Invoke-Expression
             if (-not $?) {exit 1}
@@ -169,15 +172,19 @@ def check(dist, work):
 set -eu
 [ "$6" = "$TEST_URL" ] && [ "$7" = "-o" ] || exit 1
 cp "$TEST_KIT" "$8"
+if [ "$TEST_INTERRUPT" = 1 ]; then
+    echo "download interrupted" >&2
+    exit 18
+fi
 """)
         curl.chmod(0o755)
         env["PATH"] = str(tools)
         local = ["sh", script]
         pipe = ["sh"]
 
-    def run(piped=False, error=None, rollback=False):
+    def run(piped=False, error=None, rollback=False, interrupted=False):
         command = pipe if piped else local
-        environment = env
+        environment = dict(env, TEST_INTERRUPT="1" if interrupted else "0")
         if rollback:
             command = [*ps, "-Command", "$ErrorActionPreference='Stop'; brc-rollback.ps1; brc --version"]
             environment = dict(
@@ -199,7 +206,8 @@ cp "$TEST_KIT" "$8"
             assert not proc.returncode and b"Installed brc " in proc.stdout, proc
         return proc.stdout
 
-    run()
+    installed = run()
+    assert b"optimize prop.glb --json" in installed and b"result.selected.glb" in installed
     first_conversion(work, launcher, env)
     original = launcher.read_bytes()
     # A previous installation must survive reactivation for pinned native paths.
@@ -223,9 +231,24 @@ cp "$TEST_KIT" "$8"
         run(error=b"not executable")
         assert launcher.read_bytes() == previous
         exe.chmod(mode)
+    expected_kits = {prior, kits / digest}
+    # A partial response can end with a transport error or a silent short read.
+    # Neither may activate the update, leave staging files or poison the cache.
+    with kit.open("r+b") as archive:
+        archive.truncate(128)
+    for interrupted, error in [
+        (True, b"download interrupted"),
+        (False, b"SHA-256 mismatch"),
+    ]:
+        run(piped=True, interrupted=interrupted, error=error)
+        assert launcher.read_bytes() == previous
+        assert set(kits.iterdir()) == expected_kits
+        if win:
+            cache = home / "archives" / f"{digest}.zip"
+            assert cache.read_bytes() == (dist / name).read_bytes()
+    shutil.copyfile(dist / name, kit)
     run(piped=True)
     assert launcher.read_bytes() == original
-    expected_kits = {prior, kits / digest}
     if win:
         run(rollback=True, error=b"No previous cached kit")
         # A ZIP comment changes the release digest without modifying kit files.
