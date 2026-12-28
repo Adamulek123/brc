@@ -43,6 +43,7 @@ function Quality:_add(anchor)
 	local item = {anchor = anchor, index = #self.items + 1}
 	self.items[item.index] = item
 	self.byAnchor[anchor] = item
+	self.cursor = math.min(self.cursor, item.index)
 	local function refresh()
 		if self.closed then return end
 		if not anchor:IsDescendantOf(workspace) then drop(item) end
