@@ -18,6 +18,34 @@ On success take `PATH` and `DIGEST` from `result.selected.glb` and `result.selec
 - The same triangle, part, decoded RGBA and equivalent packet limits apply in both formats. The packet cost is calculated without writing a module. `selected.glb_bytes` gives the actual file size. Neither figure measures runtime device memory.
 - The visual gate checks the fitted scene before encoding. `verify` checks the exported structure, geometry, material bindings, embedded PNGs and optional digest. Reimport to check appearance independently.
 
+## Switch prop quality during play
+
+For ordinary props, keep the single GLB workflow above. For an in-game quality menu, run `brc variants Props --json` on a folder of up to 64 static GLBs, or pass one GLB or trusted saved `.blend`. Folder builds flag Blender files for individual review. Use `--plan` to check paths and budgets without building. It cannot certify material support.
+
+Low, Medium and High default to `compact`, `tight` and `standard` (1,500, 3,000 and 6,000 triangles, 96, 512 and 1,280 KiB of decoded maps). If you have `brc.json`, its profiles govern all four limits per prop. Select alternatives with `--low NAME --medium NAME --high NAME`. Every cap must stay level or increase. BRC shares identical sources and reuses a verified model whenever it fits the next smaller budget.
+
+1. Open `result.directory`. Check `variants.json` for asset IDs, costs, visual warnings and missing tiers. Exit 1 means partial results. A failed tier can use a lower approved tier. Without one, the visual is absent. Check Low before shipping.
+2. Insert `BRCQuality.rbxmx` into ReplicatedStorage. Import the files in `Import/` as separate Models at the same scale with **Set Pivot to Scene Origin** enabled. Keep the filenames without `.glb` as Model names. Move the Models together under the BRCQuality ModuleScript. Keep only the templates there.
+3. Tag each anchored gameplay Part `BRCProp`, set a string attribute `BRCAsset` to its ID from the manifest, and optionally set `BRCGroup`, e.g. `Market`. Use a transparent Part with your own collision settings at the intended pivot. Duplicate this anchor to place copies. Only the client visuals change.
+4. Paste `QualityMenu.client.luau` into a LocalScript in StarterPlayerScripts for a working menu, or connect one controller to your own UI.
+
+```luau
+local quality = require(game.ReplicatedStorage:WaitForChild("BRCQuality")).start()
+quality:SetQuality("Medium")                       -- scene
+quality:SetQuality("Low", "Market")               -- group
+quality:SetQuality("High", workspace.Counter)     -- tagged Part
+local actual, requested = quality:GetQuality(workspace.Counter)
+quality:SetQuality(nil, workspace.Counter)        -- inherit group again
+quality:SetQuality("Auto")                        -- resume scene adaptation
+-- Call quality:Destroy() when removing this system.
+```
+
+Prop overrides take precedence over group and scene settings. Explicit Auto follows the performance estimate even under a manual parent. `GetQuality()` returns the scene target. `Changed` signals scene target changes. A prop can report nil while queued or unavailable. Auto starts at Medium, ignores the first three seconds and isolated frames over half a second, then requires two slow two-second windows below 27 FPS or four above 48 FPS. Each step has a six-second cooldown. Distance LOD stays with Roblox.
+
+On re-export keep relative source paths stable. Replace the module and reuse imported Models with matching names. Changed bytes get new names. Remove obsolete templates. Recheck scale and appearance in Studio.
+
+The client mounts one noncolliding visual per active anchor and schedules up to four swaps per heartbeat with a soft 1 ms work limit. One clone can take longer. [ReplicatedStorage](https://create.roblox.com/docs/reference/engine/classes/ReplicatedStorage) replicates the templates. BRC never preloads every tier, but Roblox controls downloads, caching and eviction. Use single imports when the whole template library would be too costly.
+
 ## Review a module
 
 **For a visual review**, inspect the compiled module. The control image alone cannot show lost detail. After a successful fit and `brc verify`, run the [five-view comparison](verify-asset.md) on a self-contained GLB with the actual module path. Inspect the five strips and report visible defects, including on a pass.

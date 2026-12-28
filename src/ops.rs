@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 
 mod project;
+mod variants;
 
 // Dynamic tool arguments, unlike a derived named struct, would otherwise
 // silently take the last value of a repeated path, policy or budget.
@@ -63,6 +64,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
 #[derive(clap::Subcommand, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Tool {
+    /// Build a Studio import folder and optional client quality switcher for static props.
+    Variants(variants::Options),
     /// Check the working directory and optional Blender setup. Add --probe to test conversion.
     #[command(
         after_help = "Run brc doctor --probe --json for an offline conversion and verification check. Blender is optional. Exit 1 means a required check failed."
@@ -205,6 +208,7 @@ impl Tool {
                 freeze_static,
             } => automation::preview(&input, output, freeze_static),
             Self::Handoff(options) => options.run(),
+            Self::Variants(options) => options.run(),
             Self::Pack {
                 input,
                 plan,
@@ -252,6 +256,12 @@ const COMPACT: Budget = Budget {
     texture_bytes: 98304,
     parts: 12,
     packet_bytes: 800000,
+};
+const TIGHT: Budget = Budget {
+    triangles: 3000,
+    texture_bytes: 524288,
+    parts: 12,
+    packet_bytes: 1600000,
 };
 const DETAILED: Budget = Budget {
     triangles: 10000,
@@ -303,7 +313,7 @@ fn init() -> Result<Value> {
     let path = Path::new("brc.json");
     let config = json!({"version":1,"profiles":{
         "compact":COMPACT,"detailed":DETAILED,"hero":HERO,
-        "tight":{"triangles":3000,"texture_bytes":524288,"parts":12,"packet_bytes":1600000},
+        "tight":TIGHT,
         "standard":STANDARD
     }});
     let mut file = fs::File::create_new(path)
@@ -350,6 +360,19 @@ struct Job {
     reference: Option<PathBuf>,
 }
 
+fn parse_policy(bytes: &[u8]) -> Result<Policy> {
+    let raw = parse(bytes).context("invalid JSON in brc.json")?;
+    ensure!(
+        raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
+            && p.iter()
+                .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
+        "expected named profiles in brc.json"
+    );
+    let cfg: Policy = serde_json::from_value(raw).context("invalid policy in brc.json")?;
+    ensure!(cfg.version == 1, "unsupported brc.json version");
+    Ok(cfg)
+}
+
 fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
     let path = Path::new("brc.json");
     let preset = job.target.as_deref().map(target_policy).transpose()?;
@@ -385,15 +408,7 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
             "Check that brc.json is a readable policy file"
         }
     })?;
-    let raw = parse(&bytes).context("invalid JSON in brc.json")?;
-    ensure!(
-        raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
-            && p.iter()
-                .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
-        "expected named profiles in brc.json"
-    );
-    let mut cfg: Policy = serde_json::from_value(raw).context("invalid policy in brc.json")?;
-    ensure!(cfg.version == 1, "unsupported brc.json version");
+    let mut cfg = parse_policy(&bytes)?;
     let limits = cfg.profiles.remove(profile).with_context(|| {
         format!("unknown profile {profile:?} in brc.json. Check the names under profiles")
     })?;

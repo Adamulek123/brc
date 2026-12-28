@@ -10,6 +10,7 @@ Start with `brc optimize prop.glb --target roblox-mobile --json`. A successful b
 | --- | --- |
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
+| Add an Auto / Low / Medium / High menu | [Prop variants](fit-glb.md#switch-prop-quality-during-play) |
 | Check a static GLB | [Five angles](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |
 | Add motion or lighting | [Scenes](scenes.md) · [Relighting](relighting.md) · [Cloth](fabrics.md) · [Effects](effects.md) |
 | Understand a failure | [Diagnostics](automation.md) · [Packet limits](project.md#packet-limits) |

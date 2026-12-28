@@ -48,7 +48,7 @@ pub(super) fn regular(path: &Path) -> Result<fs::Metadata> {
     Ok(meta)
 }
 
-fn check_path(path: &Path) -> Result<()> {
+pub(super) fn check_path(path: &Path) -> Result<()> {
     for parent in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         if matches!(parent.components().next_back(), Some(Component::Normal(_))) {
             regular(parent).with_context(|| format!("check {}", parent.display()))?;
@@ -62,7 +62,7 @@ fn check_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+pub(super) fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
     check_path(root)?;
     let mut pending = vec![root.to_owned()];
     let mut models = BTreeMap::new();
@@ -111,7 +111,7 @@ fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
     Ok(models)
 }
 
-fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
+pub(super) fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     if path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("blend"))

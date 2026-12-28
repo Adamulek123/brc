@@ -11,6 +11,56 @@ from pathlib import Path
 from test_kit import fixture, runner
 
 
+def check_variants(exe, work):
+    import xml.etree.ElementTree as ET
+
+    run = runner(exe, work)
+    root = work / "props"
+    (root / "nested").mkdir(parents=True)
+    source = root / "lamp.glb"
+    fixture(source)
+    fixture(root / "nested/lamp.glb")
+    plan = run("variants", "props", "--plan")
+    assert len(plan["assets"]) == 2 and "directory" not in plan
+    assert "nondecreasing" in run("variants", "props", "--low", "hero", code=2)["error"]
+    assert not (work / "runs").exists()
+    result = run("variants", "props")
+    assert result["assets"].keys() == plan["assets"].keys()
+    assert result["fits"] == result["unique_models"] == 1
+    dest = work / result["directory"]
+    assert json.loads((dest / "variants.json").read_bytes()) == result
+    (model,) = (dest / "Import").glob("*.glb")
+    script = ET.parse(dest / "BRCQuality.rbxmx").findtext(".//ProtectedString")
+    assert (dest / "QualityMenu.client.luau").is_file()
+    for key, asset in result["assets"].items():
+        assert key in script
+        for tier in ("Low", "Medium", "High"):
+            row = asset["tiers"][tier]
+            assert model.stem == row["model"] and model.stem in script
+            assert row["sha256"] == hashlib.sha256(model.read_bytes()).hexdigest()
+    run("verify", str(model), "--sha256", row["sha256"])
+    repeated = run("variants", "props/lamp.glb")
+    (same_id,) = repeated["assets"]
+    assert result["assets"][same_id]["source"] == "lamp.glb"
+    assert repeated["assets"][same_id]["tiers"]["Low"]["model"] == model.stem
+
+    policy = run("init")["policy"]
+    policy["profiles"]["compact"]["packet_bytes"] = 1
+    (work / "brc.json").write_text(json.dumps(policy))
+    fixture(root / "glass.glb", alpha=True)
+    (root / "bad.glb").write_bytes(b"bad")
+    mixed = run("variants", "props", code=1)
+    rows = {r["source"]: r for r in mixed["assets"].values()}
+    assert "opaque" in rows["glass.glb"]["error"] and rows["bad.glb"]["error"]
+    assert mixed["unique_models"] == 1 and not mixed["gate_passed"]
+    low = rows["lamp.glb"]["tiers"]["Low"]
+    assert low["rejected"] and low["fallback"] is None and "model" not in low
+    assert rows["lamp.glb"]["tiers"]["Medium"]["model"]
+    assert len(list((work / mixed["directory"] / "Import").glob("*.glb"))) == 1
+    run("variants", "props", "--low", "invalid", code=2)
+    assert model.is_file()
+
+
 def check_refusal_reuse(exe, work):
     from test_fit_recovery import check_interrupted_probe
     from test_normal_fit import relief
@@ -479,7 +529,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
     for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory,
-                 check_refusal_reuse):
+                 check_refusal_reuse, check_variants):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")
