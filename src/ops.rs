@@ -338,6 +338,20 @@ struct Budget {
     packet_bytes: u64,
     parts: u64,
 }
+
+fn parse_policy(bytes: &[u8]) -> Result<Policy> {
+    let raw = parse(bytes).context("invalid JSON in brc.json")?;
+    ensure!(
+        raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
+            && p.iter()
+                .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
+        "expected named profiles in brc.json"
+    );
+    let cfg: Policy = serde_json::from_value(raw).context("invalid policy in brc.json")?;
+    ensure!(cfg.version == 1, "unsupported brc.json version");
+    Ok(cfg)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Job {
@@ -358,19 +372,6 @@ struct Job {
     #[serde(default)]
     multi_angle: bool,
     reference: Option<PathBuf>,
-}
-
-fn parse_policy(bytes: &[u8]) -> Result<Policy> {
-    let raw = parse(bytes).context("invalid JSON in brc.json")?;
-    ensure!(
-        raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
-            && p.iter()
-                .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
-        "expected named profiles in brc.json"
-    );
-    let cfg: Policy = serde_json::from_value(raw).context("invalid policy in brc.json")?;
-    ensure!(cfg.version == 1, "unsupported brc.json version");
-    Ok(cfg)
 }
 
 fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
