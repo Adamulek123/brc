@@ -40,8 +40,14 @@ def check_interrupted_probe(run, root):
 def check_small_source(run, root):
     # Even a quarter of the lowest original budget exceeds this 128-face grid.
     (root / "grid.glb").write_bytes(grid(8))
-    spec = dict(input="grid.glb", triangles=6000, parts=1, texture_bytes=16,
-                packet_bytes=3000, coverage_control=True)
+    spec = {
+        "input": "grid.glb",
+        "triangles": 6000,
+        "parts": 1,
+        "texture_bytes": 16,
+        "packet_bytes": 3000,
+        "coverage_control": True,
+    }
     refused = run("-", request={"fit": dict(spec, probe_recovery=True)}, code=1)
     assert refused["selected"] is None and refused["resource_passed"] is False
     assert refused["gate_passed"] is None
