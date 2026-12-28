@@ -10,7 +10,7 @@ Replace `prop.glb` with your model. Static GLBs need only BRC. For a trusted `.b
 brc optimize prop.glb --json
 ```
 
-This checkout prefers a [static GLB](fit-glb.md#export-a-static-glb) for Studio. If a feature such as transparency or a scene light requires a module, `result.format_reason` explains why. For the published v0.2.0-alpha kit, specify `--target roblox-mobile --format glb` or `--target roblox-mobile --format module` explicitly.
+BRC prefers a [static GLB](fit-glb.md#export-a-static-glb) for Studio. If a feature such as transparency or a scene light requires a module, `result.format_reason` explains why. Use `--format module` or `--format glb` to require one format.
 
 BRC uses the standard profile in the current folder's `brc.json`. Without that file the example limits are 6,000 triangles, 24 mesh parts, 1,310,720 decoded texture bytes and 3,200,000 packet bytes. Check `result.policy.source` and `result.limits`.
 

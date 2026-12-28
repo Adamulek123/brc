@@ -1,6 +1,6 @@
 [package]
 name = "brc"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 description = "Agent-first mobile asset fitting and visual regression checks for Blender to Roblox"

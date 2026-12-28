@@ -8,7 +8,7 @@ For one prop, `brc optimize prop.glb --json` prefers a Studio import. It uses th
 
 - If the build selects `glb`, import the result in Studio. If it selects `module`, read `result.format_reason` and use `result.selected.module`. A Blender fit captures only the saved frame. Use a [frame range](scenes.md) for motion.
 - With a target, a profile or `fit`, add `--format auto` to request the same selection. Those commands and JSON or MCP requests otherwise default to modules. Directories support modules only.
-- Choose `--format module` for a module preview. To require a GLB, including with v0.2.0-alpha, run the following commands.
+- Choose `--format module` for a module preview. To require a GLB under the mobile limits, run the following commands.
 
 ```sh
 brc optimize prop.glb --target roblox-mobile --format glb --json

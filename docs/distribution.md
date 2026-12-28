@@ -1,6 +1,6 @@
 # Install BRC
 
-Choose **v0.2.0-alpha** from [GitHub Releases](https://github.com/Adamulek123/brc/releases). If a download is unavailable, [build from source](#install-from-source).
+Choose **v0.2.1-alpha** from [GitHub Releases](https://github.com/Adamulek123/brc/releases). If a download is unavailable, [build from source](#install-from-source).
 
 The kits are unsigned. Run only installers you trust, as a regular user. Static GLBs need only the kit. For trusted `.blend` files, install Blender 4.5 too. Review the [known limitations](release-readiness.md).
 
@@ -15,7 +15,7 @@ Download **brc-setup.ps1** from the prerelease. It includes the entire kit and w
 Alternatively, this command downloads and runs the installer immediately.
 
 ```powershell
-irm https://github.com/Adamulek123/brc/releases/download/v0.2.0-alpha/get.ps1 | iex
+irm https://github.com/Adamulek123/brc/releases/download/v0.2.1-alpha/get.ps1 | iex
 ```
 
 Both installers add `brc` to your user PATH and the current PowerShell session.
@@ -25,7 +25,7 @@ Both installers add `brc` to your user PATH and the current PowerShell session.
 Use `curl` and standard Ubuntu tools including GNU tar, gzip, diff and sha256sum. The first line downloads and runs the installer. Add the second line to your shell profile for future sessions.
 
 ```sh
-curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.2.0-alpha/get.sh | sh
+curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.2.1-alpha/get.sh | sh
 export PATH="$HOME/.brc/bin:$PATH"
 ```
 
@@ -33,7 +33,7 @@ For portable use, verify the archive with `sha256sum`, extract it into a new fol
 
 ## Check the installation
 
-Run `brc doctor --json` from your asset project. For this kit, expect `result.version` to be `0.2.0` and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
+Run `brc doctor --json` from your asset project. For this kit, expect `result.version` to be `0.2.1` and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
 
 For an [MCP host](agents.md), use the absolute native executable path the installer prints. That path stays on the same version across upgrades.
 
@@ -43,8 +43,8 @@ For an offline install with the smaller scripts, keep both files from the same k
 
 | Platform | Files | Run in that folder |
 | --- | --- | --- |
-| Windows x64 | `get.ps1` and `brc-0.2.0-windows-x86_64.zip` | `.\get.ps1` in Windows PowerShell 5.1 or PowerShell 7 |
-| Linux x64 | `get.sh` and `brc-0.2.0-linux-x86_64.tar.gz` | `sh get.sh` |
+| Windows x64 | `get.ps1` and `brc-0.2.1-windows-x86_64.zip` | `.\get.ps1` in Windows PowerShell 5.1 or PowerShell 7 |
+| Linux x64 | `get.sh` and `brc-0.2.1-linux-x86_64.tar.gz` | `sh get.sh` |
 
 Each installer checks the archive against its built-in SHA-256, tests the executable and activates it under `~/.brc/bin`. The checksum detects a mismatched archive. It cannot authenticate the installer itself.
 
@@ -61,7 +61,7 @@ Open PowerShell in the download folder. Replace the placeholder with the 64-digi
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $zip = 'brc-0.2.0-windows-x86_64.zip'
+    $zip = 'brc-0.2.1-windows-x86_64.zip'
     $expected = 'PASTE_TRUSTED_SHA256_HERE'
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
         throw 'Unexpected BRC archive'
@@ -111,7 +111,7 @@ export CARGO_TARGET_DIR="$PWD/target/linux-check"
 cargo build --locked --release --bin brc
 python3 scripts/package.py
 python3 scripts/test_bootstrap.py "$CARGO_TARGET_DIR/dist"
-kit="$CARGO_TARGET_DIR/dist/brc-0.2.0-linux-x86_64.tar.gz"
+kit="$CARGO_TARGET_DIR/dist/brc-0.2.1-linux-x86_64.tar.gz"
 sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")" brc-kit
 python3 scripts/test_distribution.py brc-kit
 python3 scripts/test_kit.py brc-kit/brc
@@ -128,7 +128,7 @@ Use a Windows x64 machine with stable Rust, Cargo, MSVC C++ build tools, Python 
 cargo build --release --locked --bin brc
 python scripts/package.py
 python scripts/test_bootstrap.py target/dist
-$kit = 'target/dist/brc-0.2.0-windows-x86_64.zip'
+$kit = 'target/dist/brc-0.2.1-windows-x86_64.zip'
 $hash = (Get-Content "$kit.sha256").Split(' ')[0]
 ./scripts/install.ps1 $kit $hash
 python scripts/test_kit.py brc-kit/brc.exe
@@ -152,10 +152,10 @@ During alpha, aim for a release every two weeks if there are useful changes. Shi
 | Version tag | Full matrix and unsigned candidate kits. The owner reviews both jobs before publishing. |
 
 1. Update Cargo.toml and Cargo.lock together. Review the changelog and outstanding visual failures. For a rehearsal use **Run workflow** with **benchmark** or **upload_kit**. Record the exact SHA. A skipped job or an exhausted Actions allowance leaves that platform unverified.
-2. With owner approval, tag the exact commit `v<Cargo version>-alpha` (for example `v0.2.0-alpha`). A version tag runs the full suite and saves unsigned kits. No workflow creates tags or publishes releases.
+2. With owner approval, tag the exact commit `v<Cargo version>-alpha` (for example `v0.2.1-alpha`). A version tag runs the full suite and saves unsigned kits. No workflow creates tags or publishes releases.
 3. Check both jobs. Full runs add all preview fixtures, worker and pack tests, pinned Blender 4.5.17, native import and retention checks, library inputs and both manual and automatic 600-build mobile matrices. Linux runs the more expensive [30-prop visual checks](showcase/mobile.md#visual-checks) once. A missing input, changed selection or new unsupported prop blocks approval. Six known failures remain visible. Inspect their metrics before approval. Run the independent suite locally with `--require-all` to reject any missed selection.
 4. Save the reports, archive digests and installer files before artifacts expire in seven days. Only promote a fully successful workflow. A single platform can finish while the other is still running. Treat Linux as a test kit during the Windows alpha. Studio and phone validation remain separate.
 
-`scripts/release.py` checks the exact Windows x64 ZIP, checksum and generated installer, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout with download URLs for `v0.2.0-alpha` (Cargo version `0.2.0`). The workflow never creates tags, drafts or releases.
+`scripts/release.py` checks the exact Windows x64 ZIP, checksum and generated installer, PE architecture, ZIP integrity and the bundled files against the checkout. It checks the archived executable against `target/release/brc.exe` or the file supplied via `--exe`. It writes proposed notes to stdout with download URLs for `v0.2.1-alpha` (Cargo version `0.2.1`). The workflow never creates tags, drafts or releases.
 
 Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm clean installs on both platforms. Attach the archives and generated installers in the [offline install table](#offline-installs-and-updates), both `.sha256` files, the tested `target/brc-setup.ps1` and `scripts/install.ps1` from the tested commit. The generated notes cover Windows only. Add the Linux test kit instructions, check download access and keep the release marked as a prerelease.
