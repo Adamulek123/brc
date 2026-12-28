@@ -113,6 +113,44 @@ def check(exe, work):
                 mismatch = call("verify", 1, input=path, sha256="0" * 64)
                 assert mismatch["result"]["gate_passed"] is False
 
+        # Agents can request one small receipt. Preserve every advisory and
+        # keep the normal per-asset evidence available without another build.
+        assert props["compact_reply"]["type"] == "boolean"
+        assert "compact_reply" in run("--capabilities")["optimize"]
+        assert call("optimize", 2, compact_reply="yes", out="Invalid", **mixed)["error"]
+        assert call("optimize", 2, compact_reply=True, **mixed)["error"]
+        one = dict(input="prop set/glass.glb", out="Invalid", compact_reply=True)
+        assert call("optimize", 2, **one)["error"] and not (work / "Invalid").exists()
+        brief = dict(mixed, compact_reply=True)
+        plan = call("optimize", plan=True, out="Plan", **brief)["result"]
+        assert plan["status"] == "planned" and not (work / "Plan").exists()
+        assert "delivery" not in plan
+        copy = assets / "twin.glb"
+        copy.write_bytes((assets / "glass.glb").read_bytes())
+        cli = run("optimize", assets.name, "--format", "auto", "--out", "Short", "--compact-reply")
+        remote = call("optimize", out="ShortMcp", **brief)["result"]
+        assert remote["decision"]["status"] == "passed"
+        for short in (cli, remote, ask(worker, dict(op="optimize", out="ShortWorker", **brief))):
+            assert short["compact_reply"] and short["gate_passed"] and short["fit_calls"] == 2
+            info = short["delivery"]
+            assert info["files"] == 2 and "items" not in info and "sources" not in info
+            assert len(short["assets"]) == 3 and short["assets"][0]["file"] == short["assets"][2]["file"]
+            saved = json.loads((work / info["report"]).read_bytes())
+            assert saved["actual"] == short["actual"] and "compact_reply" not in saved
+            assert len(json.dumps(short)) < len(json.dumps(saved)) / 2
+            assert run("explain", info["report"])["reported_gate"] is True
+            assert run("handoff", info["manifest"])["gate_passed"]
+            for row, full in zip(short["assets"], saved["assets"], strict=True):
+                assert row["path"] == full["path"]
+                assert saved["delivery"]["items"][row["id"]]["path"] == row["file"]
+                assert row["advisories"] == full["decision"]["advisories"]
+                assert row.get("visual_risks", []) == [r["code"] for r in full["decision"].get("visual_risks", [])]
+                assert row["format"] == full["fit"]["format"]
+                assert row.get("format_reason") == full["fit"].get("format_reason")
+        (work / "short.json").write_text(json.dumps(cli))
+        assert "delivery.report" in run("explain", "short.json", code=2)["error"]
+        copy.unlink()
+
         export = call("optimize", out="Import", **mixed)["result"]["delivery"]
         manifest = export["manifest"]
         assert json.loads((work / manifest).read_text()) == export["items"]
@@ -150,6 +188,9 @@ def check(exe, work):
 
         # A failed project can still contain verified individual selections.
         capped = dict(mixed, combined=cap.name, out="Blocked")
+        miss = call("optimize", 1, compact_reply=True, **capped)["result"]
+        assert "compact_reply" not in miss and "delivery" not in miss
+        assert miss["assets"][0]["fit"]["selected"] and not (work / "Blocked").exists()
         blocked = call("optimize", 1, **capped)
         report = blocked["result"]
         assert report["decision"]["status"] == "blocked" and report["resource_passed"] is False

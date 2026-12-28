@@ -156,6 +156,10 @@ fn explain(report: &Value) -> Result<Value> {
                 .is_none_or(|exit| *exit == result["project_exit"]),
             "inconsistent directory exit"
         );
+        ensure!(
+            result["compact_reply"] != true,
+            "For compact exports, run brc explain on the detailed JSON at delivery.report"
+        );
         notes.project(result, &mut out)?;
     } else if result["fit"] == true {
         notes.fit(result, &mut out)?;

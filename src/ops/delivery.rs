@@ -141,7 +141,7 @@ impl Delivery<'_> {
         self.manifest.insert(id, entry);
         Ok(())
     }
-    fn finish(&mut self, input: &Path, report: &Value) -> Result<Value> {
+    fn finish(&mut self, input: &Path, report: &mut Value, compact_reply: bool) -> Result<()> {
         if let Some(rows) = report["assets"].as_array() {
             for row in rows {
                 self.collect(
@@ -159,12 +159,58 @@ impl Delivery<'_> {
             )?;
         }
         let manifest = self.out.join("handoff.json");
+        report["delivery"] = json!({"directory":self.out,"manifest":manifest,"files":self.copies.len(),
+            "items":self.manifest,"sources":self.sources});
+        if compact_reply {
+            let path = self.out.join("report.json");
+            report["delivery"]["report"] = json!(path);
+            // Keep the normal result independently readable by brc explain.
+            let mut file = std::io::BufWriter::new(self.create(&path)?);
+            serde_json::to_writer(&mut file, &report)?;
+            file.flush()?;
+            ensure!(
+                file.get_ref().metadata()?.len() <= 8 << 20,
+                "report exceeds 8 MiB. Rerun without --compact-reply"
+            );
+            self.summarize(report)?;
+        }
         let mut file = self.create(&manifest)?;
         serde_json::to_writer_pretty(&mut file, &self.manifest)?;
         file.flush()?;
-        Ok(
-            json!({"directory":self.out,"manifest":manifest,"files":self.copies.len(),"items":self.manifest,"sources":self.sources}),
-        )
+        Ok(())
+    }
+
+    // Keep the warning codes on every charged path, including aliases.
+    fn summarize(&self, report: &mut Value) -> Result<()> {
+        let details = report["delivery"]
+            .as_object_mut()
+            .context("missing delivery details")?;
+        details.remove("items");
+        details.remove("sources");
+        for row in report["assets"]
+            .as_array_mut()
+            .context("compact_reply requires folder assets")?
+        {
+            let path = row["path"].as_str().context("missing asset name")?;
+            let id = self.sources.get(path).context("missing delivery ID")?;
+            let mut short = json!({
+                "path":row["path"], "id":id, "file":self.manifest[id]["path"],
+                "format":row["fit"]["format"], "advisories":row["decision"]["advisories"]
+            });
+            if let Some(reason) = row["fit"].get("format_reason") {
+                short["format_reason"] = reason.clone();
+            }
+            if let Some(risks) = row["decision"]["visual_risks"]
+                .as_array()
+                .filter(|v| !v.is_empty())
+            {
+                short["visual_risks"] =
+                    Value::Array(risks.iter().map(|risk| risk["code"].clone()).collect());
+            }
+            *row = short;
+        }
+        report["compact_reply"] = true.into();
+        Ok(())
     }
 }
 
@@ -185,15 +231,12 @@ pub(super) fn publish(job: &Job, report: &mut Value) -> Result<()> {
         sources: BTreeMap::new(),
         copies: BTreeMap::new(),
     };
-    match delivery.finish(&job.input, report) {
-        Ok(info) => report["delivery"] = info,
-        Err(e) => {
-            for path in &delivery.files {
-                let _ = fs::remove_file(path);
-            }
-            let _ = fs::remove_dir(out);
-            return Err(e).context("export failed, retain the original run evidence");
+    if let Err(e) = delivery.finish(&job.input, report, job.compact_reply) {
+        for path in &delivery.files {
+            let _ = fs::remove_file(path);
         }
+        let _ = fs::remove_dir(out);
+        return Err(e).context("export failed, retain the original run evidence");
     }
     Ok(())
 }
