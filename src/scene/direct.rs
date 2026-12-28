@@ -567,7 +567,6 @@ impl Material {
                 if repeat { span } else { Vec2::ONE },
                 [width, height],
             );
-        let mut pixels = vec![[0u8; 10]; width * height];
         let sheets = panel.and_then(|plan| self.panel_images(plan, images, width - 4, height - 4));
         let filtered_panel = sheets.is_some();
         let mips = if let Some(maps) = sheets {
@@ -592,10 +591,17 @@ impl Material {
             [[0; 256]; 3]
         } else {
             std::array::from_fn(|c| {
-                std::array::from_fn(|i| {
+                let encode = |i: usize| {
                     let x = decode[i] * self.base[c];
                     byte(srgb(x + (sheen[c] - x * tint) * 0.15))
-                })
+                };
+                // Without a base map every lookup uses white, even when
+                // other bindings vary across the tile.
+                if color.is_none() {
+                    [encode(255); 256]
+                } else {
+                    std::array::from_fn(encode)
+                }
             })
         };
         let textured_volume = glass_reflection && self.textured_volume(images);
@@ -791,9 +797,9 @@ impl Material {
             ]
         };
         if colors.is_empty() && self.textures().next().is_none() {
-            pixels.fill(paint(Vec2::ZERO, None, Vec3::ONE));
-            return pixels;
+            return vec![paint(Vec2::ZERO, None, Vec3::ONE); width * height];
         }
+        let mut pixels = vec![[0u8; 10]; width * height];
         let w = width - 4;
         let center =
             |p: usize, extent: usize| (p.clamp(2, extent + 1) as f32 - 1.5) / extent as f32;
@@ -1364,6 +1370,46 @@ fn validate_unit_factors_before_vertex_tint() {
     let m =
         load(json!({"baseColorFactor":[1,0,1,1],"metallicFactor":0,"roughnessFactor":1})).unwrap();
     assert_eq!(m.alpha, 64);
+}
+
+#[test]
+fn implicit_white_matches_a_white_base_map_with_sheen() {
+    let images = [
+        Some(Pixels {
+            width: 1,
+            height: 1,
+            data: vec![255; 3],
+            alpha: vec![],
+        }),
+        Some(Pixels {
+            width: 2,
+            height: 1,
+            data: vec![0, 0, 255, 0, 255, 0],
+            alpha: vec![],
+        }),
+    ];
+    let mut m = tinted_material(
+        json!({
+            "pbrMetallicRoughness":{
+                "baseColorFactor":[0.03,0.42,0.87,1],
+                "baseColorTexture":{"index":0},
+                "metallicRoughnessTexture":{"index":1}
+            },
+            "extensions":{"KHR_materials_sheen":{"sheenColorFactor":[0.7,0.1,0.3]}}
+        }),
+        glam::Vec4::ONE,
+    )
+    .unwrap();
+    let paint = |m: &Material| m.paint(&images, [16, 16], &[], ADAPTIVE, false, (None, None));
+    let white = m.color.take();
+    let varying = paint(&m);
+    assert_ne!(varying[4][7], varying[11][7]);
+    m.color = white;
+    assert_eq!(paint(&m), varying);
+    m.mr = None;
+    let uniform = paint(&m);
+    m.color = None;
+    assert_eq!(paint(&m), uniform);
 }
 
 #[test]

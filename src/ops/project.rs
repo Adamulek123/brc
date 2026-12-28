@@ -192,21 +192,46 @@ fn total(costs: &[Costs]) -> Costs {
     }
 }
 
-fn allocate(cap: Costs, limits: Budget, demand: &[Costs], weights: &[u64]) -> Vec<Budget> {
-    let share = |cap, max, floor, get: fn(&Costs) -> u64| {
+// Full RGBA maps share the selected atlas side. Constant maps cost one pixel
+// each. Estimate the same channels at the smallest fit tier. The second fit
+// still measures them because resampling can change which maps are constant.
+fn texture_floor(bytes: u64, side: u64) -> u64 {
+    if !matches!(side, 32 | 64 | 128 | 256) {
+        return 0;
+    }
+    let full = 4 * side * side;
+    (bytes / full) * (4 * 32 * 32) + bytes % full
+}
+
+fn allocate(
+    cap: Costs,
+    limits: Budget,
+    demand: &[Costs],
+    weights: &[u64],
+    atlas_sizes: Option<&[u64]>,
+) -> Vec<Budget> {
+    let minimum: Vec<_> = demand
+        .iter()
+        .enumerate()
+        .map(|(i, d)| Costs {
+            triangles: d.triangles.min(16),
+            parts: d.parts.min(1),
+            texture_bytes: atlas_sizes.map_or(0, |sizes| texture_floor(d.texture_bytes, sizes[i])),
+            packet_bytes: 0,
+        })
+        .collect();
+    let share = |cap, max, get: fn(&Costs) -> u64| {
         let needs: Vec<_> = demand.iter().map(get).collect();
         if needs.iter().sum::<u64>() <= cap {
             return vec![max; needs.len()];
         }
-        let minimum: Vec<_> = needs.iter().map(|&n| n.min(floor)).collect();
+        let minimum: Vec<_> = minimum.iter().map(get).collect();
         pack::allocate_reserved(cap, &needs, weights, &minimum)
     };
-    let triangles = share(cap.triangles, limits.triangles.into(), 16, |c| c.triangles);
-    let parts = share(cap.parts, limits.parts, 1, |c| c.parts);
-    let textures = share(cap.texture_bytes, limits.texture_bytes, 0, |c| {
-        c.texture_bytes
-    });
-    let packets = share(cap.packet_bytes, limits.packet_bytes, 0, |c| c.packet_bytes);
+    let triangles = share(cap.triangles, limits.triangles.into(), |c| c.triangles);
+    let parts = share(cap.parts, limits.parts, |c| c.parts);
+    let textures = share(cap.texture_bytes, limits.texture_bytes, |c| c.texture_bytes);
+    let packets = share(cap.packet_bytes, limits.packet_bytes, |c| c.packet_bytes);
     demand
         .iter()
         .enumerate()
@@ -356,7 +381,17 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
         {
             break;
         }
-        budgets = allocate(combined, limits, &demand, &weights);
+        // Preserve the caller's weighted split when priorities are explicit.
+        let atlas_sizes = priorities.is_empty().then(|| {
+            rows.iter()
+                .map(|r| {
+                    r["fit"]["selected"]["atlas_size"]
+                        .as_u64()
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+        });
+        budgets = allocate(combined, limits, &demand, &weights, atlas_sizes.as_deref());
         if budgets.iter().all(|&b| b == limits) {
             break;
         }
@@ -402,4 +437,55 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
         "ms":(!job.plan).then(|| start.elapsed().as_millis())});
     report["assets"] = Value::Array(rows);
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixed_maps_can_share_the_smallest_atlas_tier() {
+        let limits = Budget {
+            triangles: 6000,
+            parts: 24,
+            texture_bytes: 1_310_720,
+            packet_bytes: 3_200_000,
+        };
+        let cheap = Costs {
+            triangles: 1,
+            parts: 1,
+            texture_bytes: 4 * 256 * 256 + 12,
+            packet_bytes: 350_175,
+        };
+        let complex = Costs {
+            texture_bytes: 2 * 4 * 256 * 256 + 8,
+            packet_bytes: 699_697,
+            ..cheap
+        };
+        let demand = [cheap, complex];
+        let split = |texture_bytes, weights: &[u64], sizes: Option<&[u64]>| {
+            let cap = Costs {
+                texture_bytes,
+                ..total(&demand)
+            };
+            allocate(cap, limits, &demand, weights, sizes)
+                .into_iter()
+                .map(|b| b.texture_bytes)
+                .collect::<Vec<_>>()
+        };
+        let sizes = Some([256, 256].as_slice());
+        // Equal shares of 6,154 strand 2,046 bytes on the one-map asset.
+        assert_eq!(split(12_308, &[1, 1], sizes), [4_108, 8_200]);
+        assert_eq!(split(12_307, &[1, 1], sizes), [6_153, 6_154]);
+        assert_eq!(split(20_000, &[1, 1], sizes), [10_000, 10_000]);
+        assert_eq!(split(12_308, &[3, 1], None), [9_231, 3_077]);
+    }
+
+    #[test]
+    fn texture_floor_preserves_constants_and_handles_missing_sizes() {
+        assert_eq!(texture_floor(16, 256), 16);
+        assert_eq!(texture_floor(3 * 4 * 64 * 64 + 4, 64), 12_292);
+        assert_eq!(texture_floor(8200, 32), 8200);
+        assert_eq!(texture_floor(8200, 0), 0);
+    }
 }

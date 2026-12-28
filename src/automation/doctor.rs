@@ -24,21 +24,65 @@ fn executable(path: &Path) -> bool {
             return false;
         }
     }
-    meta.is_file()
+    meta.is_file() && meta.len() > 0
+}
+
+#[cfg(windows)]
+fn windows_executable(binary: &Path, dirs: impl Iterator<Item = PathBuf>) -> bool {
+    let raw = binary.as_os_str().as_encoded_bytes();
+    if raw.ends_with(b"/") || raw.ends_with(b"\\") {
+        return false;
+    }
+    // Command tries an appended .exe first for explicit paths, even for versioned names.
+    if binary.components().count() > 1 {
+        if !binary
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            let mut name = binary.as_os_str().to_owned();
+            name.push(".exe");
+            let candidate = Path::new(&name);
+            if candidate.symlink_metadata().is_ok() {
+                return executable(candidate);
+            }
+        }
+        return executable(binary);
+    }
+
+    // For bare names Command skips empty PATH entries and stops at the first
+    // match, even if a broken installation shadows a working copy.
+    let mut name = binary.to_owned();
+    if !raw.contains(&b'.') {
+        name.set_extension("exe");
+    }
+    dirs.filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(&name))
+        .find(|path| path.symlink_metadata().is_ok())
+        .is_some_and(|path| executable(&path))
 }
 
 fn blender_found() -> bool {
     let binary = scene::blender_program();
-    let found = |p: &Path| {
-        executable(p)
-            || cfg!(windows) && p.extension().is_none() && executable(&p.with_extension("exe"))
-    };
-    if binary.components().count() > 1 {
-        return found(&binary);
+    if binary.as_os_str().is_empty() {
+        return false;
     }
-    !binary.as_os_str().is_empty()
-        && std::env::var_os("PATH")
-            .is_some_and(|path| std::env::split_paths(&path).any(|p| found(&p.join(&binary))))
+    let path = std::env::var_os("PATH");
+    let dirs = path.iter().flat_map(std::env::split_paths);
+    #[cfg(windows)]
+    {
+        let beside_brc = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_owned));
+        windows_executable(&binary, beside_brc.into_iter().chain(dirs))
+    }
+    #[cfg(not(windows))]
+    {
+        if binary.components().count() > 1 {
+            return executable(&binary);
+        }
+        let mut dirs = dirs;
+        dirs.any(|dir| executable(&dir.join(&binary)))
+    }
 }
 
 fn local_directory(meta: &fs::Metadata) -> bool {
@@ -212,7 +256,7 @@ fn probe_installation() -> Value {
 
 #[test]
 fn failed_launch_removes_the_generated_input() -> Result<()> {
-    let parent = crate::reserve_run(&std::env::temp_dir(), 1)?;
+    let parent = crate::reserve_run(&std::env::temp_dir(), line!() as u128)?;
     let result = disposable(&parent, &parent.join("absent-brc"))?;
     assert_eq!(result["passed"], false);
     assert!(
@@ -223,5 +267,45 @@ fn failed_launch_removes_the_generated_input() -> Result<()> {
     );
     // Non-recursive removal also asserts that there are no leftovers.
     fs::remove_dir(parent)?;
+    Ok(())
+}
+
+#[test]
+fn empty_blender_launcher_is_not_executable() -> Result<()> {
+    let dir = crate::reserve_run(&std::env::temp_dir(), line!() as u128)?;
+    let launcher = dir.join("blender.exe");
+    fs::write(&launcher, [])?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755))?;
+    }
+    assert!(!executable(&launcher));
+    assert!(executable(&std::env::current_exe()?));
+    fs::remove_file(launcher)?;
+    fs::remove_dir(dir)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_blender_search_uses_the_first_exe() -> Result<()> {
+    let dir = crate::reserve_run(&std::env::temp_dir(), line!() as u128)?;
+    let fallback = dir.join("fallback");
+    fs::create_dir(&fallback)?;
+    let name = Path::new("blender");
+    let found = || windows_executable(name, [dir.clone(), fallback.clone()].into_iter());
+    fs::write(dir.join(name), b"extensionless decoy")?;
+    assert!(!found());
+    fs::write(fallback.join("blender.exe"), b"discovery only")?;
+    assert!(found());
+    assert!(!windows_executable(
+        Path::new("blender/"),
+        std::iter::once(fallback.clone())
+    ));
+    assert!(windows_executable(&fallback.join(name), std::iter::empty()));
+    fs::write(dir.join("blender.exe"), [])?;
+    assert!(!found());
+    fs::remove_dir_all(dir)?;
     Ok(())
 }
