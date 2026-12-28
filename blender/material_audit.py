@@ -47,15 +47,8 @@ def check_static_export(objects, meshes, materials, issues):
             check_animation(obj)
     if any(issue["code"] == "unsupported_object" for issue in issues):
         raise ValueError("Static GLB requires realized mesh objects without hair, volumes or strokes")
-    for obj in meshes:
-        parent = obj
-        while parent:
-            check_animation(parent)
-            if any(not c.mute and c.influence > 0 for c in parent.constraints):
-                raise ValueError(f"Static GLB requires applied constraints on {parent.name}")
-            if parent.rigid_body or parent.type == "ARMATURE":
-                raise ValueError(f"Static GLB cannot export a dynamic parent on {obj.name}")
-            parent = parent.parent
+
+    def check_geometry(obj):
         check_animation(obj.data)
         if getattr(obj.data, "shape_keys", None) or obj.particle_systems or any(
             mod.show_viewport and mod.type in {
@@ -78,6 +71,23 @@ def check_static_export(objects, meshes, materials, issues):
                     target = getattr(modifier, prop.identifier, None)
                     if hasattr(target, "animation_data"):
                         raise ValueError(f"Static GLB requires applying {modifier.name} on {obj.name}")
+
+    for obj in meshes:
+        check_geometry(obj)
+        parent = obj
+        while parent:
+            check_animation(parent)
+            if any(not c.mute and c.influence > 0 for c in parent.constraints):
+                raise ValueError(f"Static GLB requires applied constraints on {parent.name}")
+            if parent.rigid_body or parent.type == "ARMATURE":
+                raise ValueError(f"Static GLB cannot export a dynamic parent on {obj.name}")
+            # A hidden parent's evaluated geometry can drive the child's transform.
+            driver = parent.parent
+            if driver and (parent.parent_type in {"VERTEX", "VERTEX_3"}
+                           or (driver.type == "CURVE" and driver.data.use_path)):
+                check_geometry(driver)
+            parent = driver
+
     for mat in materials:
         if mat is None:
             continue

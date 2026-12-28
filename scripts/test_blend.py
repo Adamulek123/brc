@@ -263,6 +263,44 @@ def make(root):
     light.light_linking.receiver_collection = bpy.data.collections.new("Receivers")
     save("linked")
 
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add()
+    child = bpy.context.object
+    bpy.ops.object.empty_add()
+    anchor = bpy.context.object
+    child.parent = anchor
+    bpy.ops.mesh.primitive_plane_add()
+    plane = bpy.context.object
+    plane.hide_render = True
+    anchor.parent = plane
+    anchor.parent_vertices = (0, 1, 2)
+    anchor.parent_type = "VERTEX"
+    save("fixed-vertex")
+    wave = plane.modifiers.new("Timed", "WAVE")
+    save("vertex-wave")
+    anchor.parent_type = "OBJECT"
+    save("fixed-object")
+    plane.modifiers.remove(wave)
+    anchor.parent_type = "VERTEX_3"
+    plane.shape_key_add(name="Basis")
+    key = plane.shape_key_add(name="Lift")
+    for vertex in key.data:
+        vertex.co.z += 3
+    key.keyframe_insert("value", frame=1)
+    key.value = 1
+    key.keyframe_insert("value", frame=10)
+    save("vertex-keys")
+    bpy.ops.curve.primitive_bezier_circle_add()
+    curve = bpy.context.object
+    curve.hide_render = True
+    anchor.parent_type = "OBJECT"
+    anchor.parent = curve
+    curve.data.use_path = True
+    curve.data.keyframe_insert("eval_time", frame=1)
+    curve.data.eval_time = 25
+    curve.data.keyframe_insert("eval_time", frame=10)
+    save("curve-path")
+
 
 def compare(left, right):
     import numpy as np
@@ -407,9 +445,12 @@ def test(binary, rig, stress_seed):
 
         for unsupported in (
             "transparent", "moving", "wave", "build", "constraint", "hidden", "hook", "hair", "outputs",
+            "vertex-wave", "vertex-keys", "curve-path",
         ):
             static(unsupported, 2)
         assert not list(Path("runs").rglob("Scene.glb"))
+        for name in ("fixed-vertex", "fixed-object"):
+            assert static(name)["selected"]["glb"]
         for name, scale in (("flat", 1), ("centimeters", 0.01)):
             result = static(name)
             item = result["selected"]
