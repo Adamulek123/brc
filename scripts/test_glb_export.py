@@ -125,14 +125,21 @@ def check_glb(data, packet):
     # The reflected transform reverses winding. Any cyclic permutation is valid.
     assert order in ([2, 1, 0], [1, 0, 2], [0, 2, 1]), order
 
-    def image(info):
+    channels = {}
+
+    def image(channel, info):
         assert info.get("texCoord", 0) == 0
         texture = doc["textures"][info["index"]]
         source = doc["images"][texture["source"]]
         assert "uri" not in source and source["mimeType"] == "image/png"
-        with Image.open(io.BytesIO(view(source["bufferView"]))) as decoded:
+        png = view(source["bufferView"])
+        with Image.open(io.BytesIO(png)) as decoded:
             assert decoded.format == "PNG" and decoded.size == (side, side)
-            return decoded.convert("RGBA").tobytes()
+            rgba = decoded.convert("RGBA").tobytes()
+            channels[channel] = dict(
+                width=decoded.width, height=decoded.height, png_bytes=len(png), rgba_bytes=len(rgba)
+            )
+            return rgba
 
     def atlas(name):
         entry = packet["maps"][name]
@@ -145,11 +152,25 @@ def check_glb(data, packet):
     assert pbr.get("baseColorFactor", [1] * 4) == [1] * 4
     assert pbr.get("metallicFactor", 1) == pbr.get("roughnessFactor", 1) == 1
     assert mat["normalTexture"].get("scale", 1) == 1
-    assert image(pbr["baseColorTexture"]) == atlas("ColorMap")
-    assert image(mat["normalTexture"]) == atlas("NormalMap")
-    packed = image(pbr["metallicRoughnessTexture"])
+    assert image("base_color", pbr["baseColorTexture"]) == atlas("ColorMap")
+    assert image("normal", mat["normalTexture"]) == atlas("NormalMap")
+    packed = image("metallic_roughness", pbr["metallicRoughnessTexture"])
     assert packed[1::4] == atlas("RoughnessMap")[::4]
     assert packed[2::4] == atlas("MetalnessMap")[::4]
+    return dict(
+        channels=channels,
+        png_bytes=sum(m["png_bytes"] for m in channels.values()),
+        rgba_bytes=sum(m["rgba_bytes"] for m in channels.values()),
+    )
+
+
+def check_bounds(report, lo, hi, dimensions):
+    bounds = report["bounds"]
+    assert bounds["space"] == "glb"
+    # Allow for quantization of each endpoint during export.
+    assert math.dist(bounds["min"], lo) < 0.0003
+    assert math.dist(bounds["max"], hi) < 0.0003
+    assert math.dist(bounds["dimensions"], dimensions) < 0.0006
 
 
 def check(exe, work):
@@ -287,7 +308,7 @@ def check(exe, work):
 
         first = run(*export)
         data = artifact(first)
-        check_glb(data, packet)
+        textures = check_glb(data, packet)
         selected = first["selected"]
         digest = selected["glb_sha256"]
         args = ("verify", selected["glb"], "--sha256")
@@ -295,7 +316,13 @@ def check(exe, work):
         assert good["gate_passed"] and good["visual_passed"] is None
         assert good["glb_sha256"] == digest and good["glb_bytes"] == len(data)
         assert good["triangles"] == good["mesh_parts"] == 1
-        assert not run(*args, "0" * 64, code=1)["gate_passed"]
+        check_bounds(good, [0, -7, 7], [3, -5, 11], [3, 2, 4])
+        assert good["glb_textures"] == textures and "texture_rgba_bytes" not in good
+        # Metallic and roughness share one RGB PNG in the GLB and use two maps in the module.
+        assert textures["rgba_bytes"] * 4 == verified["texture_rgba_bytes"] * 3
+        mismatch = run(*args, "0" * 64, code=1)
+        assert not mismatch["gate_passed"] and mismatch["glb_sha256"] == digest
+        assert mismatch["glb_textures"] == textures
         call = rpc(
             "tools/call",
             {
@@ -309,6 +336,9 @@ def check(exe, work):
         assert call["structuredContent"]["result"] == good
         # Invalid PNGs, geometry and bad lengths must not kill a running worker.
         doc, raw = chunks(data)
+        last_png = doc["bufferViews"][doc["images"][-1]["bufferView"]]
+        bad_crc = bytearray(raw)
+        bad_crc[last_png["byteOffset"] + last_png["byteLength"] - 1] ^= 1
         index = doc["meshes"][0]["primitives"][0]["indices"]
         view = doc["bufferViews"][doc["accessors"][index]["bufferView"]]
         invalid = bytearray(raw)
@@ -322,6 +352,9 @@ def check(exe, work):
         parallel[start + 32 : start + 44] = raw[start + 12 : start + 24]
         collapsed = bytearray(raw)
         collapsed[start + stride : start + stride + 12] = raw[start : start + 12]
+        # A plausible but oversized box must still fail with intact geometry.
+        oversized = doc["accessors"].copy()
+        oversized[attrs["POSITION"]] = dict(oversized[attrs["POSITION"]], min=[-1, -8, 6])
         bounds = dict(doc["accessors"][attrs["POSITION"]])
         points = [struct.unpack_from("<3f", collapsed, start + i * stride) for i in range(3)]
         for field, op in (("min", min), ("max", max)):
@@ -352,10 +385,12 @@ def check(exe, work):
             encode_glb(dict(doc, nodes=[transform]), raw),
             data[:-1],
             data.replace(b"IHDR", b"ihdr", 1),
+            encode_glb(doc, bad_crc),
             encode_glb(doc, invalid),
             encode_glb(dict(doc, scene=2**32), raw),
             encode_glb(doc, bad_sign),
             encode_glb(doc, parallel),
+            encode_glb(dict(doc, accessors=oversized), raw),
             encode_glb(dict(doc, accessors=accessors), collapsed),
         ):
             (work / "bad.glb").write_bytes(malformed)
@@ -364,6 +399,7 @@ def check(exe, work):
         inspected = run("inspect", first["selected"]["glb"])
         assert inspected["source_sha256"] == first["selected"]["glb_sha256"]
         assert inspected["triangles"] == 1 and not inspected["textures"]["external_read"]
+        assert inspected["textures"]["rgba_bytes"] == textures["rgba_bytes"]
         assert artifact(run(*export)) == data
         rgb = (work / "opaque-rgb.glb").read_bytes()
         assert artifact(run("optimize", "opaque-rgb.glb", *flags), rgb) == data
@@ -416,6 +452,24 @@ def check(exe, work):
         assert len({(work / row["result"]["selected"]["module"]).read_bytes()
                     for row in mixed if row["exit"] == 0}) == 1
 
+        # A non-flat constant normal needs one pixel even when all other maps become factors.
+        doc, raw = chunks(triangle(rgb_png(1, 1, [bytes([128, 204, 230])])))
+        doc["materials"] = [{"normalTexture": {"index": 0}}]
+        (work / "normal.glb").write_bytes(encode_glb(doc, raw))
+        normal = run("optimize", "normal.glb", *flags, "--fast")["selected"]
+        doc, raw = chunks((work / normal["glb"]).read_bytes())
+        (image,) = doc["images"]
+        png_size = doc["bufferViews"][image["bufferView"]]["byteLength"]
+        assert run("verify", normal["glb"])["glb_textures"] == {
+            "channels": {"normal": dict(width=1, height=1, png_bytes=png_size, rgba_bytes=4)},
+            "png_bytes": png_size,
+            "rgba_bytes": 4,
+        }
+        # A second material cannot reinterpret the same image as another channel.
+        doc["materials"].append({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}})
+        (work / "conflict.glb").write_bytes(encode_glb(doc, raw))
+        run("verify", "conflict.glb", code=2)
+
         # Distinct sidedness keeps the two triangles in separate mesh pieces.
         pair = work / "pair.glb"
         fixture(pair)
@@ -427,7 +481,10 @@ def check(exe, work):
         doc["scenes"][0]["nodes"].append(1)
         pair.write_bytes(encode_glb(doc, raw))
         result = run("optimize", pair.name, *flags, "--fast")["selected"]
-        assert run("verify", result["glb"])["mesh_parts"] == 2
+        verified_pair = run("verify", result["glb"])
+        assert verified_pair["mesh_parts"] == 2
+        check_bounds(verified_pair, [0, 0, 0], [3, 1, 0], [3, 1, 0])
+        assert verified_pair["glb_textures"] == dict(channels={}, png_bytes=0, rgba_bytes=0)
         doc, raw = chunks((work / result["glb"]).read_bytes())
         extra = dict(doc, accessors=[*doc["accessors"], doc["accessors"][0]])
         (work / "unused.glb").write_bytes(encode_glb(extra, raw))

@@ -6,7 +6,7 @@ BRC turns trusted Blender scenes and GLBs into Roblox modules or static GLBs und
 
 If BRC MCP is connected, search its tool catalog for the task before opening a shell. Use `brc_handoff` for approved file hashes (`manifest`, optional `verdicts_out` or `search` and `stage`), `brc_pack_diff` for a revision (`input` and `against`) and `brc_timeline` for Blender frame timing (`input`). The CLI equivalents below also work offline.
 
-Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`. Use the native operations below before writing verification loops or Blender probes. See the [documentation index](docs/README.md) for installation, budgets and runtime examples.
+Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`. List available budgets with `brc profiles --json` or `brc_profiles`. Use the native operations below before writing verification loops or Blender probes. See the [documentation index](docs/README.md) for installation, budgets and runtime examples.
 
 | Request | Action |
 |---|---|
