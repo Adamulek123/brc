@@ -4,9 +4,9 @@ Give the agent the executable path, asset project and delivery requirements. Kee
 
 ## First conversion
 
-Follow the [quick start](quickstart.md) for a mobile build. Report the verified module, actual costs against limits, warnings and views checked. Use `brc preview PATH --json` to create a [local Studio place](runtime.md) when requested.
+Follow the [quick start](quickstart.md) for a mobile build. Report the verified file, actual costs against limits, warnings and views checked. For modules, use `brc preview PATH --json` to create a [local Studio place](runtime.md) when requested.
 
-For a [static Studio import](fit-glb.md#export-a-static-glb), add `"format":"glb"` to a single-file optimize or fit request. Pass `selected.glb` and `selected.glb_sha256` to `brc_verify` as `input` and `sha256`. Report `selected.glb_bytes` separately from the packet budget. Keep the default module for runtime playback.
+For a [static Studio import](fit-glb.md#export-a-static-glb), set `"format":"glb"` on a single-file optimize or fit request. For automatic selection, check for `auto` in `result.optimize.format.enum` and set `"format":"auto"`. The positional CLI shortcut `brc optimize FILE --json` uses auto. JSON requests, MCP, explicit targets and profiles keep the module default. Check `result.format_reason` on fallback. Verify `selected.glb` with `selected.glb_sha256` or verify `selected.module`. Report `selected.glb_bytes` separately from the packet budget.
 
 Use [project profiles](project.md) for named budgets and [fit](fit-glb.md) for explicit caps. For automatic detail selection, review the [project ceilings](project.md#choose-detail) first. Without a project, `roblox-auto` can exceed the mobile target's 6,000 triangles.
 
@@ -122,7 +122,7 @@ On servers whose schema lacks `profile`, run `brc optimize props/chair.glb --pro
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 
-Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. `brc_fit_blend`, `brc_timeline` and `brc_optimize` with a `.blend` input and `format: "glb"` can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
+Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. `brc_fit_blend`, `brc_timeline` and `brc_optimize` with a `.blend` input and format `glb` or `auto` can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
 
 BRC writes builds under `runs` and repairs beside the source. It cannot upload, publish or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
 

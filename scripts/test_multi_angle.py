@@ -130,6 +130,11 @@ def check(exe, work):
     initial = run("-", request={"fit": request})
     assert initial["gate_passed"]
     assert run("optimize", "lines.glb", "--target", "roblox-mobile")["gate_passed"]
+    before = set(work.rglob("Scene.*"))
+    refused = run("optimize", "lines.glb", "--multi-angle", code=1)
+    assert refused["format"] == "glb" and refused["gate_passed"] is False
+    assert refused["selected"] is None and "format_reason" not in refused
+    assert set(work.rglob("Scene.*")) == before
     # A cached first-view pass is insufficient even for an identical packet.
     plain = dict(request, coverage_control=False)
     rows = run("-", request=[plain, dict(plain, multi_angle=True), plain], code=1)["fits"]

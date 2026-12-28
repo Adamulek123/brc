@@ -24,14 +24,14 @@ In your asset project, check the installation and build a trusted model. Replace
 
 ```sh
 brc doctor --json
-brc optimize prop.glb --target roblox-mobile --json
+brc optimize prop.glb --target roblox-mobile --format glb --json
 ```
 
-**For a static prop**, add [`--format glb`](docs/fit-glb.md#export-a-static-glb) to the optimize command. Verify the file at `result.selected.glb` with `brc verify "PATH" --json`, then import it in Studio. The prop needs no BRC runtime script.
+**For a static prop**, verify the file at `result.selected.glb` with `brc verify "PATH" --json`. [Import it once in Studio](docs/fit-glb.md#export-a-static-glb) and duplicate the model as needed. No BRC script runs in your game.
 
-**For a [Roblox module](docs/runtime.md)**, use the command as shown. Verify `result.selected.module`, run `brc preview "PATH" --json`, open the new place and press **F5**.
+**For a [Roblox module](docs/runtime.md)**, use `--format module`. Run `brc preview "PATH" --json` on `result.selected.module`, open the new place and press **F5**.
 
-For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
+**Building from source?** `brc optimize prop.glb` chooses the format automatically. For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
 
 The default fit checks one CPU view. Inspect fine details and glass from other angles. Add `--fast` for an unchecked draft with the same resource limits.
 

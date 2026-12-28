@@ -86,9 +86,10 @@ if you trust this public release. No Python, Rust or administrator rights requir
 irm {base}/get.ps1 | iex
 ```
 
-Build with `brc optimize prop.glb --target roblox-mobile --json`.
-Run `brc preview PATH --json` with the path from `result.selected.module`.
-Open the new place in Studio and press F5.
+Build with `brc optimize prop.glb --json`. Verify the selected file with
+`brc verify PATH --json`. Import `result.selected.glb` once in Studio and
+duplicate it as needed. For `result.selected.module`, run `brc preview PATH --json`
+and press F5 in the new place.
 
 For offline use download [brc-setup.ps1]({base}/brc-setup.ps1) and run
 `./brc-setup.ps1`. It includes the kit. To switch back after an update,

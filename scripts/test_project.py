@@ -230,6 +230,7 @@ def check_detail_targets(exe, work):
         assert all(j["resource_limits"]["triangles"] == j["budget"] <= maximum for j in jobs)
     run(*args, "roblox-mobile", "--plan", code=2)
     assert run("optimize", "prop.glb", "--profile", "standard", "--plan")["limits"]["triangles"] == 8500
+    assert run("optimize", "prop.glb", "--plan")["limits"]["triangles"] == 8500
     standard["triangles"] = 16001
     config.write_text(json.dumps(policy))
     run(*auto, "--plan", code=2)
@@ -256,7 +257,13 @@ def check_mobile_target(exe, work):
     assert caps["profile"] == "standard"
     missing_input = run("optimize", "--target", mobile, code=2)
     assert ".glb" in missing_input["error"] and ".blend" in missing_input["error"]
-    missing_policy = run("optimize", "prop.glb", code=2)
+    single = run("optimize", "prop.glb", "--plan")
+    assert single["format"] == "auto" and "format_reason" not in single
+    assert single["policy"] == {"profile": "standard", "source": "builtin"}
+    assert single["plan"]["source_evaluations"] == 1
+    assert all(j["format"] == "auto" for j in single["plan"]["jobs"][1:])
+    # Existing JSON requests still require a policy or a target.
+    missing_policy = run("-", request={"op": "optimize", "input": "prop.glb"}, code=2)
     assert "--target roblox-mobile" in missing_policy["error"]
     named = run("optimize", "prop.glb", "--profile", "tight", code=2)
     assert "brc init" in named["error"] and "--target" not in named["error"]
@@ -287,6 +294,7 @@ def check_mobile_target(exe, work):
         "source": "builtin",
     }
     assert plan["gate_passed"] is None and plan["plan"]["control"]
+    assert single["limits"] == plan["limits"]
     assert plan["limits"] == {
         "triangles": 6000,
         "mesh_parts": 24,
@@ -326,6 +334,15 @@ def check_mobile_target(exe, work):
     dark = run("optimize", "black.glb", "--target", mobile)
     assert dark["gate_passed"] and dark["selected"]["coverage"]["iou"] == 1
     run("verify", built["selected"]["module"])
+    # Keep both single-file outcomes in the dependency-free PR smoke suite.
+    prop = run("optimize", "prop.glb", "--brief")
+    assert prop["format"] == "glb" and prop["gate_passed"]
+    assert prop["selected"]["actual"] == built["selected"]["actual"]
+    run("verify", prop["selected"]["glb"], "--sha256", prop["selected"]["glb_sha256"])
+    fixture(work / "glass.glb", alpha=True)
+    glass = run("optimize", "glass.glb", "--brief")
+    assert glass["format"] == "module" and "transparency" in glass["format_reason"]
+    run("verify", glass["selected"]["module"])
     # A bad target must leave the worker usable for a scored reference build.
     jobs = [
         dict(spec, fast=True, reference=built["control"]["reference"]),
@@ -382,12 +399,16 @@ def check_mobile_target(exe, work):
     )
     request_plan = run("-", request=spec)
     assert request_plan["limits"] == rejected["limits"]
+    denied = run("optimize", "prop.glb", "--brief", code=1)
+    assert denied["selected"] is None and denied["limits"] == rejected["limits"]
+    assert denied["format"] == "glb" and "format_reason" not in denied
     assert config.read_bytes() == data
     del policy["profiles"]["standard"]
     for bad in [json.dumps(policy), "not json"]:
         config.write_text(bad)
         failure = run(*args, code=2)
         assert "brc.json" in failure["error"] and "--target" not in failure["error"]
+        assert "brc.json" in run("optimize", "prop.glb", code=2)["error"]
         assert config.read_text() == bad
 
 

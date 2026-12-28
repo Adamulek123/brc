@@ -85,6 +85,8 @@ def check(dist, work):
             check=True, capture_output=True, timeout=90,
         )
         assert (single_home / "archives" / f"{digest}.zip").read_bytes() == kit.read_bytes()
+        assert b"brc optimize prop.glb --json" in setup.stdout
+        assert b"result.selected.glb" in setup.stdout
         assert b"result.selected.module" in setup.stdout
         assert b"brc preview PATH --json" in setup.stdout
         first_conversion(single_home, single_home / "bin/brc.cmd", single_env)
@@ -199,7 +201,8 @@ cp "$TEST_KIT" "$8"
             assert not proc.returncode and b"Installed brc " in proc.stdout, proc
         return proc.stdout
 
-    run()
+    installed = run()
+    assert b"optimize prop.glb --json" in installed and b"result.selected.glb" in installed
     first_conversion(work, launcher, env)
     original = launcher.read_bytes()
     # A previous installation must survive reactivation for pinned native paths.

@@ -180,6 +180,12 @@ impl Fit {
                 let retry = Fit {
                     triangles,
                     bake_normals,
+                    // Replay the selected route. Probes themselves never write an asset.
+                    format: match report["format"].as_str() {
+                        Some("glb") => Some(Format::Glb),
+                        Some("module") => Some(Format::Module),
+                        _ => self.format,
+                    },
                     automatic: false,
                     ascending: false,
                     probe_recovery: false,

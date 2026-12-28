@@ -22,6 +22,8 @@ use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
+pub(super) const SMALL_FIT_BYTES: usize = 384 * 1024;
+
 pub(super) struct Import {
     pub stage: Stage,
     pub atlas: Vec<u8>,
@@ -1162,6 +1164,11 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                 m.min = m.min.min(p);
                 m.max = m.max.max(p);
             }
+            // Separate primitives often share a large accessor while using
+            // disjoint ranges. Release the unused tail after validation, but
+            // leave small-input pairing (which checks capacity) unchanged.
+            let trim =
+                bytes.len() > SMALL_FIT_BYTES && kept <= v.len() / 2 && v.len() - kept >= 8192;
             v.truncate(kept);
             uv.truncate(kept);
             for corner in &mut idx {
@@ -1174,12 +1181,19 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                     tint::unwrap(&mut v, &mut uv, &mut colors, &mut idx)?;
                 }
                 if m.tint.is_none() {
+                    if trim {
+                        colors.shrink_to_fit();
+                    }
                     m.tint = Some(tint::Field {
                         object: objects.len(),
                         colors,
                         generated,
                     });
                 }
+            }
+            if trim {
+                v.shrink_to_fit();
+                uv.shrink_to_fit();
             }
             // Generate UVs in source order so mirrored instances can share
             // the same color bake. Only reverse the final triangle winding.
@@ -1325,6 +1339,48 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         },
         dependencies.into_iter().flatten().collect(),
     ))
+}
+
+#[test]
+fn shared_accessors_keep_only_drawn_rows_but_validate_all() -> Result<()> {
+    let rows = 16_384;
+    let stride = 44;
+    let mut raw = Vec::new();
+    for i in 0..rows {
+        let x = f32::from(i == rows / 2);
+        let y = f32::from(i == rows - 1);
+        let row = [x, y, 0., 0., 0., 1., x, y, x, y, 1.];
+        raw.extend(row.into_iter().flat_map(f32::to_le_bytes));
+    }
+    let offset = raw.len();
+    raw.extend(
+        [0u32, rows / 2, rows - 1]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+    );
+    let doc = json!({
+        "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"COLOR_0":3},"indices":4}]}],
+        "buffers":[{"byteLength":raw.len()}],
+        "bufferViews":[{"buffer":0,"byteLength":offset,"byteStride":stride},{"buffer":0,"byteOffset":offset,"byteLength":12}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":rows,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":0,"byteOffset":12,"componentType":5126,"count":rows,"type":"VEC3"},
+            {"bufferView":0,"byteOffset":24,"componentType":5126,"count":rows,"type":"VEC2"},
+            {"bufferView":0,"byteOffset":32,"componentType":5126,"count":rows,"type":"VEC3"},
+            {"bufferView":1,"componentType":5125,"count":3,"type":"SCALAR"}
+        ]
+    });
+    let load = |bytes: &[u8]| read_scene(Path::new("."), &super::test_glb(&doc, bytes), 32);
+    let (scene, _) = load(&raw)?;
+    let object = &scene.objects[0];
+    assert_eq!(object.groups[0].indices, [0, 1, 2]);
+    assert_eq!(object.uv, [[0., 0.], [1., 0.], [0., 1.]]);
+    assert!(scene.samples[0].capacity() < 64 && object.uv.capacity() < 64);
+    assert!(scene.materials[0].tint.as_ref().unwrap().colors.capacity() < 64);
+    raw[stride..stride + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(load(&raw).is_err());
+    Ok(())
 }
 
 #[test]
@@ -1549,7 +1605,8 @@ impl Scene {
         None
     }
 
-    pub(super) fn check_export(&self) -> Result<()> {
+    pub(super) fn check_export(&self) -> Result<Option<String>> {
+        // A module cannot reconstruct missing instances or disambiguate a scene.
         if let Some(reason) = self.export_blocker {
             anyhow::bail!("Static GLB cannot export {reason}. Supply a single static prop");
         }
@@ -1559,14 +1616,16 @@ impl Scene {
                     .as_ref()
                     .is_none_or(|p| !p.alpha.is_empty())
             });
-            ensure!(
-                m.layers.opaque(has_alpha)
-                    && (m.emission == Vec3::ZERO || m.layers.emissive_strength == 0.),
-                "GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission on {:?}",
-                m.name
-            );
+            if !m.layers.opaque(has_alpha)
+                || (m.emission != Vec3::ZERO && m.layers.emissive_strength != 0.)
+            {
+                return Ok(Some(format!(
+                    "GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission on {:?}",
+                    m.name
+                )));
+            }
         }
-        Ok(())
+        Ok(None)
     }
 
     // Two small models can share the worker pool. Check actual retained
@@ -1600,7 +1659,7 @@ impl Scene {
                 .map(|v| v.capacity() * 24)
                 .sum::<usize>();
         texture <= 1024 * 1024
-            && geometry <= 384 * 1024
+            && geometry <= SMALL_FIT_BYTES
             && self
                 .objects
                 .iter()

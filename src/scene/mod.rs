@@ -29,7 +29,7 @@ pub(crate) const FIT_COLOR: f64 = raster::COLOR;
 mod views;
 pub(crate) use views::Views;
 pub(crate) mod resources;
-use crate::{Args, hash, hex, output_dir, pixels::Image, studio};
+use crate::{Args, fit::Format, hash, hex, output_dir, pixels::Image, studio};
 use anyhow::{Context, Result, ensure};
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -2011,7 +2011,9 @@ pub fn extract_batch(
     let root = prepared[0].2.join("stage");
     let request = root.join("batch.json");
     let payload = if prepared[0].0.fit_search {
-        json!({"profiles":requests,"fit_search":true,"fit_glb":prepared[0].0.fit_glb})
+        let format = prepared[0].0.fit_format;
+        json!({"profiles":requests,"fit_search":true,"fit_glb":format != Format::Module,
+            "prefer_glb":format == Format::Auto})
     } else if shared {
         json!({"profiles":requests})
     } else {
@@ -2048,7 +2050,7 @@ pub fn extract_batch(
         use std::io::{Read, Seek, SeekFrom};
         let path = root.join("blender.log");
         let generic = format!("Blender batch failed, see {}", path.display());
-        if prepared[0].0.fit_glb
+        if prepared[0].0.fit_format != Format::Module
             && let Ok(mut log) = fs::File::open(&path)
         {
             let mut end = Vec::new();
@@ -2417,8 +2419,8 @@ pub(super) fn plan(args: &Args, input: &Path) -> Result<Value> {
         "budget":opts.budget,"lods":opts.lods,"atlas_size":(!stage).then_some(opts.size),
         "requested_frames":args.frames
     });
-    if args.fit_glb {
-        plan["format"] = json!("glb");
+    if args.fit_format != Format::Module {
+        plan["format"] = json!(args.fit_format);
         plan["module_only"] = false.into();
     }
     if let Some(fps) = args.fps {
@@ -2851,40 +2853,12 @@ fn compile_profile(
         lighting::fit(&stage, root)?
     };
     ensure!(atlas.len() == size * size * 10, "invalid atlas");
-    if args.fit_glb {
-        ensure!(
-            args.direct_glb
-                || stage
-                    .meters_per_unit
-                    .is_some_and(|s| s.is_finite() && s > 0.),
-            "missing static GLB audit from Blender, update the Blender bridge shipped with brc"
-        );
-        ensure!(
-            static_fit
-                && stage.particles.iter().all(Vec::is_empty)
-                && stage.bones.as_object().is_none_or(|b| b.is_empty())
-                && stage.colliders.is_empty()
-                && stage.obstacles.is_empty()
-                && stage.probes.is_empty(),
-            "GLB export requires a single static pose without rigs, simulation, colliders or probes. Use module output for dynamic content"
-        );
-        // A transmission proxy can look opaque after fitting. Never silently
-        // discard it (or the independently stored emission mask) on export.
-        ensure!(
-            !stage.issues.iter().any(|issue| matches!(
-                issue["channel"].as_str(),
-                Some("Transmission Weight" | "Diffuse Transmission")
-            )) && stage.tiles.iter().all(|tile| {
-                let [x, y, w] = tile.rect;
-                (y..y + tile.height()).all(|v| {
-                    atlas[(v * size + x) * 10..(v * size + x + w) * 10]
-                        .chunks_exact(10)
-                        .all(|p| p[3] == 255 && p[9] == 0)
-                })
-            }),
-            "GLB export requires opaque, non-emissive materials. Use module output for transparency, transmission or emission"
-        );
+    if !args.fit_baseline && scratch.delivery.glb() {
+        scratch
+            .delivery
+            .check_stage(&stage, &atlas, args.direct_glb, static_fit)?;
     }
+    let export = !args.fit_baseline && scratch.delivery.glb();
     // Even ten independent EditableMeshes can exhaust a client's allocation
     // budget. Combine compatible opaque pieces before measuring the fit.
     if static_fit && parts.len() > 1 {
@@ -3014,7 +2988,7 @@ fn compile_profile(
             // and add the exact payload lengths, including per-map padding.
             let encoded = bytes.iter().map(|n| n.div_ceil(3) * 4).sum();
             // A GLB needs the exact packet cost, never its Base64 maps.
-            if args.fit_glb || r.payload_exhausts_limit(encoded) {
+            if export || r.payload_exhausts_limit(encoded) {
                 omitted = encoded;
             }
         }
@@ -3070,7 +3044,7 @@ fn compile_profile(
             return Ok(None);
         }
         ensure!(
-            args.fit_glb || omitted == 0,
+            export || omitted == 0,
             "cannot publish a size-only measurement"
         );
         // A fit pack can produce identical packets at different budgets. Only
@@ -3079,7 +3053,7 @@ fn compile_profile(
         let mut packet_digest = None;
         if let Some(path) = &args.fit_reference {
             let reuse = static_fit
-                && !args.fit_glb
+                && !export
                 && args.direct_glb
                 && scratch.automatic
                 && !args.fit_coverage
@@ -3145,7 +3119,7 @@ fn compile_profile(
         let fixture = source_digest
             .clone()
             .map_or_else(|| digest_file(input), Ok)?;
-        if args.fit_glb {
+        if export {
             return Ok(Some((texture_bytes, packet_bytes, None, fixture)));
         }
         let digest = packet_digest.unwrap_or_else(|| hash(data.as_bytes()));
@@ -3189,7 +3163,7 @@ fn compile_profile(
     let visual_risks = (args.fit_search && outputs.is_some())
         .then(|| risk::assess(&stage, &parts, &atlas, fit_scene));
     if static_fit
-        && !(args.fit_glb && outputs.is_some())
+        && !(export && outputs.is_some())
         && args.direct_glb
         && !sheet_alpha
         && !repeated
@@ -3253,9 +3227,12 @@ fn compile_profile(
     } else {
         report["source_sha256"] = source_digest.map_or_else(|| digest_file(input), Ok)?.into();
     }
-    if args.fit_glb {
+    if export {
         report["format"] = json!("glb");
         report["module_only"] = false.into();
+    } else if let Some(reason) = &scratch.delivery.reason {
+        report["format"] = json!("module");
+        report["format_reason"] = json!(reason);
     }
     if !external_images.is_empty() {
         report["external_images"] = Value::Array(external_images);

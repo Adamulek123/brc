@@ -9,7 +9,7 @@ Work in a trusted, writable asset directory. Use the installed `brc` binary or i
 
 GLBs use the native importer. A trusted .blend needs the bundled bridge and Blender 4.5 (`BLENDER` can specify its executable). Auto-execution is disabled, but linked files may be read outside the workspace. Fit evaluates one saved frame. For animation or cloth playback, use a frame-range export and test motion separately.
 
-For a static opaque prop intended for manual Studio import, add `--format glb` to single-file optimize or fit (JSON or MCP `"format":"glb"`). Verify `selected.glb` with `--sha256` and `selected.glb_sha256`. Report file size from `selected.glb_bytes` separately from the equivalent packet budget. Inspect the imported scale, pivot and shading in Studio. Module preview and comparison tools require the default module output.
+Use `brc optimize prop.glb --json` for a single prop. It prefers a static GLB. Read `result.format_reason` on module fallback. With explicit targets, profiles, fit or JSON and MCP requests, choose `auto` explicitly. Require `--format glb` for a Studio import or `--format module` for module preview. Verify `selected.glb` with `--sha256` and `selected.glb_sha256`. Report `selected.glb_bytes` separately from the packet budget. Inspect the imported scale, pivot and shading in Studio.
 
 ## Choose the budget
 
@@ -18,7 +18,7 @@ Honor user and project limits. Resolve conflicts before building. Run the chosen
 - For explicit limits on a static GLB with no prescribed scoring method, substitute the actual numbers in `brc fit prop.glb --adaptive --coverage-control --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json`. Omit `--parts` only if uncapped.
 - For a reviewed profile in the current directory's `brc.json`, use `brc optimize prop.glb --profile tight --plan --json` with that profile name.
 - Inspect `selected.decisions` for review flags. On detailed static GLBs, use the checkout's `scripts/quality_fit.py` with Blender before approval. It chooses among three fits or refuses all.
-- For a general mobile request, check `result.optimize.targets["roblox-mobile"]` in capabilities. Use `brc optimize prop.glb --target roblox-mobile --plan --json`. Report `result.policy.source`. This uses the project's standard profile or, only without a policy file, the built-in example budget. Ask for missing game limits if compliance with a particular game is required.
+- For a general mobile request, check `result.optimize.targets["roblox-mobile"]` in capabilities. Use `brc optimize prop.glb --target roblox-mobile --format auto --plan --json` if `result.optimize.format.enum` lists `auto`. On older versions select `glb` or `module` explicitly. Report `result.policy.source`. The built-in limits apply only without a policy file.
 
 Default scoring checks one lit CPU view against a higher-detail compiler control. Both can share import errors. Use `--reference expected.png` for an approved matching opaque 256×256 first lit view on black. Keep the comparison method fixed across retries.
 

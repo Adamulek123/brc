@@ -22,7 +22,7 @@ def check(folder):
     launcher = Path(kit["launcher"])
     assert launcher.is_file() and launcher.parent == home / "bin"
     first_conversion(folder, launcher)
-    print("Source install, doctor, plan, first mobile module and verification passed")
+    print("Source install, doctor, plan, first GLB, module and verification passed")
 
 
 def first_conversion(folder, launcher, env=None):
@@ -40,8 +40,12 @@ def first_conversion(folder, launcher, env=None):
     assert run("doctor")["blender_bridge"]
     args = ("optimize", "test prop.glb", "--target", "roblox-mobile")
     run(*args, "--plan")
+    assert run("optimize", "test prop.glb", "--plan")["format"] == "auto"
     assert not (folder / "runs").exists()
+    native = run("optimize", "test prop.glb")["selected"]
+    run("verify", native["glb"], "--sha256", native["glb_sha256"])
     selected = run(*args)["selected"]
+    assert native["actual"] == selected["actual"]
     module = Path(selected["module"])
     assert (folder / module).is_file()
     run("verify", module)

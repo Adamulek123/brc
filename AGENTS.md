@@ -10,7 +10,8 @@ Run BRC from the asset project with trusted inputs. Honor the user's caps and lo
 
 | Request | Action |
 |---|---|
-| Fit a static GLB or saved Blender frame | `brc optimize prop.glb --target roblox-mobile --json` |
+| Fit a static GLB or saved Blender frame | `brc optimize prop.glb --json` prefers a GLB. Report `result.format_reason` when it falls back to a module. |
+| Fit under explicit mobile limits | `brc optimize prop.glb --target roblox-mobile --json` defaults to a module. Add `--format auto` to prefer GLB. |
 | Select detail when no mobile cap was requested | `brc optimize prop.glb --target roblox-auto --json` checks increasing [triangle ceilings](docs/project.md#choose-detail) up to 16,000, bounded by the project standard |
 | Import one opaque prop without a runtime script | Add [`--format glb`](docs/fit-glb.md#export-a-static-glb). Verify `result.selected.glb` using `--sha256` with `selected.glb_sha256`. |
 | Named project budget | Replace the target with `--profile NAME` |
