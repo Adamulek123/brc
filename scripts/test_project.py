@@ -334,6 +334,15 @@ def check_mobile_target(exe, work):
     dark = run("optimize", "black.glb", "--target", mobile)
     assert dark["gate_passed"] and dark["selected"]["coverage"]["iou"] == 1
     run("verify", built["selected"]["module"])
+    # Keep both single-file outcomes in the dependency-free PR smoke suite.
+    prop = run("optimize", "prop.glb", "--brief")
+    assert prop["format"] == "glb" and prop["gate_passed"]
+    assert prop["selected"]["actual"] == built["selected"]["actual"]
+    run("verify", prop["selected"]["glb"], "--sha256", prop["selected"]["glb_sha256"])
+    fixture(work / "glass.glb", alpha=True)
+    glass = run("optimize", "glass.glb", "--brief")
+    assert glass["format"] == "module" and "transparency" in glass["format_reason"]
+    run("verify", glass["selected"]["module"])
     # A bad target must leave the worker usable for a scored reference build.
     jobs = [
         dict(spec, fast=True, reference=built["control"]["reference"]),
