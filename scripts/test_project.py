@@ -77,10 +77,68 @@ def check_mixed_texture_budget(exe, work):
             assert run("verify", module)["texture_rgba_bytes"] == expected
 
 
+def check_directory_formats(exe, work):
+    from test_worker import ask, text_worker
+
+    run = runner(exe, work)
+    assets = work / "assets"
+    assets.mkdir()
+    fixture(assets / "glass.glb", alpha=True)
+    fixture(assets / "prop.glb")
+    args = ("optimize", "assets", "--target", "roblox-mobile", "--brief")
+    caps = run("--capabilities")["optimize"]
+    assert caps["directory"]["format"]["enum"] == caps["format"]["enum"]
+    assert caps["directory"]["format"]["default"] == "module"
+    # Explicit GLB and auto work before init. An existing policy still takes precedence.
+    assert run("optimize", "assets", "--format", "auto", "--plan")["status"] == "planned"
+    assert run(*args, "--format", "module", "--plan") == run(*args, "--plan")
+    for fmt in ("glb", "auto"):
+        plan = run(*args, "--format", fmt, "--plan")
+        assert plan["requested_format"] == fmt and plan["status"] == "planned"
+        for row in plan["assets"]:
+            assert row["fit"]["format"] == fmt and "format_reason" not in row["fit"]
+            assert row["fit"].get("selected") is None
+    assert not (work / "runs").exists()
+
+    strict = run(*args, "--format", "glb", "--out", "blocked", code=2)
+    assert not (work / "blocked").exists()
+    glass, prop = strict["assets"]
+    assert strict["status"] == "blocked" and strict["actual"] is None
+    assert glass["status"] == "failed" and "transparency" in glass["error"]
+    assert prop["fit"]["selected"]["glb"] and not list(work.rglob("*.rbxmx"))
+
+    spec = dict(op="optimize", input="assets", target="roblox-mobile", format="auto")
+    with text_worker(exe, work) as worker:
+        mixed = ask(worker, spec)
+        assert mixed["requested_format"] == "auto" and mixed["status"] == "ready"
+        glass, prop = (row["fit"] for row in mixed["assets"])
+        assert glass["format"] == "module" and "transparency" in glass["format_reason"]
+        assert prop["format"] == "glb" and "format_reason" not in prop
+        assert run("verify", glass["selected"]["module"])["packet_valid"]
+        glb = prop["selected"]
+        verified = run("verify", glb["glb"], "--sha256", glb["glb_sha256"])
+        assert verified["glb_bytes"] == glb["glb_bytes"]
+        assert mixed["actual"]["packet_bytes"] == sum(
+            fit["selected"]["actual"]["packet_bytes"] for fit in (glass, prop)
+        )
+
+        totals = work / "caps.json"
+        totals.write_text(json.dumps(dict(mixed["limits"], packet_bytes=0)))
+        denied = ask(worker, dict(spec, combined=totals.name), code=1)
+        assert denied["status"] == "blocked" and denied["resource_passed"] is False
+        assert denied["rounds"][0]["violations"] == ["packet_bytes"]
+        for row, fmt in zip(denied["assets"], ("module", "glb"), strict=True):
+            assert row["initial"][fmt] and row["fit"]["format"] == fmt
+            assert row["fit"]["selected"] is None and row["limits"]["packet_bytes"] == 0
+
+
 def check_directory(exe, work):
     from test_pack import grid
     from test_source import encode_glb, png, triangle
     from test_worker import ask, text_worker
+
+    with tempfile.TemporaryDirectory(dir=work) as fresh:
+        check_directory_formats(exe, Path(fresh))
 
     run = runner(exe, work)
     args = ("optimize", "./assets", "--target", "roblox-mobile", "--brief")
@@ -143,6 +201,7 @@ def check_directory(exe, work):
                 link.unlink()
     assert not (work / "runs").exists()
     result = run(*args)
+    assert result["requested_format"] == "module"
     assert result["fit_calls"] == 2 and result["summary"]["ready"] == 3
     assert result["gate_passed"] and result["resource_passed"]
     assert result["assets"][2]["reused_from"] == a["path"]
@@ -154,6 +213,27 @@ def check_directory(exe, work):
     assert costs["triangles"] == costs["parts"] == 3
     for name, key in [("texture_bytes", "texture_rgba_bytes"), ("packet_bytes", "packet_bytes")]:
         assert costs[name] == sum(s["actual"][key] for s in selected)
+    exported = run(*args, "--format", "glb", "--out", "Import")
+    delivery = exported["delivery"]
+    assert delivery["files"] == 2 and len(delivery["sources"]) == 3
+    assert len(list((work / "Import").glob("*.glb"))) == 2
+    for row in exported["assets"]:
+        dest = delivery["items"][delivery["sources"][row["path"]]]
+        assert dest["sha256"] == row["fit"]["selected"]["glb_sha256"]
+    assert run("handoff", delivery["manifest"])["gate_passed"]
+    assert exported["actual"] == costs and exported["fit_calls"] == 2
+    first, other, copy = exported["assets"]
+    assert copy["reused_from"] == first["path"] and copy["fit"]["ms"] is None
+    assert first["fit"]["selected"] == copy["fit"]["selected"]
+    assert first["fit"]["selected"]["glb_sha256"] != other["fit"]["selected"]["glb_sha256"]
+    for row in exported["assets"]:
+        assert row["fit"]["input"] == row["input"] and row["decision"]["status"] == "passed"
+        item = row["fit"]["selected"]
+        manifest = json.loads((work / item["evidence"] / "manifest.json").read_bytes())
+        assert manifest["source_sha256"] == row["source_sha256"]
+        assert manifest["external_images"][0]["sha256"] == row["external_images"]["foo.png"]
+        run("verify", item["glb"], "--sha256", item["glb_sha256"])
+
     totals.write_text(json.dumps(costs))
     assert run(*shared)["actual"] == costs
     # A smaller atlas can use shorter UV encodings even for a uniform map.
@@ -172,6 +252,11 @@ def check_directory(exe, work):
             assert blocked["fit_calls"] == 4 and blocked["summary"]["failed"] == 3
             assert blocked["assets"][2]["reused_from"] == a["path"]
             assert "reused_from" not in blocked["assets"][1]
+            refused = run(*shared, "--format", "glb", code=1)
+            assert refused["resource_passed"] is False and refused["fit_calls"] == 4
+            for row in refused["assets"]:
+                assert row["initial"]["glb"] and row["fit"]["selected"] is None
+                assert row["fit"]["input"] == row["input"]
 
     (assets / "scene.blend").write_bytes(b"never launch Blender")
     manual = run(*args, code=1)
@@ -211,6 +296,13 @@ def check_directory(exe, work):
     assert draft["limits"]["triangles"] == 750 and draft["actual"]["triangles"] <= 640
     assert len(draft["rounds"]) == 2 and draft["fit_calls"] == 3
     assert [row["limits"]["triangles"] for row in draft["assets"]] == [480, 160]
+    exported = run("-", request=dict(spec, format="glb"))
+    assert exported["status"] == "draft" and exported["fit_calls"] == 3
+    assert exported["actual"] == draft["actual"]
+    hero, prop = exported["assets"]
+    assert [hero["limits"]["triangles"], prop["limits"]["triangles"]] == [480, 160]
+    assert hero["initial"]["glb"] == prop["initial"]["glb"]
+    assert hero["fit"]["selected"]["glb"] != prop["fit"]["selected"]["glb"]
     for name in ((".GIT", "Runs") if os.name == "nt" else (".git", "runs")):
         (pair / name).mkdir()
         (pair / name / "old.glb").touch()

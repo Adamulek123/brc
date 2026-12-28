@@ -1,8 +1,8 @@
-//! Independent modules for a directory, with a shared deployment budget.
+//! Independent assets for a directory, with a shared deployment budget.
 use super::{Budget, Job, parse, read};
 use crate::{
     automation::glb,
-    hash, mcp,
+    fit, hash, mcp,
     pack::{self, Costs},
     scene,
 };
@@ -19,13 +19,18 @@ const MAX_MODELS: usize = 64;
 const MAX_ENTRIES: usize = 10_000;
 
 pub(super) fn capabilities() -> Value {
+    let mut format = fit::format_schema();
+    format["description"] = json!(
+        "glb requires static export for every model. auto prefers GLB per model and reports fit.format_reason for module fallbacks. Blender scenes require manual review."
+    );
     json!({"models":["glb"],"manual_review":["blend"],"recursive":true,
+        "format":format,
         "max_glb_bytes":256 << 20,"max_json_bytes":8 << 20,"max_external_images":256,"max_external_bytes":256 << 20,
         "max_models":MAX_MODELS,"max_entries":MAX_ENTRIES,"concurrent_fits":1,"max_rounds":2,
         "combined":{"default":"one resolved profile across all paths","file":"JSON",
             "required":["triangles","texture_bytes","packet_bytes","parts"],
             "weights":"optional map of relative/path.glb to 1..100"},
-        "accounting":"sum per path including reused modules","conflicts":["reference"]})
+        "accounting":"sum per path including reused outputs, using equivalent packet bytes for GLBs","conflicts":["reference"]})
 }
 
 // Walk prefixes in order. Even an in-tree link is ambiguous for relative images.
@@ -48,7 +53,7 @@ pub(super) fn regular(path: &Path) -> Result<fs::Metadata> {
     Ok(meta)
 }
 
-fn check_path(path: &Path) -> Result<()> {
+pub(super) fn check_path(path: &Path) -> Result<()> {
     for parent in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         if matches!(parent.components().next_back(), Some(Component::Normal(_))) {
             regular(parent).with_context(|| format!("check {}", parent.display()))?;
@@ -183,7 +188,7 @@ fn measured(row: &Value) -> Result<Costs> {
 }
 
 fn total(costs: &[Costs]) -> Costs {
-    // At most 64 measured modules, each bounded by the mobile transport.
+    // At most 64 measured assets, each bounded by the mobile transport.
     Costs {
         triangles: costs.iter().map(|c| c.triangles).sum(),
         parts: costs.iter().map(|c| c.parts).sum(),
@@ -323,16 +328,15 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
                     row["reused_from"] = rows[j]["path"].clone();
                     row["fit"] = rows[j]["fit"].clone();
                     let fit = &mut row["fit"];
-                    if fit["selected"].is_null() {
-                        // Share the measured evidence, but replay against this path.
-                        fit["input"] = json!(path);
-                        if let Some(input) = fit.pointer_mut("/recovery/retry/fit/input") {
-                            *input = json!(path);
-                        }
-                        fit["ms"] = Value::Null;
-                        if let Some(ms) = fit.pointer_mut("/recovery/ms") {
-                            *ms = Value::Null;
-                        }
+                    // Keep the shared artifact and evidence paths. Only the original
+                    // fit was timed, and any retry must use this row's own input.
+                    fit["input"] = json!(path);
+                    if let Some(input) = fit.pointer_mut("/recovery/retry/fit/input") {
+                        *input = json!(path);
+                    }
+                    fit["ms"] = Value::Null;
+                    if let Some(ms) = fit.pointer_mut("/recovery/ms") {
+                        *ms = Value::Null;
                     }
                 } else {
                     calls += 1;
@@ -431,6 +435,7 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             .then_some(false)
     });
     let mut report = json!({"project":true,"project_exit":exit,"status":status,"input":job.input,"policy":policy,
+        "requested_format":job.format.unwrap_or_default(),
         "limits":limits,"combined":combined,"actual":actual,"rounds":rounds,"fit_calls":calls,
         "minimum_parts":models.len(),"part_blocker":combined.parts < models.len() as u64,"plan":job.plan.then(capabilities),"resource_passed":resources,"gate_passed":gate,
         "summary":{"ready":count("ready"),"draft":count("draft"),"planned":count("planned"),"failed":failed,"manual_review":manual},

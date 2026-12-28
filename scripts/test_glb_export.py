@@ -178,8 +178,8 @@ def check(exe, work):
     assert run("-", request=dict(req, plan=True))["limits"] == plan["limits"]
     blend = run("optimize", "saved.blend", *flags, "--plan")
     assert blend["optimization"]["layout"] == "blender"
-    run("optimize", "assets", *flags, "--plan", code=2)
-    run("optimize", "assets", *target, "--format", "auto", "--plan", code=2)
+    assert run("optimize", "assets", *flags, "--plan")["requested_format"] == "glb"
+    assert run("optimize", "assets", *target, "--format", "auto", "--plan")["requested_format"] == "auto"
     run(*export, "--profile", "standard", code=2)
     run(*export, "--format", "glb", code=2)
 
@@ -205,7 +205,7 @@ def check(exe, work):
             {"format": "invalid"},
             {"format": None},
             {"fast": True, "multi_angle": True},
-            {"input": "assets"},
+            {"input": "assets", "reference": "prop.png"},
             {"format": {"module": None}},
             {"format": {"glb": None}},
         ):

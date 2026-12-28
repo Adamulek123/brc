@@ -36,7 +36,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "optimize",
-        "Optimize a static prop under a named project profile or the default mobile budget. Use plan=true first. Read decision.status for the active gate. Report advisories and decision.visual_risks separately. Verify selected.module or selected.glb before handoff.",
+        "Optimize a prop or a folder of GLBs with shared limits. Use format=auto for Studio, plan=true to check inputs, out for verified delivery. Read decision.status and per-asset advisories.",
         false,
     ),
     (
@@ -66,7 +66,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "explain",
-        "Explain a fit response or manifest and suggest a next step.",
+        "Explain a fit, folder response or manifest and suggest a next step.",
         true,
     ),
     (
@@ -106,8 +106,10 @@ fn tools() -> Value {
         let mut schema=match op{
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
-                "properties":{"input":{"type":"string","description":"Relative GLB path, or a trusted .blend for format glb or auto"},
+                "properties":{"input":{"type":"string","description":"Relative GLB file or folder, or a trusted .blend for format glb or auto"},
                     "format":fit::format_schema(),
+                    "combined":{"type":"string","description":"Optional relative JSON path to shared limits and weights for a folder."},
+                    "out":{"type":"string","description":"New relative folder for verified outputs and handoff.json. Incompatible with fast."},
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
                     "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
                     "probe_recovery":{"type":"boolean","description":"Measure up to eight alternatives after rejection without publishing a module."},
@@ -139,7 +141,7 @@ fn tools() -> Value {
             _=>automation::schema(op)
         };
         if matches!(op,"fit"|"fit_blend"|"optimize") {
-            schema["properties"]["full_plan"]=json!({"type":"boolean","description":"With plan=true, include every candidate job instead of just the count."});
+            schema["properties"]["full_plan"]=json!({"type":"boolean","description":"For one file with plan=true, include all candidate jobs. Folders support counts only."});
         }
         json!({"name":name,"description":description,"inputSchema":schema,
           "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"idempotentHint":read_only,"openWorldHint":false}})
@@ -173,6 +175,10 @@ fn build_plan(
     full: bool,
 ) -> Result<Value> {
     let mut result = execute(root, op, args)?;
+    ensure!(
+        !(full && result["project"] == true),
+        "full_plan requires a single file"
+    );
     summarize_plan(&mut result, full)?;
     Ok(result)
 }
@@ -205,6 +211,8 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                         k.as_str(),
                         "input"
                             | "format"
+                            | "out"
+                            | "combined"
                             | "target"
                             | "profile"
                             | "plan"
@@ -213,7 +221,7 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                             | "fast"
                             | "multi_angle"
                     )),
-                "expected input, optional profile or target, format, plan, fast, probe_recovery, multi_angle and reference"
+                "expected input, optional profile or target, format, out, combined, plan, fast, probe_recovery, multi_angle and reference"
             );
             let input = Path::new(
                 args.get("input")
@@ -226,7 +234,31 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
             ) && input
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("blend"));
-            local(root, input, if blend { "blend" } else { "glb" })?;
+            let folder = !input.as_os_str().is_empty()
+                && !input.to_string_lossy().contains(':')
+                && input.components().all(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::Normal(_) | std::path::Component::CurDir
+                    )
+                })
+                && root.join(input).is_dir();
+            if folder {
+                // project::discover additionally rejects redirects along every input path.
+                ensure!(
+                    root.join(input).canonicalize()?.starts_with(root),
+                    "directory outside workspace"
+                );
+            } else {
+                local(root, input, if blend { "blend" } else { "glb" })?;
+            }
+            if let Some(path) = args.get("combined") {
+                local(
+                    root,
+                    Path::new(path.as_str().context("expected combined limits path")?),
+                    "json",
+                )?;
+            }
             if let Some(path) = args.get("reference") {
                 local(
                     root,
@@ -329,6 +361,28 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
 
 /// Summarize the existing verdict, never rescore a candidate or infer approval from exit 0.
 pub(crate) fn build_decision(report: &Value) -> Value {
+    if report["project"] == true {
+        let status = match report["status"].as_str() {
+            Some("ready") => "passed",
+            Some("planned") => "planned",
+            Some("draft") => "unscored",
+            _ => "blocked",
+        };
+        let mut blockers = Vec::new();
+        if report["resource_passed"] == false {
+            blockers.push("resources");
+        }
+        if report["gate_passed"] == false {
+            blockers.push("visual");
+        }
+        if report["assets"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|r| matches!(r["status"].as_str(), Some("manual_review" | "failed")))
+        }) {
+            blockers.push("assets");
+        }
+        return json!({"status":status,"blockers":blockers,"advisories":[],"details":"assets[].decision"});
+    }
     let selected = &report["selected"];
     let mut blockers = Vec::new();
     if report["resource_passed"] == false {
