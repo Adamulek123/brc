@@ -295,11 +295,18 @@ def make(root):
     curve.hide_render = True
     anchor.parent_type = "OBJECT"
     anchor.parent = curve
+    curve.data.use_path = False
+    save("fixed-path-off")
     curve.data.use_path = True
     curve.data.keyframe_insert("eval_time", frame=1)
     curve.data.eval_time = 25
     curve.data.keyframe_insert("eval_time", frame=10)
     save("curve-path")
+    curve.data.keyframe_insert("use_path", frame=10)
+    curve.data.use_path = False
+    curve.data.keyframe_insert("use_path", frame=1)
+    bpy.context.scene.frame_set(1)
+    save("keyed-path-off")
 
 
 def compare(left, right):
@@ -445,11 +452,11 @@ def test(binary, rig, stress_seed):
 
         for unsupported in (
             "transparent", "moving", "wave", "build", "constraint", "hidden", "hook", "hair", "outputs",
-            "vertex-wave", "vertex-keys", "curve-path",
+            "vertex-wave", "vertex-keys", "curve-path", "keyed-path-off",
         ):
             static(unsupported, 2)
         assert not list(Path("runs").rglob("Scene.glb"))
-        for name in ("fixed-vertex", "fixed-object"):
+        for name in ("fixed-vertex", "fixed-object", "fixed-path-off"):
             assert static(name)["selected"]["glb"]
         for name, scale in (("flat", 1), ("centimeters", 0.01)):
             result = static(name)

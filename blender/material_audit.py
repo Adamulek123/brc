@@ -86,6 +86,9 @@ def check_static_export(objects, meshes, materials, issues):
             if driver and (parent.parent_type in {"VERTEX", "VERTEX_3"}
                            or (driver.type == "CURVE" and driver.data.use_path)):
                 check_geometry(driver)
+            elif driver and driver.type == "CURVE":
+                # The path itself can be keyed off at the saved frame.
+                check_animation(driver.data)
             parent = driver
 
     for mat in materials:
