@@ -8,11 +8,16 @@ use super::root;
 pub(super) fn islands(source: &[u32], pos: &[[f32; 3]]) -> (Vec<Vec<usize>>, Vec<usize>) {
     // Match positions, not vertex IDs. Normals and UVs are routinely split at
     // seams. Exact comparison keeps nearby spokes and overlapping plates apart.
-    let mut weld = HashMap::with_capacity(pos.len());
-    let mut parents: Vec<_> = (0..pos.len()).collect();
+    let mut weld = HashMap::with_capacity(pos.len().min(source.len()));
+    let mut parents = vec![usize::MAX; pos.len()];
     let mut unique = Vec::new();
     for &v in source {
         let i = v as usize;
+        // A shared vertex always maps to its first representative. Only
+        // distinct IDs (including split seams) need a position lookup.
+        if parents[i] != usize::MAX {
+            continue;
+        }
         let key = super::position_key(pos[i]);
         parents[i] = *weld.entry(key).or_insert_with(|| {
             unique.push(i);
@@ -26,7 +31,11 @@ pub(super) fn islands(source: &[u32], pos: &[[f32; 3]]) -> (Vec<Vec<usize>>, Vec
         parents[c] = a;
     }
     for i in 0..parents.len() {
-        parents[i] = root(&mut parents, i)
+        parents[i] = if parents[i] == usize::MAX {
+            i
+        } else {
+            root(&mut parents, i)
+        };
     }
     let mut lookup = vec![usize::MAX; pos.len()];
     let mut groups = Vec::new();
@@ -827,6 +836,10 @@ mod tests {
         assert_eq!(groups, vec![vec![0, 1, 2, 4, 5], vec![6, 7, 8]]);
         assert_eq!(labels[0], labels[5]);
         assert_ne!(labels[5], labels[8]);
+        let (groups, labels) = islands(&[4, 3, 5, 0, 1, 2, 4, 3, 5], &p);
+        assert_eq!(groups, vec![vec![4, 3, 5, 0, 1]]);
+        assert_eq!(labels, [0, 0, 0, 0, 0, 0, 6, 7, 8]);
+        assert_eq!(islands(&[], &p).1, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]

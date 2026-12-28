@@ -222,7 +222,7 @@ impl FitGroup {
     pub(crate) fn prepare_small(&mut self, input: &Path) -> bool {
         if !input
             .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() <= 384 * 1024)
+            .is_ok_and(|m| m.is_file() && m.len() <= direct::SMALL_FIT_BYTES as u64)
         {
             return false;
         }
