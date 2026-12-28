@@ -51,6 +51,32 @@ def check_refusal_reuse(exe, work):
         assert "reused_from" not in row and row["fit"]["recovery"]["probe_error"]
 
 
+def check_mixed_texture_budget(exe, work):
+    from test_source import rgb_png, triangle
+
+    run = runner(exe, work)
+    assets = work / "assets"
+    assets.mkdir()
+    (assets / "color.glb").write_bytes(triangle())
+    (assets / "rough.glb").write_bytes(triangle(multiple=True))
+    # Vary green only. The second material also reads it as roughness.
+    gradient = rgb_png(2, 1, [bytes([180, 80, 150, 180, 180, 150])])
+    for name in ("foo.png", "bar.png", "unused.png"):
+        (assets / name).write_bytes(gradient)
+    args = ("optimize", "assets", "--target", "roblox-mobile", "--brief")
+    limits = run(*args, "--plan")["limits"]
+    for cap, code in ((12308, 0), (12307, 1)):
+        (work / "caps.json").write_text(json.dumps(dict(limits, texture_bytes=cap)))
+        report = run(*args, "--combined", "caps.json", code=code)
+        if code:
+            assert report["status"] == "blocked" and report["resource_passed"] is False
+            continue
+        assert report["gate_passed"] and report["actual"]["texture_bytes"] == cap
+        for row, expected in zip(report["assets"], (4108, 8200), strict=True):
+            module = row["fit"]["selected"]["module"]
+            assert run("verify", module)["texture_rgba_bytes"] == expected
+
+
 def check_directory(exe, work):
     from test_pack import grid
     from test_source import encode_glb, png, triangle
@@ -500,7 +526,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
     for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory,
-                 check_refusal_reuse):
+                 check_refusal_reuse, check_mixed_texture_budget):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")

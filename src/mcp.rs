@@ -415,43 +415,49 @@ enum State {
     Ready,
 }
 
-fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Reply> {
-    let id = &msg["id"];
+fn handle(root: &Path, state: &mut State, mut msg: Value) -> Option<Reply> {
+    let id = msg.get_mut("id").map(Value::take);
     if msg["jsonrpc"] != "2.0"
         || !msg["method"].is_string()
-        || (msg.get("id").is_some() && !(id.is_string() || id.is_i64() || id.is_u64()))
+        || id
+            .as_ref()
+            .is_some_and(|id| !(id.is_string() || id.is_i64() || id.is_u64()))
     {
         return Some(error(&Value::Null, -32600, "Invalid request"));
     }
     let method = msg["method"].as_str()?;
     let params = &msg["params"];
-    if msg.get("id").is_none() {
+    let Some(id) = id else {
         if method == "notifications/initialized" && matches!(state, State::Pending) {
             *state = State::Ready;
         }
         return None;
-    }
+    };
     let result = match method {
         "ping" => json!({}),
         "initialize" if matches!(state, State::New) => {
             let Some(version) = params["protocolVersion"].as_str() else {
-                return Some(error(id, -32602, "Missing protocolVersion"));
+                return Some(error(&id, -32602, "Missing protocolVersion"));
             };
             *state = State::Pending;
             json!({"protocolVersion":if VERSIONS.contains(&version){version}else{VERSIONS[0]},
                 "capabilities":{"tools":{}},"serverInfo":{"name":"brc","version":env!("CARGO_PKG_VERSION")}})
         }
         _ if !matches!(state, State::Ready) => {
-            return Some(error(id, -32002, "Initialize the server first"));
+            return Some(error(&id, -32002, "Initialize the server first"));
         }
         "tools/list" => {
             // Only the static schemas are shared across requests and protocol versions.
             static CATALOG: LazyLock<Box<RawValue>> = LazyLock::new(|| {
-                serde_json::value::to_raw_value(&json!({"tools":tools()}))
+                #[derive(Serialize)]
+                struct Catalog {
+                    tools: Value,
+                }
+                serde_json::value::to_raw_value(&Catalog { tools: tools() })
                     .expect("tool schemas are JSON values")
             });
             return Some(Reply::Catalog {
-                id: id.clone(),
+                id,
                 jsonrpc: "2.0",
                 result: &CATALOG,
             });
@@ -462,7 +468,7 @@ fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Reply> {
                 .and_then(|n| n.strip_prefix("brc_"))
                 .filter(|op| TOOLS.iter().any(|(name, _, _)| name == op))
             else {
-                return Some(error(id, -32602, "Unknown tool"));
+                return Some(error(&id, -32602, "Unknown tool"));
             };
             let empty = json!({});
             let args = if op == "doctor" && params.get("arguments").is_none() {
@@ -471,14 +477,14 @@ fn handle(root: &Path, state: &mut State, msg: Value) -> Option<Reply> {
                 &params["arguments"]
             };
             let Some(args) = args.as_object() else {
-                return Some(error(id, -32602, "Expected named arguments"));
+                return Some(error(&id, -32602, "Expected named arguments"));
             };
             let mut reply = envelope(call(root, op, args));
             summarize_build(op, &mut reply);
             json!({"isError":reply["exit"]!=0,"structuredContent":reply,
                 "content":[{"type":"text","text":reply.to_string()}]})
         }
-        _ => return Some(error(id, -32601, "Unknown method")),
+        _ => return Some(error(&id, -32601, "Unknown method")),
     };
     Some(Reply::Json(
         json!({"jsonrpc":"2.0","id":id,"result":result}),
@@ -524,6 +530,20 @@ pub(super) fn serve(root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_reuses_string_id_and_preserves_wire_bytes() {
+        let mut state = State::Ready;
+        let msg = json!({"jsonrpc":"2.0","method":"tools/list","id":"A\"\n\\é"});
+        let original = msg["id"].as_str().unwrap().as_ptr();
+        let expected = json!({"id":msg["id"],"jsonrpc":"2.0","result":{"tools":tools()}});
+        let reply = handle(Path::new("."), &mut state, msg).unwrap();
+        let Reply::Catalog { id, .. } = &reply else {
+            panic!("expected tool catalog");
+        };
+        assert_eq!(id.as_str().unwrap().as_ptr(), original);
+        assert_eq!(serde_json::to_string(&reply).unwrap(), expected.to_string());
+    }
 
     #[test]
     fn coverage_pass_keeps_brightness_and_review_flags_advisory() {

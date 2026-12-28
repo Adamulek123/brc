@@ -380,29 +380,40 @@ fn build(
 
 /// Match ordered groups and instances, even when multiple groups use one source.
 pub(crate) fn diff(old: &Value, new: &Value) -> Value {
-    let rows = |r: &Value| {
-        let mut output = std::collections::BTreeMap::new();
-        let plan = &r["plan"];
-        for (i, group) in plan["groups"].as_array().unwrap().iter().enumerate() {
-            let input = &plan["assets"][group["asset"].as_u64().unwrap() as usize - 1]["input"];
-            for (j, pose) in group["placements"].as_array().unwrap().iter().enumerate() {
-                output.insert((i + 1, j + 1), json!({"input":input,"pose":pose}));
+    // Group and instance indices already give the desired sort order. Borrow
+    // both plans and only materialize the placements that changed.
+    fn group(report: &Value, i: usize) -> (&Value, &[Value]) {
+        let plan = &report["plan"];
+        let Some(group) = plan["groups"].get(i) else {
+            return (&Value::Null, &[]);
+        };
+        let asset = group["asset"].as_u64().unwrap() as usize;
+        let input = &plan["assets"][asset - 1]["input"];
+        (input, group["placements"].as_array().unwrap())
+    }
+
+    let count = |r: &Value| r["plan"]["groups"].as_array().unwrap().len();
+    let mut changes = Vec::new();
+    for i in 0..count(old).max(count(new)) {
+        let (old_input, before) = group(old, i);
+        let (new_input, after) = group(new, i);
+        let same_input = old_input == new_input;
+        for j in 0..before.len().max(after.len()) {
+            if same_input && before.get(j) == after.get(j) {
+                continue;
             }
+            let mut change = json!({"group":i+1,"instance":j+1});
+            let row = |input: &Value, poses: &[Value]| match poses.get(j) {
+                Some(pose) => json!({"input":input,"pose":pose}),
+                None => Value::Null,
+            };
+            change["before"] = row(old_input, before);
+            change["after"] = row(new_input, after);
+            changes.push(change);
         }
-        output
-    };
-    let a = rows(old);
-    let b = rows(new);
-    let keys = a
-        .keys()
-        .chain(b.keys())
-        .collect::<std::collections::BTreeSet<_>>();
-    let changes = keys
-        .into_iter()
-        .filter(|key| a.get(key) != b.get(key))
-        .map(|key| json!({"group":key.0,"instance":key.1,"before":a.get(key),"after":b.get(key)}))
-        .collect::<Vec<_>>();
-    let mut result = json!({"placements":changes});
+    }
+    let mut result = json!({});
+    result["placements"] = Value::Array(changes);
     // Allocation uses one effective weight per exact input path, even when
     // several placement groups refer to it. Compare the resolved plans.
     let mut weights = std::collections::BTreeMap::new();
@@ -517,6 +528,32 @@ pub(crate) fn run(request: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diff_matches_repeated_inputs_by_group_and_instance() {
+        let assets = json!([{"input":"a.glb","weight":1},{"input":"b.glb","weight":1}]);
+        let old = json!({"plan":{"assets":assets,"groups":[
+            {"asset":1,"placements":[[0,0,0,0],[1,0,0,0]]},
+            {"asset":1,"placements":[[2,0,0,0]]},
+            {"asset":2,"placements":[[3,0,0,0]]}
+        ]}});
+        let new = json!({"plan":{"assets":assets,"groups":[
+            {"asset":1,"placements":[[0,0,0,0]]},
+            {"asset":2,"placements":[[2,0,0,0],[4,0,0,0]]}
+        ]}});
+        assert_eq!(diff(&old, &old), json!({"placements":[]}));
+        let a = |x| json!({"input":"a.glb","pose":[x,0,0,0]});
+        let b = |x| json!({"input":"b.glb","pose":[x,0,0,0]});
+        assert_eq!(
+            diff(&old, &new),
+            json!({"placements":[
+                {"group":1,"instance":2,"before":a(1),"after":null},
+                {"group":2,"instance":1,"before":a(2),"after":b(2)},
+                {"group":2,"instance":2,"before":null,"after":b(4)},
+                {"group":3,"instance":1,"before":b(3),"after":null}
+            ]})
+        );
+    }
+
     #[test]
     fn allocation_redistributes_slack_and_handles_maxima() {
         assert_eq!(allocate(100, &[2, 100, 100], &[1, 1, 1]), [2, 49, 49]);

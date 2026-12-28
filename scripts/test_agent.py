@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 from test_direct import triangle
+from test_kit import runner
 from test_source import rgb_png
 from test_worker import binary_request, embedded
 
@@ -494,11 +495,46 @@ def exercise(request, embedded):
     assert reply == caps
 
 
+def mobile_preview_checks(exe, work):
+    run = runner(exe, work)
+    caps = run("--capabilities")
+    assert "roblox-mobile" in caps["optimize"]["targets"] and "preview_cli" in caps
+    triangle(work / "small prop.glb")
+    result = run("optimize", "small prop.glb", "--target", "roblox-mobile", "--brief")
+    selected = result["selected"]
+    module = selected["module"]
+    verified = run("verify", module)
+    assert all(selected["actual"][key] <= limit for key, limit in result["limits"].items())
+    assert selected["actual"] == {
+        "triangles": verified["triangles"][0],
+        "mesh_parts": verified["mesh_parts_by_lod"][0],
+        "texture_rgba_bytes": verified["texture_rgba_bytes"],
+        "packet_bytes": verified["packet_bytes"],
+    }
+
+    # A successful verify must not let a later preview accept changed bytes.
+    path = work / module
+    place = path.with_suffix(".rbxlx")
+    original = path.read_bytes()
+    digest = verified["packet_sha256"].encode()
+    path.write_bytes(original.replace(digest, b"0" * 64, 1))
+    failure = run("preview", module, code=2)
+    assert "packet SHA-256 mismatch" in failure["error"], failure
+    assert not place.exists()
+
+    path.write_bytes(original)
+    preview = run("preview", module)
+    assert work / preview["output"] == place and place.is_file()
+    assert preview["module_sha256"] == verified["module_sha256"] == hashlib.sha256(original).hexdigest()
+
+
 def main():
     if len(sys.argv) == 2:
         exercise(embedded(sys.argv[1]), True)
         return
     exe, bridge = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+        mobile_preview_checks(exe, Path(temp))
     for use_bridge in (False, True):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             if use_bridge:

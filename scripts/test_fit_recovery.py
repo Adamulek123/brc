@@ -37,6 +37,34 @@ def check_interrupted_probe(run, root):
     assert "probe_error" not in exhausted
 
 
+def check_small_source(run, root):
+    # Even a quarter of the lowest original budget exceeds this 128-face grid.
+    (root / "grid.glb").write_bytes(grid(8))
+    spec = {
+        "input": "grid.glb",
+        "triangles": 6000,
+        "parts": 1,
+        "texture_bytes": 16,
+        "packet_bytes": 3000,
+        "coverage_control": True,
+    }
+    refused = run("-", request={"fit": dict(spec, probe_recovery=True)}, code=1)
+    assert refused["selected"] is None and refused["resource_passed"] is False
+    assert refused["gate_passed"] is None
+    assert all(row["actual"]["triangles"] == 128 and row["violations"] == ["packet_bytes"]
+               for row in refused["candidates"])
+    rec = refused["recovery"]
+    assert rec["status"] == "tested_pass"
+    assert {row["budget"] for row in rec["trials"]} == {64, 32}
+    assert rec["retry"]["fit"]["triangles"] == 32
+    for key in ("parts", "texture_bytes", "packet_bytes", "coverage_control"):
+        assert rec["retry"]["fit"][key] == spec[key]
+    built = run("-", request=rec["retry"])
+    assert built["gate_passed"]
+    assert built["selected"]["actual"] == rec["smallest_tested_pass"]["actual"]
+    assert run("verify", built["selected"]["module"])["packet_valid"]
+
+
 def check(exe, root):
     run = runner(exe, root)
     relief(root)
@@ -78,6 +106,7 @@ def check(exe, root):
     assert built["gate_passed"] and built["selected"]["actual"] == best["actual"]
     assert "recovery" not in built
     assert run("verify", built["selected"]["module"])["packet_valid"]
+    check_small_source(run, root)
     before = set(root.rglob("*.rbxmx"))
     denied = run("-", request={"fit": dict(probe, format="glb")}, code=1)
     replay = denied["recovery"]["retry"]
