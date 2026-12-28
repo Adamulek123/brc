@@ -89,6 +89,19 @@ local ok, result = pcall(function()
 		drain()
 		assert(#set.visuals:GetDescendants() == 200)
 	end
+	set:SetQuality("Medium", a)
+	drain()
+	local incomplete = set.byAnchor[a].visual
+	local unaffected = set.byAnchor[anchors[2]].visual
+	local late = Instance.new("MeshPart")
+	late.Name = "LatePart"
+	late.Parent = m:FindFirstChild("M")
+	task.wait()
+	drain()
+	assert(incomplete.Parent == nil and set.byAnchor[a].visual:FindFirstChild("LatePart"), "late part")
+	assert(set.byAnchor[anchors[2]].visual == unaffected, "unrelated template")
+	set:SetQuality(nil, a)
+	drain()
 	local hi = m:FindFirstChild(names[3])
 	hi.Parent = nil
 	task.wait()

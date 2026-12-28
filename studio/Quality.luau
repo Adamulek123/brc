@@ -14,7 +14,7 @@ local function drop(item)
 	if item.visual then
 		item.visual:Destroy()
 	end
-	item.visual, item.model, item.tier = nil, nil, nil
+	item.visual, item.model, item.tier, item.revision = nil, nil, nil, nil
 end
 
 local function disconnect(list)
@@ -149,7 +149,8 @@ function Quality:_apply(item)
 			local name = variants[tier]
 			local model = name and self.templates[name]
 			if model and model:IsA("Model") and model.Archivable and model:FindFirstChildWhichIsA("BasePart", true) then
-				if item.model == model and item.visual.Parent then
+				local revision = self.revisions[model]
+				if item.model == model and item.revision == revision and item.visual.Parent then
 					item.tier = tier
 					return false
 				end
@@ -168,6 +169,7 @@ function Quality:_apply(item)
 				visual:PivotTo(anchor.CFrame)
 				drop(item)
 				item.visual, item.model, item.tier = visual, model, tier
+				item.revision = revision
 				visual.Parent = self.visuals
 				return true
 			elseif name then
@@ -230,6 +232,7 @@ function Quality.start(mode)
 		folder = script, visuals = Instance.new("Folder"), mode = mode,
 		auto = 2, elapsed = 0, frames = 0, cooldown = 3, streak = 0,
 		items = {}, byAnchor = {}, groups = {}, templates = {}, warnings = {},
+		revisions = setmetatable({}, {__mode = "k"}),
 	}, Quality)
 	self.changed = Instance.new("BindableEvent")
 	self.Changed = self.changed.Event
@@ -238,7 +241,13 @@ function Quality.start(mode)
 	self:_index()
 	self.connections = {
 		script.DescendantAdded:Connect(function(child)
-			if child.Parent == script or child:IsA("BasePart") then self.dirty = true end
+			-- A template can replicate in pieces after its first clone.
+			local model = child
+			while model and model.Parent ~= script do model = model.Parent end
+			if model then
+				self.revisions[model] = (self.revisions[model] or 0) + 1
+				self.dirty = true
+			end
 		end),
 		script.ChildRemoved:Connect(function() self.dirty = true end),
 		script.Destroying:Connect(function() self:Destroy() end),
