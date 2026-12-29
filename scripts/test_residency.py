@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 from residency_report import (
     adaptive_periods,
     aggregate,
+    autosave_spans,
     checkpoints,
     drivers,
     interval_audit,
@@ -302,6 +303,22 @@ class Tests(unittest.TestCase):
             (driver / "residency.js").write_bytes(b"edited")
             with self.assertRaisesRegex(ValueError, "driver changed"):
                 drivers(path)
+
+    def test_autosaves_only_between_blocks(self):
+        gaps = [(100, 160), (250, 300)]
+        events = [
+            {"start": i % 2 == 0, "utcMs": t}
+            for i, t in enumerate([110, 125, 280, 290])
+        ]
+        self.assertEqual(autosave_spans(events, gaps), [15, 10])
+        for invalid in [events[:2], events + events[:2], events[::-1]]:
+            with self.assertRaises(ValueError):
+                autosave_spans(invalid, gaps)
+        for i, t in [(0, 100), (1, 160), (2, 240), (3, 301), (3, 270)]:
+            bad = copy.deepcopy(events)
+            bad[i]["utcMs"] = t
+            with self.assertRaises(ValueError):
+                autosave_spans(bad, gaps)
 
     def test_ranges_preserve_absent_switches(self):
         trials = [{"n": 2, "ms": 4}, {"n": 0}, {"n": 1, "ms": 3}]

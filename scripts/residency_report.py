@@ -439,8 +439,24 @@ def drivers(directory):
         require(hashes[name] == entry["Hash"].lower(), "driver changed")
     core = {"residency.js", "residency.luau", "residency_host.ps1"}
     batch = {"residency_batch.js", "residency_checkpoint.luau"}
-    require(set(hashes) in (core, core | batch), "incomplete driver manifest")
+    aligned = core | batch | {"residency_pause.ps1"}
+    require(set(hashes) in (core, core | batch, aligned), "incomplete driver manifest")
     return hashes
+
+
+def autosave_spans(events, gaps):
+    require(len(events) == 4 and len(gaps) == 2, "missing autosave evidence")
+    spans = []
+    for i, (start, end) in enumerate(gaps):
+        begin, finish = events[2 * i : 2 * i + 2]
+        require(
+            begin["start"] is True
+            and finish["start"] is False
+            and start < begin["utcMs"] < finish["utcMs"] < end,
+            "autosave outside block gap",
+        )
+        spans.append(finish["utcMs"] - begin["utcMs"])
+    return spans
 
 
 def aggregate(trials):
@@ -475,7 +491,7 @@ def report(directory, graphics="Level10"):
             "wrong input or trial order",
         )
         if spec["index"] and spec["index"] % 27 == 0:
-            gaps.append((raw["startMs"] - previous) / 1000)
+            gaps.append((previous, raw["startMs"]))
         previous = raw["endMs"]
         key = (raw["viewport"], raw["version"], raw["graphics"])
         profile = profile or key
@@ -508,13 +524,20 @@ def report(directory, graphics="Level10"):
     require(
         len(set(sessions.values())) == 1, "batch trials in one owned Studio session"
     )
+    hashes = drivers(directory)
+    saves = None
+    if "residency_pause.ps1" in hashes:
+        saves = autosave_spans(
+            json.loads((directory / "autosaves.json").read_bytes()), gaps
+        )
     return {
         "profile": profile,
         "sessions": sessions,
         "checkpoints": checkpoints(directory, profile[0]),
         "inputs": inputs,
-        "drivers": drivers(directory),
-        "block_gaps_seconds": gaps,
+        "drivers": hashes,
+        "block_gaps_seconds": [(end - start) / 1000 for start, end in gaps],
+        "autosave_ms": saves,
         "audits": audits,
         "cells": {name: aggregate(trials) for name, trials in cells.items()},
     }

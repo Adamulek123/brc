@@ -55,7 +55,7 @@
             "(Test-Path "+dir+"/checkpoint*)) {throw 'use a fresh run'}; "+
             control("Status")+" | ConvertTo-Json | Set-Content "+dir+"/session.json; "+
             "$drivers=Get-FileHash scripts/residency.js,scripts/residency.luau,scripts/residency_host.ps1,"+
-            "scripts/residency_batch.js,scripts/residency_checkpoint.luau; "+
+            "scripts/residency_batch.js,scripts/residency_checkpoint.luau,scripts/residency_pause.ps1; "+
             "$drivers | ConvertTo-Json | Set-Content "+dir+"/scripts.json; "+
             "$driverDir=New-Item -ItemType Directory "+dir+"/driver; Copy-Item -LiteralPath $drivers.Path -Destination $driverDir; "+
             "Start-Process -FilePath \"$PSHOME/pwsh.exe\" -WindowStyle Hidden -ArgumentList "+
@@ -68,9 +68,7 @@
             const count = await measure({studio_id,session,run,start:block*27,end:block*27+27})
             if (count!==27) throw Error("incomplete block")
             await checkpoint(block+1, token)
-            // Both pilots showed large editor allocations roughly 300 s apart.
-            // Leave a fixed idle interval between blocks, with host sampling active.
-            if (block<2) await new Promise(resolve=>setTimeout(resolve,85000))
+            await shell("& ./scripts/residency_pause.ps1 -RunId "+session+" -Completed "+(block+1))
         }
     } finally {
         await shell(control("Stop")+"; if (& ./scripts/studio-session.ps1 Status | "+

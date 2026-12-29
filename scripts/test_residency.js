@@ -12,14 +12,16 @@ async function test() {
     const state = {Owner:"compiler", RunId:session, Place:file, BuildHash:place, ProcessIds:[123]}
     const studio = {id:1,mode:"Edit",file,persistedToCloud:false}
     const commands = []
-    const waits = []
-    const setTimeout = (done, ms)=>{waits.push(ms);done()}
     let rows = []
     let output = ""
     let truncated = false
+    let pauseError = false
     const tools = {
         exec_command:async ({cmd})=>{
             commands.push(cmd)
+            if (pauseError && cmd.endsWith("-Completed 1")) {
+                return {exit_code:1,output:"No completed autosave in gap"}
+            }
             const value = cmd.includes(" Status ") ? state :
                 cmd.includes("inputs.json") ? {token:place,place} :
                 cmd.includes("plan.json") ? [{index:0}] : ""
@@ -57,13 +59,16 @@ async function test() {
     state.Owner = "compiler"
     await run(async ({start,end})=>{blocks.push([start,end]);return end-start})
     assert.deepEqual(blocks,[[0,27],[27,54],[54,81]])
-    assert.deepEqual(waits,[85000,85000])
+    assert.deepEqual(commands.filter(c=>c.includes("residency_pause.ps1 -RunId")).map(c=>c.slice(-1)),["1","2","3"])
     assert.equal(rows.length,4)
     assert.equal(stops(),1)
     await assert.rejects(run(measure),/truncated/)
     assert.equal(stops(),2)
+    pauseError = true
+    await assert.rejects(run(async ()=>27),/No completed autosave/)
+    assert.equal(stops(),3)
     studio.persistedToCloud = true
     await assert.rejects(run(measure),/wrong Studio/)
-    assert.equal(stops(),3)
+    assert.equal(stops(),4)
 }
 test().catch(error=>{console.error(error);process.exitCode=1})
