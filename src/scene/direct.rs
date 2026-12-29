@@ -286,13 +286,26 @@ fn emission_mask(color: Vec3, glow: Vec3) -> f32 {
 // light. Blend toward a Lambertian surface under unit irradiance, weighting
 // the remaining headroom by the ratio of unused to combined energy.
 // Fit the mask to the actual sRGB bytes, not the pre-quantization color.
-fn luminous_surface(surface: Vec3, glow: Vec3) -> ([u8; 3], u8) {
+fn luminous_surface(surface: Vec3, glow: Vec3, original: ([u8; 3], u8)) -> ([u8; 3], u8) {
     let headroom = (Vec3::ONE - glow) / (Vec3::ONE + glow);
     let tint = glow + std::f32::consts::FRAC_1_PI * headroom * (surface - glow);
     let rgb = tint.to_array().map(|x| byte(srgb(x)));
     let decode = decode_table();
-    let encoded = Vec3::from_array(rgb.map(|i| decode[i as usize]));
-    (rgb, byte(emission_mask(encoded, glow)))
+    let linear = |rgb: [u8; 3]| Vec3::from_array(rgb.map(|i| decode[i as usize]));
+    let encoded = linear(rgb);
+    let mask = byte(emission_mask(encoded, glow));
+    // At high emission the original tint can already be exact. Compare
+    // both quantized masks and colors against the authored linear glow.
+    let error = |color: Vec3, mask: u8| {
+        (color * (f32::from(mask) / 255.) - glow)
+            .abs()
+            .element_sum()
+    };
+    if error(encoded, mask) < error(linear(original.0), original.1) {
+        (rgb, mask)
+    } else {
+        original
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -694,14 +707,15 @@ impl Material {
                         (shaded * (1. - peak) + glow, peak)
                     }
                 };
+                let original = (c.to_array().map(|x| byte(srgb(x))), byte(peak));
                 if fit_emission
                     && !backlit
                     && peak > shaded.max_element()
                     && shaded.cross(glow).length_squared() > f32::EPSILON
                 {
-                    luminous_surface(shaded, glow)
+                    luminous_surface(shaded, glow, original)
                 } else {
-                    (c.to_array().map(|x| byte(srgb(x))), byte(peak))
+                    original
                 }
             } else {
                 (

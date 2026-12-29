@@ -47,7 +47,7 @@ def check_glass(exe, name, options, expected_alpha, hollow):
         assert metal == 255
 
 
-def check_emission(exe, name):
+def check_emission(exe, name, max_error=0.04):
     record, _, maps = compile_packet(exe, name)
     decisions = record["decisions"]
     assert decisions["review_emission"] and not decisions["review_fine_detail"]
@@ -61,7 +61,7 @@ def check_emission(exe, name):
     color = [b / 255 for b in maps["ColorMap"][:3]]
     linear = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in color]
     error = sum(abs(c * mask[0] / 255 - g) for c, g in zip(linear, target)) / 3
-    assert error <= 0.04, (name, error)
+    assert error <= max_error, (name, error)
 
 
 if __name__ == "__main__":
@@ -76,3 +76,8 @@ if __name__ == "__main__":
     check_emission(binary, "glow")
     check_emission(binary, "cyan")
     check_emission(binary, "violet")
+    # Near saturation the original tint already reproduces the glow closely.
+    for name, strength, limit in [("red100", 1.0, 0.0), ("red98", 0.98, 0.01)]:
+        card = ("card", [0, 0.25, 0.25, 1], {"emissiveFactor": [strength, 0, 0]})
+        with patch.dict(CASES, {name: card}):
+            check_emission(binary, name, limit)
