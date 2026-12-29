@@ -101,7 +101,8 @@ local function display(state, piece, far, position)
     instance.Name = piece.name
     instance.CFrame = piece.pivot
     instance.DoubleSided = piece.doubleSided
-    piece.surface:Clone().Parent = instance
+    if piece.surface.transparency then instance.Transparency = piece.surface.transparency end
+    piece.surface.appearance:Clone().Parent = instance
     local previous = piece.current
     if previous then
         -- Removal and parenting can both fire synchronous updates. Only this
@@ -275,10 +276,24 @@ end
 
 local function prepare(state, source)
     local images, templates, surfaces = {}, {}, {}
+    -- Color maps are pooled across assets. Transfer a fractional singleton's
+    -- alpha once per image and apply it to each placement at either LOD.
+    local colors, transparency = {}, {}
+    for _, asset in source.assets do
+        if asset.maps.ColorMap then colors[asset.maps.ColorMap] = true end
+    end
     for i, map in source.maps do
         local size = Vector2.new(map.size, map.size)
         local image = own(state, Assets:CreateEditableImage({Size = size}), "EditableImage")
-        image:WritePixelsBuffer(Vector2.zero, size, decode(map.rgba))
+        local rgba = decode(map.rgba)
+        if colors[i] and map.size == 1 then
+            local alpha = buffer.readu8(rgba, 3)
+            if alpha > 0 and alpha < 255 then
+                transparency[i] = 1 - alpha / 255
+                buffer.writeu8(rgba, 3, 255)
+            end
+        end
+        image:WritePixelsBuffer(Vector2.zero, size, rgba)
         images[i] = Content.fromObject(image)
     end
     for i, src in source.assets do
@@ -286,7 +301,7 @@ local function prepare(state, source)
         for name, id in src.maps do maps[name] = images[id] end
         local surface = own(state, Assets:CreateSurfaceAppearanceAsync(maps), "SurfaceAppearance")
         surface.AlphaMode = Enum.AlphaMode.Transparency
-        surfaces[i] = surface
+        surfaces[i] = {appearance = surface, transparency = transparency[src.maps.ColorMap]}
     end
     local meshCount = 0
     for i, mesh in source.meshes do

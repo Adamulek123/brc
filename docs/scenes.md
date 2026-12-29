@@ -54,6 +54,12 @@ scene("clear")
 
 Mount again with level 2 or 3 for lower detail. Playback interpolates adjacent sampled positions and normals on the same EditableMesh. Static poses share storage. A pool of sphere parts follows live emitter IDs. Bone queries return interpolated CFrames in the inspection scene. Capture the initial pose through the managed wrapper. Save additional intermediate samples separately with their time and level.
 
+### Uniform transparency
+
+Studio Edit can render fractional ColorMap alpha as a cutout. When the color map is a single texel with alpha 1–254, the Scene and [Pack](pack.md#mount-from-a-localscript) players upload its RGB with alpha 255 and set `MeshPart.Transparency` to `1 − alpha / 255`. Preserve that value if adding a fade. Rebuild existing modules to pick up the embedded player. Packet bytes stay unchanged.
+
+Fully transparent and opaque texels, larger maps and camera-dependent fitted lighting keep their existing behavior. Inspect mixed-opacity textures and overlapping surfaces against both light and dark backgrounds. Part transparency cannot reproduce colored transmission or refraction.
+
 ## Development and held-out evaluation
 
 The pinned CC0 source packs are Kenney's [Furniture Kit](https://kenney.nl/assets/furniture-kit), [Food Kit](https://kenney.nl/assets/food-kit) and [Nature Kit](https://kenney.nl/assets/nature-kit). The download script verifies archive SHA-256 values and the included license notices. It preserves the Food Kit's external palette. Keep downloads, the local random split key, assignments and render artifacts outside Git.
