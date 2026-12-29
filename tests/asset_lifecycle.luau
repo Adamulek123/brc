@@ -237,7 +237,7 @@ function steps.after()
 	for _, target in selected do own(target.BRCVisual) end
 	local result = snapshot(2)
 	result.refused, result.rollback = "foreign child", "late failure cancelled"
-	phase = "undo"
+	phase = "history"
 	return result
 end
 
@@ -245,23 +245,21 @@ local function waypoint(can, name)
 	assert(can and (name == "BRCSync" or name == "Sync BRC visuals"), "Unexpected history head " .. tostring(name))
 end
 
-function steps.undo()
+function steps.history()
+	-- Even a separate command to read the result can create a recording
+	-- and clear native redo. Inspect both transitions in the same task.
 	waypoint(history:GetCanUndo())
 	history:Undo()
-	phase = "redo"
-	return snapshot(1)
-end
-
-function steps.redo()
+	local undo = snapshot(1)
 	waypoint(history:GetCanRedo())
 	history:Redo()
-	local result = snapshot(2)
+	local redo = snapshot(2)
 	selection:Set(selected)
 	apply(preview(2, "KEEP"), {}) -- Any attempt to start a recording fails.
 	snapshot(2)
 	selection:Set({})
 	phase = "swing"
-	return result
+	return {undo = undo, redo = redo, unchanged = count}
 end
 
 function steps.swing()
