@@ -5,6 +5,7 @@ mod automation;
 mod brief;
 mod cache;
 mod compiler;
+mod diagnosis;
 mod fit;
 mod focus;
 mod mcp;
@@ -1868,9 +1869,15 @@ pub fn cli() -> ExitCode {
         (reply["exit"].as_u64().unwrap() as u8, reply)
     } else {
         match result {
-            Ok(report) => (quality_exit(&report), report),
+            Ok(report) => {
+                if let Some(message) = diagnosis::message(&report) {
+                    // A broken diagnostic sink must not discard the stdout report.
+                    let _ = writeln!(io::stderr().lock(), "{message}");
+                }
+                (quality_exit(&report), report)
+            }
             Err(error) => {
-                eprintln!("ERROR: {error:#}");
+                let _ = writeln!(io::stderr().lock(), "ERROR: {error:#}");
                 return ExitCode::from(2);
             }
         }

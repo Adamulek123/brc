@@ -1,4 +1,4 @@
-//! Collect only the final, passing fits. The handoff manifest is written last.
+//! Collect only the final, passing fits. A ready report requires a complete handoff manifest.
 use super::{Job, project};
 use crate::{automation, hash, safe};
 use anyhow::{Context, Result, ensure};
@@ -64,6 +64,26 @@ fn sku(name: &str) -> String {
         })
         .collect();
     format!("{slug}_{}", &hash(name.as_bytes())[..12])
+}
+
+// Bound the saved report while encoding, even for detailed fits with many issues.
+#[derive(Default)]
+struct ReportBytes(Vec<u8>);
+
+impl Write for ReportBytes {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > (8 << 20) - self.0.len() {
+            return Err(std::io::Error::other(
+                "report exceeds 8 MiB. Rerun with --brief or without --compact-reply",
+            ));
+        }
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 struct Delivery<'a> {
@@ -165,22 +185,24 @@ impl Delivery<'_> {
         let manifest = self.out.join("handoff.json");
         report["delivery"] = json!({"directory":self.out,"manifest":manifest,"files":self.copies.len(),
             "items":self.manifest,"sources":self.sources});
-        if compact_reply {
+        let pending = if compact_reply {
             let path = self.out.join("report.json");
             report["delivery"]["report"] = json!(path);
-            // Keep the normal result independently readable by brc explain.
-            let mut file = std::io::BufWriter::new(self.create(&path)?);
-            serde_json::to_writer(&mut file, &report)?;
-            file.flush()?;
-            ensure!(
-                file.get_ref().metadata()?.len() <= 8 << 20,
-                "report exceeds 8 MiB. Rerun without --compact-reply"
-            );
+            let mut bytes = ReportBytes::default();
+            serde_json::to_writer(&mut bytes, &report)?;
             self.summarize(report)?;
-        }
+            Some((self.create(&path)?, bytes))
+        } else {
+            None
+        };
         let mut file = self.create(&manifest)?;
         serde_json::to_writer_pretty(&mut file, &self.manifest)?;
         file.flush()?;
+        // A locked file can survive cleanup. Keep it empty until the manifest
+        // is complete so a failed handoff cannot leave a valid ready report.
+        if let Some((mut file, bytes)) = pending {
+            file.write_all(&bytes.0)?;
+        }
         Ok(())
     }
 
@@ -197,9 +219,14 @@ impl Delivery<'_> {
         {
             let path = row["path"].as_str().context("missing asset name")?;
             let id = self.sources.get(path).context("missing delivery ID")?;
+            let format = if row["fit"]["selected"]["glb"].is_string() {
+                "glb"
+            } else {
+                "module"
+            };
             let mut short = json!({
                 "path":row["path"], "id":id, "file":self.manifest[id]["path"],
-                "format":row["fit"]["format"], "advisories":row["decision"]["advisories"]
+                "format":format, "advisories":row["decision"]["advisories"]
             });
             if let Some(reason) = row["fit"].get("format_reason") {
                 short["format_reason"] = reason.clone();
@@ -255,6 +282,64 @@ pub(super) fn publish(job: &Job, report: &mut Value) -> Result<()> {
         return Err(cleanup(out, &delivery.files, e))
             .context("export failed, retain the original run evidence");
     }
+    Ok(())
+}
+
+#[test]
+fn report_size_limit_is_inclusive() {
+    let mut report = ReportBytes(Vec::with_capacity(8 << 20));
+    report.0.resize((8 << 20) - 1, 0);
+    report.write_all(b"}").unwrap();
+    assert!(report.write_all(b"x").is_err());
+    assert_eq!(report.0.len(), 8 << 20);
+}
+
+#[test]
+fn manifest_collision_never_exposes_a_ready_report() -> Result<()> {
+    let out = crate::reserve_run(&std::env::temp_dir(), line!() as u128)?;
+    let sentinel = out.join("handoff.json");
+    fs::write(&sentinel, b"existing")?;
+    let mut delivery = Delivery {
+        out: &out,
+        files: Vec::new(),
+        manifest: BTreeMap::new(),
+        sources: BTreeMap::new(),
+        copies: BTreeMap::new(),
+    };
+    let mut report = json!({"status":"ready","assets":[]});
+    // Inspect the reserved file before cleanup, even on platforms without locks.
+    let err = delivery
+        .finish(Path::new("."), &mut report, true)
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    let path = out.join("report.json");
+    assert!(fs::read(&path)?.is_empty());
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)?
+    };
+    let failure = cleanup(&out, &delivery.files, err);
+    #[cfg(windows)]
+    {
+        assert!(
+            format!("{failure:#}").contains(&format!("cleanup failed for {}:", path.display()))
+        );
+        assert!(fs::read(&path)?.is_empty());
+        drop(lock);
+        fs::remove_file(path)?;
+    }
+    #[cfg(not(windows))]
+    assert!(!path.try_exists()?, "{failure:#}");
+    assert_eq!(fs::read(&sentinel)?, b"existing");
+    fs::remove_file(sentinel)?;
+    fs::remove_dir(out)?;
     Ok(())
 }
 
