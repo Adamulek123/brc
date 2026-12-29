@@ -49,7 +49,7 @@ quality:SetQuality("Auto")                        -- resume scene adaptation
 
 Prop overrides take precedence over group and scene settings. Explicit Auto follows the performance estimate even under a manual parent. `GetQuality()` returns the scene target. `Changed` signals scene target changes. A prop can report nil while queued or unavailable. Auto starts at Medium, ignores the first three seconds and isolated frames over half a second, then requires two slow two-second windows below 27 FPS or four above 48 FPS. Each step has a six-second cooldown. Distance LOD stays with Roblox.
 
-On re-export keep relative source paths stable. Replace the module and reuse imported Models with matching names. Changed bytes get new names. Remove obsolete templates. Recheck scale and appearance in Studio.
+On re-export keep paths relative to the same input folder. For single-file builds the filename alone determines the ID. Replace the module and reuse imported Models with matching names. Changed bytes get new names. Remove obsolete templates. Replace a whole Model when changing meshes or materials in place. In Play, check each tier at the same camera angle, then remove High and confirm the prop falls back to Medium or Low. The menu shows the scene target. Use `quality:GetQuality(anchor)` for the actual tier.
 
 The client mounts one noncolliding visual per active anchor and schedules up to four swaps per heartbeat with a soft 1 ms work limit. One clone can take longer. [ReplicatedStorage](https://create.roblox.com/docs/reference/engine/classes/ReplicatedStorage) replicates the templates. BRC never preloads every tier, but Roblox controls downloads, caching and eviction. Use single imports when the whole template library would be too costly.
 

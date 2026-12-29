@@ -201,7 +201,19 @@ function Quality:_index()
 	if self.closed then return end
 	self.dirty = false
 	table.clear(self.templates)
+	disconnect(self.templateConnections)
 	for _, model in self.folder:GetChildren() do
+		-- With deferred signals a removed part may already have lost its parent.
+		-- Observe the template directly so we can invalidate just its copies.
+		local function revise()
+			self.revisions[model] = (self.revisions[model] or 0) + 1
+			self.cursor = 1
+		end
+		table.insert(self.templateConnections, model.DescendantAdded:Connect(revise))
+		table.insert(self.templateConnections, model.DescendantRemoving:Connect(revise))
+		table.insert(self.templateConnections, model:GetPropertyChangedSignal("Name"):Connect(function()
+			self.dirty = true
+		end))
 		if self.templates[model.Name] ~= nil then
 			self.templates[model.Name] = false
 			self:_warn(model.Name, "Duplicate template " .. model.Name .. ". Replace the old model.")
@@ -217,6 +229,7 @@ function Quality:Destroy()
 	self.closed = true
 	active = nil
 	disconnect(self.connections)
+	disconnect(self.templateConnections)
 	while #self.items > 0 do self:_remove(self.items[#self.items].anchor) end
 	self.changed:Destroy()
 	self.visuals:Destroy()
@@ -231,7 +244,7 @@ function Quality.start(mode)
 	local self = setmetatable({
 		folder = script, visuals = Instance.new("Folder"), mode = mode,
 		auto = 2, elapsed = 0, frames = 0, cooldown = 3, streak = 0,
-		items = {}, byAnchor = {}, groups = {}, templates = {}, warnings = {},
+		templateConnections = {}, items = {}, byAnchor = {}, groups = {}, templates = {}, warnings = {},
 		revisions = setmetatable({}, {__mode = "k"}),
 	}, Quality)
 	self.changed = Instance.new("BindableEvent")
@@ -240,14 +253,10 @@ function Quality.start(mode)
 	self.visuals.Parent = workspace
 	self:_index()
 	self.connections = {
-		script.DescendantAdded:Connect(function(child)
-			-- A template can replicate in pieces after its first clone.
-			local model = child
-			while model and model.Parent ~= script do model = model.Parent end
-			if model then
-				self.revisions[model] = (self.revisions[model] or 0) + 1
-				self.dirty = true
-			end
+		script.ChildAdded:Connect(function(model)
+			-- A removed template may have been edited and reattached in one frame.
+			self.revisions[model] = (self.revisions[model] or 0) + 1
+			self.dirty = true
 		end),
 		script.ChildRemoved:Connect(function() self.dirty = true end),
 		script.Destroying:Connect(function() self:Destroy() end),

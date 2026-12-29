@@ -28,17 +28,23 @@ pub(crate) struct Options {
     plan: bool,
 }
 
-fn asset_id(relative: &str) -> String {
-    let stem = Path::new(relative)
+fn asset_id(name: &str) -> String {
+    let stem = Path::new(name)
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();
     let slug: String = stem
         .chars()
-        .take(36)
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(48)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    format!("{slug}_{}", &hash(relative.as_bytes())[..12])
+    format!("{slug}_{}", &hash(name.as_bytes())[..12])
 }
 
 impl Budget {
@@ -262,7 +268,7 @@ impl Builds {
     }
 
     fn write_catalog(&self, assets: &Value) -> Result<()> {
-        // Keys and filenames are restricted to ASCII letters, digits and underscores.
+        // Keys and filenames are restricted to ASCII letters, digits, hyphens and underscores.
         let mut catalog = String::from("local catalog = {\n");
         for (id, asset) in assets.as_object().unwrap() {
             catalog.push_str(&format!("[\"{id}\"] = {{"));

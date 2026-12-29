@@ -22,6 +22,13 @@ def check_variants(exe, work):
     fixture(root / "nested/lamp.glb")
     plan = run("variants", "props", "--plan")
     assert len(plan["assets"]) == 2 and "directory" not in plan
+    long_name = "Alarm-Clock sample " + "x" * 36 + ".glb"
+    fixture(root / long_name)
+    slug = Path(long_name).stem[:48].replace(" ", "_")
+    expected = f"{slug}_{hashlib.sha256(long_name.encode()).hexdigest()[:12]}"
+    assert expected in run("variants", "props", "--plan")["assets"]
+    assert expected in run("variants", f"props/{long_name}", "--plan")["assets"]
+    (root / long_name).unlink()
     assert "nondecreasing" in run("variants", "props", "--low", "hero", code=2)["error"]
     assert not (work / "runs").exists()
     result = run("variants", "props")
