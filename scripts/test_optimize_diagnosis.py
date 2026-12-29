@@ -47,6 +47,13 @@ def check(exe, root):
     assert str(row["actual"]["packet_bytes"]) in message and diagnosis["action"] in message
     assert not result["recovery"]["trials"] and result["selected"] is None
     assert len(json.dumps(diagnosis)) < 1024
+    # A read-only descriptor makes writes to stderr fail.
+    with policy.open("rb") as sink:
+        silent = subprocess.run(
+            [exe, "optimize", fan, "--profile", "standard", "--brief"],
+            cwd=root, stdout=subprocess.PIPE, stderr=sink, timeout=60,
+        )
+    assert silent.returncode == 1 and json.loads(silent.stdout)["diagnosis"] == diagnosis
     spec = dict(input=fan, profile="standard")
     request = dict(spec, op="optimize")
     assert run("-", request=request, code=1)["diagnosis"] == diagnosis
@@ -116,6 +123,10 @@ def check(exe, root):
     assert "combined" in message and "parts" in message
 
     limits()
+    (root / "totals.json").write_text(json.dumps(dict(LIMITS, triangles=1)))
+    floor = run("optimize", "models", "--combined", "totals.json", code=1)["diagnosis"]
+    assert floor["scope"] == "combined" and floor["violations"] == ["triangles"]
+    assert "paths" in floor["action"] and "one triangle" in floor["action"]
     (root / "totals.json").write_text(json.dumps(dict(LIMITS, packet_bytes=0)))
     partial = run("optimize", "models", "--combined", "totals.json", code=1)
     assert partial["actual"] is None and partial["rounds"][0]["actual"]["packet_bytes"] > 0

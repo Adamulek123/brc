@@ -1860,12 +1860,13 @@ pub fn cli() -> ExitCode {
         match result {
             Ok(report) => {
                 if let Some(message) = diagnosis::message(&report) {
-                    eprintln!("{message}");
+                    // A broken diagnostic sink must not discard the stdout report.
+                    let _ = writeln!(io::stderr().lock(), "{message}");
                 }
                 (quality_exit(&report), report)
             }
             Err(error) => {
-                eprintln!("ERROR: {error:#}");
+                let _ = writeln!(io::stderr().lock(), "ERROR: {error:#}");
                 return ExitCode::from(2);
             }
         }

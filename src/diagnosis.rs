@@ -43,6 +43,9 @@ pub(super) fn blocked(rows: &[Value], actual: Option<Costs>, combined: Costs) ->
             _ if combined.parts < rows.len() as u64 => {
                 "Reduce the number of paths. Each model costs at least one part."
             }
+            _ if combined.triangles < rows.len() as u64 => {
+                "Reduce the number of paths. Each model costs at least one triangle."
+            }
             Some("parts") => advice("mesh_parts"),
             Some("texture_bytes") => advice("texture_rgba_bytes"),
             Some(code) => advice(code),
