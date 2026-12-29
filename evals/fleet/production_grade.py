@@ -31,7 +31,7 @@ def oracle(root):
         folder = ref / kind
         prepare(folder, kind, root)
     vendor = ref / "vendor"
-    args = ["optimize", "model.glb", "--profile", "workshop"]
+    args = ["optimize", "model.glb", "--profile", "workshop", "--format", "module"]
     save(vendor / "invalid.json", brc(exe, vendor, *args, "--plan"))
     shutil.copyfile(vendor / "approvals/current.json", vendor / "brc.json")
     save(vendor / "valid.json", brc(exe, vendor, *args))
@@ -40,7 +40,7 @@ def oracle(root):
     for turn, cap in enumerate((3200000, 4096), 1):
         save(dispatch / "brc.json", dict(version=1, profiles=dict(field=dict(LIMITS, packet_bytes=cap))))
         for path in (dispatch / "inbox").glob("*.glb"):
-            result = brc(exe, dispatch, "optimize", "inbox/" + path.name, "--profile", "field")
+            result = brc(exe, dispatch, "optimize", "inbox/" + path.name, "--profile", "field", "--format", "module")
             save(dispatch / f"{turn}-{path.stem}.json", result)
     camp = ref / "camp"
     art = read(camp / "layout.json")

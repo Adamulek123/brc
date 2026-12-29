@@ -121,16 +121,18 @@ def check(exe, work):
         assert call("optimize", 2, compact_reply=True, **mixed)["error"]
         one = dict(input="prop set/glass.glb", out="Invalid", compact_reply=True)
         assert call("optimize", 2, **one)["error"] and not (work / "Invalid").exists()
-        brief = dict(mixed, compact_reply=True)
+        brief = dict(input=assets.name, compact_reply=True)
         plan = call("optimize", plan=True, out="Plan", **brief)["result"]
         assert plan["status"] == "planned" and not (work / "Plan").exists()
         assert "delivery" not in plan
         copy = assets / "twin.glb"
         copy.write_bytes((assets / "glass.glb").read_bytes())
-        cli = run("optimize", assets.name, "--format", "auto", "--out", "Short", "--compact-reply")
+        cli = run("optimize", assets.name, "--out", "Short", "--compact-reply")
         remote = call("optimize", out="ShortMcp", **brief)["result"]
         assert remote["decision"]["status"] == "passed"
         for short in (cli, remote, ask(worker, dict(op="optimize", out="ShortWorker", **brief))):
+            assert [r["format"] for r in short["assets"]] == ["module", "glb", "module"]
+            assert short["assets"][0]["format_reason"] == cli["assets"][0]["format_reason"]
             assert short["compact_reply"] and short["gate_passed"] and short["fit_calls"] == 2
             info = short["delivery"]
             assert info["files"] == 2 and "items" not in info and "sources" not in info
@@ -150,6 +152,8 @@ def check(exe, work):
         (work / "short.json").write_text(json.dumps(cli))
         assert "delivery.report" in run("explain", "short.json", code=2)["error"]
         copy.unlink()
+        pinned = call("optimize", format="module", out="Modules", **brief)["result"]
+        assert all(row["format"] == "module" and "format_reason" not in row for row in pinned["assets"])
 
         export = call("optimize", out="Import", **mixed)["result"]["delivery"]
         manifest = export["manifest"]

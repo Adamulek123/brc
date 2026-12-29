@@ -19,7 +19,7 @@ const MAX_MODELS: usize = 64;
 const MAX_ENTRIES: usize = 10_000;
 
 pub(super) fn capabilities() -> Value {
-    let mut format = fit::format_schema();
+    let mut format = fit::format_schema(super::OPTIMIZE_FORMAT);
     format["description"] = json!(
         "glb requires static export for every model. auto prefers GLB per model and reports fit.format_reason for module fallbacks. Blender scenes require manual review."
     );
@@ -435,7 +435,7 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             .then_some(false)
     });
     let mut report = json!({"project":true,"project_exit":exit,"status":status,"input":job.input,"policy":policy,
-        "requested_format":job.format.unwrap_or_default(),
+        "requested_format":job.format,
         "limits":limits,"combined":combined,"actual":actual,"rounds":rounds,"fit_calls":calls,
         "minimum_parts":models.len(),"part_blocker":combined.parts < models.len() as u64,"plan":job.plan.then(capabilities),"resource_passed":resources,"gate_passed":gate,
         "summary":{"ready":count("ready"),"draft":count("draft"),"planned":count("planned"),"failed":failed,"manual_review":manual},

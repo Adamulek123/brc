@@ -9,7 +9,7 @@ from pathlib import Path
 
 from check_visual_release import CAPS, check_views, validate
 from edge_suite import check_strategy, compare_models, run_fit
-from mobile_suite import ROOT, packet_cost, require, sha, valid_fraction, verify_fit
+from mobile_suite import LEGACY_MOBILE, MODULE_MOBILE, ROOT, packet_cost, require, sha, valid_fraction, verify_fit
 from production_polyhaven import verify
 from production_suite import check_miss
 from quality_fit import render_job
@@ -152,7 +152,7 @@ def run(exe, work, blender, fetch, regression):
     work.mkdir(parents=True)
     jobs = []
     rows = {}
-    opts = ["--target", "roblox-mobile", "--brief", "--json"]
+    opts = MODULE_MOBILE
     binary = sha(exe)
     for model in inputs:
         key = model["id"]
@@ -205,7 +205,7 @@ def run(exe, work, blender, fetch, regression):
         return 2
     if regression:
         pin = json.loads((ROOT / "docs/measurements/unseen-windows.json").read_bytes())
-        require(pin["options"] == opts, "unexpected optimizer flags")
+        require(pin["options"] in (LEGACY_MOBILE, opts), "unexpected optimizer flags")
         check_regressions(rows, inputs, pin)
         return 0
     return int(totals["passed"] != len(inputs))

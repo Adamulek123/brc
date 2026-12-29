@@ -283,7 +283,7 @@ def check(exe, work):
         assert not list(work.rglob("Scene.*"))
 
         # A normal module is the independent source of selected maps and canonical packet cost.
-        default = run("optimize", opts["input"], *target)["selected"]
+        default = run("optimize", opts["input"], *target, "--format", "module")["selected"]
         module = work / default["module"]
         assert module.name == "Scene.rbxmx" and "glb" not in default
         packet, size = payload(module)
@@ -412,6 +412,7 @@ def check(exe, work):
         for automatic in (
             bare,
             run("optimize", opts["input"]),
+            ask(worker, dict(base, op="optimize")),
             ask(worker, dict(req, format="auto")),
             mcp(format="auto"),
         ):
@@ -435,7 +436,7 @@ def check(exe, work):
                 manifest = json.loads(path.with_name("manifest.json").read_bytes())
                 assert manifest["format_reason"] == fallback["format_reason"]
         assert set(work.rglob("Scene.glb")) == glbs
-        legacy = ask(worker, dict(base, op="optimize"))["selected"]
+        legacy = ask(worker, dict(base, op="optimize", format="module"))["selected"]
         assert "glb" not in legacy
         assert (work / legacy["module"]).read_bytes() == module.read_bytes()
         mixed = ask(worker, [dict(fit, format=fmt) for fmt in ("glb", "module", "auto")])

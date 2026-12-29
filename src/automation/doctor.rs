@@ -202,6 +202,8 @@ fn convert(dir: &Path, exe: &Path) -> Result<Value> {
             "probe.glb",
             "--target",
             "roblox-mobile",
+            "--format",
+            "module",
             "--json",
         ])
         .current_dir(dir)

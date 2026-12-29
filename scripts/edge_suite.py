@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from edge_assets import verify
-from mobile_suite import packet_cost, require, sha, verify_fit
+from mobile_suite import MODULE_MOBILE, packet_cost, require, sha, verify_fit
 from production_suite import verify_geometry
 from quality_fit import (
     STANDARD,
@@ -62,7 +62,7 @@ def run(
         options.append("--bake-normals")
     if automatic:
         require(not adaptive, "automatic mode selects its own strategies")
-        options = ["--target", "roblox-mobile", "--brief", "--json"]
+        options = MODULE_MOBILE
     sources = {
         "edge": "assets/edge/sources.json",
         **{k: f"assets/production/{k}.json" for k in ("khronos", "polyhaven")},

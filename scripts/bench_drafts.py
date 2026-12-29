@@ -21,6 +21,7 @@ def measure(exe, model, identity, request):
             folder,
             {
                 "op": "optimize",
+                "format": "module",
                 "input": str(path),
                 "target": "roblox-mobile",
                 "fast": True,
