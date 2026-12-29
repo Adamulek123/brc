@@ -1126,6 +1126,7 @@ fn read_fit(
                     mesh.index(),
                     p.index(),
                     &compact,
+                    determinant < 0.,
                     reader
                         .read_positions()
                         .context("missing local positions")?

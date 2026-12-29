@@ -266,6 +266,22 @@ def check(exe, work):
     assert mesh["nodes"] == normal["nodes"] and len(mesh["meshes"]) == 1
     assert "TANGENT" in mesh["meshes"][0]["primitives"][0]["attributes"]
     assert run("verify", linked["glb"])["triangles"] == 2
+    # Long material names could be amplified once per tinted primitive.
+    normal["materials"][0]["name"] = "x" * 1025
+    (work / "long.glb").write_bytes(encode_glb(normal, pixels))
+    assert "1024" in run("optimize", "long.glb", *flags, "--preserve-structure", code=2)["error"]
+    del normal["materials"][0]["name"]
+    # Near-parallel world axes can reverse winding after inspection rotation.
+    unstable = deepcopy(normal)
+    c, s = .5425881743431091, .8399988412857056
+    unstable["scenes"][0]["nodes"] = [0]
+    unstable["nodes"] = [
+        dict(children=[1], scale=[1, 1, 3e-8]),
+        dict(mesh=0, matrix=[c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]),
+    ]
+    (work / "unstable.glb").write_bytes(encode_glb(unstable, pixels))
+    refused = run("optimize", "unstable.glb", *flags, "--preserve-structure", "--fast", code=2)
+    assert "transform" in refused["error"]
     normal["materials"][0]["alphaMode"] = "BLEND"
     normal["materials"][0]["pbrMetallicRoughness"] = dict(baseColorFactor=[1, 1, 1, .4])
     (work / "alpha.glb").write_bytes(encode_glb(normal, pixels))

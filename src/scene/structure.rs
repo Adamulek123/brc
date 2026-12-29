@@ -33,8 +33,9 @@ impl Graph {
             doc.nodes()
                 .filter_map(|n| n.name())
                 .chain(doc.meshes().filter_map(|m| m.name()))
+                .chain(doc.materials().filter_map(|m| m.name()))
                 .all(|name| name.len() <= 1024),
-            "preserve_structure limits node and mesh names to 1024 UTF-8 bytes"
+            "preserve_structure limits node, mesh and material names to 1024 UTF-8 bytes"
         );
         ensure!(
             root.scenes[0].nodes.len() <= root.nodes.len(),
@@ -72,16 +73,23 @@ impl Graph {
             );
             let local = Mat4::from_cols_array_2d(&node.transform().matrix());
             let world = parent * local;
-            let axes = Mat3::from_mat4(local);
-            let unit = Mat3::from_cols(
-                axes.x_axis.normalize(),
-                axes.y_axis.normalize(),
-                axes.z_axis.normalize(),
-            );
+            let directions = |m| {
+                let axes = Mat3::from_mat4(m);
+                Mat3::from_cols(
+                    axes.x_axis.normalize(),
+                    axes.y_axis.normalize(),
+                    axes.z_axis.normalize(),
+                )
+            };
+            let unit = directions(local);
+            // Non-uniform ancestors can make two child axes nearly parallel.
+            // At that point even an inspection rotation can flip the f32 sign.
+            let orientation = directions(world).determinant();
             ensure!(
                 local.row(3) == Vec4::W
                     && (unit.transpose() * unit).abs_diff_eq(Mat3::IDENTITY, 1e-4)
                     && world.is_finite()
+                    && orientation.abs() > 1e-5
                     && world.determinant().is_finite()
                     && world.determinant().abs() > 1e-20,
                 "invalid, sheared or singular transform at node {}",
@@ -118,7 +126,7 @@ impl Graph {
                     node: node.index(),
                     mesh: id,
                     primitive: p.index(),
-                    mirrored: world.determinant() < 0.,
+                    mirrored: orientation < 0.,
                 });
             }
         }
@@ -169,6 +177,7 @@ impl Source {
         mesh: usize,
         primitive: usize,
         compact: &[u32],
+        reversed: bool,
         rows: impl Iterator<Item = ([f32; 3], [f32; 3])>,
     ) -> Result<()> {
         let i = self.local.len();
@@ -176,6 +185,11 @@ impl Source {
         ensure!(
             draw.node == node && draw.mesh == mesh && draw.primitive == primitive,
             "structured primitive order changed"
+        );
+        // Only undo a reversal that the direct importer actually performs.
+        ensure!(
+            draw.mirrored == reversed,
+            "unstable transform handedness at node {node}"
         );
         let mut local = vec![];
         if draw.first == i {

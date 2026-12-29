@@ -19,9 +19,9 @@ The ordinary [flat export](fit-glb.md#export-a-static-glb) can combine compatibl
 
 ## Input and import checks
 
-Use a single static GLB with all nodes and meshes reachable. The usual opaque, non-emissive GLB requirements apply. The limit is 4,096 nodes, 64 levels, 256 meshes and 256 primitive instances. Each node or mesh name can use up to 1,024 UTF-8 bytes. Expanded input may reference up to one million position rows and one million triangles. The file and JSON limits are 256 MiB and 8 MiB respectively.
+Use a single static GLB with all nodes and meshes reachable. The usual opaque, non-emissive GLB requirements apply. The limit is 4,096 nodes, 64 levels, 256 meshes and 256 primitive instances. Each node, mesh or material name can use up to 1,024 UTF-8 bytes. Expanded input may reference up to one million position rows and one million triangles. The file and JSON limits are 256 MiB and 8 MiB respectively.
 
-Avoid rigs, animation, morphs, node extensions, cameras, singular transforms and local shear. Supply UVs for varying vertex colors. Geometry that collapses on the packet grid can prevent a fit. Custom extras, constraints, scripts, physics and Blender-specific metadata are outside the contract.
+Avoid rigs, animation, morphs, node extensions, cameras, singular transforms and local shear. Extremely uneven parent scales can make child axes nearly parallel. BRC rejects unstable transforms to protect triangle winding. Supply UVs for varying vertex colors. Geometry that collapses on the packet grid can prevent a fit. Custom extras, constraints, scripts, physics and Blender-specific metadata are outside the contract.
 
 For Blender, export a static GLB first. Preserve parent nodes, empties and linked meshes in that export. Check the exported GLB before fitting. BRC cannot restore pivots that were baked into world coordinates. Direct `.blend` evaluation does not support this mode.
 
