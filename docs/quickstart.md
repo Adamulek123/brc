@@ -68,7 +68,7 @@ BRC uses the [standard project budget](project.md) in the current folder's `brc.
 
 The single-file CLI prefers GLB. Require `--format glb` for a native file or `--format module` for runtime use. [Fit](fit-glb.md) defaults to a module for explicit limits.
 
-- **Published v0.2.1-alpha** · Adding a target or profile changes the default to a module. Add `--format auto` to keep the GLB preference. JSON optimize needs an explicit target outside a project.
+- **Published v0.2.1-alpha** · Adding a target or profile changes the default to a module. Add `--format auto` to keep the GLB preference. Outside a project, single-file JSON optimize accepts `"format":"auto"` without a target. Omitting both fields gives exit 2.
 - **Current source** · Optimize prefers GLB across targets, profiles, [JSON and MCP](agents.md). Without a project or target, JSON uses the same built-in limits as the CLI. Check `result.optimize.format.default` in `brc --capabilities --json` to distinguish builds that report the same version.
 
 `--json` requests JSON output. For JSON input, send this mobile request to `brc --json -` on stdin. The explicit target and format work on both builds.

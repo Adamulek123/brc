@@ -29,8 +29,11 @@ def check(exe, project):
     capabilities = run("--capabilities")
     default = capabilities["optimize"]["format"]["default"]
     assert default in ("module", "auto")
-    # Older kits require the target in a fresh directory. The guide works with both.
+    # Both kits accept explicit auto without a target. Only the source build infers it.
     bare = {"op": "optimize", "input": name, "plan": True}
+    automatic = run("-", request={**bare, "format": "auto"})
+    assert automatic["format"] == "auto" and automatic["policy"]["source"] == "builtin"
+    assert automatic["limits"]["triangles"] == 6000 and not automatic.get("selected")
     if default == "auto":
         assert run("-", request=bare)["format"] == "auto"
     else:
