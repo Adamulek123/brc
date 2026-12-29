@@ -13,7 +13,7 @@ Run `brc optimize prop.glb --json` from your asset project. For a static prop, i
 | Check a static GLB | [Five angles](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |
 | Add motion or lighting | [Scenes](scenes.md) · [Relighting](relighting.md) · [Cloth](fabrics.md) · [Effects](effects.md) |
 | Understand a failure | [Diagnostics](automation.md) · [Packet limits](project.md#packet-limits) |
-| Check or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) |
+| Check or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) · [Sync existing Studio templates](../studio/Sync/README.md) |
 | Check animation timing or compare placements | [Timeline](scenes.md) · [Pack revisions](pack.md#preview-a-revision) |
 
 ## When a model looks wrong
