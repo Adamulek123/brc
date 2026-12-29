@@ -252,7 +252,9 @@ local function checkReferences(container, removed)
 		elseif node:IsA("Highlight") or node:IsA("BillboardGui") or node:IsA("SurfaceGui") then
 			ref = node.Adornee
 		end
-		assert(not ref or not removed[Sync.key(ref)], "Gameplay reference to disposable visual at " .. node:GetFullName())
+		if ref and removed[Sync.key(ref)] then
+			error("Gameplay reference to disposable visual at " .. node:GetFullName())
+		end
 	end
 end
 
