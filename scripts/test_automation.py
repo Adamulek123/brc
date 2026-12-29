@@ -352,6 +352,7 @@ def exercise(exe, root):
         return reply["error"] if code == 2 else reply.get("result")
 
     check_doctor(exe, root)
+    check_profiles(exe, root)
     (root / "white.png").write_bytes(png(b"\xff" * 3))
     (root / "black.png").write_bytes(png(b"\0" * 3))
     (root / "input.glb").write_bytes(source(external="white.png"))
@@ -664,6 +665,80 @@ def exercise(exe, root):
         assert verified["packet_valid"]
         call("compare", 1, input="white.png", other="black.png")
         call("explain", input="miss.json")
+
+
+def check_profiles(exe, root):
+    from test_kit import runner
+
+    project = root / "policies" / "asset project"
+    project.mkdir(parents=True)
+    # A parent policy supplies the init defaults but must never be inherited.
+    defaults = runner(exe, project.parent)("init")["policy"]["profiles"]
+    config = project / "brc.json"
+    run = runner(exe, project)
+    assert "profiles" in run("--capabilities")["operations"]
+
+    def snapshot():
+        return {
+            p.name: (p.lstat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+            for p in project.iterdir()
+        }
+
+    with text_worker(exe, project) as worker, mcp_server(exe, project) as rpc:
+        tool = next(t for t in rpc("tools/list")["tools"] if t["name"] == "brc_profiles")
+        assert tool["annotations"]["readOnlyHint"] and not tool["inputSchema"].get("required")
+
+        def check(source=None, profiles=None):
+            before = snapshot()
+            code = 2 if source is None else 0
+            cli = run("profiles", code=code)
+            result = worker_ask(worker, {"op": "profiles"}, code)
+            call = rpc("tools/call", {"name": "brc_profiles", "arguments": {}})
+            reply = call["structuredContent"]
+            assert reply["exit"] == code and call["isError"] is bool(code), call
+            diagnosis = worker_ask(worker, {"op": "doctor"})["project_policy"]
+            expected = {None: "invalid", "builtin": "absent", "brc.json": "valid"}
+            assert diagnosis["status"] == expected[source]
+            assert diagnosis["profile_count"] == (len(profiles) if source == "brc.json" else 0)
+            assert "Hero Prop" not in json.dumps(diagnosis)
+            if code:
+                assert "brc profiles" in diagnosis["advice"]
+                assert cli["error"] and reply["error"] and result is None
+            else:
+                assert cli == result == reply["result"]
+                assert cli["op"] == "profiles" and cli["source"] == source, cli
+                assert cli["profiles"] == profiles, cli
+            assert snapshot() == before
+
+        check("builtin", defaults)
+        named = {"Hero Prop": defaults["hero"], "tiny": dict(defaults["tight"], texture_bytes=0)}
+        raw = json.dumps(dict(version=1, profiles=named)).encode()
+        config.write_bytes(raw)
+        check("brc.json", named)
+        duplicate = b'{"version":1,' + raw[1:]
+        for bad in (b"{", b'{"version":1,"profiles":{}}', duplicate, raw.ljust(65537)):
+            config.write_bytes(bad)
+            check()
+        config.unlink()
+        check("builtin", defaults)
+
+        outside = project.parent / "brc.json"
+        try:
+            config.symlink_to(outside)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:  # Windows symlink privilege
+                raise
+            import _winapi
+
+            target = project.parent / "redirect"
+            target.mkdir()
+            _winapi.CreateJunction(str(target), str(config))
+            check()
+            target.rmdir()
+        else:
+            check()
+            outside.unlink()
+        check()  # A dangling link is not a missing policy.
 
 
 if __name__ == "__main__":

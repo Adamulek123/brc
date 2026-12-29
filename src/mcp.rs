@@ -79,7 +79,16 @@ const TOOLS: &[(&str, &str, bool)] = &[
         "Compare two pack specification files without building. Check the pack name, ordered placements, yaw, LOD distance, collision settings and caps before revising a scene.",
         true,
     ),
-    ("doctor", "Check this local compiler installation.", true),
+    (
+        "doctor",
+        "Check the installation and local project configuration.",
+        true,
+    ),
+    (
+        "profiles",
+        "List local brc.json budgets or built-in defaults before choosing an optimization target. Read-only.",
+        true,
+    ),
     (
         "pack",
         "Fit one scene of repeated static GLBs to a shared budget. Use brc_pack_diff for revisions to saved specifications.",
@@ -471,7 +480,7 @@ fn handle(root: &Path, state: &mut State, mut msg: Value) -> Option<Reply> {
                 return Some(error(&id, -32602, "Unknown tool"));
             };
             let empty = json!({});
-            let args = if op == "doctor" && params.get("arguments").is_none() {
+            let args = if matches!(op, "doctor" | "profiles") && params.get("arguments").is_none() {
                 &empty
             } else {
                 &params["arguments"]
