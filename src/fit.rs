@@ -24,6 +24,10 @@ impl TryFrom<String> for Format {
     }
 }
 
+pub(super) fn structure_schema() -> Value {
+    json!({"type":"boolean","default":false,"description":"Preserve nodes, local pivots and linked meshes. Requires a single static GLB and explicit format glb. Uses standard layout without normal transfer."})
+}
+
 pub(super) fn format_schema(default: Format) -> Value {
     json!({"type":"string","enum":["module","glb","auto"],"default":default,
         "description":"auto prefers an opaque static GLB and reports format_reason for a module fallback. glb requires static export. A .blend fit captures only the saved frame."})
@@ -42,6 +46,10 @@ pub(super) struct Fit {
         skip_serializing_if = "Option::is_none"
     )]
     format: Option<Format>,
+    /// Keep GLB nodes, local pivots and mesh links. Requires --format glb.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    preserve_structure: bool,
     /// Maximum triangles in the resulting asset (16 to 6000).
     #[arg(long)]
     triangles: usize,
@@ -135,6 +143,7 @@ pub(super) fn schema(mcp: bool) -> Value {
     "properties":{
         "input":{"type":"string","description":source},
         "format":format_schema(Format::default()),
+        "preserve_structure":structure_schema(),
         "triangles":{"type":"integer","minimum":16,"maximum":6000},
         "texture_bytes":{"type":"integer","minimum":0,"description":"Total decoded RGBA map bytes"},
         "packet_bytes":{"type":"integer","minimum":0,"description":"Scene JSON packet bytes"},
@@ -160,6 +169,11 @@ impl Fit {
     fn validate(&self) -> Result<bool> {
         ensure!(self.input.to_str().is_some(), "input path must be UTF-8");
         let direct = self.has_extension("glb");
+        ensure!(
+            !self.preserve_structure
+                || (direct && self.format == Some(Format::Glb) && !self.adaptive),
+            "preserve_structure requires a static .glb input, --format glb and standard layout (omit adaptive and bake_normals)"
+        );
         ensure!(
             !self.multi_angle || (direct && !self.budget_only && self.reference.is_none()),
             "multi_angle requires a static GLB and generated control (no fast, budget_only or reference)"
@@ -203,7 +217,7 @@ impl Fit {
         self.multi_angle |= ascending && self.has_extension("glb") && self.reference.is_none();
         self.budget_only = fast;
         self.coverage_control = !fast && self.reference.is_none();
-        self.adaptive = !fast && self.has_extension("glb");
+        self.adaptive = !self.preserve_structure && !fast && self.has_extension("glb");
         self.bake_normals = self.adaptive;
         if self.plan {
             return self.run(brief);
@@ -343,6 +357,9 @@ impl Fit {
             "visual":if self.coverage_control {"coverage_control"} else if control {"compiler_control"} else if self.budget_only {"disabled"} else {"provided_reference"},
             "reference":self.reference,"gate_passed":null,"resource_passed":null,
             "thresholds":{"iou":scene::FIT_IOU,"color":scene::FIT_COLOR}});
+        if self.preserve_structure {
+            report["preserve_structure"] = true.into();
+        }
         if format != Format::Module || (self.automatic && self.format.is_some()) {
             report["format"] = json!(format);
         }
@@ -450,8 +467,11 @@ pub(super) fn run_batch(
         .collect::<Result<Vec<_>>>()?;
     // Keep the scheduling boundaries: regrouping can change which small
     // files use the paired renderer, even for an unrelated later input.
-    let same_source =
-        |x: &Fit, y: &Fit| x.input.as_os_str() == y.input.as_os_str() && x.adaptive == y.adaptive;
+    let same_source = |x: &Fit, y: &Fit| {
+        x.input.as_os_str() == y.input.as_os_str()
+            && x.adaptive == y.adaptive
+            && x.preserve_structure == y.preserve_structure
+    };
     let mut groups = jobs.chunk_by(|x, y| same_source(x, y) && x.bake_normals == y.bake_normals);
     let mut rows = Vec::with_capacity(jobs.len());
     let run = |jobs: &[Fit], mut group: scene::FitGroup| {
@@ -476,7 +496,7 @@ pub(super) fn run_batch(
         if rayon::current_num_threads() > 1
             && pair
                 .iter()
-                .all(|job| job.reference.is_none() && !job.budget_only)
+                .all(|job| job.reference.is_none() && !job.budget_only && !job.preserve_structure)
             && a.prepare_small(&left[0].input)
             && b.prepare_small(&right[0].input)
         {
