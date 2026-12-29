@@ -34,6 +34,18 @@ def save(path, data):
     path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
+def capture_hashes(root, jobs):
+    hashes = {}
+    for job in jobs:
+        folder = Path(job["folder"])
+        if digest(Path(job["path"])) != job["sha256"]:
+            raise ValueError("Render input digest mismatch")
+        for file in folder.iterdir():
+            if file.suffix in (".exr", ".npy", ".json"):
+                hashes[str(file.relative_to(root))] = digest(file)
+    return hashes
+
+
 def invoke(exe, folder, tag, args):
     cmd = [str(exe), *args, "--json"]
     start = time.monotonic()
@@ -229,6 +241,11 @@ def main():
         )
     save(root / "render.json", {"exit": proc.returncode, "seconds": time.monotonic() - start})
     proc.check_returncode()
+    # Only the worker's successful first run can establish the capture hashes.
+    hashes = capture_hashes(root, spec["jobs"])
+    with (root / "captures.sha256.json").open("x", encoding="utf-8") as manifest:
+        json.dump(hashes, manifest, indent=2)
+        manifest.write("\n")
     from score import evaluate
 
     return evaluate(root)

@@ -8,7 +8,7 @@ import numpy as np
 from cases import CASES, fixture
 from metrics import LIMITS, compare, srgb, validate
 from PIL import Image, ImageDraw
-from run import CONFIG, FORMATS, digest, expected, inspect_fit, save
+from run import CONFIG, FORMATS, capture_hashes, digest, expected, inspect_fit, save
 
 
 def read(path):
@@ -115,18 +115,11 @@ def evaluate(root):
     folders = {r[k] for r in records for k in ("capture", "reference") if k in r}
     if len(jobs) != len(spec["jobs"]) or set(jobs) != folders:
         raise ValueError("Inconsistent capture manifest")
-    hashes = {}
-    for job in jobs.values():
-        folder = Path(job["folder"])
-        if digest(Path(job["path"])) != job["sha256"]:
-            raise ValueError("Render input digest mismatch")
-        for file in folder.iterdir():
-            if file.suffix in (".exr", ".npy", ".json"):
-                hashes[str(file.relative_to(root))] = digest(file)
     manifest = root / "captures.sha256.json"
-    if manifest.exists() and read(manifest) != hashes:
+    if not manifest.is_file():
+        raise ValueError("Missing capture manifest. Start a fresh run.")
+    if read(manifest) != capture_hashes(root, jobs.values()):
         raise ValueError("Capture hashes changed")
-    save(manifest, hashes)
     results, failures, fingerprints = [], [], {}
     for r in records:
         repeat, case, fmt = r["repeat"], r["case"], r["request"]

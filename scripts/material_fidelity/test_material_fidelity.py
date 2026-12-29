@@ -100,6 +100,18 @@ class Fixtures(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "passing BRC gate"):
             inspect_fit(reply, Path.cwd(), "module", None)
 
+    def test_missing_manifest_cannot_reseal_captures(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+            root = Path(temp)
+            spec = {"jobs": [], "brc_sha256": "fixture", "repeats": 2}
+            for name, value in [("render", {"exit": 0}), ("records", []), ("spec", spec)]:
+                (root / (name + ".json")).write_text(json.dumps(value))
+            (root / "scores.json").write_text("original")
+            with patch("score.check_matrix"), self.assertRaisesRegex(ValueError, "Missing capture"):
+                evaluate(root)
+            self.assertFalse((root / "captures.sha256.json").exists())
+            self.assertEqual((root / "scores.json").read_text(), "original")
+
     def test_changed_render_digest(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             root = Path(temp)

@@ -11,7 +11,7 @@ python -B scripts/material_fidelity/score.py runs/material-01
 
 On Windows include `.exe` on both executable paths. The first command tests the fixtures and scoring. The second uses only Python's standard library and BRC. It verifies two modules and reads their encoded alpha bytes. The third runs the benchmark and scores it. The fourth rechecks evidence in place without rendering. The manifest uses absolute paths, so keep the directory in place for replay. Use `--repo PATH` if running the scripts outside the checkout. The default `--repeats 2` is the minimum.
 
-A completed run writes `scores.json` and `summary.json` and returns 0 for a pass or 1 for any missed gate, changed output digest or unexpected export outcome. A traceback, missing scores or failed renderer invalidates the run. Inspect raw logs and use a new directory. Current known misses are documented below. No evidence here constitutes release approval.
+A completed run writes `scores.json` and `summary.json` and returns 0 for a pass or 1 for any missed gate, changed output digest or unexpected export outcome. A traceback, missing scores or failed renderer invalidates the run. Only a fresh render creates `captures.sha256.json`. Replay requires that original manifest and stops before updating scores if it is missing or the capture hashes differ. Inspect raw logs and use a new directory. Current known misses are documented below. No evidence here constitutes release approval.
 
 ## Protocol
 
