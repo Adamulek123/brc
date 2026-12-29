@@ -66,6 +66,32 @@ local function readMeshes(doc, data, start)
 	return result
 end
 
+-- Choose the longest offset, then the one farthest from its line. Keep
+-- cross and dot products in scalar doubles: normalizing nearly parallel
+-- Vector3 residuals can manufacture a third axis in a flat scene.
+local function spansThreeAxes(origins)
+	local tolerance = 0.005
+	local a = Vector3.zero
+	for _, v in origins do
+		if v.Magnitude > a.Magnitude then a = v end
+	end
+	if a.Magnitude <= tolerance then return false end
+	local nx, ny, nz, areaSquared = 0, 0, 0, 0
+	for _, v in origins do
+		local x = a.Y * v.Z - a.Z * v.Y
+		local y = a.Z * v.X - a.X * v.Z
+		local z = a.X * v.Y - a.Y * v.X
+		local squared = x * x + y * y + z * z
+		if squared > areaSquared then nx, ny, nz, areaSquared = x, y, z, squared end
+	end
+	local area = math.sqrt(areaSquared)
+	if area <= tolerance * a.Magnitude then return false end
+	for _, v in origins do
+		if math.abs(nx * v.X + ny * v.Y + nz * v.Z) > tolerance * area then return true end
+	end
+	return false
+end
+
 function Hierarchy.read(bytes, json)
 	assert(#bytes <= Hierarchy.maxBytes and #bytes >= 28, "Expected a GLB up to 16 MiB")
 	local data = buffer.fromstring(bytes)
@@ -115,15 +141,7 @@ function Hierarchy.read(bytes, json)
 	local root = visit(doc.scenes[1].nodes[1], Vector3.zero, 1)
 	for i in doc.nodes do assert(seen[i - 1], "Unreachable node") end
 	for i in meshes do assert(used[i - 1], "Unused mesh") end
-	-- Independent offsets from the scene pivot witness all three axes,
-	-- including handedness. Reject flat or nearly collinear layouts.
-	local axes = {}
-	for _, offset in origins do
-		for _, axis in axes do offset -= axis * offset:Dot(axis) end
-		if offset.Magnitude > 0.005 then table.insert(axes, offset.Unit) end
-		if #axes == 3 then break end
-	end
-	assert(#axes == 3, "Ambiguous importer axes")
+	assert(spansThreeAxes(origins), "Ambiguous importer axes")
 	return root
 end
 

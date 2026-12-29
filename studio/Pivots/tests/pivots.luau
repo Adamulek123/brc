@@ -167,6 +167,13 @@ badFile("embedded", function(d) d.images[1].uri = "external.png" end)
 badFile("Ambiguous importer axes", function(d)
 	d.nodes[6].translation[3], d.nodes[7].translation[3] = 0, 0
 end)
+badFile("Ambiguous importer axes", function(d)
+	-- The first two centers are nearly parallel. All five lie in XY even
+	-- though both hinge origins have a nonzero Z to be repaired.
+	d.nodes[2].translation, d.nodes[3].translation = {-1, 0, 1}, {1, 0, 1}
+	d.nodes[4].translation, d.nodes[5].translation = {11, 10, -1}, {9, -10, -1}
+	d.nodes[6].translation, d.nodes[7].translation = {10, 10.015625, 0}, {1, 0, 0}
+end)
 blocked("header", function() Hierarchy.read(bytes:sub(1, -2), json) end)
 
 local stale = fixture()
