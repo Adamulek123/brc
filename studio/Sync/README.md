@@ -69,3 +69,23 @@ foreach ($scale in 1,2) {
 ```
 
 The test exercises missing and substituted files, aliases, a mixed revision with four replacements and eight unchanged hosts, unchanged repeats and tampered bounds. New metadata stores nine significant digits per float32 coordinate. Older Vector3 attributes may match the exact 1/65536-stud rounding seen in Lune. Changes within that rounding cell cannot be distinguished on those older visuals. Outgoing visuals absent from the new index use the geometry tolerance above.
+
+## Rehearse a door revision
+
+From the checkout root, use Python 3.11+ with Pillow, Rojo and Lune as above. Use a trusted [kit archive](../../docs/distribution.md) built from this checkout with structured GLB export and automatic format selection across CLI and MCP. For a local source build, run these commands in PowerShell with a fresh run name.
+
+```powershell
+cargo build --locked --release --bin brc -j2
+$kit = python -B scripts/package.py | ConvertFrom-Json
+python -B scripts/test_asset_lifecycle.py --archive $kit.archive --sha256 $kit.sha256 --out runs/door
+```
+
+The test installs into the new run directory. It generates two original MIT-licensed [door fixtures](../../scripts/lifecycle_door.py) and delivers the first via CLI and the revision via local BRC MCP. Both use a mobile budget, structured GLB export and five measured views. Inspect each revision's `receipt.json`, `build.json`, `verify.json` and `Ready/sync.json`. The decoder checks triangle corners, atlas colors, hierarchy, links, pivots and bounds against the generated source. A separate check requires identical ordinary GLBs and costs from the CLI and agent defaults. The second revision also has a verified [local preview](../../docs/local-preview.md) in `v2/Preview.rbxlx` from an explicit module build. Creating that file does not run Play.
+
+The offline run checks the Rojo package, embeds its Sync ModuleScript in `Benchmark.rbxlx`, compiles the test and checks both indexes. **Only the designated [Studio operator](../../docs/studio-owner.md)** runs the following acceptance steps. Use a fresh registered local Edit copy matching the place SHA-256 in `packet.json`. Keep the selection empty at startup. Never save, publish, open the importer, install a plugin or change permissions for this test.
+
+1. In Edit mode call `return require(game.ReplicatedStorage.Lifecycle)("before")`. The step runs after the invoking command returns so Sync can begin a recording. In a separate call read `return require(game.ReplicatedStorage.Lifecycle)("result")`. Allow time between calls. A scheduling acknowledgement or `running` is incomplete. Keep the JSON and require the expected step and `ok=true`.
+2. Repeat for `after`, `history`, then `swing` without other edits. The history step checks undo and redo in one task so intervening commands cannot clear redo. Save JSON at each step and matching nonblank captures before and after the revision and after the swing. Check teal leaves change to rust, grips grow and only the left leaf and grip of the second door swing. Reject blank or stale views. The test checks 32 selected placements and one untouched control, real selection, gameplay ModuleScript identity and behavior, collision, tags, attributes, transforms, native history, foreign-child refusal and rollback on an injected late failure. An unavailable recording or failed assertion blocks acceptance.
+3. Stop at the first failure and retain its output. In cleanup always schedule `cleanup`, read its result, then stop only the registered RunId even if cleanup failed. Never clear global history. Use a fresh place for retries.
+
+The fixture adapter builds session-only EditableMeshes from verified positions and triangles, with flat colors sampled from the atlas. It maps translated nodes to Models and checks the shared mesh objects after cloning. This exercises the shipped controller with local templates. Toolbar interaction, native import behavior, full material fidelity, saved-place persistence and published permissions require separate evidence.
