@@ -132,6 +132,41 @@ function Test-Lease {
         Assert-Test (($after.Observed.Id -join ',') -eq ($saved.Observed.Id -join ',')) 'unverified client adopted'
     }
     Assert-Test ([IO.File]::GetLastWriteTimeUtc($record) -eq $mtime) 'changed stable or failed sample'
+    function Test-RenamedPlace($placeKind) {
+        $id = [guid]::NewGuid().ToString('N')
+        $name = "$placeKind-$id.rbxlx"
+        $directory = Join-Path $root $id
+        [void][IO.Directory]::CreateDirectory($directory)
+        $record = Join-Path $directory 'run.json'
+        $copy = $lease.PSObject.Copy()
+        $copy.Id = $id
+        $copy.Kind = $placeKind
+        $Owner = $copy.Owner
+        $copy | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $record
+        $launch = '-localPlaceFile "' + (Join-Path $directory $name) + '"'
+        $editor = New-Row $lease.LaunchPid 0 'RobloxStudioBeta.exe' 0 $launch
+        $rows = @($editor)
+        $editorWindow.MainWindowTitle = "$name - Roblox Studio"
+        Invoke-Tick
+        $before = Get-Content -Raw -LiteralPath $record
+        Assert-Test (($before | ConvertFrom-Json).Observed.Id -eq $lease.LaunchPid) 'missed original editor'
+
+        # A renamed copy keeps the original launch arguments but its new player is unrelated.
+        $rows = @($editor,$client)
+        foreach ($title in "Copy of $name - Roblox Studio","$name.copy.rbxlx - Roblox Studio") {
+            $editorWindow.MainWindowTitle = $title
+            Invoke-Tick
+            Assert-Test ((Get-Content -Raw -LiteralPath $record) -ceq $before) "adopted client under $title"
+            try { Invoke-TestSession Stop $id; throw "accepted $title" }
+            catch { if ($_ -notmatch 'window changed') { throw } }
+        }
+        $rows = @($client)
+        # Get-Process throws on any attempt to target this detached player.
+        Invoke-TestSession Stop $id | Out-Null
+        Assert-Test (!(Test-Path -LiteralPath $record)) 'unrelated player blocked cleanup'
+    }
+    Test-RenamedPlace Benchmark
+    Test-RenamedPlace ClientProbe
     # A changed editor must block the whole cleanup, including its clients.
     $editorWindow.MainWindowTitle = 'Personal work - Roblox Studio'
     try { Invoke-TestSession Stop $id; throw 'accepted changed window' }

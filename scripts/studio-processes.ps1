@@ -65,7 +65,9 @@ function Update-StudioObservations($run, $owned, $record) {
 
 function Assert-StudioWindow($current, $expected) {
     $title = $current.MainWindowTitle
-    if ($title -and $title -ne 'Roblox Studio' -and !$title.Contains($expected)) {
+    # A renamed copy can still contain the entire disposable filename.
+    if ($title -and $title -ne 'Roblox Studio' -and
+        !$title.Equals($expected) -and !$title.Equals("$expected - Roblox Studio")) {
         throw 'Studio window changed. Inspect manually before cleanup.'
     }
 }
