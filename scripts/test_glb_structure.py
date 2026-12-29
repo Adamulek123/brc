@@ -177,6 +177,38 @@ def check_tangents(doc, data):
             close((-ty * sign, tx * sign), green)
 
 
+def check_compact_delivery(rpc, run, source):
+    # A compact receipt is a folder operation. Never drop a structure request
+    # to make a folder export succeed, even when it contains just one GLB.
+    work = source.parent
+    folder = work / "models"
+    folder.mkdir()
+    (folder / source.name).write_bytes(source.read_bytes())
+    opts = dict(format="glb", target="roblox-mobile", compact_reply=True)
+    flags = ("--target", "roblox-mobile", "--format", "glb", "--compact-reply")
+    for path, error in ((folder.name, "single .glb"), (source.name, "compact_reply requires")):
+        refused = run("optimize", path, *flags, "--preserve-structure", "--out", "blocked", code=2)
+        assert error in refused["error"] and not (work / "blocked").exists()
+        reply = rpc("tools/call", {"name": "brc_optimize", "arguments": dict(
+            opts, input=path, preserve_structure=True, out="blocked")})
+        assert reply["isError"] and reply["structuredContent"]["exit"] == 2
+        assert error in reply["structuredContent"]["error"] and not (work / "blocked").exists()
+
+    cli = run("optimize", folder.name, *flags, "--out", "compact")
+    remote = rpc("tools/call", {"name": "brc_optimize", "arguments": dict(
+        opts, input=folder.name, out="compact-mcp")})
+    for short in (cli, remote["structuredContent"]["result"]):
+        assert short["compact_reply"] and short["gate_passed"]
+        row, = short["assets"]
+        assert row["format"] == "glb" and row["file"].endswith(".glb")
+        delivery = short["delivery"]
+        full = json.loads((work / delivery["report"]).read_bytes())
+        selected = full["assets"][0]["fit"]["selected"]
+        assert "structure" not in selected and selected["actual"]["mesh_parts"] < 7
+        assert (work / row["file"]).read_bytes() == (work / selected["glb"]).read_bytes()
+        assert run("handoff", delivery["manifest"])["gate_passed"]
+
+
 def check(exe, work):
     doc, raw = doors()
     source = work / "doors.glb"
@@ -288,6 +320,7 @@ def check(exe, work):
         assert a["glb_sha256"] == b["glb_sha256"] == reduced["glb_sha256"]
         assert flat["actual"]["mesh_parts"] < 7 and "structure" not in flat
     with mcp_server(exe, work) as rpc:
+        check_compact_delivery(rpc, run, source)
         reply = rpc("tools/call", {"name": "brc_optimize", "arguments": dict(
             input=source.name, format="glb", preserve_structure=True, fast=True, target="roblox-mobile")})
         assert reply["structuredContent"]["result"]["selected"]["structure"] == verified["structure"]

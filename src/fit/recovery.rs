@@ -48,8 +48,25 @@ pub(crate) fn failures(report: &Value) -> Vec<Value> {
                     requested
                 };
             if actual > limit {
-                examples.insert(code, json!({"candidate":i,"check":code,"actual":actual,
-                    "requested":requested,"limit":limit,"over_by":actual-limit,"action":advice(code)}));
+                // Four non-emissive maps always occupy at least one RGBA
+                // pixel each, with separate padded Base64 payloads.
+                let action = match code {
+                    "mesh_parts" if limit == 0 => {
+                        "Withhold this asset. A mesh needs at least one part. Check the per-asset allocation."
+                    }
+                    "texture_rgba_bytes" if limit < 16 => {
+                        "Withhold this asset. Even four constant maps require 16 decoded bytes. Check the per-asset allocation."
+                    }
+                    "packet_bytes" if limit <= 32 => {
+                        "Withhold this asset. Even four constant maps require 32 packet bytes before the JSON envelope. Check the per-asset allocation."
+                    }
+                    _ => advice(code),
+                };
+                examples.insert(
+                    code,
+                    json!({"candidate":i,"check":code,"actual":actual,
+                    "requested":requested,"limit":limit,"over_by":actual-limit,"action":action}),
+                );
             }
         }
         if row["visual_passed"] == false {
