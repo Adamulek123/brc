@@ -14,6 +14,7 @@ pub(crate) mod handoff;
 mod place;
 mod verify;
 pub(crate) use place::preview;
+pub(crate) use verify::check_glb_bytes;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]

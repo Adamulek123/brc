@@ -889,6 +889,7 @@ pub(super) struct Source {
 
 #[derive(Clone)]
 pub(super) struct Scene {
+    pub structure: Option<std::sync::Arc<super::structure::Source>>,
     export_blocker: Option<&'static str>,
     objects: std::sync::Arc<[Object]>,
     pub(super) samples: std::sync::Arc<[Vec<[f32; 6]>]>,
@@ -902,12 +903,20 @@ pub(super) struct Scene {
 }
 
 pub(super) fn decode(input: &Path, smallest: usize) -> Result<Source> {
+    decode_fit(input, smallest, false)
+}
+
+pub(super) fn decode_fit(input: &Path, smallest: usize, preserve: bool) -> Result<Source> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let input = input.canonicalize()?;
     let root = input.parent().context("missing GLB directory")?;
     let mut file = fs::File::open(&input)?;
     let physical = file.metadata()?.len();
+    ensure!(
+        !preserve || physical <= 256 << 20,
+        "structured GLB exceeds 256 MiB"
+    );
     let mut header = [0; 12];
     file.read_exact(&mut header)?;
     ensure!(
@@ -925,7 +934,7 @@ pub(super) fn decode(input: &Path, smallest: usize) -> Result<Source> {
     bytes[..12].copy_from_slice(&header);
     file.read_exact(&mut bytes[12..])?;
     let (decoded, digest) = rayon::join(
-        || std::panic::catch_unwind(|| read_scene(root, &bytes, smallest)),
+        || std::panic::catch_unwind(|| read_fit(root, &bytes, smallest, preserve)),
         || Sha256::new_with_prefix(&bytes),
     );
     let (scene, external_images) =
@@ -969,9 +978,23 @@ fn embedded_buffer<'a>(file: &gltf::Document, bin: &'a [u8]) -> Result<&'a [u8]>
     Ok(bin)
 }
 
+#[cfg(test)]
 fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<Value>)> {
+    read_fit(root, bytes, smallest, false)
+}
+
+fn read_fit(
+    root: &Path,
+    bytes: &[u8],
+    smallest: usize,
+    preserve: bool,
+) -> Result<(Scene, Vec<Value>)> {
     // Gltf::from_slice would copy the entire BIN. Borrow it through image decode.
     let glb = gltf::binary::Glb::from_slice(bytes)?;
+    ensure!(
+        !preserve || glb.json.len() <= 8 << 20,
+        "structured GLB metadata exceeds 8 MiB"
+    );
     let file = crate::automation::glb::document(&glb.json)?;
     let bin = embedded_buffer(
         &file,
@@ -982,6 +1005,9 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
         file.skins().len() == 0 && file.animations().len() == 0,
         "animated GLB requires Blender"
     );
+    let mut structure = preserve
+        .then(|| super::structure::Source::new(&file))
+        .transpose()?;
     let mut audit = vec![];
     for ext in file.extensions_used() {
         // Exporters can declare optional extensions without applying them.
@@ -1094,6 +1120,18 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
             for &corner in &idx {
                 compact[corner as usize] = 0;
             }
+            if let Some(graph) = &mut structure {
+                graph.record(
+                    node.index(),
+                    mesh.index(),
+                    p.index(),
+                    &compact,
+                    reader
+                        .read_positions()
+                        .context("missing local positions")?
+                        .zip(reader.read_normals().context("missing local normals")?),
+                )?;
+            }
             let mat = p.material();
             let (factor, mut colors) = tint_budget.read(&p, bin, &compact)?;
             // A tint belongs to a primitive, even if several share one material.
@@ -1186,6 +1224,10 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
                 colors.truncate(kept);
                 let generated = p.get(&gltf::Semantic::TexCoords(set)).is_none();
                 if generated {
+                    ensure!(
+                        !preserve,
+                        "preserve_structure requires authored UVs for varying vertex colors"
+                    );
                     tint::unwrap(&mut v, &mut uv, &mut colors, &mut idx)?;
                 }
                 if m.tint.is_none() {
@@ -1335,6 +1377,7 @@ fn read_scene(root: &Path, bytes: &[u8], smallest: usize) -> Result<(Scene, Vec<
     Ok((
         Scene {
             export_blocker,
+            structure: structure.map(std::sync::Arc::new),
             objects: objects.into(),
             samples: samples.into(),
             audit,
@@ -1561,6 +1604,7 @@ fn variable_tile_rows_use_all_whole_pixels_in_each_column() {
 fn stretched_column_and_partial_row_retain_two_pixel_gutters() {
     let scene = Scene {
         export_blocker: None,
+        structure: None,
         objects: [].into(),
         samples: [].into(),
         images: [].into(),
@@ -1745,6 +1789,7 @@ impl Scene {
     ) -> Result<Import> {
         let Scene {
             export_blocker: _,
+            structure: _,
             objects,
             samples,
             audit,

@@ -117,6 +117,7 @@ fn tools() -> Value {
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB path, or a trusted .blend for format glb or auto"},
                     "format":fit::format_schema(),
+                    "preserve_structure":fit::structure_schema(),
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
                     "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
                     "probe_recovery":{"type":"boolean","description":"Measure up to eight alternatives after rejection without publishing a module."},
@@ -128,6 +129,7 @@ fn tools() -> Value {
                 schema["properties"]["input"]["description"]=json!("Relative path to a trusted .blend under the server root");
                 if let Some(fields)=schema["properties"].as_object_mut(){
                     fields.remove("adaptive");
+                    fields.remove("preserve_structure");
                     fields.remove("bake_normals");
                     fields.remove("multi_angle");
                     fields.remove("probe_recovery");
@@ -219,10 +221,11 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                             | "plan"
                             | "reference"
                             | "probe_recovery"
+                            | "preserve_structure"
                             | "fast"
                             | "multi_angle"
                     )),
-                "expected input, optional profile or target, format, plan, fast, probe_recovery, multi_angle and reference"
+                "expected input, optional profile or target, format, preserve_structure, plan, fast, probe_recovery, multi_angle and reference"
             );
             let input = Path::new(
                 args.get("input")

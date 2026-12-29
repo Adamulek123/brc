@@ -135,6 +135,9 @@ pub(super) enum Tool {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<fit::Format>,
+        /// Keep GLB nodes, local pivots and mesh links. Requires --format glb.
+        #[arg(long)]
+        preserve_structure: bool,
         /// Directory totals JSON (triangles, parts, texture_bytes, packet_bytes, optional path weights).
         #[arg(long, value_name = "FILE")]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -295,6 +298,7 @@ pub(super) fn optimize_capabilities() -> Value {
         .collect();
     json!({"directory":project::capabilities(),"targets":targets,
         "format":fit::format_schema(),
+        "preserve_structure":fit::structure_schema(),
         "single_file_cli":{"command":"brc optimize FILE","format":"auto","profile":"standard",
             "fallback":"roblox-mobile","with_target_or_profile":"module"},
         "glb":{"inputs":["glb","blend"],"scope":"one opaque static prop","output":"selected.glb","digest":"selected.glb_sha256","bytes":"selected.glb_bytes","packet_bytes":"equivalent BRC packet, not GLB size"},"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
@@ -347,6 +351,8 @@ struct Job {
     target: Option<String>,
     combined: Option<PathBuf>,
     format: Option<fit::Format>,
+    #[serde(default)]
+    preserve_structure: bool,
     #[serde(default)]
     plan: bool,
     #[serde(default)]
@@ -495,6 +501,7 @@ impl Job {
     fn fit(&self, input: &Path, budget: Budget) -> Result<Value> {
         let mut spec = serde_json::to_value(budget)?;
         spec["input"] = json!(input);
+        spec["preserve_structure"] = json!(self.preserve_structure);
         if let Some(format) = self.format {
             spec["format"] = json!(format);
         }
@@ -518,7 +525,15 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
         "omit unused options instead of passing null"
     );
     let mut job: Job = serde_json::from_value(request.clone())?;
+    ensure!(
+        job.op == "optimize" || request.get("preserve_structure").is_none(),
+        "preserve_structure requires optimize"
+    );
     let directory = job.op == "optimize" && job.input.is_dir();
+    ensure!(
+        !directory || !job.preserve_structure,
+        "preserve_structure requires a single .glb file"
+    );
     // Keep named policies, directory builds and existing wire requests
     // reproducible. --json on a positional command only changes the envelope.
     let standalone =
