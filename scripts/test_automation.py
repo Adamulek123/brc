@@ -287,6 +287,18 @@ def check_inspect_hints(root, ask):
     mat["alphaMode"] = "OPAQUE"
     check("glb")
 
+    for ior in (0, 1, 1.5):
+        mat["extensions"] = {"KHR_materials_ior": {"ior": ior}}
+        check("glb")
+    for ior in (-1, 0.5, "invalid", None):
+        mat["extensions"] = {"KHR_materials_ior": {"ior": ior}}
+        hint = check(None, "invalid_material_factor")["static_glb"]
+        assert hint["blockers"][0]["factor"] == "ior"
+    mat["alphaMode"] = "BLEND"
+    mat["extensions"] = {"KHR_materials_ior": {"ior": 0.5}}
+    check(None, "invalid_material_factor", "transparency")
+    mat["alphaMode"] = "OPAQUE"
+
     mat["emissiveFactor"] = [1, 0, 0]
     mat["extensions"] = {
         "KHR_materials_transmission": {"transmissionFactor": 0.4},
@@ -397,6 +409,7 @@ def exercise(exe, root):
 
         check_inspect_hints(root, ask)
         for opts, code in [({"normals": (0, 0, 0)}, "invalid_normals"),
+                           ({"normals": (0, 0, 1e-25)}, "invalid_normals"),
                            ({"normals": (0, 0, 1), "dead": True}, "empty_geometry")]:
             (root / "hint.glb").write_bytes(source(**opts))
             hint = ask(op="inspect", input="hint.glb")["static_glb"]
