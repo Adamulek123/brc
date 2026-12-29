@@ -99,15 +99,14 @@ def validate(raw, spec):
         and all(a < b for a, b in itertools.pairwise(starts)),
         "bad phase timing",
     )
-    tier = "Medium" if mode == "Auto" else mode
     for phase in ["settle", "repeatRoute", *extra[-1:]]:
-        expected = ("Low" if mode == "High" else "High") if phase == "after" else tier
+        expected = ("Low" if mode == "High" else "High") if phase == "after" else mode
         actual = raw[phase + "Tier"]
         require(
             raw[phase + "Count"] == count
             and (
                 actual in ("Low", "Medium", "High")
-                if phase == "adaptive"
+                if mode == "Auto"
                 else actual == expected
             ),
             "incomplete placements or wrong tier",
@@ -152,11 +151,12 @@ def validate(raw, spec):
     }.items():
         require(len(groups[phase]) >= minimum, "missing frames in " + phase)
     for phase in ("base", "templates", "unmount", "cleanup"):
-        require(
-            max(r[8] for r in groups[phase][-8:]) < 256, "stale geometry in " + phase
-        )
+        samples = groups[phase] if phase == "base" else groups[phase][-10:]
+        require(max(r[8] for r in samples) < 256, "stale geometry in " + phase)
     for phase in ("route", "repeatRoute", *extra[-1:]):
-        samples = groups[phase][5:]
+        # Ignore the same pipeline settling frames in validation and statistics.
+        groups[phase] = groups[phase][5:]
+        samples = groups[phase]
         require(
             min(r[8] for r in samples) > 256
             and min(r[9] for r in samples) > 0
@@ -195,9 +195,22 @@ def summarize(raw, spec):
     if "swap" in events:
         result["swap_ms"] = 1000 * (events["after"] - events["swap"])
     if "adaptive" in events:
-        result["adaptive_changes"] = sum(
-            a[12] != b[12] for a, b in zip(groups["adaptive"], groups["adaptive"][1:])
-        )
+        for key, phases in (
+            ("adaptive", {"first", "settle", "route", "adaptive"}),
+            ("remount", {"warm", "repeatRoute"}),
+        ):
+            previous = "Medium"
+            changes = 0
+            for frame in raw["frames"]:
+                if frame[0] in phases and frame[12] != "-":
+                    require(
+                        frame[12] in ("Low", "Medium", "High"),
+                        "unknown controller tier",
+                    )
+                    changes += previous != frame[12]
+                    previous = frame[12]
+            result[key + "_changes"] = changes
+            result[key + "_final"] = {"Low": 1, "Medium": 2, "High": 3}[previous]
     return result
 
 
@@ -230,7 +243,9 @@ def report(directory):
         )
         label = f"{spec['count']}/{spec['distinct']}/{spec['mode']}"
         cells[label].append(summarize(raw, spec))
-    require(len(set(sessions.values())) == 1, "batch trials in one owned Studio session")
+    require(
+        len(set(sessions.values())) == 1, "batch trials in one owned Studio session"
+    )
     return {
         "profile": profile,
         "sessions": sessions,

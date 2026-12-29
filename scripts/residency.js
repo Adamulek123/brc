@@ -14,6 +14,15 @@
     const source = await read("scripts/residency.luau")
     const {place,token} = JSON.parse(await read(directory+"/inputs.json"))
     if (![place,token].every(s=>/^[a-f0-9]{64}$/.test(s))) throw Error("invalid input digest")
+    const status = await tools.exec_command({cmd:"$ErrorActionPreference='Stop'; "+
+        "$s = & ./scripts/studio-session.ps1 Status -RunId "+session+
+        "; if ($s.Source -ne (Resolve-Path '"+directory+"/Benchmark.rbxlx').Path "+
+        "-or !$s.ProcessIds.Count -or $s.BuildHash -ne (Get-FileHash $s.Source).Hash "+
+        "-or $s.ExpiresUtc -le [datetime]::UtcNow) {throw 'unregistered or expired run'}; $s | ConvertTo-Json"})
+    if (status.exit_code !== 0) throw Error(status.output)
+    const state = JSON.parse(status.output)
+    if (state.Owner!=="compiler" || state.RunId!==session || state.BuildHash.toLowerCase()!==place ||
+        state.Place!=="Benchmark-"+session+".rbxlx") throw Error("unowned Studio session")
     const plan = JSON.parse(await read(directory+"/plan.json"))
     const call = async code=>{
         const result = await tools.mcp__Roblox_Studio__execute_luau({studio_id,datamodel_type:"Edit",code,timeout:100})

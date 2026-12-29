@@ -40,7 +40,7 @@ def fixture(mode):
         raw[phase + "Count"] = spec["count"]
         raw[phase + "Tier"] = "Low" if phase == "after" else tier
         for i in range(frames):
-            dt = 70 if phase == "route" and i < 5 else 16
+            dt = 70 if phase == "route" and 5 <= i < 10 else 16
             elapsed += dt / 1000
             tris = (
                 24
@@ -93,6 +93,21 @@ class Tests(unittest.TestCase):
             self.assertEqual(stats["route_over50ms"], 5)
             if mode == "High":
                 self.assertAlmostEqual(stats["swap_ms"], 400)
+
+    def test_settling_and_early_auto(self):
+        raw = fixture("Auto")
+        raw["settleTier"] = raw["repeatRouteTier"] = raw["adaptiveTier"] = "Low"
+        for row in raw["frames"]:
+            row[12] = "Low"
+        for row in [r for r in raw["frames"] if r[0] == "route"][:5]:
+            row[2], row[8] = 300, 0
+        result = summarize(raw, raw["spec"])
+        self.assertEqual(result["route_p100_ms"], 70)
+        self.assertEqual(result["adaptive_changes"], 1)
+        self.assertEqual(result["remount_changes"], 1)
+        raw["frames"][0][8] = 100000
+        with self.assertRaisesRegex(ValueError, "stale geometry"):
+            summarize(raw, raw["spec"])
 
     def test_reject(self):
         for phase, column, value in [
