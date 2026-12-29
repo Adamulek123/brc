@@ -93,7 +93,7 @@ Two adjacent groups of small opaque models can run together on the existing work
 
 1. Validate policies before submitting. Malformed specifications reject the whole array before any output. Plans and Blender scenes require the individual request form.
 2. Read `result.fits` in input order even on nonzero process exit. Each row has its own compact `exit` and `result` or `error`. The outer exit is the largest row exit. Missing files and conversion failures produce a row with exit 2 and later jobs still run.
-3. Use only a successful row's `result.selected.module` or `result.selected.glb`. Verify each GLB separately. `brc handoff` accepts module manifests. Retry only affected rows. Use the outer `result.ms` for the whole pack and include launch and transport time when measuring agent latency.
+3. Use only a successful row's `result.selected.module` or `result.selected.glb`. Verify the selected files separately or [check a mixed manifest](automation.md#verify-a-manifest). Retry only affected rows. Use the outer `result.ms` for the whole pack and include launch and transport time when measuring agent latency.
 
 ## Repeat Blender fits
 
@@ -123,6 +123,8 @@ On servers whose schema lacks `profile`, run `brc optimize props/chair.glb --pro
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 
 Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. `brc_fit_blend`, `brc_timeline` and `brc_optimize` with a `.blend` input and format `glb` or `auto` can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
+
+For [folder delivery](project.md#deliver-a-folder-for-studio), call `brc_optimize` with `{"input":"assets","format":"auto","out":"Import1"}`. Use `combined` for the shared limits file. Check `result.status` and pass `result.delivery.manifest` to `brc_handoff`. If the project is blocked, save the reply and call `brc_explain` on that file. Keep the requested caps.
 
 BRC writes builds under `runs` and repairs beside the source. It cannot upload, publish or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
 

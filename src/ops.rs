@@ -3,6 +3,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::io::Read;
 
+mod delivery;
 mod project;
 
 // Dynamic tool arguments, unlike a derived named struct, would otherwise
@@ -83,7 +84,7 @@ pub(super) enum Tool {
         output: PathBuf,
     },
     /// Verify a Roblox module or exported GLB and optionally compare its SHA-256.
-    /// For a manifest of approved Roblox modules, use brc handoff instead.
+    /// For a manifest of approved files, use brc handoff instead.
     Verify {
         input: PathBuf,
         #[arg(long)]
@@ -131,10 +132,15 @@ pub(super) enum Tool {
         #[arg(value_name = "FILE.glb|FILE.blend|DIR")]
         input: PathBuf,
         /// A single file defaults to auto (GLB if eligible, otherwise module).
-        /// Explicit targets and profiles default to module. Directories support module only.
+        /// Directories, explicit targets and profiles default to module.
+        /// For directories, auto chooses separately for each model.
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<fit::Format>,
+        /// Copy verified final selections and a handoff manifest to a new project folder.
+        #[arg(long, value_name = "DIR", conflicts_with = "fast")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        out: Option<PathBuf>,
         /// Directory totals JSON (triangles, parts, texture_bytes, packet_bytes, optional path weights).
         #[arg(long, value_name = "FILE")]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -293,11 +299,11 @@ pub(super) fn optimize_capabilities() -> Value {
             (name, json!({"profile":profile,"fallback":fallback}))
         })
         .collect();
-    json!({"directory":project::capabilities(),"targets":targets,
+    json!({"out":{"path":"new relative directory","requires":"scored optimize","manifest":"delivery.manifest"},"directory":project::capabilities(),"targets":targets,
         "format":fit::format_schema(),
         "single_file_cli":{"command":"brc optimize FILE","format":"auto","profile":"standard",
             "fallback":"roblox-mobile","with_target_or_profile":"module"},
-        "glb":{"inputs":["glb","blend"],"scope":"one opaque static prop","output":"selected.glb","digest":"selected.glb_sha256","bytes":"selected.glb_bytes","packet_bytes":"equivalent BRC packet, not GLB size"},"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
+        "glb":{"inputs":["glb","blend"],"scope":"opaque static props","output":"selected.glb","digest":"selected.glb_sha256","bytes":"selected.glb_bytes","packet_bytes":"equivalent BRC packet, not GLB size"},"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
         "recovery":fit::recovery::capabilities(),
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
         "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference","multi_angle"]},
@@ -346,6 +352,7 @@ struct Job {
     profile: Option<String>,
     target: Option<String>,
     combined: Option<PathBuf>,
+    out: Option<PathBuf>,
     format: Option<fit::Format>,
     #[serde(default)]
     plan: bool,
@@ -518,6 +525,9 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
         "omit unused options instead of passing null"
     );
     let mut job: Job = serde_json::from_value(request.clone())?;
+    if let Some(out) = &job.out {
+        delivery::check(&job, out)?;
+    }
     let directory = job.op == "optimize" && job.input.is_dir();
     // Keep named policies, directory builds and existing wire requests
     // reproducible. --json on a positional command only changes the envelope.
@@ -531,10 +541,6 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
         "format requires optimize"
     );
     ensure!(
-        !directory || job.format.unwrap_or_default() == fit::Format::Module,
-        "GLB or auto export requires a single .glb or .blend file"
-    );
-    ensure!(
         directory || job.combined.is_none(),
         "combined requires optimize DIR"
     );
@@ -543,7 +549,10 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
     }
     let (limits, policy) = resolve_policy(
         &job,
-        standalone && (cli || job.format == Some(fit::Format::Auto)),
+        (standalone && (cli || job.format == Some(fit::Format::Auto)))
+            || (directory
+                && job.profile.is_none()
+                && matches!(job.format, Some(fit::Format::Glb | fit::Format::Auto))),
     )?;
     let estimate = job.op == "estimate";
     ensure!(
@@ -572,7 +581,9 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
             !job.fast || !job.multi_angle,
             "fast conflicts with multi_angle"
         );
-        return project::run(&job, limits, policy);
+        let mut result = project::run(&job, limits, policy)?;
+        delivery::publish(&job, &mut result)?;
+        return Ok(result);
     }
     let mut result = job.fit(&job.input, limits)?;
     if estimate {
@@ -583,11 +594,19 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
         }));
     }
     result["policy"] = policy;
+    delivery::publish(&job, &mut result)?;
     Ok(result)
 }
 pub(super) fn run(request: &Value) -> Result<Value> {
     match request["op"].as_str() {
         Some("pack") => pack::run(request),
+        Some("handoff") => {
+            let mut args = request.clone();
+            args.as_object_mut()
+                .context("expected a handoff object")?
+                .remove("op");
+            automation::handoff::request(None, &args)
+        }
         Some("init") => {
             ensure!(
                 request.as_object().unwrap().len() == 1,
