@@ -170,11 +170,11 @@ public static class HollowPlaytestDisplay {
             do {
                 try {
                     $live = @(Get-CimInstance Win32_Process -Filter "SessionId = $sessionId AND (Name='RobloxStudioBeta.exe' OR Name='RobloxPlayerBeta.exe')" -ErrorAction Stop)
+                    $owned = @(Get-OwnedProcesses $run $live)
                 } catch {
                     if ($Action -ne 'Watch' -or $expiryRetries -ge 2) { throw }
                     return 'retry-expired'
                 }
-                $owned = @(Get-OwnedProcesses $run $live)
                 if ($owned.Count) { Start-Sleep -Milliseconds 200 }
             } while ($owned.Count -and (Get-Date) -lt $deadline)
             if ($owned.Count) { throw "Studio run $($run.Id) still has owned processes. Inspect Status and retry Stop." }

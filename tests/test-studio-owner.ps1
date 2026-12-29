@@ -176,12 +176,17 @@ function Test-Lease {
     $window | Add-Member ScriptMethod Dispose {}
     $window | Add-Member ScriptMethod CloseMainWindow { $this.HasExited = $true; return $true }
     $window | Add-Member ScriptMethod WaitForExit { return $this.HasExited }
-    & {
+    function Test-ExpiryRetry([switch]$PartialFinalScan) {
         $probe = @{ Count=0; Retries=0 }
+        $partial = $grandchild.PSObject.Copy()
+        $partial.CreationDate = $null
         function Start-Sleep([int]$Seconds) {
             $probe.Retries++
             $stored = Get-Content -Raw -LiteralPath $record | ConvertFrom-Json
             Assert-Test ($Seconds -eq 30 -and $stored.ExpiresUtc -eq 1) 'lease extended on expiry failure'
+            if ($probe.Retries -eq 2) {
+                Assert-Test ($window.HasExited -and $grandchild.ProcessId -in $stored.Observed.Id) 'lost identity during final scan'
+            }
             $lockTest = [IO.File]::Open((Join-Path $root 'session.lock'), 'Open', 'ReadWrite', 'None')
             $lockTest.Dispose()
         }
@@ -192,6 +197,7 @@ function Test-Lease {
         }
         function Get-CimInstance {
             $probe.Count++
+            if ($PartialFinalScan -and $probe.Count -eq 3) { return $partial }
             if ($probe.Count -in 1,3) { throw 'transient discovery failure' }
             if (!$window.HasExited) { $grandchild }
             $unrelated
@@ -199,9 +205,14 @@ function Test-Lease {
         }
         Invoke-TestSession Watch $id
         Assert-Test ($probe.Retries -eq 2) 'did not retry discovery and final verification'
+        Assert-Test $window.HasExited 'graceful exit missed'
+        Assert-Test (!(Test-Path -LiteralPath $record)) 'expiry failed'
     }
-    Assert-Test $window.HasExited 'graceful exit missed'
-    Assert-Test (!(Test-Path -LiteralPath $record)) 'expiry failed'
+    Test-ExpiryRetry
+    [void][IO.Directory]::CreateDirectory((Split-Path $record))
+    $saved | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $record
+    $window.HasExited = $false
+    Test-ExpiryRetry -PartialFinalScan
     'Fixture lease, two contenders, active watch, foreign exclusions, PID reuse and expiry passed'
 }
 
