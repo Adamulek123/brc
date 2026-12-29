@@ -362,15 +362,17 @@ def read_host(directory, session):
 
 def process_cost(raw, host):
     start = raw["sampleMs"]
-    samples = [r for r in host if start <= r["utcMs"] <= raw["endMs"]]
+    samples = [r for r in host if raw["startMs"] <= r["utcMs"] <= raw["endMs"]]
     require(
         samples
-        and samples[0]["utcMs"] - start < 300
+        and samples[0]["utcMs"] - raw["startMs"] < 300
         and raw["endMs"] - samples[-1]["utcMs"] < 300
         and all(b["utcMs"] - a["utcMs"] < 500 for a, b in itertools.pairwise(samples)),
         "missing process samples",
     )
     require(not any(r["busy"] for r in samples), "busy host")
+    samples = [r for r in samples if r["utcMs"] >= start]
+    require(samples and samples[0]["utcMs"] - start < 300, "missing process samples")
     result = {}
     events = raw["events"]
     route_end = next(k for k in ("adaptive", "swap", "unmount") if k in events)

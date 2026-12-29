@@ -259,6 +259,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(result["peak_working_set_mib"], 1)
         with self.assertRaisesRegex(ValueError, "missing process samples"):
             process_cost(raw, samples[:5] + samples[10:])
+        raw["startMs"] -= 250
+        startup = dict(samples[0], utcMs=800, busy=1)
+        with self.assertRaisesRegex(ValueError, "busy host"):
+            process_cost(raw, [startup, *samples])
         samples[10]["busy"] = 1
         with self.assertRaisesRegex(ValueError, "busy host"):
             process_cost(raw, samples)
