@@ -184,7 +184,9 @@ if (![IO.File]::Exists($tool)) { throw 'The active kit has no Studio preview. Up
     if (-not $offline) {
         Write-Output 'Build a prop with brc optimize prop.glb --json'
         Write-Output 'Verify the selected file with brc verify PATH --json.'
-        Write-Output 'Import result.selected.glb in Studio, or run brc preview PATH --json for result.selected.module.'
+        Write-Output 'Importing result.selected.glb in Studio can create cloud assets even with Upload to Roblox unchecked.'
+        Write-Output 'For a local preview use brc optimize prop.glb --format module --json'
+        Write-Output 'Verify result.selected.module, then run brc preview PATH --json with that module path.'
     }
     if ($previous) {
         Write-Output 'Run brc-rollback.ps1 to switch back offline.'

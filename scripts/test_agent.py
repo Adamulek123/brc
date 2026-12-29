@@ -500,7 +500,7 @@ def mobile_preview_checks(exe, work):
     caps = run("--capabilities")
     assert "roblox-mobile" in caps["optimize"]["targets"] and "preview_cli" in caps
     triangle(work / "small prop.glb")
-    result = run("optimize", "small prop.glb", "--target", "roblox-mobile", "--brief")
+    result = run("optimize", "small prop.glb", "--target", "roblox-mobile", "--format", "module", "--brief")
     selected = result["selected"]
     module = selected["module"]
     verified = run("verify", module)

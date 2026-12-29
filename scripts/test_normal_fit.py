@@ -178,6 +178,7 @@ def check(exe, root):
             "-",
             request={
                 "op": "optimize",
+                "format": "module",
                 "input": job["input"],
                 "target": "roblox-mobile",
                 "brief": True,
@@ -196,7 +197,7 @@ def check(exe, root):
 def packet_limits(exe, root):
     relief(root, textured=True)
     run = runner(exe, root)
-    request = {"op": "optimize", "input": "fan.glb", "profile": "custom"}
+    request = {"op": "optimize", "input": "fan.glb", "profile": "custom", "format": "module"}
     limits = dict(triangles=1200, texture_bytes=800000, packet_bytes=1000000, parts=1)
 
     def policy(cap):

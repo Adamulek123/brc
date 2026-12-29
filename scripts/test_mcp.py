@@ -137,16 +137,18 @@ def check(exe, work):
         assert call("optimize", 2, compact_reply=True, **mixed)["error"]
         one = dict(input="prop set/glass.glb", out="Invalid", compact_reply=True)
         assert call("optimize", 2, **one)["error"] and not (work / "Invalid").exists()
-        brief = dict(mixed, compact_reply=True)
+        brief = dict(input=assets.name, compact_reply=True)
         plan = call("optimize", plan=True, out="Plan", **brief)["result"]
         assert plan["status"] == "planned" and not (work / "Plan").exists()
         assert "delivery" not in plan
         copy = assets / "twin.glb"
         copy.write_bytes((assets / "glass.glb").read_bytes())
-        cli = run("optimize", assets.name, "--format", "auto", "--out", "Short", "--compact-reply")
+        cli = run("optimize", assets.name, "--out", "Short", "--compact-reply")
         remote = call("optimize", out="ShortMcp", **brief)["result"]
         assert remote["decision"]["status"] == "passed"
         for short in (cli, remote, ask(worker, dict(op="optimize", out="ShortWorker", **brief))):
+            assert [r["format"] for r in short["assets"]] == ["module", "glb", "module"]
+            assert short["assets"][0]["format_reason"] == cli["assets"][0]["format_reason"]
             assert short["compact_reply"] and short["gate_passed"] and short["fit_calls"] == 2
             info = short["delivery"]
             assert info["files"] == 2 and "items" not in info and "sources" not in info
@@ -166,18 +168,24 @@ def check(exe, work):
         (work / "short.json").write_text(json.dumps(cli))
         assert "delivery.report" in run("explain", "short.json", code=2)["error"]
         copy.unlink()
-
-        # Fixed module fits can omit fit.format. Receipts always name the
-        # actual artifact, even when the caller uses the directory default.
-        fixed = dict(input=assets.name, compact_reply=True)
+        # Receipts name each actual artifact for both auto and pinned formats.
         for receipt in (
             run("optimize", assets.name, "--out", "Default", "--compact-reply"),
+            call("optimize", out="DefaultMcp", **brief)["result"],
+        ):
+            glass, block = receipt["assets"]
+            assert glass["format"] == "module" and glass["file"].endswith(".rbxmx")
+            assert glass["format_reason"] == cli["assets"][0]["format_reason"]
+            assert block["format"] == "glb" and block["file"].endswith(".glb")
+            assert "format_reason" not in block
+        for receipt in (
             run("optimize", assets.name, "--out", "Explicit", "--format", "module", "--compact-reply"),
-            call("optimize", out="DefaultMcp", **fixed)["result"],
-            ask(worker, dict(op="optimize", out="FixedWorker", format="module", **fixed)),
+            call("optimize", format="module", out="Modules", **brief)["result"],
+            ask(worker, dict(op="optimize", out="FixedWorker", format="module", **brief)),
         ):
             assert len(receipt["assets"]) == 2
             assert all(row["format"] == "module" and row["file"].endswith(".rbxmx") for row in receipt["assets"])
+            assert all("format_reason" not in row for row in receipt["assets"])
 
         export = call("optimize", out="Import", **mixed)["result"]["delivery"]
         manifest = export["manifest"]
@@ -237,12 +245,22 @@ def check(exe, work):
         assert not (work / "Blocked").exists() and "delivery" not in report
         # A compact success receipt must not make a refusal harder to debug.
         with_degenerate(solid / "Block.GLB")
+        default = dict(brief, combined=cap.name, out="Blocked")
+        remote = call("optimize", 1, **default)["result"]
+        assert "compact_reply" not in remote and "delivery" not in remote
+        selected = remote["assets"][1]["fit"]["selected"]
+        assert selected["issue_counts"]["degenerate"] == 1 and "issues" not in selected
+        diagnosis = remote["diagnosis"]
+        assert diagnosis["scope"] == "combined" and diagnosis["violations"] == ["parts"]
+        assert diagnosis["action"] and not (work / "Blocked").exists()
         for rejected in (
-            run("optimize", assets.name, "--format", "auto", "--out", "Blocked",
+            run("optimize", assets.name, "--out", "Blocked",
                 "--combined", cap.name, "--compact-reply", code=1),
+            run("-", request=dict(op="optimize", **default), code=1),
             ask(worker, dict(op="optimize", compact_reply=True, **capped), 1),
         ):
             assert "compact_reply" not in rejected and "delivery" not in rejected
+            assert rejected["diagnosis"] == diagnosis
             issues = rejected["assets"][1]["fit"]["selected"]["issues"]
             assert any(i["code"] == "degenerate" and i["object"] == "Broken"
                        and i["source_triangle"] == 1 for i in issues)

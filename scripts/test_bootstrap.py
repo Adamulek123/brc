@@ -88,6 +88,8 @@ def check(dist, work):
         assert b"brc optimize prop.glb --json" in setup.stdout
         assert b"result.selected.glb" in setup.stdout
         assert b"result.selected.module" in setup.stdout
+        assert b"Upload to Roblox unchecked" in setup.stdout
+        assert b"brc optimize prop.glb --format module --json" in setup.stdout
         assert b"brc preview PATH --json" in setup.stdout
         first_conversion(single_home, single_home / "bin/brc.cmd", single_env)
         module, = (single_home / "first asset/runs").glob("*/Scene.rbxmx")

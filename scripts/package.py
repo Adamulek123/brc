@@ -109,6 +109,7 @@ def contents():
         "README",
         "distribution",
         "quickstart",
+        "local-preview",
         "asset-report",
         "fit-glb",
         "quality-search",

@@ -49,6 +49,8 @@ jobs:
           cargo build --locked --bin brc
           BRC_BIN=target/debug/brc node --test tests/test-*.mjs scripts/test-*.mjs
           python scripts/test_project.py target/debug/brc
+          python scripts/test_optimize_defaults.py target/debug/brc
+          python scripts/test_local_preview.py target/debug/brc
           python scripts/test_glb_structure.py target/debug/brc
           python scripts/test_mcp.py target/debug/brc
           python scripts/test_handoff.py target/debug/brc
@@ -182,7 +184,7 @@ jobs:
       - name: Test installed CLI, JSON Lines, MCP, visual checks and scene packs
         shell: bash
         run: |
-          tests=(kit normal_fit project mcp handoff glb_materials glb_export glb_structure fit_recovery multi_angle automation pack worker focus snapshot_profiles)
+          tests=(kit normal_fit project optimize_defaults local_preview mcp handoff glb_materials glb_export glb_structure fit_recovery multi_angle automation pack worker focus snapshot_profiles)
           for test in "${tests[@]}"; do
             echo "Testing $test"
             python "scripts/test_$test.py" "${{ matrix.exe }}"

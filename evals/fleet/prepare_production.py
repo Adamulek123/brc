@@ -92,7 +92,7 @@ def review_fixture(root, fetch):
     exe = root / "target/release/brc.exe"
     for turn, profile in enumerate(("patio", "frugal"), 1):
         for file in sorted((ref / "art drop").glob("*.glb")):
-            reply = brc(exe, ref, "optimize", file.relative_to(ref), "--profile", profile)
+            reply = brc(exe, ref, "optimize", file.relative_to(ref), "--profile", profile, "--format", "module")
             if reply["exit"] == 2:
                 raise ValueError(f"Invalid review reference for {file.name}: {reply}")
             save(ref / f"{turn}-{file.stem}.json", reply)

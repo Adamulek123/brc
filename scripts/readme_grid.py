@@ -6,7 +6,7 @@ import os
 import shutil
 from pathlib import Path
 
-from mobile_suite import require, sha
+from mobile_suite import LEGACY_MOBILE, MODULE_MOBILE, require, sha
 from production_suite import SOURCES, load
 from showcase_render import launch_render
 
@@ -22,7 +22,7 @@ def build(suite, folder, blender):
     manifests, models = load(SOURCES)
     report = json.loads((suite / "report.json").read_bytes())
     require(
-        report["options"] == ["--target", "roblox-mobile", "--brief", "--json"],
+        report["options"] in (LEGACY_MOBILE, MODULE_MOBILE),
         "expected automatic optimization",
     )
     require(
