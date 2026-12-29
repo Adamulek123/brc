@@ -168,6 +168,32 @@ impl Layers {
             })
     }
 
+    // For a wall with two visible boundaries the product of their straight
+    // throughputs should match one traversal of the material. A single alpha
+    // cannot filter RGB independently. Keep the same weakest-channel rule
+    // as optics(), and leave strongly absorbing dyes on the ordinary path.
+    pub(super) fn tinted_wall_alpha(&self, base: Vec3) -> Option<u8> {
+        if self.mode != AlphaMode::Opaque
+            || self.transmission != 1.
+            || !self.uniform_volume()
+            || !self.distance.is_finite()
+            || self.attenuation.min_element() == self.attenuation.max_element()
+            || self.coat != 0.
+            || self.sheen != Vec3::ZERO
+            || self.diffuse != 0.
+            || self.specular != Vec3::ONE
+            || !(0.90..=0.94).contains(&self.slab_throughput)
+        {
+            return None;
+        }
+        let tint = base * self.attenuation.powf(self.thickness / self.distance);
+        if tint.min_element() < 0.5 {
+            return None;
+        }
+        let wall = self.slab_throughput * tint.min_element();
+        Some((255. * (1. - wall.sqrt())).round() as u8)
+    }
+
     pub(super) fn uniform_volume(&self) -> bool {
         self.transmission > 0.
             && self.transmission_map.is_none()

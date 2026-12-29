@@ -79,7 +79,19 @@ $synthetic = [pscustomobject]@{
     Name = 'RobloxStudioBeta.exe'
     CommandLine = '-localPlaceFile "' + (Join-Path $root "$($start.RunId)/$($start.Place)") + '"'
 }
-if ((Invoke-TestRun Status $start.RunId).ProcessIds.Count -ne 1) { throw 'owned process missed' }
+& {
+    function Get-Process($Id) {
+        if ($Id -eq $PID) { return Microsoft.PowerShell.Management\Get-Process -Id $PID }
+        if ($Id -ne $info.LaunchPid) { throw 'unexpected process lookup' }
+        $editor = [pscustomobject]@{
+            ProcessName='RobloxStudioBeta'; StartTime=$synthetic.CreationDate; SessionId=$info.WindowsSession
+            SafeHandle=@{IsInvalid=$false}; HasExited=$false; MainWindowTitle=$start.Place
+        }
+        $editor | Add-Member ScriptMethod Dispose {}
+        $editor
+    }
+    if ((Invoke-TestRun Status $start.RunId).ProcessIds.Count -ne 1) { throw 'owned process missed' }
+}
 $synthetic.CreationDate = $synthetic.CreationDate.AddSeconds(1)
 if ((Invoke-TestRun Status $start.RunId).ProcessIds.Count) { throw 'recycled PID accepted' }
 $synthetic = $null

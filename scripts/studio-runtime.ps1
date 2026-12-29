@@ -10,42 +10,7 @@ $placePattern = "$placeKind-{0}.rbxlx"
 $processNames = @('RobloxStudioBeta.exe', 'RobloxPlayerBeta.exe')
 $sessionId = (Get-Process -Id $PID).SessionId
 
-function Get-OwnedProcesses($Run, $Processes) {
-    # A unique launch path proves ownership. Previously observed children survive a parent exit.
-    $place = Join-Path (Join-Path $root $Run.Id) ($placePattern -f $Run.Id)
-    $pathPattern = [regex]::Escape($place)
-    $launchPattern = '(?:^|\s)-localPlaceFile\s+(?:"{0}"|{0})(?=\s|$)' -f $pathPattern
-    $owned = @{}
-    $observed = @{}
-    foreach ($identity in $Run.Observed) { $observed[[int]$identity.Id] = $identity.Start }
-    foreach ($process in $Processes) {
-        if (!$process.CreationDate) { continue }
-        $id = [int]$process.ProcessId
-        $start = $process.CreationDate.ToUniversalTime().Ticks
-        $launch = ($process.Name -eq 'RobloxStudioBeta.exe' -and
-            $process.CommandLine -match $launchPattern -and
-            (!$Run.LaunchPid -or ($Run.LaunchPid -eq $id -and [math]::Abs($Run.LaunchTicks - $start) -lt 10)))
-        if ($launch -or ($observed.ContainsKey($id) -and $observed[$id] -eq $start)) {
-            $owned[$id] = $process
-        }
-    }
-    do {
-        $added = $false
-        foreach ($process in $Processes) {
-            $id = [int]$process.ProcessId
-            $parentId = [int]$process.ParentProcessId
-            if ($process.CreationDate -and !$owned.ContainsKey($id) -and $owned.ContainsKey($parentId) -and
-                $process.CreationDate -ge $owned[$parentId].CreationDate) {
-                $owned[$id] = $process
-                $added = $true
-            }
-        }
-    } while ($added)
-    foreach ($process in $owned.Values) {
-        if ($process.Name -in $processNames) { $process }
-    }
-}
-
+. (Join-Path $PSScriptRoot 'studio-processes.ps1')
 
 function Save-Run($record, $run) {
     $run | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$record.tmp" -Encoding utf8
@@ -166,54 +131,50 @@ public static class HollowPlaytestDisplay {
         }
         if ($Action -in 'Watch','Reap') {
             if (!$run.ExpiresUtc) { continue } # Never adopt legacy runs
-            if ($run.ExpiresUtc -gt [datetime]::UtcNow.Ticks) {
-                if ($Action -eq 'Watch') { return $true }
-                continue
-            }
+            if ($Action -eq 'Reap' -and $run.ExpiresUtc -gt [datetime]::UtcNow.Ticks) { continue }
         }
         if ($Action -eq 'Renew') {
             if (!$run.ExpiresUtc) { throw 'Legacy sessions require explicit Stop.' }
+            if ($run.ExpiresUtc -le [datetime]::UtcNow.Ticks) { throw 'Studio lease expired. Check Status and stop the run.' }
             $run.ExpiresUtc = [datetime]::UtcNow.AddMinutes($run.LeaseMinutes).Ticks
             Save-Run $record $run
             return
         }
-        $processes = @(Get-CimInstance Win32_Process -Filter "SessionId = $sessionId AND (Name='RobloxStudioBeta.exe' OR Name='RobloxPlayerBeta.exe')")
-        $owned = @(Get-OwnedProcesses $run $processes)
-        $run.Observed = @($owned | ForEach-Object {
-            @{ Id = [int]$_.ProcessId; Start = $_.CreationDate.ToUniversalTime().Ticks }
-        })
-        Save-Run $record $run
-        if ($Action -in 'Stop','Reap','Watch') {
+        # The existing watcher samples while the parent can still prove descent.
+        $watching = $Action -eq 'Watch' -and $run.ExpiresUtc -gt [datetime]::UtcNow.Ticks
+        $expected = Join-Path (Join-Path $root $run.Id) ($placePattern -f $run.Id)
+        try {
+            $processes = @(Get-CimInstance Win32_Process -Filter "SessionId = $sessionId AND (Name='RobloxStudioBeta.exe' OR Name='RobloxPlayerBeta.exe')" -ErrorAction Stop)
+            $owned = @(Get-OwnedProcesses $run $processes)
+            # Do not adopt new descendants or stop clients under a repurposed editor.
             foreach ($editor in ($owned | Where-Object Name -eq 'RobloxStudioBeta.exe')) {
-                $title = (Get-Process -Id $editor.ProcessId -ErrorAction SilentlyContinue).MainWindowTitle
-                if ($title -and $title -ne 'Roblox Studio' -and !$title.Contains(($placePattern -f $run.Id))) {
-                    throw 'Studio window changed. Inspect manually before cleanup.'
-                }
-            }
-            # Stop children first and recheck identity in case a process has already exited.
-            foreach ($process in ($owned | Sort-Object CreationDate -Descending)) {
-                $id = [int]$process.ProcessId
-                $current = Get-Process -Id $id -ErrorAction SilentlyContinue
-                if (!$current) { continue }
+                $window = Get-Process -Id $editor.ProcessId -ErrorAction Stop
+                if (!$window) { throw 'Cannot inspect the registered editor.' }
                 try {
-                    # Keep the OS handle open through the identity check and termination.
-                    $handle = $current.SafeHandle
-                    if ($handle.IsInvalid -or $current.HasExited) { continue }
-                    $difference = $current.StartTime.ToUniversalTime().Ticks - $process.CreationDate.ToUniversalTime().Ticks
-                    # CIM timestamps have microsecond precision, whereas StartTime uses 100 ns ticks.
-                    if ([math]::Abs($difference) -ge 10 -or "$($current.ProcessName).exe" -ne $process.Name) { continue }
-                    $current.Kill()
-                    [void]$current.WaitForExit(5000)
-                } catch {
-                    if (Get-Process -Id $id -ErrorAction SilentlyContinue) { throw }
-                } finally {
-                    $current.Dispose()
-                }
+                    if (!(Test-StudioIdentity $window $editor)) { throw 'Registered editor identity changed.' }
+                    Assert-StudioWindow $window $expected
+                } finally { $window.Dispose() }
+            }
+            Update-StudioObservations $run $owned $record
+        } catch {
+            if ($Action -ne 'Watch' -or $expiryRetries -ge 2) { throw }
+            Write-Warning "Studio observation failed for $RunId. Retaining last identities and retrying next poll."
+            if (!$watching) { return 'retry-expired' }
+        }
+        if ($watching) { return 'active' }
+        if ($Action -in 'Stop','Reap','Watch') {
+            foreach ($process in ($owned | Sort-Object CreationDate -Descending)) {
+                Stop-OwnedStudioProcess $process $expected
             }
             $deadline = (Get-Date).AddSeconds(5)
             do {
-                $live = @(Get-CimInstance Win32_Process -Filter "SessionId = $sessionId AND (Name='RobloxStudioBeta.exe' OR Name='RobloxPlayerBeta.exe')")
-                $owned = @(Get-OwnedProcesses $run $live)
+                try {
+                    $live = @(Get-CimInstance Win32_Process -Filter "SessionId = $sessionId AND (Name='RobloxStudioBeta.exe' OR Name='RobloxPlayerBeta.exe')" -ErrorAction Stop)
+                    $owned = @(Get-OwnedProcesses $run $live)
+                } catch {
+                    if ($Action -ne 'Watch' -or $expiryRetries -ge 2) { throw }
+                    return 'retry-expired'
+                }
                 if ($owned.Count) { Start-Sleep -Milliseconds 200 }
             } while ($owned.Count -and (Get-Date) -lt $deadline)
             if ($owned.Count) { throw "Studio run $($run.Id) still has owned processes. Inspect Status and retry Stop." }
@@ -244,6 +205,7 @@ if ($placeKind -eq 'ClientProbe' -and $Action -ne 'Start' -and !$RunId) { throw 
 if ($Action -in 'Stop','Watch','Renew' -and !$RunId) { throw 'An exact RunId is required.' }
 [void][IO.Directory]::CreateDirectory($root)
 # All worktrees share the same lock. Windows releases the file handle on process exit.
+$expiryRetries = 0
 do {
     $deadline = [datetime]::UtcNow.AddSeconds(90)
     while ($true) {
@@ -260,5 +222,6 @@ do {
         $active = Invoke-SessionAction
     } finally { $lock.Dispose() }
     if (!$active) { break }
+    if ($active -eq 'retry-expired') { $expiryRetries++ }
     Start-Sleep -Seconds 30
 } while ($true)

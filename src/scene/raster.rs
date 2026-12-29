@@ -660,6 +660,7 @@ pub(super) fn score(
                 }
                 row["coverage"] = json!(coverage);
             }
+            crate::asset_report::lit(&original.data, &image.data);
             let ok = metrics.is_some_and(passes);
             row["passed"] = ok.into();
             row["metrics"] = json!(metrics);

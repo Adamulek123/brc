@@ -110,6 +110,7 @@ def contents():
         "distribution",
         "quickstart",
         "local-preview",
+        "asset-report",
         "fit-glb",
         "quality-search",
         "agents",

@@ -44,7 +44,7 @@ struct Tile {
     #[serde(skip)]
     fit_height: Option<usize>,
     #[serde(skip)]
-    clear_wall: Option<f32>,
+    wall: Option<hollow::Wall>,
     #[serde(skip)]
     strips: Option<std::sync::Arc<direct::strips::Plan>>,
     #[serde(skip)]
