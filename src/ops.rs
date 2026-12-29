@@ -238,6 +238,13 @@ impl Tool {
                 Ok(result)
             }
             Self::Clean { days, apply } => clean(days, apply),
+            Self::Optimize {
+                ref input,
+                plan: false,
+                ..
+            } if !input.is_dir() => {
+                asset_report::optimize(|| policy(&serde_json::to_value(self)?, true))
+            }
             Self::Optimize { .. } => policy(&serde_json::to_value(self)?, true),
             _ => run(&serde_json::to_value(self)?),
         }

@@ -18,6 +18,8 @@ Run `brc optimize prop.glb --json` from your asset project. For a static prop, i
 
 ## When a model looks wrong
 
+Open the [automatic comparison report](asset-report.md) to see the scored views, costs and warnings for a single-file optimization.
+
 Check the source and build from the same camera. Look at the underside, lettering, chain links and transparent surfaces. If you used `--fast`, rerun without it first. The default optimizer checks one lit view against a compiler-generated control. For static GLBs use the [independent verifier](verify-asset.md) or [compare several fits](quality-search.md) before approving a difficult model.
 
 To find missing wires, blurred labels or color changes that whole-view averages can hide, [scan the five base-color review images](local-detail.md).

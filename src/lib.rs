@@ -1,5 +1,6 @@
 //! Scene compiler, command-line frontend and in-process agent API.
 mod agent;
+mod asset_report;
 mod automation;
 mod brief;
 mod cache;
