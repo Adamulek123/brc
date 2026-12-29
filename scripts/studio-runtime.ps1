@@ -142,7 +142,7 @@ public static class HollowPlaytestDisplay {
         }
         # The existing watcher samples while the parent can still prove descent.
         $watching = $Action -eq 'Watch' -and $run.ExpiresUtc -gt [datetime]::UtcNow.Ticks
-        $expected = $placePattern -f $run.Id
+        $expected = Join-Path (Join-Path $root $run.Id) ($placePattern -f $run.Id)
         try {
             $processes = @(Get-CimInstance Win32_Process -Filter "SessionId = $sessionId AND (Name='RobloxStudioBeta.exe' OR Name='RobloxPlayerBeta.exe')" -ErrorAction Stop)
             $owned = @(Get-OwnedProcesses $run $processes)

@@ -65,9 +65,11 @@ function Update-StudioObservations($run, $owned, $record) {
 
 function Assert-StudioWindow($current, $expected) {
     $title = $current.MainWindowTitle
-    # A renamed copy can still contain the entire disposable filename.
-    if ($title -and $title -ne 'Roblox Studio' -and
-        !$title.Equals($expected) -and !$title.Equals("$expected - Roblox Studio")) {
+    # Studio can display the full managed path. Never strip a directory from
+    # the observed title, since a different place may have the same basename.
+    $name = [IO.Path]::GetFileName($expected)
+    if (!$title -or !($title.Equals($name) -or $title.Equals("$name - Roblox Studio") -or
+        $title.Equals("$expected - Roblox Studio"))) {
         throw 'Studio window changed. Inspect manually before cleanup.'
     }
 }

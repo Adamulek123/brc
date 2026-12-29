@@ -23,6 +23,8 @@ A tool host can start `StudioMCP.exe` under a command interpreter when a thread 
 
 The watcher samples editor and player ancestry every 30 seconds under the shared lock. It writes changed identities to the existing registration. A previously observed client remains identifiable after its parent exits. A child born and detached between observations can escape detection. Leave it alone if ownership is uncertain. Editors need the exact disposable launch path. Changed windows or missing launch proof on a known editor block cleanup. The runtime checks the open process handle, session, executable and creation time, requests window closure when possible and falls back to termination of that verified process only. It never follows arbitrary descendants or targets MCP transports.
 
+The window title must identify the registered file by its exact filename or by its exact managed path followed by ` - Roblox Studio`. The filename alone can also carry that suffix. If the title is blank or just `Roblox Studio` during startup, wait for the place to load before requesting status or cleanup. A different directory with the same filename fails the check.
+
 If discovery fails at expiry, the watcher releases the lock and retries up to twice at 30-second intervals. This does not renew the lease. Persistent failures leave the registration in place for manual inspection. Check the exact RunId with the matching launcher before retrying cleanup.
 
 Run `pwsh -NoProfile -File tests/test-studio-owner.ps1` for Windows fixtures and an isolated Node 20+ process tree. The test uses no Studio connector or editor.

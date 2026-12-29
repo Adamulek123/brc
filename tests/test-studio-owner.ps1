@@ -143,17 +143,25 @@ function Test-Lease {
         $copy.Kind = $placeKind
         $Owner = $copy.Owner
         $copy | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $record
-        $launch = '-localPlaceFile "' + (Join-Path $directory $name) + '"'
+        $managed = Join-Path $directory $name
+        $launch = '-localPlaceFile "' + $managed + '"'
         $editor = New-Row $lease.LaunchPid 0 'RobloxStudioBeta.exe' 0 $launch
         $rows = @($editor)
-        $editorWindow.MainWindowTitle = "$name - Roblox Studio"
-        Invoke-Tick
+        foreach ($title in "$name - Roblox Studio","$managed - Roblox Studio") {
+            $editorWindow.MainWindowTitle = $title
+            Invoke-Tick
+            $status = Invoke-TestSession Status $id
+            Assert-Test ($status.ProcessIds.Count -eq 1 -and $status.ProcessIds[0] -eq $lease.LaunchPid) "missed $title"
+        }
         $before = Get-Content -Raw -LiteralPath $record
         Assert-Test (($before | ConvertFrom-Json).Observed.Id -eq $lease.LaunchPid) 'missed original editor'
 
         # A renamed copy keeps the original launch arguments but its new player is unrelated.
         $rows = @($editor,$client)
-        foreach ($title in "Copy of $name - Roblox Studio","$name.copy.rbxlx - Roblox Studio") {
+        $foreign = Join-Path (Join-Path $root 'other') $name
+        foreach ($title in "Copy of $name - Roblox Studio","$name.copy.rbxlx - Roblox Studio",
+            "$foreign - Roblox Studio","$managed - Roblox Studio (other)",
+            'Personal - Roblox Studio','Roblox Studio','') {
             $editorWindow.MainWindowTitle = $title
             Invoke-Tick
             Assert-Test ((Get-Content -Raw -LiteralPath $record) -ceq $before) "adopted client under $title"
@@ -164,6 +172,24 @@ function Test-Lease {
         # Get-Process throws on any attempt to target this detached player.
         Invoke-TestSession Stop $id | Out-Null
         Assert-Test (!(Test-Path -LiteralPath $record)) 'unrelated player blocked cleanup'
+
+        # Recheck the live title on the pinned process during Stop as well as Status.
+        $original = $editorWindow
+        foreach ($title in "$name - Roblox Studio","$managed - Roblox Studio") {
+            [void][IO.Directory]::CreateDirectory($directory)
+            Set-Content -LiteralPath $record -Value $before
+            $editorWindow = $original.PSObject.Copy()
+            $editorWindow.MainWindowTitle = $title
+            $editorWindow.HasExited = $false
+            $editorWindow | Add-Member NoteProperty MainWindowHandle ([IntPtr]1)
+            $editorWindow | Add-Member ScriptMethod CloseMainWindow { $this.HasExited = $true; return $true }
+            $editorWindow | Add-Member ScriptMethod WaitForExit { return $this.HasExited }
+            & {
+                function Get-CimInstance { if (!$editorWindow.HasExited) { $editor } }
+                Invoke-TestSession Stop $id | Out-Null
+            }
+            Assert-Test ($editorWindow.HasExited -and !(Test-Path -LiteralPath $record)) "failed to stop $title"
+        }
     }
     Test-RenamedPlace Benchmark
     Test-RenamedPlace ClientProbe
