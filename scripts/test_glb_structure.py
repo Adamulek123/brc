@@ -87,8 +87,9 @@ def read(doc, data, index):
     a = doc["accessors"][index]
     view = doc["bufferViews"][a["bufferView"]]
     offset = view.get("byteOffset", 0) + a.get("byteOffset", 0)
-    fmt = struct.Struct("<" + {(5123, "SCALAR"): "H", (5126, "VEC3"): "3f"}[
-        a["componentType"], a["type"]])
+    formats = {(5123, "SCALAR"): "H", (5126, "VEC2"): "2f",
+               (5126, "VEC3"): "3f", (5126, "VEC4"): "4f"}
+    fmt = struct.Struct("<" + formats[a["componentType"], a["type"]])
     stride = view.get("byteStride", fmt.size)
     return [fmt.unpack_from(data, offset + stride * i) for i in range(a["count"])]
 
@@ -145,6 +146,35 @@ def decode(doc, data):
 
 def close(a, b):
     assert math.dist(a, b) < 2e-5, (a, b)
+
+
+def check_tangents(doc, data):
+    attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+    positions = read(doc, data, attrs["POSITION"])
+    uv = dict(zip(positions, read(doc, data, attrs["TEXCOORD_0"]), strict=True))
+    tangents = read(doc, data, attrs["TANGENT"])
+    # The fixture is a unit XY triangle with +Z normals. Invert its UV map
+    # to get the directions of increasing U and decreasing V (green up).
+    u, v = uv[0, 0, 0]
+    ux, vx = uv[1, 0, 0]
+    uy, vy = uv[0, 1, 0]
+    det = (ux - u) * (vy - v) - (uy - u) * (vx - v)
+    assert det != 0 and len(tangents) == 3
+
+    def unit(x, y):
+        length = math.hypot(x, y)
+        return x / length, y / length
+
+    for node in doc["nodes"]:
+        sx = node.get("scale", [1, 1, 1])[0]
+        tangent = unit(sx * (vy - v) / det, (v - vx) / det)
+        green = unit(sx * (uy - u) / det, (u - ux) / det)
+        for x, y, z, w in tangents:
+            tx, ty = unit(sx * x, y)
+            close((tx, ty, z), (*tangent, 0))
+            # Reflection flips the handedness of the placed tangent frame.
+            sign = w * math.copysign(1, sx)
+            close((-ty * sign, tx * sign), green)
 
 
 def check(exe, work):
@@ -275,9 +305,9 @@ def check(exe, work):
     normal["scenes"][0]["nodes"] = [0, 1]
     (work / "normal.glb").write_bytes(encode_glb(normal, pixels))
     linked = run("optimize", "normal.glb", *flags, "--preserve-structure", "--fast")["selected"]
-    mesh, _ = chunks((work / linked["glb"]).read_bytes())
+    mesh, packed = chunks((work / linked["glb"]).read_bytes())
     assert mesh["nodes"] == normal["nodes"] and len(mesh["meshes"]) == 1
-    assert "TANGENT" in mesh["meshes"][0]["primitives"][0]["attributes"]
+    check_tangents(mesh, packed)
     assert run("verify", linked["glb"])["triangles"] == 2
     # Long material names could be amplified once per tinted primitive.
     normal["materials"][0]["name"] = "x" * 1025
