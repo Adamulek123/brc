@@ -23,6 +23,7 @@ mod raster;
 pub(crate) use raster::decode_vertex;
 mod risk;
 mod search;
+pub(crate) mod structure;
 pub(crate) use search::{FitGroup, fit_profiles};
 pub(crate) const FIT_IOU: f64 = raster::IOU;
 pub(crate) const FIT_COLOR: f64 = raster::COLOR;
@@ -2705,13 +2706,29 @@ fn compile_profile(
                 || t.panel.is_some()
                 || (args.fit_adaptive && !t.constant && t.small_outline())
         });
-    let (source, mut parts) = if reusable_geometry && let Some(saved) = reusable.get(&budget) {
+    let structure = fit_scene
+        .and_then(|s| s.structure.as_ref())
+        .filter(|_| static_fit);
+    let (source, mut parts, layout) = if reusable_geometry
+        && let Some(saved) = reusable.get(&budget)
+    {
         stage.issues.extend_from_slice(&saved.issues);
-        (saved.source, saved.parts.clone())
+        (saved.source, saved.parts.clone(), saved.layout.clone())
     } else {
         let existing_issues = stage.issues.len();
         let reduce = |stage: &mut Stage, target, mode| {
-            geometry(stage, root, samples.as_deref(), target, lods, args, mode)
+            if let Some(graph) = structure {
+                let (source, parts, layout) = graph.reduce(
+                    stage,
+                    samples.as_deref().context("missing GLB samples")?,
+                    target,
+                    mode,
+                )?;
+                Ok((source, parts, Some(layout)))
+            } else {
+                geometry(stage, root, samples.as_deref(), target, lods, args, mode)
+                    .map(|(s, p)| (s, p, None))
+            }
         };
         let mode = if !static_fit {
             Reduction::Ordinary
@@ -2720,7 +2737,7 @@ fn compile_profile(
         } else {
             Reduction::Fit
         };
-        let (source, mut parts) = reduce(&mut stage, budget, mode)?;
+        let (source, mut parts, mut layout) = reduce(&mut stage, budget, mode)?;
         // Per-group floors and indivisible edge collapses can leave a small
         // overshoot. Redistribute it before the planner halves the target.
         // Always use the original geometry. A stalled part can't force retries
@@ -2753,7 +2770,7 @@ fn compile_profile(
                 target = adjusted;
                 drop(parts);
                 stage.issues.truncate(existing_issues);
-                parts = reduce(&mut stage, target, retry)?.1;
+                (_, parts, layout) = reduce(&mut stage, target, retry)?;
                 let next = count(&parts);
                 if next >= actual && !release {
                     break;
@@ -2775,13 +2792,14 @@ fn compile_profile(
             reusable.insert(
                 budget,
                 search::Geometry {
+                    layout: layout.clone(),
                     source,
                     parts: parts.clone(),
                     issues: stage.issues[existing_issues..].to_vec(),
                 },
             );
         }
-        (source, parts)
+        (source, parts, layout)
     };
     // Bake only on the final reduced topology. Never feed an already baked
     // normal map back into a subsequent fit with another triangle budget.
@@ -2836,7 +2854,17 @@ fn compile_profile(
             .as_mut()
             .is_some_and(|atlas| hollow::apply(&mut stage, &mut parts, atlas));
     drop(samples);
+    // A structured export uses the same topology in local coordinates.
+    // Reject any loss on the preview grid, even if the issue list was full.
+    let index_count = |parts: &[Part]| parts.iter().map(|p| p.levels[0].len()).sum::<usize>();
+    let before = structure.map(|_| index_count(&parts));
     prune_collapsed(&mut parts, &mut stage.issues)?;
+    if let Some(before) = before {
+        ensure!(
+            parts.len() == stage.objects.len() && index_count(&parts) == before,
+            "preserve_structure cannot keep a primitive that collapses on the packet grid"
+        );
+    }
     if args.fit_compact_uv {
         // Score the same coordinates we ship. At 256 px the maximum shift
         // per axis is about 0.0013 texels.
@@ -2861,7 +2889,7 @@ fn compile_profile(
     let export = !args.fit_baseline && scratch.delivery.glb();
     // Even ten independent EditableMeshes can exhaust a client's allocation
     // budget. Combine compatible opaque pieces before measuring the fit.
-    if static_fit && parts.len() > 1 {
+    if static_fit && structure.is_none() && parts.len() > 1 {
         let before = parts.len();
         let opaque = stage
             .tiles
@@ -3213,6 +3241,7 @@ fn compile_profile(
         } else {
             let unit = stage.meters_per_unit.unwrap_or(1.);
             scratch.glb = Some(search::Export {
+                layout,
                 parts,
                 atlas,
                 size,

@@ -11,6 +11,7 @@ Run `brc optimize prop.glb --json` from your asset project. For a static prop, i
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
 | Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
+| Keep GLB pivots and hierarchy | [Hinges and mesh links](glb-structure.md) |
 | Check a static GLB | [Five angles](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |
 | Add motion or lighting | [Scenes](scenes.md) · [Relighting](relighting.md) · [Cloth](fabrics.md) · [Effects](effects.md) · [Rigid wind sign](wind-sign.md) |
 | Understand a failure | [Optimize failures](optimize-failures.md) · [Diagnostics](automation.md) · [Packet limits](project.md#packet-limits) |

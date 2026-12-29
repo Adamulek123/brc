@@ -137,6 +137,9 @@ pub(super) enum Tool {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<fit::Format>,
+        /// Keep GLB nodes, local pivots and mesh links. Requires --format glb.
+        #[arg(long)]
+        preserve_structure: bool,
         /// Copy verified final selections and a handoff manifest to a new project folder.
         #[arg(long, value_name = "DIR", conflicts_with = "fast")]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -305,6 +308,7 @@ pub(super) fn optimize_capabilities() -> Value {
         .collect();
     json!({"compact_reply":{"requires":"optimize DIR with out","on_success":"delivery.report contains the detailed result"},"out":{"path":"new relative directory","requires":"scored optimize","manifest":"delivery.manifest"},"directory":project::capabilities(),"targets":targets,
         "format":fit::format_schema(),
+        "preserve_structure":fit::structure_schema(),
         "single_file_cli":{"command":"brc optimize FILE","format":"auto","profile":"standard",
             "fallback":"roblox-mobile","with_target_or_profile":"module"},
         "glb":{"inputs":["glb","blend"],"scope":"opaque static props","output":"selected.glb","digest":"selected.glb_sha256","bytes":"selected.glb_bytes","packet_bytes":"equivalent BRC packet, not GLB size"},"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
@@ -360,6 +364,8 @@ struct Job {
     #[serde(default)]
     compact_reply: bool,
     format: Option<fit::Format>,
+    #[serde(default)]
+    preserve_structure: bool,
     #[serde(default)]
     plan: bool,
     #[serde(default)]
@@ -508,6 +514,7 @@ impl Job {
     fn fit(&self, input: &Path, budget: Budget) -> Result<Value> {
         let mut spec = serde_json::to_value(budget)?;
         spec["input"] = json!(input);
+        spec["preserve_structure"] = json!(self.preserve_structure);
         if let Some(format) = self.format {
             spec["format"] = json!(format);
         }
@@ -531,10 +538,18 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
         "omit unused options instead of passing null"
     );
     let mut job: Job = serde_json::from_value(request.clone())?;
+    ensure!(
+        job.op == "optimize" || request.get("preserve_structure").is_none(),
+        "preserve_structure requires optimize"
+    );
     if let Some(out) = &job.out {
         delivery::check(&job, out)?;
     }
     let directory = job.op == "optimize" && job.input.is_dir();
+    ensure!(
+        !directory || !job.preserve_structure,
+        "preserve_structure requires a single .glb file"
+    );
     ensure!(
         !job.compact_reply || directory && job.out.is_some(),
         "compact_reply requires optimize DIR with out"
