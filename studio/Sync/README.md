@@ -72,7 +72,7 @@ The test exercises missing and substituted files, aliases, a mixed revision with
 
 ## Rehearse a door revision
 
-From the checkout root, use Python 3.11+ with Pillow, Rojo and Lune as above. Start with a trusted [kit archive](../../docs/distribution.md) and its expected SHA-256. For a local source build, run these commands in PowerShell with a fresh run name.
+From the checkout root, use Python 3.11+ with Pillow, Rojo and Lune as above. Use a trusted [kit archive](../../docs/distribution.md) built from this checkout with structured GLB export and automatic format selection across CLI and MCP. For a local source build, run these commands in PowerShell with a fresh run name.
 
 ```powershell
 cargo build --locked --release --bin brc -j2
@@ -80,7 +80,7 @@ $kit = python -B scripts/package.py | ConvertFrom-Json
 python -B scripts/test_asset_lifecycle.py --archive $kit.archive --sha256 $kit.sha256 --out runs/door
 ```
 
-The test installs into the new run directory. It generates two original MIT-licensed [door fixtures](../../scripts/lifecycle_door.py) and delivers the first via CLI and the revision via local BRC MCP. Both use a mobile budget, structured GLB export and five measured views. Inspect each revision's `receipt.json`, `build.json`, `verify.json` and `Ready/sync.json`. The decoder checks triangle corners, atlas colors, hierarchy, links, pivots and bounds against the generated source. The plain CLI and agent defaults are tested separately. The second revision also has a verified `Preview.rbxlx` from an explicit module build. Creating that file does not run Play.
+The test installs into the new run directory. It generates two original MIT-licensed [door fixtures](../../scripts/lifecycle_door.py) and delivers the first via CLI and the revision via local BRC MCP. Both use a mobile budget, structured GLB export and five measured views. Inspect each revision's `receipt.json`, `build.json`, `verify.json` and `Ready/sync.json`. The decoder checks triangle corners, atlas colors, hierarchy, links, pivots and bounds against the generated source. A separate check requires identical ordinary GLBs and costs from the CLI and agent defaults. The second revision also has a verified [local preview](../../docs/local-preview.md) in `v2/Preview.rbxlx` from an explicit module build. Creating that file does not run Play.
 
 The offline run checks the Rojo package, embeds its Sync ModuleScript in `Benchmark.rbxlx`, compiles the test and checks both indexes. **Only the designated [Studio operator](../../docs/studio-owner.md)** runs the following acceptance steps. Use a fresh registered local Edit copy matching the place SHA-256 in `packet.json`. Keep the selection empty at startup. Never save, publish, open the importer, install a plugin or change permissions for this test.
 

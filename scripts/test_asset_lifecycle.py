@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 from kit import activate, digest
 from lifecycle_door import decode_delivery, source
+from test_local_preview import check_place
 from test_worker import mcp_server
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,14 +86,10 @@ def revision(exe, work, rev):
         ordinary = measured(cli("default", "optimize", prop.name))
         default_pin = ordinary["glb_sha256"]
         assert cli("default-verify", "verify", ordinary["glb"], "--sha256", default_pin)["gate_passed"]
-        agent_default = caps["optimize"]["format"]["default"]
+        assert caps["optimize"]["format"]["default"] == "auto"
         other = measured(agent(rpc, "agent-default", "optimize", input=prop.name))
-        if agent_default == "auto":
-            assert other["glb_sha256"] == default_pin == digest(work / other["glb"])
-        else:
-            assert agent_default == "module"
-            module = other["module"]
-            assert cli("agent-default-verify", "verify", module, "--sha256", digest(work / module))["gate_passed"]
+        assert other["glb_sha256"] == default_pin == digest(work / other["glb"])
+        assert other["actual"] == ordinary["actual"]
 
     subprocess.run([sys.executable, "-B", SYNC / "prepare.py", manifest, "Ready", "--brc", exe],
                    cwd=work, check=True)
@@ -105,10 +102,9 @@ def revision(exe, work, rev):
         assert checked["gate_passed"]
         preview = cli("preview", "preview", module, "--output", "Preview.rbxlx")
         assert not preview["studio_opened"] and preview["module_sha256"] == checked["module_sha256"]
-        embedded = (work / module).read_bytes().split(b">", 1)[1].removesuffix(b"</roblox>")
-        assert embedded and embedded in (work / "Preview.rbxlx").read_bytes()
+        check_place((work / "Preview.rbxlx").read_bytes(), work / module, checked)
     save(work / "receipt.json", dict(source=digest(prop), glb=pin, index=digest(index),
-                                     default_glb=default_pin, agent_format_default=agent_default,
+                                     default_glb=default_pin, default_actual=ordinary["actual"],
                                      actual=selected["actual"], limits=result["limits"],
                                      issues=selected["issues"] if rev == 1 else selected["issue_counts"],
                                      decisions=selected["decisions"]))
