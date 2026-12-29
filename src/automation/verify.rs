@@ -161,6 +161,7 @@ fn check_primitive(
     bin: &[u8],
     textured: bool,
     vertex_view: usize,
+    placements: &[glam::Mat4],
 ) -> Result<(usize, usize, Vec3, Vec3)> {
     use gltf::{
         Semantic,
@@ -236,6 +237,12 @@ fn check_primitive(
         min.to_array() == bounds.min && max.to_array() == bounds.max,
         "invalid position bounds"
     );
+    // Local accessor bounds are independent of the scene bounds. Rotate
+    // actual vertices, never the corners of a loose bounding box.
+    if !placements.is_empty() {
+        min = Vec3::splat(f32::INFINITY);
+        max = -min;
+    }
     let mut normals = reader.read_normals().context("normals")?;
     ensure!(
         normals.all(|v| Vec3::from_array(v).is_normalized()),
@@ -276,6 +283,19 @@ fn check_primitive(
             (b - a).cross(c - a) != glam::DVec3::ZERO,
             "collapsed GLB triangle"
         );
+        for world in placements {
+            let points = ids.map(|i| world.transform_point3(positions[i]));
+            for p in points {
+                ensure!(p.is_finite(), "non-finite world position");
+                min = min.min(p);
+                max = max.max(p);
+            }
+            let [a, b, c] = points.map(|p| p.as_dvec3());
+            ensure!(
+                (b - a).cross(c - a) != glam::DVec3::ZERO,
+                "collapsed GLB triangle in world coordinates"
+            );
+        }
         if mapped {
             let [a, b, c] = ids.map(|i| signs[i]);
             ensure!(a == b && b == c, "inconsistent GLB tangent handedness");
@@ -287,12 +307,17 @@ fn check_primitive(
 
 pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
     let bytes = read(p, 256 << 20)?;
+    check_glb_bytes(&bytes, expected)
+}
+
+pub(crate) fn check_glb_bytes(bytes: &[u8], expected: Option<String>) -> Result<Value> {
+    use crate::scene::structure::{GENERATOR, Graph};
     // gltf 1.4 subtracts the header size before checking the declared length.
     ensure!(
         bytes.len() >= 28 && bytes[8..12] == (bytes.len() as u32).to_le_bytes(),
         "invalid GLB length"
     );
-    let file = gltf::binary::Glb::from_slice(&bytes)?;
+    let file = gltf::binary::Glb::from_slice(bytes)?;
     let bin = file.bin.as_deref().context("missing GLB binary chunk")?;
     ensure!(
         file.json.len() <= 8 << 20
@@ -304,6 +329,9 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
     let doc = glb::document(&file.json)?;
     let root = doc.as_json();
     let scene = doc.default_scene().context("missing default GLB scene")?;
+    let graph = (root.asset.generator.as_deref() == Some(GENERATOR))
+        .then(|| Graph::read(&doc))
+        .transpose()?;
     ensure!(
         root.asset.version == "2.0"
             && root.animations.is_empty()
@@ -314,20 +342,21 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
             && root.scenes.len() == 1
             && root.samplers.is_empty()
             && !root.meshes.is_empty()
-            && root
-                .meshes
-                .iter()
-                .all(|m| m.weights.is_none() && m.primitives.len() == 1)
-            && root.nodes.iter().all(|n| n.matrix.is_none()
-                && n.scale.is_none()
-                && n.rotation.is_none()
-                && n.translation.is_none())
-            && root.meshes.len() == root.nodes.len()
-            && scene.nodes().len() == root.nodes.len()
-            && scene.nodes().enumerate().all(|(i, n)| n.index() == i
-                && n.mesh().is_some_and(|m| m.index() == i)
-                && n.children().len() == 0
-                && n.weights().is_none()),
+            && (graph.is_some()
+                || (root
+                    .meshes
+                    .iter()
+                    .all(|m| m.weights.is_none() && m.primitives.len() == 1)
+                    && root.nodes.iter().all(|n| n.matrix.is_none()
+                        && n.scale.is_none()
+                        && n.rotation.is_none()
+                        && n.translation.is_none())
+                    && root.meshes.len() == root.nodes.len()
+                    && scene.nodes().len() == root.nodes.len()
+                    && scene.nodes().enumerate().all(|(i, n)| n.index() == i
+                        && n.mesh().is_some_and(|m| m.index() == i)
+                        && n.children().len() == 0
+                        && n.weights().is_none()))),
         "expected a static BRC GLB scene"
     );
     let buffer = doc.buffers().next().context("missing GLB buffer")?;
@@ -424,22 +453,39 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
             json!({"width":w,"height":h,"png_bytes":view.length(),"rgba_bytes":rgba}),
         );
     }
-    // The encoder appends one vertex/index pair per mesh after the images.
+    // The encoder appends one vertex/index pair per primitive after the images.
     // Distinct views and attribute offsets make every accessor single-use.
     ensure!(
-        doc.views().len() == maps + 2 * root.meshes.len(),
+        doc.views().len()
+            == maps
+                + 2 * root
+                    .meshes
+                    .iter()
+                    .map(|m| m.primitives.len())
+                    .sum::<usize>(),
         "unexpected GLB buffer view count"
     );
     let (mut vertices, mut triangles, mut accessors) = (0, 0, 0);
     let mut min = Vec3::splat(f32::INFINITY);
     let mut max = -min;
-    for (i, primitive) in doc.meshes().flat_map(|m| m.primitives()).enumerate() {
-        accessors += primitive.attributes().len() + 1;
-        let (n, faces, lo, hi) = check_primitive(primitive, bin, maps != 0, maps + 2 * i)?;
-        min = min.min(lo);
-        max = max.max(hi);
-        vertices += n;
-        triangles += faces;
+    let (mut mesh_parts, mut stored, mut stored_triangles) = (0, 0, 0);
+    for mesh in doc.meshes() {
+        let placements = graph
+            .as_ref()
+            .map_or(&[][..], |g| g.placements[mesh.index()].as_slice());
+        let copies = placements.len().max(1);
+        for primitive in mesh.primitives() {
+            accessors += primitive.attributes().len() + 1;
+            let (n, faces, lo, hi) =
+                check_primitive(primitive, bin, maps != 0, maps + 2 * stored, placements)?;
+            min = min.min(lo);
+            max = max.max(hi);
+            vertices += n * copies;
+            triangles += faces * copies;
+            stored += 1;
+            stored_triangles += faces;
+            mesh_parts += copies;
+        }
         ensure!(
             vertices <= 4_000_000 && triangles <= 3_000_000,
             "GLB geometry exceeds inspection limits"
@@ -448,15 +494,20 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
     ensure!(accessors == root.accessors.len(), "unused GLB accessor");
     // Opposite finite f32 endpoints can span more than f32::MAX.
     let dimensions = max.as_dvec3() - min.as_dvec3();
-    let digest = hash(&bytes);
-    Ok(
-        json!({"op":"verify","glb_sha256":digest,"glb_bytes":bytes.len(),
+    let digest = hash(bytes);
+    let mut result = json!({"op":"verify","glb_sha256":digest,"glb_bytes":bytes.len(),
         "bounds":{"space":"glb","min":min.to_array(),"max":max.to_array(),
             "dimensions":dimensions.to_array()},
         "glb_textures":{"channels":channels,"png_bytes":png_bytes,"rgba_bytes":rgba_bytes},
-        "triangles":triangles,"mesh_parts":root.meshes.len(),"expected_sha256":expected,
-        "gate_passed":expected.as_ref().is_none_or(|s| *s == digest),"visual_passed":null}),
-    )
+        "triangles":triangles,"mesh_parts":mesh_parts,"expected_sha256":expected,
+        "gate_passed":expected.as_ref().is_none_or(|s| *s == digest),"visual_passed":null});
+    if let Some(graph) = graph {
+        result["structure"] = json!({"nodes":root.nodes.len(),"meshes":root.meshes.len(),
+            "mesh_instances":graph.placements.iter().map(Vec::len).sum::<usize>(),
+            "stored_primitives":stored,
+            "stored_triangles":stored_triangles});
+    }
+    Ok(result)
 }
 
 pub(super) fn check_bytes(xml: &[u8], expected: Option<String>) -> Result<Value> {

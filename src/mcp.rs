@@ -117,6 +117,7 @@ fn tools() -> Value {
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
                 "properties":{"input":{"type":"string","description":"Relative GLB file or folder, or the saved frame of a trusted .blend"},
                     "format":fit::format_schema(ops::OPTIMIZE_FORMAT),
+                    "preserve_structure":fit::structure_schema(),
                     "combined":{"type":"string","description":"Optional relative JSON path to shared limits and weights for a folder."},
                     "compact_reply":{"type":"boolean","description":"With out on a folder, return short asset rows and save the detailed result at delivery.report on success."},
                     "out":{"type":"string","description":"New relative folder for verified outputs and handoff.json. Incompatible with fast."},
@@ -131,6 +132,7 @@ fn tools() -> Value {
                 schema["properties"]["input"]["description"]=json!("Relative path to a trusted .blend under the server root");
                 if let Some(fields)=schema["properties"].as_object_mut(){
                     fields.remove("adaptive");
+                    fields.remove("preserve_structure");
                     fields.remove("bake_normals");
                     fields.remove("multi_angle");
                     fields.remove("probe_recovery");
@@ -229,10 +231,11 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                             | "plan"
                             | "reference"
                             | "probe_recovery"
+                            | "preserve_structure"
                             | "fast"
                             | "multi_angle"
                     )),
-                "expected input, optional profile or target, format, out, compact_reply, combined, plan, fast, probe_recovery, multi_angle and reference"
+                "expected input, optional profile or target, format, preserve_structure, out, compact_reply, combined, plan, fast, probe_recovery, multi_angle and reference"
             );
             let input = Path::new(
                 args.get("input")
