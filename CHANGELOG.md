@@ -1,8 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.2.2-alpha (unreleased)
 
-- `optimize` now prefers static GLB across targets, profiles, JSON, MCP and folders. Pin `--format module` or `"format":"module"` for scripts that read `selected.module`. Low-level `fit` still defaults to modules. See [migration guidance](docs/agents.md#first-conversion) for budget defaults and fallback reporting.
+### Upgrading from 0.2.1
+
+- **Check scripts that read `selected.module`.** The single-file CLI already preferred static GLB. Now `optimize` also chooses per asset for explicit targets, profiles, folders, JSON Lines and MCP. To keep module output, pass `--format module` or `"format":"module"`. Low-level `fit` still defaults to modules.
+- Without a target or profile, `optimize` uses the project's `standard` budget or built-in mobile limits when `brc.json` is absent. Pin `--target roblox-mobile` to enforce the 6,000-triangle ceiling. Run `brc profiles --json` to check your policy. Use a regular file and keep every profile within 16–16,000 triangles.
+- For a GLB, run `brc verify "PATH" --sha256 "DIGEST" --json` with `result.selected.glb` and `result.selected.glb_sha256`. For a module, check `result.format_reason` on fallback and run `brc verify "PATH" --json` with `result.selected.module`. A failed budget or visual check still blocks delivery.
+- Studio's 3D Importer can create cloud assets even with **Upload to Roblox** unchecked. For a [local preview](docs/local-preview.md), request a module and run `brc preview "PATH" --json` after verification.
+
+### New workflows
+
+- [Deliver a folder](docs/project.md#deliver-a-folder-for-studio) with `brc optimize Props --out Import1 --json`. Require exit 0 and `result.status` of `ready`, then run `brc handoff Import1/handoff.json --json`. Add `--compact-reply` to the build for a short receipt. Add `--against` to the handoff check to compare revisions.
+- Keep pivots, hierarchy and shared meshes in a single static GLB with [`--format glb --preserve-structure`](docs/glb-structure.md). Each placement counts against the limits. Verify the imported pivots and scale separately.
+- Check `result.diagnosis` for [failed optimizations](docs/optimize-failures.md). Single-file CLI builds also save a [local comparison report](docs/asset-report.md), including on exit 1. Review paths and images before sharing it.
 
 ## 0.2.1-alpha
 

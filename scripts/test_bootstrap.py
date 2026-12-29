@@ -216,6 +216,8 @@ fi
 
     installed = run()
     assert b"optimize prop.glb --json" in installed and b"result.selected.glb" in installed
+    assert b"verify PATH --sha256 DIGEST --json" in installed and b"result.selected.glb_sha256" in installed
+    assert b"result.selected.module" in installed and b"verify PATH --json" in installed
     first_conversion(work, launcher, env)
     original = launcher.read_bytes()
     # A previous installation must survive reactivation for pinned native paths.

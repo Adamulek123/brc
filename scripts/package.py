@@ -134,6 +134,7 @@ def contents():
         name = f"docs/{doc}.md"
         files[name] = ROOT / name
     files["START.md"] = ROOT / "docs/quickstart.md"
+    files["CHANGELOG.md"] = ROOT / "CHANGELOG.md"
     for stem in ("pack-windows", "mobile-windows"):
         name = f"docs/measurements/{stem}.json"
         files[name] = ROOT / name
@@ -143,7 +144,7 @@ def contents():
 def kit_file(name, path, files):
     if not path.is_file() or path.is_symlink() or not path.stat().st_size:
         raise ValueError(f"Missing or invalid kit file: {path}")
-    if name == "START.md" or (name.startswith("docs/") and name.endswith(".md")):
+    if name in ("START.md", "CHANGELOG.md") or (name.startswith("docs/") and name.endswith(".md")):
         return guide(name, path, files)
     return path.read_bytes()
 

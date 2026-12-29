@@ -39,6 +39,8 @@ For an [MCP host](agents.md), use the absolute native executable path the instal
 
 ## Offline installs and updates
 
+Before updating a script, check the [changelog](../CHANGELOG.md). After installation, update any [MCP host](agents.md) that should use the new native executable and restart its BRC process.
+
 For an offline install with the smaller scripts, keep both files from the same kit together.
 
 | Platform | Files | Run in that folder |

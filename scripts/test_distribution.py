@@ -88,6 +88,7 @@ import production_views
     assert "result.asset_report" in (kit / "docs/asset-report.md").read_text(encoding="utf-8")
     for doc in (
         start,
+        kit / "CHANGELOG.md",
         kit / "THIRD_PARTY_NOTICES.md",
         kit / "skills/brc/SKILL.md",
         *kit.glob("docs/*.md"),
@@ -188,6 +189,7 @@ def check_release(directory):
         f"/owner/project/releases/download/{TAG}/{ARCHIVE}' '{kits[ARCHIVE]}'" in body
     )
     assert "unsigned" in body and "install.ps1" in body and "install.sh" not in body
+    assert f"/{TAG}/CHANGELOG.md" in body and "result.selected.glb_sha256" in body
     assert (
         f"irm https://github.com/owner/project/releases/download/{TAG}/get.ps1 | iex"
         in body
