@@ -303,7 +303,7 @@ pub(super) fn optimize_capabilities() -> Value {
             (name, json!({"profile":profile,"fallback":fallback}))
         })
         .collect();
-    json!({"compact_reply":{"requires":"optimize DIR with out","on_success":"delivery.report contains the detailed brief result"},"out":{"path":"new relative directory","requires":"scored optimize","manifest":"delivery.manifest"},"directory":project::capabilities(),"targets":targets,
+    json!({"compact_reply":{"requires":"optimize DIR with out","on_success":"delivery.report contains the detailed result"},"out":{"path":"new relative directory","requires":"scored optimize","manifest":"delivery.manifest"},"directory":project::capabilities(),"targets":targets,
         "format":fit::format_schema(),
         "single_file_cli":{"command":"brc optimize FILE","format":"auto","profile":"standard",
             "fallback":"roblox-mobile","with_target_or_profile":"module"},
@@ -518,7 +518,7 @@ impl Job {
             spec["reference"] = json!(path);
         }
         serde_json::from_value::<fit::Fit>(spec)?.optimize(
-            self.brief || self.compact_reply,
+            self.brief,
             self.fast,
             self.target.as_deref() == Some("roblox-auto"),
         )
