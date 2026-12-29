@@ -157,6 +157,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'session-test'
           New-Item -ItemType File -Force "$env:LOCALAPPDATA/Roblox/Versions/stub/RobloxStudioBeta.exe" | Out-Null
           ./tests/test-session.ps1
+          ./tests/test-studio-owner.ps1
       - name: Test source install and keep its target/dist kit for installer and release checks
         shell: bash
         run: python scripts/test_first_run.py
