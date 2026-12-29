@@ -245,12 +245,22 @@ def check(exe, work):
         assert not (work / "Blocked").exists() and "delivery" not in report
         # A compact success receipt must not make a refusal harder to debug.
         with_degenerate(solid / "Block.GLB")
+        default = dict(brief, combined=cap.name, out="Blocked")
+        remote = call("optimize", 1, **default)["result"]
+        assert "compact_reply" not in remote and "delivery" not in remote
+        selected = remote["assets"][1]["fit"]["selected"]
+        assert selected["issue_counts"]["degenerate"] == 1 and "issues" not in selected
+        diagnosis = remote["diagnosis"]
+        assert diagnosis["scope"] == "combined" and diagnosis["violations"] == ["parts"]
+        assert diagnosis["action"] and not (work / "Blocked").exists()
         for rejected in (
-            run("optimize", assets.name, "--format", "auto", "--out", "Blocked",
+            run("optimize", assets.name, "--out", "Blocked",
                 "--combined", cap.name, "--compact-reply", code=1),
+            run("-", request=dict(op="optimize", **default), code=1),
             ask(worker, dict(op="optimize", compact_reply=True, **capped), 1),
         ):
             assert "compact_reply" not in rejected and "delivery" not in rejected
+            assert rejected["diagnosis"] == diagnosis
             issues = rejected["assets"][1]["fit"]["selected"]["issues"]
             assert any(i["code"] == "degenerate" and i["object"] == "Broken"
                        and i["source_triangle"] == 1 for i in issues)
