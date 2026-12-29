@@ -1,5 +1,6 @@
 """Generate a hinged double door and exercise an independent GLB decoder. No DCC required."""
 
+from collections import Counter
 from copy import deepcopy
 import hashlib
 import json
@@ -82,16 +83,25 @@ def doors():
     return doc, data
 
 
-def decode(doc, data):
-    def read(index):
-        a = doc["accessors"][index]
-        view = doc["bufferViews"][a["bufferView"]]
-        offset = view.get("byteOffset", 0) + a.get("byteOffset", 0)
-        fmt = struct.Struct("<" + {(5123, "SCALAR"): "H", (5126, "VEC3"): "3f"}[
-            a["componentType"], a["type"]])
-        stride = view.get("byteStride", fmt.size)
-        return [fmt.unpack_from(data, offset + stride * i) for i in range(a["count"])]
+def read(doc, data, index):
+    a = doc["accessors"][index]
+    view = doc["bufferViews"][a["bufferView"]]
+    offset = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+    fmt = struct.Struct("<" + {(5123, "SCALAR"): "H", (5126, "VEC3"): "3f"}[
+        a["componentType"], a["type"]])
+    stride = view.get("byteStride", fmt.size)
+    return [fmt.unpack_from(data, offset + stride * i) for i in range(a["count"])]
 
+
+def local_faces(doc, data, prim):
+    positions = read(doc, data, prim["attributes"]["POSITION"])
+    corners = [positions[i] for i, in read(doc, data, prim["indices"])]
+    # Cache optimization may reorder faces or rotate their corners. Keep winding and multiplicity.
+    return Counter(min((a, b, c), (b, c, a), (c, a, b))
+                   for a, b, c in zip(corners[::3], corners[1::3], corners[2::3], strict=True))
+
+
+def decode(doc, data):
     def transform(node, point):
         if "matrix" in node:
             m = node["matrix"]
@@ -118,10 +128,10 @@ def decode(doc, data):
         if "mesh" in node:
             points[index] = []
             for prim in doc["meshes"][node["mesh"]]["primitives"]:
-                positions = read(prim["attributes"]["POSITION"])
-                normals = read(prim["attributes"]["NORMAL"])
+                positions = read(doc, data, prim["attributes"]["POSITION"])
+                normals = read(doc, data, prim["attributes"]["NORMAL"])
                 assert all(n == (0, 0, 1) for n in normals)
-                corners = [positions[i] for i, in read(prim["indices"])]
+                corners = [positions[i] for i, in read(doc, data, prim["indices"])]
                 for a, b, c in zip(corners[::3], corners[1::3], corners[2::3]):
                     assert (b[0]-a[0])*(c[1]-a[1]) > (b[1]-a[1])*(c[0]-a[0])
                 points[index].extend(map(world, corners))
@@ -166,6 +176,9 @@ def check(exe, work):
     out, binary = chunks(payload)
     assert out["scenes"] == doc["scenes"]
     assert [m["name"] for m in out["meshes"]] == ["Brass", "Door panel"]
+    for source_mesh, fitted_mesh in zip(doc["meshes"], out["meshes"], strict=True):
+        for src, dst in zip(source_mesh["primitives"], fitted_mesh["primitives"], strict=True):
+            assert local_faces(doc, raw, src) == local_faces(out, binary, dst)
     assert len(out["nodes"]) == len(doc["nodes"])
     for a, b in zip(out["nodes"], doc["nodes"]):
         assert a.keys() == b.keys()
