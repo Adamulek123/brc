@@ -456,6 +456,10 @@ pub(crate) fn fit_profiles(
             value["reference"] = json!(path);
             value
         } else {
+            crate::asset_report::begin(
+                &dir,
+                held.as_ref().and_then(|c| c.row["evidence"].as_str()),
+            );
             let prepared = if let Some(source) = source {
                 Prepared::Direct(dir, Box::new(source.clone()), Instant::now())
             } else {

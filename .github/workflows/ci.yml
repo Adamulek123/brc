@@ -51,6 +51,7 @@ jobs:
           python scripts/test_project.py target/debug/brc
           python scripts/test_mcp.py target/debug/brc
           python scripts/test_handoff.py target/debug/brc
+          python -B scripts/material_fidelity/test_compiler.py target/debug/brc
           ./target/debug/brc --brief --scores-only --against baselines/preview.json --name ci --json
 
   native:
@@ -98,6 +99,7 @@ jobs:
             python -m pip install --disable-pip-version-check --no-compile numpy pillow
             python scripts/test_generators.py
             python scripts/test_detail_review.py
+            python -B scripts/material_fidelity/test_material_fidelity.py
           ) &
           details=$!
           (

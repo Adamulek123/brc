@@ -208,6 +208,11 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "focus":worker,
         "exits":{"0":"success","1":"failed quality, resource or doctor check","2":"error"}
     });
+    caps["operations"]
+        .as_array_mut()
+        .expect("operation list")
+        .push(json!("profiles"));
+    caps["project"]["list"] = json!({"op":"profiles"});
     caps["doctor"] = json!({"probe_cli":crate::automation::doctor::PROBE_CLI,
         "read_only_default":true,"probe_default":false,"probe_cli_only":true,
         "probe_steps":["generate_glb","optimize_roblox_mobile","verify","cleanup"],

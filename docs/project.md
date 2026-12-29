@@ -65,6 +65,10 @@ For JSON requests use the same `optimize` operation with a directory `input`, op
 
 ## Choose detail
 
+Run `brc profiles --json` in the asset directory to see the available targets and their actual limits. The same read-only request works through the worker (`{"op":"profiles"}`) and MCP (`brc_profiles`). Without `brc.json`, you can use the built-in targets immediately. Run `brc init` before choosing a named profile with `--profile NAME`.
+
+`brc doctor --json` reports missing or invalid settings in `result.project_policy`. This is advisory. The doctor gate covers installation checks. A malformed profile or any triangle limit outside 16 to 16,000 blocks use of the project policy. If a target is missing, check its corresponding profile and triangle ceiling before changing any limits.
+
 For a static GLB with no fixed triangle target, try `brc optimize prop.glb --target roblox-auto --json`. This tries increasing triangle ceilings and stops at the first passing candidate. It checks the lit view and five additional opaque views. Inspect the module in Studio for lost lettering, reflections or thin parts. A passing score can miss those details.
 
 | Target | Project profile | Triangle ceiling | Typical use |

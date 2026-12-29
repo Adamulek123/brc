@@ -122,6 +122,8 @@ pub(super) enum Tool {
     },
     /// Create an editable brc.json policy in this directory.
     Init,
+    /// List project budgets or brc init defaults and the available optimize targets.
+    Profiles,
     /// Fit a GLB, saved Blender frame or directory of static GLBs. Directories share one profile by default.
     #[command(
         after_help = "Read selected.decisions.visual_risks for advisory evidence and suggested checks, including with --fast."
@@ -309,13 +311,17 @@ pub(super) fn optimize_capabilities() -> Value {
         "conflicts":["target","profile"]})
 }
 
-fn init() -> Result<Value> {
-    let path = Path::new("brc.json");
-    let config = json!({"version":1,"profiles":{
+fn initial_policy() -> Value {
+    json!({"version":1,"profiles":{
         "compact":COMPACT,"detailed":DETAILED,"hero":HERO,
         "tight":{"triangles":3000,"texture_bytes":524288,"parts":12,"packet_bytes":1600000},
         "standard":STANDARD
-    }});
+    }})
+}
+
+fn init() -> Result<Value> {
+    let path = Path::new("brc.json");
+    let config = initial_policy();
     let mut file = fs::File::create_new(path)
         .context("cannot create brc.json, existing policies are never replaced")?;
     serde_json::to_writer_pretty(&mut file, &config)?;
@@ -361,6 +367,91 @@ struct Job {
     reference: Option<PathBuf>,
 }
 
+impl Policy {
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = parse(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+            .context("invalid JSON in brc.json")?;
+        ensure!(
+            raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
+                && p.iter()
+                    .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
+            "expected named profiles in brc.json"
+        );
+        let cfg: Self = serde_json::from_value(raw).context("invalid policy in brc.json")?;
+        ensure!(cfg.version == 1, "unsupported brc.json version");
+        for (name, budget) in &cfg.profiles {
+            ensure!(
+                (16..=HERO.triangles).contains(&budget.triangles),
+                "profile {name:?} in brc.json requires triangles in 16..=16000"
+            );
+        }
+        Ok(cfg)
+    }
+
+    fn limits(&self, profile: &str, ceiling: Option<Budget>) -> Result<Budget> {
+        let &limits = self.profiles.get(profile).with_context(|| {
+            format!("unknown profile {profile:?} in brc.json. Run brc profiles --json to list available profiles")
+        })?;
+        if let Some(ceiling) = ceiling {
+            ensure!(
+                limits.triangles <= ceiling.triangles,
+                "profile {profile} exceeds this target's {} triangle ceiling, use --profile {profile} explicitly or lower its limit",
+                ceiling.triangles
+            );
+        }
+        Ok(limits)
+    }
+}
+
+fn profile_report(bytes: Option<&[u8]>) -> Result<Value> {
+    let cfg = match bytes {
+        Some(data) => Policy::parse(data)?,
+        None => serde_json::from_value(initial_policy())?,
+    };
+    let mut targets = BTreeMap::new();
+    for target in TARGETS {
+        let (profile, fallback) = target_policy(target)?;
+        if bytes.is_none() {
+            // Auto uses hero limits until a project supplies its own standard.
+            targets.insert(target, json!({"limits":fallback}));
+        } else if let Ok(limits) = cfg.limits(profile, Some(fallback)) {
+            // A missing or over-ceiling project profile blocks just this target.
+            targets.insert(target, json!({"profile":profile,"limits":limits}));
+        }
+    }
+    let mut report = json!({"op":"profiles","version":cfg.version,"profiles":cfg.profiles,"targets":targets,
+        "requires_init_for_profile":bytes.is_none()});
+    if let Some(data) = bytes {
+        report["source"] = json!("brc.json");
+        report["sha256"] = json!(hash(data));
+    } else {
+        report["source"] = json!("builtin");
+        report["next"] = json!(
+            "Run brc init before using --profile NAME or brc estimate. You can use --target without brc.json."
+        );
+    }
+    Ok(report)
+}
+
+pub(super) fn profiles() -> Result<Value> {
+    let path = Path::new("brc.json");
+    if path
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        return profile_report(None);
+    }
+    profile_report(Some(&read_policy(path)?))
+}
+
+fn read_policy(path: &Path) -> Result<Vec<u8>> {
+    ensure!(
+        project::regular(path).context("check brc.json")?.is_file(),
+        "expected a regular brc.json file"
+    );
+    read(path).context("read brc.json")
+}
+
 fn resolve_policy(job: &Job, allow_builtin: bool) -> Result<(Budget, Value)> {
     let path = Path::new("brc.json");
     let preset = job.target.as_deref().map(target_policy).transpose()?;
@@ -391,7 +482,7 @@ fn resolve_policy(job: &Job, allow_builtin: bool) -> Result<(Budget, Value)> {
             Ok(_) => policy["source"] = json!("brc.json"),
         }
     }
-    let bytes = read(path).with_context(|| {
+    let bytes = read_policy(path).with_context(|| {
         if path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
             if job.op == "optimize" && job.profile.is_none() {
                 "No brc.json in this directory. Run from the project directory. For a new project, use --target roblox-mobile for built-in limits or run brc init to define your own"
@@ -402,26 +493,8 @@ fn resolve_policy(job: &Job, allow_builtin: bool) -> Result<(Budget, Value)> {
             "Check that brc.json is a readable policy file"
         }
     })?;
-    let raw = parse(&bytes).context("invalid JSON in brc.json")?;
-    ensure!(
-        raw["profiles"].as_object().is_some_and(|p| !p.is_empty()
-            && p.iter()
-                .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
-        "expected named profiles in brc.json"
-    );
-    let mut cfg: Policy = serde_json::from_value(raw).context("invalid policy in brc.json")?;
-    ensure!(cfg.version == 1, "unsupported brc.json version");
-    let limits = cfg.profiles.remove(profile).with_context(|| {
-        format!("unknown profile {profile:?} in brc.json. Check the names under profiles")
-    })?;
+    let limits = Policy::parse(&bytes)?.limits(profile, preset.map(|(_, ceiling)| ceiling))?;
     policy["sha256"] = json!(hash(&bytes));
-    if let Some((_, ceiling)) = preset {
-        ensure!(
-            limits.triangles <= ceiling.triangles,
-            "profile {profile} exceeds this target's {} triangle ceiling, use --profile {profile} explicitly or lower its limit",
-            ceiling.triangles
-        );
-    }
     Ok((limits, policy))
 }
 
@@ -617,4 +690,47 @@ fn clean(days: u64, apply: Option<String>) -> Result<Value> {
         json!({"days":days,"count":files.len(),"bytes":files.values().map(|x|x.1).sum::<usize>(),
         "directories":files.keys().collect::<Vec<_>>(),"digest":digest,"applied":apply.is_some()}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_switches_from_hero_to_standard_after_init() -> Result<()> {
+        let builtin = profile_report(None)?;
+        let bytes = serde_json::to_vec(&initial_policy())?;
+        let local = profile_report(Some(&bytes))?;
+        assert_eq!(builtin["profiles"], local["profiles"]);
+        assert_eq!(builtin["targets"]["roblox-auto"], json!({"limits":HERO}));
+        assert_eq!(
+            local["targets"]["roblox-auto"],
+            json!({"profile":"standard","limits":STANDARD})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn targets_require_their_project_profile_within_the_ceiling() -> Result<()> {
+        let config = json!({"version":1,"profiles":{"standard":DETAILED,"prop":COMPACT}});
+        let report = profile_report(Some(&serde_json::to_vec(&config)?))?;
+        assert_eq!(report["profiles"], config["profiles"]);
+        assert_eq!(
+            report["targets"],
+            json!({"roblox-auto":{"profile":"standard","limits":DETAILED}})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn listing_rejects_duplicate_names_and_out_of_range_budgets() {
+        let duplicate = br#"{"version":1,"profiles":{"p":{},"p":{}}}"#;
+        let error = profile_report(Some(duplicate)).unwrap_err();
+        assert!(format!("{error:#}").contains("duplicate field p"));
+        for triangles in [15, 16001] {
+            let mut cfg = initial_policy();
+            cfg["profiles"]["tight"]["triangles"] = json!(triangles);
+            assert!(profile_report(Some(cfg.to_string().as_bytes())).is_err());
+        }
+    }
 }

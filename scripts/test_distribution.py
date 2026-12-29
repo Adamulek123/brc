@@ -81,6 +81,8 @@ import production_views
     if os.name == "nt":
         assert "unsigned alpha" in start.read_text(encoding="utf-8")
     assert "](docs/project.md)" in start.read_text(encoding="utf-8")
+    assert "](docs/asset-report.md)" in start.read_text(encoding="utf-8")
+    assert "result.asset_report" in (kit / "docs/asset-report.md").read_text(encoding="utf-8")
     for doc in (
         start,
         kit / "THIRD_PARTY_NOTICES.md",
