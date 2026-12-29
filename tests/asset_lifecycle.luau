@@ -227,6 +227,10 @@ function steps.after()
 	ok, err = pcall(apply, preview(2, "REPLACE"), fault)
 	assert(not ok and cancelled and tostring(err):find("injected late failure", 1, true)
 		and not tostring(err):find("Rollback failed", 1, true), tostring(err))
+	snapshot(1)
+	-- Native cancellation can select the restored visuals. Reselect the
+	-- original hosts just as a user would before a fresh preview.
+	selection:Set(selected)
 	local plan = preview(2, "REPLACE")
 	snapshot(1)
 	apply(plan)
