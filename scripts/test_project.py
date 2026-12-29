@@ -601,10 +601,12 @@ def check(exe, work):
 
 
 if __name__ == "__main__":
+    from test_optimize_diagnosis import check as check_optimize_diagnosis
+
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
     for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory,
-                 check_refusal_reuse, check_mixed_texture_budget):
+                 check_refusal_reuse, check_mixed_texture_budget, check_optimize_diagnosis):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")
