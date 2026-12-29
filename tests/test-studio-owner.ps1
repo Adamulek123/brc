@@ -89,6 +89,16 @@ function Test-Lease {
         if ($broken) { throw 'fixture CIM failure' }
         $rows
     }
+    $editorWindow = [pscustomobject]@{
+        ProcessName='RobloxStudioBeta'; StartTime=$created; SessionId=$sessionId
+        SafeHandle=@{IsInvalid=$false}; HasExited=$false; MainWindowTitle="Benchmark-$id.rbxlx"
+    }
+    $editorWindow | Add-Member ScriptMethod Dispose {}
+    function Get-Process($Id) {
+        if ($Id -eq $PID) { return Microsoft.PowerShell.Management\Get-Process -Id $PID }
+        if ($Id -ne $lease.LaunchPid) { throw 'unexpected process lookup' }
+        if (!$missingEditor) { $editorWindow }
+    }
     # End after one real watcher iteration without sleeping 30 seconds.
     function Start-Sleep([int]$Seconds) {
         if ($Seconds -ne 30) { throw 'unexpected retry' }
@@ -107,19 +117,26 @@ function Test-Lease {
     $broken = $true
     Invoke-Tick
     $broken = $false
+    & {
+        $rows = $rows + (New-Row 2147483609 $lease.LaunchPid)
+        $missingEditor = $true
+        Invoke-Tick
+        try { Invoke-TestSession Stop $id; throw 'adopted under missing editor' }
+        catch { if ($_ -notmatch 'Cannot inspect the registered editor') { throw } }
+        $missingEditor = $false
+        $editorWindow.StartTime = $created.AddMinutes(1)
+        try { Invoke-TestSession Stop $id; throw 'adopted under recycled editor' }
+        catch { if ($_ -notmatch 'editor identity changed') { throw } }
+        $editorWindow.StartTime = $created
+        $after = Get-Content -Raw -LiteralPath $record | ConvertFrom-Json
+        Assert-Test (($after.Observed.Id -join ',') -eq ($saved.Observed.Id -join ',')) 'unverified client adopted'
+    }
     Assert-Test ([IO.File]::GetLastWriteTimeUtc($record) -eq $mtime) 'changed stable or failed sample'
     # A changed editor must block the whole cleanup, including its clients.
-    & {
-        function Get-Process($Id) {
-            if ($Id -eq $PID) { return Microsoft.PowerShell.Management\Get-Process -Id $PID }
-            if ($Id -ne $lease.LaunchPid) { throw 'attempted cleanup under a busy editor' }
-            $window = [pscustomobject]@{MainWindowTitle='Personal work - Roblox Studio'}
-            $window | Add-Member ScriptMethod Dispose {}
-            $window
-        }
-        try { Invoke-TestSession Stop $id; throw 'accepted changed window' }
-        catch { if ($_ -notmatch 'window changed') { throw } }
-    }
+    $editorWindow.MainWindowTitle = 'Personal work - Roblox Studio'
+    try { Invoke-TestSession Stop $id; throw 'accepted changed window' }
+    catch { if ($_ -notmatch 'window changed') { throw } }
+    $editorWindow.MainWindowTitle = "Benchmark-$id.rbxlx"
     Assert-Test (Test-Path -LiteralPath $record) 'busy editor registration lost'
     $launch = $editor.CommandLine
     $editor.CommandLine = $null
@@ -142,6 +159,14 @@ function Test-Lease {
     $saved | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $record
     try { Invoke-TestSession Renew $id; throw 'resurrected stale lease' }
     catch { if ($_ -notmatch 'lease expired') { throw } }
+    & {
+        $attempts = @{ Count=0 }
+        function Start-Sleep { }
+        function Get-CimInstance { $attempts.Count++; throw 'persistent failure' }
+        try { Invoke-TestSession Watch $id; throw 'lost expired registration' }
+        catch { if ($_ -notmatch 'persistent failure') { throw } }
+        Assert-Test ($attempts.Count -eq 3 -and (Test-Path -LiteralPath $record)) 'unbounded or lost retry'
+    }
     # Restore a detached client's original identity and simulate a graceful exit.
     $grandchild.CreationDate = $created.AddSeconds(2)
     $window = [pscustomobject]@{
@@ -152,17 +177,28 @@ function Test-Lease {
     $window | Add-Member ScriptMethod CloseMainWindow { $this.HasExited = $true; return $true }
     $window | Add-Member ScriptMethod WaitForExit { return $this.HasExited }
     & {
+        $probe = @{ Count=0; Retries=0 }
+        function Start-Sleep([int]$Seconds) {
+            $probe.Retries++
+            $stored = Get-Content -Raw -LiteralPath $record | ConvertFrom-Json
+            Assert-Test ($Seconds -eq 30 -and $stored.ExpiresUtc -eq 1) 'lease extended on expiry failure'
+            $lockTest = [IO.File]::Open((Join-Path $root 'session.lock'), 'Open', 'ReadWrite', 'None')
+            $lockTest.Dispose()
+        }
         function Get-Process($Id) {
             if ($Id -eq $PID) { return Microsoft.PowerShell.Management\Get-Process -Id $PID }
             if ($Id -ne $grandchild.ProcessId) { throw 'unexpected target' }
             $window
         }
         function Get-CimInstance {
+            $probe.Count++
+            if ($probe.Count -in 1,3) { throw 'transient discovery failure' }
             if (!$window.HasExited) { $grandchild }
             $unrelated
             $hostChild
         }
         Invoke-TestSession Watch $id
+        Assert-Test ($probe.Retries -eq 2) 'did not retry discovery and final verification'
     }
     Assert-Test $window.HasExited 'graceful exit missed'
     Assert-Test (!(Test-Path -LiteralPath $record)) 'expiry failed'

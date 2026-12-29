@@ -148,24 +148,32 @@ public static class HollowPlaytestDisplay {
             $owned = @(Get-OwnedProcesses $run $processes)
             # Do not adopt new descendants or stop clients under a repurposed editor.
             foreach ($editor in ($owned | Where-Object Name -eq 'RobloxStudioBeta.exe')) {
-                $window = Get-Process -Id $editor.ProcessId -ErrorAction SilentlyContinue
-                if ($window) {
-                    try { Assert-StudioWindow $window $expected } finally { $window.Dispose() }
-                }
+                $window = Get-Process -Id $editor.ProcessId -ErrorAction Stop
+                if (!$window) { throw 'Cannot inspect the registered editor.' }
+                try {
+                    if (!(Test-StudioIdentity $window $editor)) { throw 'Registered editor identity changed.' }
+                    Assert-StudioWindow $window $expected
+                } finally { $window.Dispose() }
             }
             Update-StudioObservations $run $owned $record
         } catch {
-            if (!$watching) { throw }
+            if ($Action -ne 'Watch' -or $expiryRetries -ge 2) { throw }
             Write-Warning "Studio observation failed for $RunId. Retaining last identities and retrying next poll."
+            if (!$watching) { return 'retry-expired' }
         }
-        if ($watching) { return $true }
+        if ($watching) { return 'active' }
         if ($Action -in 'Stop','Reap','Watch') {
             foreach ($process in ($owned | Sort-Object CreationDate -Descending)) {
                 Stop-OwnedStudioProcess $process $expected
             }
             $deadline = (Get-Date).AddSeconds(5)
             do {
-                $live = @(Get-CimInstance Win32_Process -Filter "SessionId = $sessionId AND (Name='RobloxStudioBeta.exe' OR Name='RobloxPlayerBeta.exe')" -ErrorAction Stop)
+                try {
+                    $live = @(Get-CimInstance Win32_Process -Filter "SessionId = $sessionId AND (Name='RobloxStudioBeta.exe' OR Name='RobloxPlayerBeta.exe')" -ErrorAction Stop)
+                } catch {
+                    if ($Action -ne 'Watch' -or $expiryRetries -ge 2) { throw }
+                    return 'retry-expired'
+                }
                 $owned = @(Get-OwnedProcesses $run $live)
                 if ($owned.Count) { Start-Sleep -Milliseconds 200 }
             } while ($owned.Count -and (Get-Date) -lt $deadline)
@@ -197,6 +205,7 @@ if ($placeKind -eq 'ClientProbe' -and $Action -ne 'Start' -and !$RunId) { throw 
 if ($Action -in 'Stop','Watch','Renew' -and !$RunId) { throw 'An exact RunId is required.' }
 [void][IO.Directory]::CreateDirectory($root)
 # All worktrees share the same lock. Windows releases the file handle on process exit.
+$expiryRetries = 0
 do {
     $deadline = [datetime]::UtcNow.AddSeconds(90)
     while ($true) {
@@ -213,5 +222,6 @@ do {
         $active = Invoke-SessionAction
     } finally { $lock.Dispose() }
     if (!$active) { break }
+    if ($active -eq 'retry-expired') { $expiryRetries++ }
     Start-Sleep -Seconds 30
 } while ($true)

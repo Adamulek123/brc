@@ -70,17 +70,21 @@ function Assert-StudioWindow($current, $expected) {
     }
 }
 
+function Test-StudioIdentity($current, $process) {
+    # Pin the handle before comparing CIM's microseconds to the OS's 100 ns ticks.
+    $handle = $current.SafeHandle
+    if (!$handle -or $handle.IsInvalid -or $current.HasExited) { return $false }
+    $difference = $current.StartTime.ToUniversalTime().Ticks - $process.CreationDate.ToUniversalTime().Ticks
+    return [math]::Abs($difference) -lt 10 -and "$($current.ProcessName).exe" -eq $process.Name -and
+        $current.SessionId -eq $sessionId -and $process.Name -in $processNames
+}
+
 function Stop-OwnedStudioProcess($process, $expected) {
     $id = [int]$process.ProcessId
     $current = Get-Process -Id $id -ErrorAction SilentlyContinue
     if (!$current) { return }
     try {
-        # Pin the handle before comparing CIM's microseconds to the OS's 100 ns ticks.
-        $handle = $current.SafeHandle
-        if ($handle.IsInvalid -or $current.HasExited) { return }
-        $difference = $current.StartTime.ToUniversalTime().Ticks - $process.CreationDate.ToUniversalTime().Ticks
-        if ([math]::Abs($difference) -ge 10 -or "$($current.ProcessName).exe" -ne $process.Name -or
-            $current.SessionId -ne $sessionId -or $process.Name -notin $processNames) { return }
+        if (!(Test-StudioIdentity $current $process)) { return }
         $editor = $process.Name -eq 'RobloxStudioBeta.exe'
         if ($editor) { Assert-StudioWindow $current $expected }
         if ($current.MainWindowHandle -ne [IntPtr]::Zero -and $current.CloseMainWindow()) {
