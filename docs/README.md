@@ -14,10 +14,12 @@ Run `brc optimize prop.glb --json` from your asset project. For a static prop, i
 | Check a static GLB | [Five angles](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |
 | Add motion or lighting | [Scenes](scenes.md) · [Relighting](relighting.md) · [Cloth](fabrics.md) · [Effects](effects.md) · [Rigid wind sign](wind-sign.md) |
 | Understand a failure | [Optimize failures](optimize-failures.md) · [Diagnostics](automation.md) · [Packet limits](project.md#packet-limits) |
-| Check or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) |
+| Check or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) · [Sync existing Studio templates](../studio/Sync/README.md) |
 | Check animation timing or compare placements | [Timeline](scenes.md) · [Pack revisions](pack.md#preview-a-revision) |
 
 ## When a model looks wrong
+
+Open the [automatic comparison report](asset-report.md) to see the scored views, costs and warnings for a single-file optimization.
 
 Check the source and build from the same camera. Look at the underside, lettering, chain links and transparent surfaces. If you used `--fast`, rerun without it first. The default optimizer checks one lit view against a compiler-generated control. For static GLBs use the [independent verifier](verify-asset.md) or [compare several fits](quality-search.md) before approving a difficult model.
 
@@ -28,6 +30,7 @@ To find missing wires, blurred labels or color changes that whole-view averages 
 | Question | Evidence |
 | --- | --- |
 | Did a sampled frame regress? | [Preview suite and Windows timings](preview-benchmarks.md) · [Studio capture](studio.md) |
+| How well do glass, alpha and emission survive? | [Offline material benchmark and measured limitations](../scripts/material_fidelity/README.md) |
 | Which budget caused a refusal? | [Four textured models](mobile-benchmark.md) · [200 models at three budgets](mobile-matrix.md) |
 | Did a dense model lose detail? | [24-scene benchmark](production.md) · [Results and misses](production-results.md) · [Visual comparisons](gallery/README.md) |
 | Which props failed the mobile checks? | [30-model lighting and close-up screen](release-readiness.md#mobile-visual-reliability-on-windows) · [Separate 30-prop first-use set](production-props.md) |
