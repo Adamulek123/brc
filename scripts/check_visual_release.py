@@ -6,7 +6,7 @@ import math
 import re
 from pathlib import Path
 
-from mobile_suite import ROOT, require, sha
+from mobile_suite import LEGACY_MOBILE, MODULE_MOBILE, ROOT, require, sha
 from production_suite import resource_limits
 from quality_fit import STANDARD, score
 
@@ -100,7 +100,9 @@ def check(report, *, require_repairs=True):
     )
     pin = json.loads(PIN.read_bytes())
     require(
-        pin["manifests"] == report["manifests"] and pin["options"] == report["options"],
+        pin["manifests"] == report["manifests"]
+        and pin["options"] == LEGACY_MOBILE
+        and report["options"] in (LEGACY_MOBILE, MODULE_MOBILE),
         "unreviewed corpus or policy",
     )
     failures = {}

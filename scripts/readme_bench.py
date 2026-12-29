@@ -10,7 +10,7 @@ from pathlib import Path
 
 from bench import process_memory
 from mobile_compare import BLENDER, PACK, ROOT, install_pack, reducer_command
-from mobile_suite import packet_cost, require, sha
+from mobile_suite import MODULE_MOBILE, packet_cost, require, sha
 from production_suite import verify_geometry
 from quality_fit import render_job
 
@@ -35,7 +35,7 @@ def build(exe, work, case, method):
     path = source if direct else work / "reduced.glb"
     if not direct:
         prep = reducer_command(method, source, path, count, target=6000)
-    cmd = [exe, "optimize", path, "--target", "roblox-mobile", "--brief", "--json"]
+    cmd = [exe, "optimize", path, *MODULE_MOBILE]
     if method == "fast":
         cmd.append("--fast")
     with (work / "preprocess.log").open("wb") as log:

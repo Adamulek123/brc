@@ -268,7 +268,10 @@ impl Layers {
         let distance = number(volume, "attenuationDistance", f32::INFINITY, f32::MAX)?;
         ensure!(distance > 0., "invalid attenuationDistance");
         let ior = number(ext("KHR_materials_ior"), "ior", 1.5, f32::MAX)?;
-        ensure!(ior == 0. || ior >= 1., "invalid refractive index");
+        ensure!(
+            crate::automation::glb::valid_ior(ior),
+            "invalid refractive index"
+        );
         let cutoff = m.alpha_cutoff().unwrap_or(0.5);
         let emits = m.emissive_factor().iter().any(|&v| v > 0.);
         ensure!(

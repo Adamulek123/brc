@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `optimize` now prefers static GLB across targets, profiles, JSON, MCP and folders. Pin `--format module` or `"format":"module"` for scripts that read `selected.module`. Low-level `fit` still defaults to modules. See [migration guidance](docs/agents.md#first-conversion) for budget defaults and fallback reporting.
+
 ## 0.2.1-alpha
 
 - Run `brc optimize prop.glb` or `brc optimize prop.blend` to [choose the output automatically](docs/fit-glb.md#export-a-static-glb). BRC prefers a Studio-ready GLB for opaque static props. When a feature requires a module, `result.format_reason` explains the choice. A Blender fit captures the saved frame.

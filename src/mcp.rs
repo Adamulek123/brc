@@ -36,7 +36,7 @@ const TOOLS: &[(&str, &str, bool)] = &[
     ),
     (
         "optimize",
-        "Optimize a prop or a folder of GLBs with shared limits. Use format=auto for Studio, plan=true to check inputs, out for verified delivery. Read decision.status and per-asset advisories.",
+        "Optimize a prop or folder under shared limits. Auto prefers GLB per model and reports format_reason on module fallback. Use plan=true to check inputs, out for verified delivery. Read decision.status and per-asset advisories.",
         false,
     ),
     (
@@ -115,14 +115,14 @@ fn tools() -> Value {
         let mut schema=match op{
             "fit"=>fit::schema(true),
             "optimize"=>json!({"type":"object","additionalProperties":false,"required":["input"],
-                "properties":{"input":{"type":"string","description":"Relative GLB file or folder, or a trusted .blend for format glb or auto"},
-                    "format":fit::format_schema(),
+                "properties":{"input":{"type":"string","description":"Relative GLB file or folder, or the saved frame of a trusted .blend"},
+                    "format":fit::format_schema(ops::OPTIMIZE_FORMAT),
                     "preserve_structure":fit::structure_schema(),
                     "combined":{"type":"string","description":"Optional relative JSON path to shared limits and weights for a folder."},
                     "compact_reply":{"type":"boolean","description":"With out on a folder, return short asset rows and save the detailed result at delivery.report on success."},
                     "out":{"type":"string","description":"New relative folder for verified outputs and handoff.json. Incompatible with fast."},
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
-                    "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
+                    "target":{"type":"string","enum":ops::TARGETS,"description":"Without a target or profile, use project standard or built-in mobile limits. roblox-auto tries increasing triangle ceilings and requires visual scoring. Conflicts with profile."},
                     "probe_recovery":{"type":"boolean","description":"Measure up to eight alternatives after rejection without publishing a module."},
                     "fast":{"type":"boolean","description":"Draft without visual scoring. Keeps all resource limits. Conflicts with reference and multi_angle."},
                     "multi_angle":{"type":"boolean","description":"Require five extra opaque source views. Conflicts with fast and reference."},
@@ -242,10 +242,7 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                     .and_then(Value::as_str)
                     .context("missing input")?,
             );
-            let blend = matches!(
-                args.get("format").and_then(Value::as_str),
-                Some("glb" | "auto")
-            ) && input
+            let blend = input
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("blend"));
             let folder = !input.as_os_str().is_empty()
@@ -288,9 +285,6 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
             }
             let mut request = Value::Object(args.clone());
             request["op"] = json!("optimize");
-            if !args.contains_key("profile") && !args.contains_key("target") {
-                request["target"] = json!("roblox-mobile");
-            }
             request["brief"] = json!(true);
             ops::run(&request)
         }

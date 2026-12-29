@@ -11,10 +11,11 @@ Run BRC from the asset project with trusted inputs. Honor the user's caps and lo
 | Request | Action |
 |---|---|
 | Fit a static GLB or saved Blender frame | `brc optimize prop.glb --json` prefers a GLB. Report `result.format_reason` when it falls back to a module. |
-| Fit under explicit mobile limits | `brc optimize prop.glb --target roblox-mobile --json` defaults to a module. Add `--format auto` to prefer GLB. |
+| Fit under explicit mobile limits | `brc optimize prop.glb --target roblox-mobile --json` prefers GLB. Pin `--format module` for module preview or `--format glb` for a required native import. |
 | Select detail when no mobile cap was requested | `brc optimize prop.glb --target roblox-auto --json` checks increasing [triangle ceilings](docs/project.md#choose-detail) up to 16,000, bounded by the project standard |
 | Import one opaque prop without a runtime script | Add [`--format glb`](docs/fit-glb.md#export-a-static-glb). Verify `result.selected.glb` using `--sha256` with `selected.glb_sha256`. |
-| Prepare a [folder of props](docs/project.md#deliver-a-folder-for-studio) | `brc optimize DIR --format auto --out Import1 --json` chooses per prop. Check `result.status` and run `brc handoff Import1/handoff.json --json`. |
+| Preview locally without uploads | Use `--format module` and [`brc preview "PATH" --json`](docs/runtime.md#preview-a-module) on the selected module. Skip Studio’s 3D Importer. It can create cloud assets even with **Upload to Roblox** unchecked. |
+| Prepare a [folder of props](docs/project.md#deliver-a-folder-for-studio) | `brc optimize DIR --out Import1 --json` chooses per prop. Check `result.status` and run `brc handoff Import1/handoff.json --json`. |
 | Named project budget | Replace the target with `--profile NAME` |
 | Explicit limits | Use [fit](docs/fit-glb.md) with the actual triangle, part, decoded texture and packet caps |
 | Quick draft | Add `--fast` only when an unchecked draft is wanted. Keep every cap. |

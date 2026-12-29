@@ -16,7 +16,7 @@ Read `review-01/report.json` and inspect all five PNG strips at native size. Eac
 
 Use Python 3.11+ and Blender 4.5 on PATH, set `BLENDER` to an absolute executable path, or pass `--blender /path/to/blender`. Run from the repository root with trusted files. Python uses only its standard library outside Blender. The checkout needs a writable `.local` for temporary files. No running Studio, compiler executable or network connection is needed.
 
-For a successful native GLB fit, take the module path directly from `result.selected.module`. Substitute the actual paths in this example.
+For this module comparison, run `optimize` with `--format module` and take the path from `result.selected.module`. Substitute the actual paths in this example.
 
 ```sh
 python -B scripts/verify_asset.py model.glb runs/fit-example/Scene.rbxmx --manifest runs/fit-example/manifest.json --output review-01
