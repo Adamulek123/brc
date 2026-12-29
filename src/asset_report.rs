@@ -11,24 +11,47 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) fn optimize(fit: impl FnOnce() -> Result<Value>) -> Result<Value> {
-    let (result, captures) = observe(fit);
-    // In particular, never create runs/ for a policy or input error.
-    let result = result?;
-    let mut reply = json!({"exit":crate::quality_exit(&result)});
-    reply["result"] = result;
-    let published = captures.publish(&reply);
-    Ok(attach(reply["result"].take(), published))
-}
+/// Remember only a path created by this invocation, never one read from a reply.
+#[derive(Default)]
+pub(crate) struct Pending(Option<PathBuf>);
 
-fn attach(mut result: Value, published: Result<PathBuf>) -> Value {
-    match published {
-        Ok(path) => result["asset_report"] = json!(path),
-        Err(e) => {
-            let _ = writeln!(io::stderr().lock(), "Could not save asset report: {e:#}");
+impl Pending {
+    pub(crate) fn optimize(&mut self, fit: impl FnOnce() -> Result<Value>) -> Result<Value> {
+        let (result, captures) = observe(fit);
+        // In particular, never create runs/ for a policy or input error.
+        let result = result?;
+        let mut reply = json!({"exit":crate::quality_exit(&result)});
+        reply["result"] = result;
+        let published = captures.publish(&reply);
+        Ok(self.attach(reply["result"].take(), published))
+    }
+
+    fn attach(&mut self, mut result: Value, published: Result<PathBuf>) -> Value {
+        match published {
+            Ok(path) => {
+                result["asset_report"] = json!(path);
+                self.0 = Some(path);
+            }
+            Err(e) => {
+                let _ = writeln!(io::stderr().lock(), "Could not save asset report: {e:#}");
+            }
+        }
+        result
+    }
+
+    pub(crate) fn discard(self) {
+        if let Some(path) = self.0 {
+            if let Err(e) = std::fs::remove_file(&path) {
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "Could not remove {}: {e}",
+                    path.display()
+                );
+            } else if let Some(dir) = path.parent() {
+                let _ = std::fs::remove_dir(dir);
+            }
         }
     }
-    result
 }
 
 #[derive(Default)]
@@ -144,9 +167,21 @@ fn subject(reply: &Value) -> (Option<usize>, &Value) {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let index = rows
-        .iter()
-        .position(|r| r["metrics"].is_object())
+    // Follow the compiler's cited failure even if we only retained pixels
+    // for a different trial. A single recovery check is also unambiguous.
+    let cited = |check: &Value| {
+        usize::try_from(check["candidate"].as_u64()?)
+            .ok()
+            .filter(|&i| i < rows.len())
+    };
+    let index = cited(&result["diagnosis"])
+        .or_else(
+            || match result["recovery"]["failures"].as_array()?.as_slice() {
+                [only] => cited(only),
+                _ => None,
+            },
+        )
+        .or_else(|| rows.iter().position(|r| r["metrics"].is_object()))
         .or_else(|| rows.iter().position(|r| r["actual"].is_object()))
         .or_else(|| (!rows.is_empty()).then_some(0));
     (index, index.map_or(&Value::Null, |i| &rows[i]))
@@ -212,14 +247,23 @@ impl Captures {
         #[derive(serde::Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Model<'a> {
-            reply: &'a Value,
+            original: String,
+            limits: std::collections::BTreeMap<&'a str, String>,
             input_bytes: Option<u64>,
             output_bytes: Option<u64>,
             trial: Option<usize>,
             images: Vec<[String; 2]>,
         }
         let model = Model {
-            reply,
+            // JSON.parse rounds u64 caps beyond 2^53. Keep the original text
+            // and decimal limits for browsers without JSON reviver context.
+            original: serde_json::to_string_pretty(reply)?,
+            limits: r["limits"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.as_str(), v.as_u64()?.to_string())))
+                .collect(),
             input_bytes,
             output_bytes,
             trial,

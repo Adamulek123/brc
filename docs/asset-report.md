@@ -15,7 +15,7 @@ Choose a camera in **Before and after** or select its row under **Measured views
 
 **Fit passed** means the requested compiler checks passed. Read the warnings, [verify the selected file](fit-glb.md) and check it in Studio. Inspect lettering, small fittings, glass, the rear and the underside. The report cannot establish the appearance of an imported GLB, the decoded module or the running game.
 
-**No fit** means there is no deliverable. The report shows the first visually scored rejection when available, otherwise the first measured trial or the first rejection. Its candidate index starts at zero and matches the original JSON. The suggested next steps may cite different attempts. Keep every cap and the same scoring method when retrying. A recovery probe never becomes a selected file.
+**No fit** means there is no deliverable. The report follows the candidate cited in the diagnosis, or the sole recovery check if there is no diagnosis. Otherwise it shows the first visually scored rejection, the first measured trial or the first rejection, in that order. Candidate indices start at zero and match the original JSON. If the cited trial lacks scores or matching images, the report says so. Keep every cap and the same scoring method when retrying. A recovery probe never becomes a selected file.
 
 **Exit 2** keeps the original error without generating a report. Plans, directory builds, JSON requests on stdin, JSON Lines and MCP requests also skip report generation. If the HTML file cannot be saved, BRC keeps the original build result and writes a warning to stderr.
 

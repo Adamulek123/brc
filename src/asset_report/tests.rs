@@ -2,7 +2,9 @@ use super::*;
 
 fn decoded(html: &str) -> Value {
     let (_, body) = html.split_once("id=\"data\">").unwrap();
-    serde_json::from_str(body.split_once("</script>").unwrap().0).unwrap()
+    let mut model: Value = serde_json::from_str(body.split_once("</script>").unwrap().0).unwrap();
+    model["reply"] = serde_json::from_str(model["original"].as_str().unwrap()).unwrap();
+    model
 }
 
 fn fixture(dir: &str) -> Value {
@@ -57,6 +59,31 @@ fn preserves_rejected_trial_identity_and_ignores_probes() -> Result<()> {
 }
 
 #[test]
+fn cited_failure_owns_the_costs_and_never_borrows_pixels() -> Result<()> {
+    let (_, captures) = observe(|| {
+        begin(Path::new("other"), None);
+        lit(&vec![[1; 3]; 65536], &vec![[2; 3]; 65536]);
+    });
+    let mut rows = vec![json!({"actual":{"packet_bytes":12000}}); 24];
+    rows[0] = json!({"evidence":"other","metrics":{"iou":0.8}});
+    rows[23] = json!({"actual":{"packet_bytes":8091},"violations":["packet_bytes"]});
+    let mut reply = json!({"exit":1,"result":{"fit":true,"limits":{"packet_bytes":8000},
+        "candidates":rows,"diagnosis":{"scope":"candidate","candidate":23},
+        "recovery":{"failures":[{"candidate":0}]}}});
+    let data = decoded(&captures.html(&reply, None, None)?);
+    assert_eq!(data["trial"], 23);
+    assert_eq!(data["images"], json!([]));
+    assert_eq!(subject(&reply).1["actual"]["packet_bytes"], 8091);
+    reply["result"]["diagnosis"] = Value::Null;
+    reply["result"]["recovery"]["failures"][0]["candidate"] = json!(23);
+    assert_eq!(subject(&reply).0, Some(23));
+    reply["result"]["diagnosis"] = json!({"candidate":24});
+    reply["result"]["recovery"] = Value::Null;
+    assert_eq!(subject(&reply).0, Some(0));
+    Ok(())
+}
+
+#[test]
 fn escaping_and_missing_images_fail_closed() -> Result<()> {
     let bad = "</script><img src=https://example.invalid>\u{2028}雪";
     let reply = json!({"exit":1,"result":{"fit":true,"input":bad}});
@@ -82,10 +109,12 @@ fn escaping_and_missing_images_fail_closed() -> Result<()> {
 fn failed_report_write_preserves_the_result_and_diagnostic() {
     let reply = fixture("dir")["result"].clone();
     assert_eq!(
-        attach(reply.clone(), Err(anyhow::anyhow!("no space"))),
+        Pending::default().attach(reply.clone(), Err(anyhow::anyhow!("no space"))),
         reply
     );
-    let error = optimize(|| anyhow::bail!("bad input")).unwrap_err();
+    let error = Pending::default()
+        .optimize(|| anyhow::bail!("bad input"))
+        .unwrap_err();
     assert_eq!(error.to_string(), "bad input");
 }
 

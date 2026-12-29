@@ -1,9 +1,17 @@
 // Static local report. All strings from the compiler enter the DOM as text nodes.
 "use strict";
-function describe({reply, trial, inputBytes, outputBytes, images}) {
+function parseReport(text) {
+    const model = JSON.parse(text);
+    model.reply = JSON.parse(model.original);
+    return model;
+}
+
+function describe({reply, trial, inputBytes, outputBytes, images, limits}) {
     const {exit, result: r} = reply;
     const picked = exit === 0 ? r.selected : null;
     const row = picked ?? (exit === 1 ? r.candidates?.[trial] : null) ?? {};
+    const diagnosed = exit === 1 && trial != null && trial === r.diagnosis?.candidate;
+    const action = diagnosed && r.diagnosis.action || r.next;
     const file = picked?.glb || picked?.module;
     const draft = r.visual === "disabled";
     const name = r.input?.split(/[\\/]/).pop() || "Asset report";
@@ -19,7 +27,10 @@ function describe({reply, trial, inputBytes, outputBytes, images}) {
         const used = row.actual?.[key], requested = r.limits?.[key];
         const cap = key === "triangles" && r.optimization?.triangle_steps && Number.isFinite(row.budget)
             ? Math.min(requested, row.budget) : requested;
-        return {key, label, used, requested, cap, bytes:key.endsWith("_bytes"),
+        const capText = !Number.isFinite(cap) ? "No cap" :
+            (cap === requested && limits?.[key] != null ? BigInt(limits[key]) : cap).toLocaleString("en-US")
+            + (key.endsWith("_bytes") ? " B" : "");
+        return {key, label, used, requested, cap, capText, bytes:key.endsWith("_bytes"),
             excess:Number.isFinite(used) && Number.isFinite(cap) && used > cap};
     });
 
@@ -66,13 +77,13 @@ function describe({reply, trial, inputBytes, outputBytes, images}) {
         issues.set(key, (issues.get(key) || 0) + 1);
     }
     const bytes = file ? outputBytes ?? picked.glb_bytes : null;
-    return {r, row, picked, file, format, name, status, exit, draft, inputBytes, bytes, trial,
+    return {r, row, picked, file, format, name, status, exit, draft, inputBytes, bytes, trial, diagnosed, action,
         images, costs, views, silhouette, color, focus, notices:[...notices], issues};
 }
 
 function render(model) {
     const {r, row, picked, file, format, name, status, exit, draft, inputBytes, bytes,
-        images, costs, views, silhouette, color, focus, trial, notices, issues} = describe(model);
+        images, costs, views, silhouette, color, focus, trial, diagnosed, action, notices, issues} = describe(model);
     const root = document.getElementById("report");
     const el = (parent, tag, text, cls) => {
         const node = document.createElement(tag);
@@ -100,7 +111,7 @@ function render(model) {
         el(refusal,"strong","No output selected. Keep the original limits and scoring mode.");
         el(refusal,"p",trial == null ? "No measured trial." :
             "Showing rejected candidate [" + trial + "] of " + r.candidates.length +
-            (row.metrics ? " (first scored trial)." : row.actual ? " (first measured trial)." : "."));
+            (diagnosed ? " (cited in the diagnosis)." : "."));
         if (row.violations?.length) el(refusal,"p","Failed checks — " + row.violations.map(pretty).join(", "));
     }
 
@@ -110,7 +121,7 @@ function render(model) {
     el(heading,"h2","Before and after");
     if (!views.length) {
         el(comparison,"p",draft ? "Visual scoring was disabled. Rebuild without --fast before visual review." :
-            "No visual scores were recorded. Inspect the resource checks and diagnostics first.","blank");
+            "No visual scores or images were recorded for this candidate. Inspect its resource checks and diagnostics.","blank");
     } else {
         const select = el(heading,"select");
         select.setAttribute("aria-label","Comparison view");
@@ -124,7 +135,7 @@ function render(model) {
         el(captions,"span",picked ? "Fitted scene" : "Rejected trial");
         const pair = el(stage,"div",null,"pair");
         const left = el(pair,"img"), right = el(pair,"img");
-        const unavailable = el(stage,"p","No matched pixels for this view. The scores below come from the compiler.");
+        const unavailable = el(stage,"p","Images are unavailable for this candidate and view. The scores below come from the compiler.");
         const tools = el(comparison,"div",null,"line tools");
         const button = el(tools,"button","Overlay");
         button.setAttribute("aria-pressed","false");
@@ -211,10 +222,10 @@ function render(model) {
         el(budget,"p",number(before) + " source triangles" + delta,"muted");
     }
     const list = el(budget,"dl");
-    for (const {used,cap,label,requested,bytes,excess} of costs) {
+    for (const {used,cap,capText,label,requested,bytes,excess} of costs) {
         const group = el(list,"div",null,excess ? "cost over" : "cost");
         el(group,"dt",label);
-        const value = amount(used,bytes) + " / " + (Number.isFinite(cap) ? amount(cap,bytes) : "No cap");
+        const value = amount(used,bytes) + " / " + capText;
         el(group,"dd",value);
         if (Number.isFinite(used) && cap > 0) {
             const bar = el(group,"div",null,"track");
@@ -241,7 +252,7 @@ function render(model) {
     }
     const next = el(side,"section");
     el(next,"h2","Next steps");
-    if (exit === 1) el(next,"p",r.next || "Inspect the failed checks, revise the source and retry with the same limits.");
+    if (exit === 1) el(next,"p",action || "Inspect the failed checks, revise the source and retry with the same limits.");
     else if (!file) el(next,"p","No selected path was recorded. Inspect the original result.");
     else {
         if (draft) el(next,"p","Treat this file as an unchecked draft.","watch");
@@ -261,9 +272,9 @@ function render(model) {
     const raw = el(root,"details");
     el(raw,"summary","Original optimize response");
     raw.ontoggle = () => {
-        if (raw.open && !raw.querySelector("pre")) el(raw,"pre",JSON.stringify(model.reply,null,2));
+        if (raw.open && !raw.querySelector("pre")) el(raw,"pre",model.original);
     };
 }
 
-if (typeof document !== "undefined") render(JSON.parse(document.getElementById("data").textContent));
-if (typeof module !== "undefined") module.exports = {describe};
+if (typeof document !== "undefined") render(parseReport(document.getElementById("data").textContent));
+if (typeof module !== "undefined") module.exports = {describe, parseReport};

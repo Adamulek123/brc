@@ -1766,7 +1766,11 @@ fn worker() -> Result<()> {
     Ok(())
 }
 
-fn execute(mut args: Args, json: bool) -> Result<serde_json::Value> {
+fn execute(
+    mut args: Args,
+    json: bool,
+    report: &mut asset_report::Pending,
+) -> Result<serde_json::Value> {
     if args.capabilities {
         return Ok(agent::capabilities(true));
     }
@@ -1779,7 +1783,12 @@ fn execute(mut args: Args, json: bool) -> Result<serde_json::Value> {
         return Ok(serde_json::Value::Null);
     }
     match args.command.take() {
-        Some(Command::Tool(tool)) => return tool.execute(),
+        Some(Command::Tool(tool)) => {
+            if matches!(&tool, ops::Tool::Optimize { input, plan: false, .. } if !input.is_dir()) {
+                return report.optimize(|| tool.execute());
+            }
+            return tool.execute();
+        }
         Some(Command::Fit(fit)) => return fit.run(fit.brief),
         Some(Command::Mcp { root }) => {
             ensure!(!json, "mcp already uses JSON-RPC");
@@ -1822,6 +1831,7 @@ pub fn cli() -> ExitCode {
             true
         });
     let mut print = json;
+    let mut report = asset_report::Pending::default();
     let result = if json && argv.len() == 2 && argv[1] == "-" {
         // Skip the command-line parser entirely for a single wire request.
         use std::io::Read;
@@ -1849,7 +1859,7 @@ pub fn cli() -> ExitCode {
                     || args.batch.is_some()
                     || args.brief
                     || matches!(args.command, Some(Command::Fit(_) | Command::Tool(_)));
-                execute(args, json)
+                execute(args, json, &mut report)
             }
         }
     };
@@ -1870,6 +1880,7 @@ pub fn cli() -> ExitCode {
         if serde_json::to_writer(&mut out, &value).is_err()
             || writeln!(out).and_then(|_| out.flush()).is_err()
         {
+            report.discard();
             return ExitCode::from(2);
         }
     }

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { describe } from "./asset_report/report.js";
+import { describe, parseReport } from "./asset_report/report.js";
 
 function fixture(selected, fields = {}) {
     return {reply:{exit:0,result:{selected,gate_passed:true,resource_passed:true,...fields}}};
@@ -51,10 +51,26 @@ test("rejection never combines trials, promotes probes or fills missing costs", 
         candidates:[trial,{actual:{triangles:1200,packet_bytes:999}}],
         recovery:{trials:[{module:"probe.rbxmx"}]}}}});
     assert.equal(v.costs[0].cap,1500);
+    assert.equal(v.costs[0].capText,"1,500");
     assert.equal(v.costs[0].excess,true);
     assert.equal(v.costs[3].used,null);
     assert.equal(v.file,undefined);
     assert.deepEqual(v.views,[]);
+});
+
+test("the diagnosed fan trial shows its own packet cost and action without a visual claim", () => {
+    const candidates = Array.from({length:24}, () => ({actual:{packet_bytes:12000}}));
+    candidates[0].metrics = {iou:0.8,color:0.02};
+    candidates[23] = {actual:{packet_bytes:8091},violations:["packet_bytes"]};
+    const result = {candidates,limits:{packet_bytes:8000},next:"Other checks",
+        diagnosis:{scope:"candidate",candidate:23,action:"Simplify dense surfaces."}};
+    const view = describe({trial:23,images:[],reply:{exit:1,result}});
+    assert.ok(view.diagnosed);
+    assert.equal(view.action,result.diagnosis.action);
+    assert.equal(view.costs[3].used,8091);
+    assert.equal(view.costs[3].cap,8000);
+    assert.equal(view.views.length,0);
+    assert.equal(view.status,"No fit");
 });
 
 test("draft never presents a visual pass and advisories stay separate", () => {
@@ -113,7 +129,7 @@ test("automatic CLI report with a generated triangle GLB", t => {
         const script = page.match(/<script>(.*)<\/script>/s)[1];
         const hash = createHash("sha256").update(script).digest("base64");
         assert.ok(page.includes("default-src 'none'; script-src 'sha256-" + hash + "'"));
-        const model = JSON.parse(page.match(/id="data">(.+?)<\/script>/s)[1]);
+        const model = parseReport(page.match(/id="data">(.+?)<\/script>/s)[1]);
         const {asset_report, ...original} = result;
         assert.deepEqual(model.reply.result,original);
         for (const [i, pair] of model.images.entries()) {
@@ -148,6 +164,13 @@ test("automatic CLI report with a generated triangle GLB", t => {
             invoke(0,"verify",s.glb||s.module,...(s.glb ? ["--sha256",s.glb_sha256] : []));
         }
     }
+    fs.writeFileSync(path.join(cwd,"brc.json"),
+        '{"version":1,"profiles":{"standard":{"triangles":16,"parts":18446744073709551615,"texture_bytes":65536,"packet_bytes":9007199254740993}}}');
+    const large = readReport(invoke(0,"optimize",input,"--fast"));
+    assert.match(large.original,/"packet_bytes": 9007199254740993\b/);
+    const costs = describe(large).costs;
+    assert.equal(costs[1].capText,"18,446,744,073,709,551,615");
+    assert.equal(costs[3].capText,"9,007,199,254,740,993 B");
     fs.unlinkSync(path.join(cwd,"brc.json"));
     scene.materials = [{pbrMetallicRoughness:{baseColorFactor:[1,0,0,1]}}];
     scene.meshes[0].primitives[0].material = 0;
@@ -166,6 +189,17 @@ test("automatic CLI report with a generated triangle GLB", t => {
     const worker = spawnSync(exe,["--worker"],{cwd,input:job+"\n",encoding:"utf8"});
     assert.equal(worker.status,0);
     assert.equal(JSON.parse(worker.stdout).result.asset_report,undefined);
+    // A read-only stdout handle forces the final write to fail even on Windows.
+    const fd = fs.openSync(path.join(cwd,input),"r");
+    try {
+        for (const options of [["--json"],["--reference",reference]]) {
+            const failed = spawnSync(exe,["optimize",input,...options],{cwd,stdio:["ignore",fd,"pipe"]});
+            assert.equal(failed.status,2,failed.stderr?.toString());
+        }
+    } finally {
+        fs.closeSync(fd);
+    }
+    for (const previous of reports) assert.ok(fs.existsSync(path.join(cwd,previous)));
     assert.equal(fs.readdirSync(path.join(cwd,"runs"),{recursive:true})
         .filter(p=>p.endsWith("asset-report.html")).length,reports.size);
 });
