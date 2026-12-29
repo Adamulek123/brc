@@ -1,0 +1,251 @@
+{
+  "brc_sha256": "a52ed1b91fc3b733ca88e8cf30798fa4efd5c973499930b1355c92ea2e5ff953",
+  "repeats": 2,
+  "backend": "Blender Cycles, decoded module or reimported GLB",
+  "studio_verified": false,
+  "passed": false,
+  "limits": {
+    "min_iou": 0.95,
+    "max_rgb": 0.06,
+    "max_response": 0.08,
+    "max_unlit": 0.04
+  },
+  "routes": {
+    "opaque/glb": {
+      "statuses": [
+        "glb"
+      ],
+      "source_sha256": "1e3dd2e5c0648b7a77b72eb36403be726a4109a6606edf8a14357edc6745540d",
+      "outputs": [
+        "a4cf02cbbaac952b647fd0182fb76d956545514180c6af06dc70b506ccfea6c6"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.0006485597114078701,
+        "light": 0.0006432338268496096,
+        "response": 1.9788005829468602e-06,
+        "unlit": 0.0
+      },
+      "max_repeat_spread": 1.2067644661328814e-09,
+      "failed_views": []
+    },
+    "opaque/auto": {
+      "statuses": [
+        "glb"
+      ],
+      "source_sha256": "1e3dd2e5c0648b7a77b72eb36403be726a4109a6606edf8a14357edc6745540d",
+      "outputs": [
+        "a4cf02cbbaac952b647fd0182fb76d956545514180c6af06dc70b506ccfea6c6"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.0006485597114078701,
+        "light": 0.0006432338268496096,
+        "response": 1.9788005829468602e-06,
+        "unlit": 0.0
+      },
+      "max_repeat_spread": 1.2067644661328814e-09,
+      "failed_views": []
+    },
+    "opaque/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "1e3dd2e5c0648b7a77b72eb36403be726a4109a6606edf8a14357edc6745540d",
+      "outputs": [
+        "c9a96b2f3d8173be62c396658376ff817e4db8a400b5f5724a60ad816ffd4cd8"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.0007299618446268141,
+        "light": 0.0007229321054182947,
+        "response": 1.9784079086093698e-06,
+        "unlit": 0.0
+      },
+      "max_repeat_spread": 7.823928172001615e-10,
+      "failed_views": []
+    },
+    "alpha/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "90ee08338e29602b85e17f892d17f105ff30a09cd55ff57dfc5bc74c9d4879a5",
+      "outputs": []
+    },
+    "alpha/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "90ee08338e29602b85e17f892d17f105ff30a09cd55ff57dfc5bc74c9d4879a5",
+      "outputs": [
+        "6677e46ffed168512681ea4f8443fc874b31130a6c45b28a0d0ff604cbd97608"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.002348122652620077,
+        "light": 0.0017124300356954336,
+        "response": 0.0033733444288372993
+      },
+      "max_repeat_spread": 8.149072527885437e-10,
+      "failed_views": []
+    },
+    "alpha/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "90ee08338e29602b85e17f892d17f105ff30a09cd55ff57dfc5bc74c9d4879a5",
+      "outputs": [
+        "6677e46ffed168512681ea4f8443fc874b31130a6c45b28a0d0ff604cbd97608"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.002348122652620077,
+        "light": 0.0017124300356954336,
+        "response": 0.0033733444288372993
+      },
+      "max_repeat_spread": 8.149072527885437e-10,
+      "failed_views": []
+    },
+    "glow/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "aaf130412e52ac43504b852ab215386b1bedcfeeee55f0e682275edafaded872",
+      "outputs": []
+    },
+    "glow/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "aaf130412e52ac43504b852ab215386b1bedcfeeee55f0e682275edafaded872",
+      "outputs": [
+        "38544d916d1b706c7248d4dd572adcedf9422364a78909238232eceeefeac35c"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.040156520903110504,
+        "light": 0.03949599713087082,
+        "response": 2.0057943856954807e-06,
+        "unlit": 0.04915290325880051
+      },
+      "max_repeat_spread": 4.246885509928688e-09,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    },
+    "glow/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "aaf130412e52ac43504b852ab215386b1bedcfeeee55f0e682275edafaded872",
+      "outputs": [
+        "38544d916d1b706c7248d4dd572adcedf9422364a78909238232eceeefeac35c"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.040156520903110504,
+        "light": 0.03949599713087082,
+        "response": 2.0057943856954807e-06,
+        "unlit": 0.04915290325880051
+      },
+      "max_repeat_spread": 4.246885509928688e-09,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    },
+    "pane/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "688b7b6cdc7fbe0813662f767addfb7e827574c3ac17215eadcc30314ed4b347",
+      "outputs": []
+    },
+    "pane/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "688b7b6cdc7fbe0813662f767addfb7e827574c3ac17215eadcc30314ed4b347",
+      "outputs": [
+        "5796dd85147c65947e70e7fe18ac8b6911fed1051c79759fcee8639ca679515c"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.037272728979587555,
+        "light": 0.017263667657971382,
+        "response": 0.047546081244945526
+      },
+      "max_repeat_spread": 1.862645149230957e-09,
+      "failed_views": []
+    },
+    "pane/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "688b7b6cdc7fbe0813662f767addfb7e827574c3ac17215eadcc30314ed4b347",
+      "outputs": [
+        "5796dd85147c65947e70e7fe18ac8b6911fed1051c79759fcee8639ca679515c"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.037272728979587555,
+        "light": 0.017263667657971382,
+        "response": 0.047546081244945526
+      },
+      "max_repeat_spread": 1.862645149230957e-09,
+      "failed_views": []
+    },
+    "tumbler/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "186aad45110d85434f1f803d57f0332f811c05ebfb665003591794a033c3a7a8",
+      "outputs": []
+    },
+    "tumbler/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "186aad45110d85434f1f803d57f0332f811c05ebfb665003591794a033c3a7a8",
+      "outputs": [
+        "dace63458e1c37cff73bbcaeb0411fc6b8db329f95b988b0e8b498598dd9c871"
+      ],
+      "worst": {
+        "iou": 0.999198503873898,
+        "dark": 0.21176451444625854,
+        "light": 0.2960624694824219,
+        "response": 0.5503702163696289
+      },
+      "max_repeat_spread": 0.0,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    },
+    "tumbler/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "186aad45110d85434f1f803d57f0332f811c05ebfb665003591794a033c3a7a8",
+      "outputs": [
+        "dace63458e1c37cff73bbcaeb0411fc6b8db329f95b988b0e8b498598dd9c871"
+      ],
+      "worst": {
+        "iou": 0.999198503873898,
+        "dark": 0.21176451444625854,
+        "light": 0.2960624694824219,
+        "response": 0.5503702163696289
+      },
+      "max_repeat_spread": 0.0,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    }
+  }
+}

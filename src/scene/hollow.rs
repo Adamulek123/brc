@@ -1,11 +1,16 @@
-//! Conservative shape test for a single clear, round, thin-walled vessel.
-//! The caller owns material eligibility (fully transmissive, neutral, smooth,
-//! opaque mode, only a thickness map) and the dedicated atlas tile check.
+//! Conservative shape test for a single round, thin-walled vessel.
+//! The caller checks material eligibility for clear mapped walls and
+//! uniformly tinted volumes separately. Both require a dedicated tile.
 //! Never classify a material purely from the shape of the object.
 use super::Part;
 use base64::prelude::*;
 use glam::{Mat3, Vec3};
 use std::collections::BTreeMap;
+
+pub(super) enum Wall {
+    Clear(f32),
+    Tinted(u8),
+}
 
 struct Vessel {
     center: Vec3,
@@ -534,7 +539,7 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
     let mut changed = false;
     let mut wall_work = WALL_WORK;
     for (id, tile) in stage.tiles.iter().enumerate() {
-        let Some(throughput) = tile.clear_wall else {
+        let Some(wall) = &tile.wall else {
             continue;
         };
         let [x, y, w] = tile.rect;
@@ -561,6 +566,27 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
             continue;
         };
         let floor = vessel.floor_depth;
+        let throughput = match *wall {
+            Wall::Clear(throughput) => throughput,
+            Wall::Tinted(alpha) => {
+                // A deep solid foot would dominate a uniform coverage change.
+                // Leave geometry, normals, UVs and the reflected color intact.
+                if floor < 0.75 {
+                    continue;
+                }
+                for j in y - 2..y + h + 2 {
+                    for i in x - 2..x + w + 2 {
+                        atlas[(j * size + i) * 10 + 3] = alpha;
+                    }
+                }
+                stage.issues.push(serde_json::json!({
+                    "code":"hollow_glass_proxy","material":tile.name,
+                    "thickness":"uniform","interface_alpha":alpha
+                }));
+                changed = true;
+                continue;
+            }
+        };
         let mut issue = serde_json::json!({"code":"hollow_glass_proxy","material":tile.name,"thickness":"geometry"});
         if floor <= 0.9 {
             if let Some(points) = wall_positions(&vessel, &part.levels[0], &mut wall_work) {
@@ -790,6 +816,38 @@ mod tests {
     }
 
     #[test]
+    fn tinted_wall_changes_only_coverage_of_a_dedicated_deep_cavity() {
+        let mut stage = stage();
+        stage.tiles[0].wall = Some(Wall::Tinted(31));
+        let mut pixels = vec![17; 128 * 128 * 10];
+        let mut try_shape = |inner, floor, open| {
+            let (rows, mut indices) = profile(inner, floor, false);
+            if open {
+                indices.truncate(indices.len() - 3);
+            }
+            let mut part = packed(&rows, indices);
+            let original = part.poses.clone();
+            let changed = apply(&mut stage, std::slice::from_mut(&mut part), &mut pixels);
+            assert_eq!(original, part.poses);
+            assert!(part.uv.iter().all(|&uv| uv == [0., 0.]));
+            changed
+        };
+        assert!(!try_shape(None, FLOOR, false));
+        assert!(!try_shape(Some(0.475), FLOOR, true));
+        assert!(!try_shape(Some(0.475), 0., false));
+        assert!(try_shape(Some(0.475), FLOOR, false));
+        assert_eq!(stage.issues.len(), 1);
+        assert_eq!(stage.issues[0]["interface_alpha"], 31);
+        for (i, p) in pixels.chunks_exact(10).enumerate() {
+            let mut expected = [17; 10];
+            if i % 128 < 64 && i / 128 < 64 {
+                expected[3] = 31;
+            }
+            assert_eq!(p, expected);
+        }
+    }
+
+    #[test]
     fn remap_needs_an_exclusive_tile_and_one_static_user() {
         let (rows, indices) = sweep(Some(0.475));
         let neighbor = stage().tiles.remove(0);
@@ -797,7 +855,7 @@ mod tests {
         let mut parts = vec![packed(&rows, indices.clone()), packed(&rows, indices)];
         let mut pixels = vec![17; 128 * 128 * 10];
         assert!(!apply(&mut stage, &mut parts[..1], &mut pixels));
-        stage.tiles[0].clear_wall = Some(12. / 13.);
+        stage.tiles[0].wall = Some(Wall::Clear(12. / 13.));
         assert!(!apply(&mut stage, &mut parts, &mut pixels));
         stage.tiles.push(neighbor);
         assert!(!apply(&mut stage, &mut parts[..1], &mut pixels));
@@ -843,7 +901,7 @@ mod tests {
         let mut part = packed(&rows, indices);
         let before = BASE64_STANDARD.decode(&part.poses[0]).unwrap();
         let mut stage = stage();
-        stage.tiles[0].clear_wall = Some(12. / 13.);
+        stage.tiles[0].wall = Some(Wall::Clear(12. / 13.));
         let mut pixels = vec![17; 128 * 128 * 10];
         assert!(apply(
             &mut stage,

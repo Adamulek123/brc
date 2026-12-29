@@ -28,6 +28,7 @@ To find missing wires, blurred labels or color changes that whole-view averages 
 | Question | Evidence |
 | --- | --- |
 | Did a sampled frame regress? | [Preview suite and Windows timings](preview-benchmarks.md) · [Studio capture](studio.md) |
+| How well do glass, alpha and emission survive? | [Offline material benchmark and measured limitations](../scripts/material_fidelity/README.md) |
 | Which budget caused a refusal? | [Four textured models](mobile-benchmark.md) · [200 models at three budgets](mobile-matrix.md) |
 | Did a dense model lose detail? | [24-scene benchmark](production.md) · [Results and misses](production-results.md) · [Visual comparisons](gallery/README.md) |
 | Which props failed the mobile checks? | [30-model lighting and close-up screen](release-readiness.md#mobile-visual-reliability-on-windows) · [Separate 30-prop first-use set](production-props.md) |
