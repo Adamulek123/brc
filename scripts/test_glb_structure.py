@@ -190,15 +190,19 @@ def check(exe, work):
         run("optimize", source.name, "--format", fmt, "--preserve-structure", code=2)
     (work / "saved.blend").touch()
     run("optimize", "saved.blend", *flags, "--preserve-structure", "--plan", code=2)
-    run("optimize", ".", "--target", "roblox-mobile", "--preserve-structure", "--plan", code=2)
+    refused = run("optimize", ".", *flags, "--preserve-structure", "--plan", code=2)
+    assert "single .glb" in refused["error"]
 
-    result = run(*opts, "--multi-angle")
+    result = run(*opts, "--multi-angle", "--out", "delivery")
     selected = result["selected"]
     assert selected["visual_passed"] and selected["actual"]["mesh_parts"] == 7
     path = work / selected["glb"]
     payload = path.read_bytes()
     digest = hashlib.sha256(payload).hexdigest()
     assert digest == selected["glb_sha256"]
+    delivered, = (work / "delivery").glob("*.glb")
+    assert delivered.read_bytes() == payload
+    assert list(run("handoff", result["delivery"]["manifest"])["verdicts"].values()) == ["ok"]
     verified = run("verify", selected["glb"], "--sha256", digest)
     assert verified["gate_passed"] and verified["triangles"] == 586 and verified["mesh_parts"] == 7
     assert verified["structure"] == selected["structure"] == dict(
@@ -287,6 +291,11 @@ def check(exe, work):
         reply = rpc("tools/call", {"name": "brc_optimize", "arguments": dict(
             input=source.name, format="glb", preserve_structure=True, fast=True, target="roblox-mobile")})
         assert reply["structuredContent"]["result"]["selected"]["structure"] == verified["structure"]
+        reply = rpc("tools/call", {"name": "brc_optimize", "arguments": dict(
+            input=source.name, format="glb", preserve_structure=True, out="mcp-delivery")})
+        delivered, = (work / "mcp-delivery").glob("*.glb")
+        assert reply["structuredContent"]["result"]["selected"]["structure"] == verified["structure"]
+        assert delivered.read_bytes() == payload
 
     # Reversing child order makes the mirrored copy the simplification source.
     mirrored = deepcopy(doc)

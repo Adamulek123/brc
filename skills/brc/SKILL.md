@@ -11,6 +11,8 @@ GLBs use the native importer. A trusted .blend needs the bundled bridge and Blen
 
 Use `brc optimize prop.glb --json` for a single prop. It prefers a static GLB. Read `result.format_reason` on module fallback. With explicit targets, profiles, fit or JSON and MCP requests, choose `auto` explicitly. Require `--format glb` for a Studio import or `--format module` for module preview. Verify `selected.glb` with `--sha256` and `selected.glb_sha256`. Report `selected.glb_bytes` separately from the packet budget. Inspect the imported scale, pivot and shading in Studio.
 
+For a folder of GLBs, check that `result.optimize.out` is available. Plan `brc optimize assets --format auto --out Import1 --plan --json`. The profile also caps the whole folder unless you supply shared limits with `--combined totals.json`. Remove `--plan` to build. Deliver only on `ready` after `brc handoff Import1/handoff.json --json` passes. On re-export choose a fresh folder and compare with `--against Import1/handoff.json`. Check `delivery.sources` for stable IDs and `delivery.items` for paths. Never deliver individual rows of a blocked project.
+
 ## Choose the budget
 
 Honor user and project limits. Resolve conflicts before building. Run the chosen command with `--plan` first, check `result.limits`, then remove `--plan` to build. Plans write nothing and have no selection.
