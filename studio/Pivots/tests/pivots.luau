@@ -144,16 +144,60 @@ invalid("mismatch", function(n) n[12].CFrame *= CFrame.new(0.02, 0, 0) end)
 invalid("mismatch", function(n) n[12].Size *= 2 end)
 invalid("mismatch", function(n) n[12].MeshSize *= 2 end)
 
-local function badFile(reason, edit)
+local function editedFile(edit)
 	local length = string.unpack("<I4", bytes, 13)
 	local doc = json:JSONDecode(bytes:sub(21, 20 + length))
-	edit(doc)
+	local bin = bytes:sub(29 + length)
+	bin = edit(doc, bin) or bin
 	local header = serde.encode("json", doc)
 	header ..= string.rep(" ", -#header % 4)
-	local chunks = "JSON" .. header .. bytes:sub(21 + length)
-	local mutated = bytes:sub(1, 8) .. string.pack("<I4I4", #chunks + 16, #header) .. chunks
+	local chunks = "JSON" .. header .. string.pack("<I4", #bin) .. "BIN\0" .. bin
+	return bytes:sub(1, 8) .. string.pack("<I4I4", #chunks + 16, #header) .. chunks
+end
+
+-- Repack the door as the exporter's constant-material POSITION/NORMAL layout.
+local plain = editedFile(function(d, bin)
+	d.images, d.textures = nil, nil
+	d.materials[1].pbrMetallicRoughness = {baseColorFactor = {0.5, 0.5, 0.5, 1}}
+	table.remove(d.bufferViews, 1) -- atlas
+	local data, accessors = "", {}
+	for _, view in d.bufferViews do
+		local first = view.byteOffset + 1
+		local block = bin:sub(first, first + view.byteLength - 1)
+		if view.byteStride then
+			assert(view.byteStride == 32)
+			local rows = {}
+			for i = 1, #block, 32 do table.insert(rows, block:sub(i, i + 23)) end
+			block, view.byteStride = table.concat(rows), 24
+		end
+		view.byteOffset, view.byteLength = #data, #block
+		data ..= block
+	end
+	for _, mesh in d.meshes do
+		local prim = mesh.primitives[1]
+		local base = #accessors
+		for _, id in {prim.attributes.POSITION, prim.attributes.NORMAL, prim.indices} do
+			local accessor = d.accessors[id + 1]
+			accessor.bufferView -= 1
+			table.insert(accessors, accessor)
+		end
+		prim.attributes, prim.indices = {POSITION = base, NORMAL = base + 1}, base + 2
+	end
+	d.accessors, d.buffers[1].byteLength = accessors, #data
+	return data
+end)
+local plainPlan = Pivots.preview(Hierarchy.read(plain, json), fixture()[1], filename)
+assert(#plainPlan.parts == 5 and apply(plainPlan, history()) == 7)
+
+local function badFile(reason, edit)
+	local mutated = editedFile(edit)
 	blocked(reason, function() Hierarchy.read(mutated, json) end)
 end
+badFile("position layout", function(d)
+	d.bufferViews[2].byteStride = 24
+	d.bufferViews[2].byteLength = 24 * d.accessors[1].count
+end)
+badFile("embedded", function(d) d.images = false end)
 badFile("translation nodes", function(d) d.nodes[1].scale = {-1, 1, 1} end)
 badFile("translation nodes", function(d) d.nodes[4].rotation = {0, 1, 0, 0} end)
 badFile("translation nodes", function(d) d.nodes[4].matrix = {1} end)

@@ -21,6 +21,8 @@ end
 
 local function readMeshes(doc, data, start)
 	local result, vertices, triangles = {}, 0, 0
+	-- BRC omits the UV pair when a constant material needs no images.
+	local stride = if doc.images then 32 else 24
 	for i, mesh in doc.meshes do
 		assert(#mesh.primitives == 1, "Expected one primitive per mesh")
 		local prim = mesh.primitives[1]
@@ -30,8 +32,8 @@ local function readMeshes(doc, data, start)
 		local idx = index(doc.accessors, prim.indices)
 		local faces = index(doc.bufferViews, idx.bufferView)
 		assert(pos.type == "VEC3" and pos.componentType == 5126 and pos.byteOffset == 0
-			and not pos.sparse and not pos.normalized and view.byteStride == 32
-			and pos.count >= 3 and pos.count % 1 == 0 and view.byteLength == 32 * pos.count, "Unexpected position layout")
+			and not pos.sparse and not pos.normalized and view.byteStride == stride
+			and pos.count >= 3 and pos.count % 1 == 0 and view.byteLength == stride * pos.count, "Unexpected position layout")
 		local width = if idx.componentType == 5123 then 2 else 4
 		assert(idx.type == "SCALAR" and (width == 2 or idx.componentType == 5125)
 			and not idx.sparse and not idx.normalized and not faces.byteStride and (idx.byteOffset or 0) == 0
@@ -52,7 +54,7 @@ local function readMeshes(doc, data, start)
 			assert(v < pos.count, "Invalid vertex index")
 			if seen[v] then continue end
 			seen[v] = true
-			local p = start + view.byteOffset + v * 32
+			local p = start + view.byteOffset + v * stride
 			local point = Vector3.new(buffer.readf32(data, p), buffer.readf32(data, p + 4), buffer.readf32(data, p + 8))
 			assert(point.Magnitude <= 10000, "Invalid vertex")
 			lo = if lo then lo:Min(point) else point
@@ -108,7 +110,8 @@ function Hierarchy.read(bytes, json)
 		and not doc.extensionsUsed and not doc.extensionsRequired and not doc.animations and not doc.skins
 		and #doc.buffers == 1 and not doc.buffers[1].uri and doc.buffers[1].byteLength == #bytes - start
 		and #doc.nodes <= 4096 and #doc.meshes <= 256, "Expected a single-root BRC static hierarchy")
-	for _, image in doc.images do
+	assert(doc.images == nil or (type(doc.images) == "table" and #doc.images > 0), "Expected embedded textures")
+	for _, image in doc.images or {} do
 		assert(not image.uri and image.bufferView ~= nil, "Expected embedded textures")
 	end
 	local meshes = readMeshes(doc, data, start)
