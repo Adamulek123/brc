@@ -431,6 +431,7 @@ pub(crate) fn build_decision(report: &Value) -> Value {
         "review_fine_detail",
         "review_other_angles",
         "review_transparency",
+        "review_emission",
     ] {
         if selected["decisions"][flag] == true {
             advisories.push(flag);
@@ -638,6 +639,11 @@ mod tests {
         assert_eq!(
             build_decision(&report)["advisories"],
             json!(["review_fine_detail", "review_transparency"])
+        );
+        report["selected"]["decisions"] = json!({"review_emission":true});
+        assert_eq!(
+            build_decision(&report)["advisories"],
+            json!(["review_emission"])
         );
     }
 

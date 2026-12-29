@@ -230,7 +230,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
     caps["visual_risks"] = json!({
         "operations":["fit","optimize"],"path":"selected.decisions.visual_risks",
         "mcp_summary":"decision.visual_risks","advisory_only":true,"includes_fast":true,
-        "codes":["material_transparency","small_components","fine_texture_detail"],
+        "codes":["material_transparency","shared_emission_tint","small_components","fine_texture_detail"],
         "fields":["code","evidence","uncertainty","check"]
     });
     caps

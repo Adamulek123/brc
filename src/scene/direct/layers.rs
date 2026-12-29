@@ -170,9 +170,9 @@ impl Layers {
 
     // For a wall with two visible boundaries the product of their straight
     // throughputs should match one traversal of the material. A single alpha
-    // cannot filter RGB independently. Keep the same weakest-channel rule
-    // as optics(), and leave strongly absorbing dyes on the ordinary path.
-    pub(super) fn tinted_wall_alpha(&self, base: Vec3) -> Option<u8> {
+    // cannot filter RGB independently. Preserve mean transmitted energy
+    // across two walls (four interfaces) in a hollow vessel.
+    pub(super) fn tinted_wall(&self, base: Vec3) -> Option<(u8, u8)> {
         if self.mode != AlphaMode::Opaque
             || self.transmission != 1.
             || !self.uniform_volume()
@@ -190,8 +190,16 @@ impl Layers {
         if tint.min_element() < 0.5 {
             return None;
         }
-        let wall = self.slab_throughput * tint.min_element();
-        Some((255. * (1. - wall.sqrt())).round() as u8)
+        let rms = (tint.length_squared() / 3.).sqrt();
+        let alpha = super::byte(1. - (self.slab_throughput * rms).sqrt());
+        // Recover single-interface Fresnel reflectance from slab throughput.
+        // Reserve only this fraction of the covered energy for reflection.
+        // The metal proxy interpolates between a dielectric and a white
+        // mirror before tinting. Solve against quantized alpha.
+        let f0 = (1. - self.slab_throughput) / (1. + self.slab_throughput);
+        let reflected = (f0 * 255. / f32::from(alpha)).min(1.);
+        let metal = super::byte((reflected - f0) / (1. - f0));
+        Some((alpha, metal))
     }
 
     pub(super) fn uniform_volume(&self) -> bool {

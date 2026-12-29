@@ -18,7 +18,8 @@ For static GLBs, `--multi-angle` adds [five source views](fit-glb.md#check-five-
 
 Successful fit and optimize builds include `selected.decisions.visual_risks`, also in brief output and MCP `decision.visual_risks`. Report each `code` with its `evidence`, `uncertainty` and suggested `check`. The list is advisory. An empty list cannot establish visual fidelity. Fast drafts and budget-only fits remain unscored.
 
-- `material_transparency` flags non-opaque texels in referenced material tiles or transmission channels. Check overlaps on light and dark backgrounds.
+- `material_transparency` flags non-opaque texels in referenced material tiles or transmission channels. Check overlaps on light and dark backgrounds. For tinted hollow glass, also inspect the base and rim. Straight alpha cannot filter each background color channel independently.
+- `shared_emission_tint` flags emission channels. The mask controls strength and shares the surface color. Compare the glow with the lights off and the surface with the lights on. The advisory is `review_emission`.
 - `small_components` flags position-welded islands spanning at most 5% of the largest island along their longest bounding-box axis. The basis is GLB source geometry or the first packed pose for Blender and large meshes. Simplification can remove or split islands.
 - `fine_texture_detail` flags protected contrast tiles or narrow, high-contrast features sampled along both axes within GLB base-color UV bounds. Patterns and unused texels can trigger it. Sampling can miss markings. Check any lettering manually.
 
