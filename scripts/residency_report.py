@@ -195,20 +195,25 @@ def summarize(raw, spec):
     if "swap" in events:
         result["swap_ms"] = 1000 * (events["after"] - events["swap"])
     if "adaptive" in events:
-        for key, phases in (
-            ("adaptive", {"first", "settle", "route", "adaptive"}),
-            ("remount", {"warm", "repeatRoute"}),
+        for key, mounting, phases in (
+            ("adaptive", "first", ("settle", "route", "adaptive")),
+            ("remount", "warm", ("repeatRoute",)),
         ):
             previous = "Medium"
             changes = 0
             for frame in raw["frames"]:
-                if frame[0] in phases and frame[12] != "-":
+                # The controller can be absent while the mount itself yields.
+                if frame[0] in phases or (frame[0] == mounting and frame[12] != "-"):
                     require(
                         frame[12] in ("Low", "Medium", "High"),
                         "unknown controller tier",
                     )
                     changes += previous != frame[12]
                     previous = frame[12]
+            require(
+                previous == raw[phases[-1] + "Tier"],
+                "inconsistent final controller tier in " + key,
+            )
             result[key + "_changes"] = changes
             result[key + "_final"] = {"Low": 1, "Medium": 2, "High": 3}[previous]
     return result

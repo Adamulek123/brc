@@ -109,6 +109,23 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stale geometry"):
             summarize(raw, raw["spec"])
 
+    def test_auto_telemetry(self):
+        for phase in ("settle", "route", "adaptive", "repeatRoute"):
+            raw = fixture("Auto")
+            next(r for r in raw["frames"] if r[0] == phase)[12] = "-"
+            with self.assertRaisesRegex(ValueError, "unknown controller tier"):
+                summarize(raw, raw["spec"])
+        for phase in ("adaptive", "repeatRoute"):
+            raw = fixture("Auto")
+            raw[phase + "Tier"] = "Low"
+            with self.assertRaisesRegex(ValueError, "inconsistent final"):
+                summarize(raw, raw["spec"])
+        raw = fixture("Auto")
+        for row in raw["frames"]:
+            if row[0] in ("first", "warm"):
+                row[12] = "-"
+        self.assertEqual(summarize(raw, raw["spec"])["remount_final"], 2)
+
     def test_reject(self):
         for phase, column, value in [
             ("base", 8, 600000),
