@@ -48,8 +48,8 @@ jobs:
           cargo fmt --check
           cargo build --locked --bin brc
           BRC_BIN=target/debug/brc node --test tests/test-*.mjs scripts/test-*.mjs
-          python scripts/test_glb_structure.py target/debug/brc
           python scripts/test_project.py target/debug/brc
+          python scripts/test_glb_structure.py target/debug/brc
           python scripts/test_mcp.py target/debug/brc
           python scripts/test_handoff.py target/debug/brc
           python -B scripts/material_fidelity/test_compiler.py target/debug/brc
