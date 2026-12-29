@@ -113,7 +113,7 @@ def revision(exe, work, rev):
 
 def prepare(args):
     out = args.out.resolve()
-    out.mkdir()
+    out.mkdir(parents=True)
     kit = activate(out / "install", args.sha256, args.archive.resolve())
     save(out / "install.json", kit)
     revisions = [revision(kit["executable"], out / f"v{i}", i) for i in (1, 2)]
