@@ -1,0 +1,69 @@
+// Offline adapter fixtures only. No Studio or process calls.
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const path = require("node:path")
+const session = "a".repeat(32)
+const place = "b".repeat(64)
+const file = "Benchmark-"+session+".rbxlx"
+const options = {session, studio_id:1, run:"example"}
+const response = text=>({content:[{text}]})
+
+async function test() {
+    const state = {Owner:"compiler", RunId:session, Place:file, BuildHash:place, ProcessIds:[123]}
+    const studio = {id:1,mode:"Edit",file,persistedToCloud:false}
+    const commands = []
+    const waits = []
+    const setTimeout = (done, ms)=>{waits.push(ms);done()}
+    let rows = []
+    let output = ""
+    let truncated = false
+    const tools = {
+        exec_command:async ({cmd})=>{
+            commands.push(cmd)
+            const value = cmd.includes(" Status ") ? state :
+                cmd.includes("inputs.json") ? {token:place,place} :
+                cmd.includes("plan.json") ? [{index:0}] : ""
+            return {exit_code:0,output:JSON.stringify(value)}
+        },
+        mcp__Roblox_Studio__list_roblox_studios:async ()=>response(JSON.stringify({studios:[studio]})),
+        mcp__Roblox_Studio__execute_luau:async ({code})=>{
+            if (code.includes("local trial")) return response(output.length+":"+output.slice(0,80000))
+            const chunk = code.match(/ResidencyData\['(\d+)'\]/)
+            if (chunk) {
+                const start = Number(chunk[1])-1
+                return response(truncated ? "" : output.slice(start,start+80000))
+            }
+            return response(code.includes("Lineup:Destroy") ? "18" : "18018")
+        },
+        mcp__Roblox_Studio__screen_capture:async ()=>({content:[{type:"image",mimeType:"image/jpeg",data:"test"}]}),
+        apply_patch:async patch=>{rows.push(patch)}
+    }
+    const adapter = name=>eval(fs.readFileSync(path.join(__dirname,name+".js"),"utf8"))
+    const measure = adapter("residency")
+    for (const n of [10,79990,170000]) {
+        output = JSON.stringify({spec:{index:0},complete:true,data:"x".repeat(n)})
+        assert.equal(await measure(options),1)
+        assert.ok(rows.pop().includes("+"+output+"\n"))
+    }
+    truncated = true
+    await assert.rejects(measure(options),/truncated/)
+    const batch = adapter("residency_batch")
+    const stops = ()=>commands.filter(c=>c.includes(" Stop ")).length
+    const blocks = []
+    const run = measure=>batch({...options,measure})
+    state.Owner = "other"
+    await assert.rejects(run(measure),/unowned/)
+    assert.equal(stops(),0)
+    state.Owner = "compiler"
+    await run(async ({start,end})=>{blocks.push([start,end]);return end-start})
+    assert.deepEqual(blocks,[[0,27],[27,54],[54,81]])
+    assert.deepEqual(waits,[85000,85000])
+    assert.equal(rows.length,4)
+    assert.equal(stops(),1)
+    await assert.rejects(run(measure),/truncated/)
+    assert.equal(stops(),2)
+    studio.persistedToCloud = true
+    await assert.rejects(run(measure),/wrong Studio/)
+    assert.equal(stops(),3)
+}
+test().catch(error=>{console.error(error);process.exitCode=1})

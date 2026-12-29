@@ -1,14 +1,17 @@
 """Generate the test order or validate and summarize complete independent Studio trials."""
 
 import argparse
+import csv
 import hashlib
 import itertools
 import json
 import math
 import re
 from collections import defaultdict
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from statistics import median
+
+from PIL import Image, ImageChops, ImageStat
 
 
 def plan():
@@ -62,13 +65,73 @@ def percentile(values, p):
     return sorted(values)[math.ceil(len(values) * p / 100) - 1]
 
 
-def validate(raw, spec):
+def interval_audit(raw):
+    """Keep long frames from both clocks, including settling and destruction."""
+    phases = {}
+    stalls = []
+    frames = raw["frames"]
+    for phase in raw["events"]:
+        samples = [f for f in frames if f[0] == phase]
+        phases[phase] = {"samples": len(samples)}
+        if not samples:
+            continue
+        for col, clock in [(2, "render"), (3, "wall")]:
+            times = [f[col] for f in samples]
+            phases[phase][clock + "_max_ms"] = max(times)
+            phases[phase][clock + "_over50ms"] = sum(x > 50 for x in times)
+    for i, f in enumerate(frames):
+        if max(f[2], f[3]) > 50:
+            stalls.append(
+                dict(frame=i, phase=f[0], seconds=f[1], render_ms=f[2], wall_ms=f[3])
+            )
+    return {
+        "warmup_ms": raw["sampleMs"] - raw["startMs"],
+        "phases": phases,
+        "stalls": stalls,
+    }
+
+
+def adaptive_periods(raw):
+    """Describe the observation window without crediting mixed detail to one tier."""
+    groups = defaultdict(list)
+    count = raw["spec"]["count"]
+    previous, settling = None, 0
+    for frame in raw["frames"]:
+        if frame[0] != "adaptive":
+            continue
+        tier, cursor = frame[12:14]
+        if cursor <= count:
+            label = "transition"
+            previous = None
+        else:
+            if previous != tier:
+                settling = 5
+            previous = tier
+            label = "settling" if settling else tier
+            settling = max(0, settling - 1)
+        groups[label].append(frame)
+    return {
+        label: {
+            "frames": len(rows),
+            "wall_seconds": sum(r[3] for r in rows) / 1000,
+            "gpu_ms": median(r[11] for r in rows),
+            "triangles": median(r[8] for r in rows),
+            "p95_ms": percentile([r[2] for r in rows], 95),
+        }
+        for label, rows in groups.items()
+    }
+
+
+def validate(raw, spec, graphics="Level10"):
     require(
         raw.get("complete") is True and "failure" not in raw and raw["spec"] == spec,
         "failed or wrong trial",
     )
     require(
-        raw["graphics"] == "Level10" and re.fullmatch(r"[a-f0-9]{32}", raw["session"]),
+        graphics in ("Level10", "Automatic")
+        and raw["graphics"] == graphics
+        and not raw.get("changed")
+        and re.fullmatch(r"[a-f0-9]{32}", raw["session"]),
         "profile",
     )
     require(
@@ -129,7 +192,10 @@ def validate(raw, spec):
             expected = swap_target if phase in ("swap", "after") else mode
             require(row[12] == expected, "wrong fixed tier in " + phase)
         require(
-            index >= order and row[1] > last and min(row[2:5]) > 0,
+            index >= order
+            and row[1] > last
+            and min(row[2:5]) > 0
+            and abs((row[1] - last) * 1000 - row[3]) < 0.1,
             "disordered or empty frame",
         )
         require(
@@ -139,7 +205,24 @@ def validate(raw, spec):
         )
         last, order = row[1], index
         groups[phase].append(row)
-    require(abs((raw["endMs"] - raw["startMs"]) / 1000 - last) < 2, "wrong clock span")
+    require(
+        raw["startMs"] <= raw["sampleMs"] < raw["endMs"]
+        and abs((raw["endMs"] - raw["startMs"]) / 1000 - last) < 2
+        and abs((raw["endMs"] - raw["sampleMs"]) / 1000 - last) < 0.5,
+        "wrong clock span",
+    )
+    require(
+        len(raw["memory"]) == len(raw["frames"])
+        and all(
+            len(sample) == 6
+            and all(
+                type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in sample
+            )
+            and sample[4] > 0
+            for sample in raw["memory"]
+        ),
+        "missing or invalid memory samples",
+    )
     for phase, minimum in {
         "base": 18,
         "templates": 22,
@@ -175,36 +258,57 @@ def validate(raw, spec):
     return groups
 
 
-def summarize(raw, spec):
-    groups = validate(raw, spec)
+def summarize(raw, spec, graphics="Level10"):
+    groups = validate(raw, spec, graphics)
     base = median(r[4] for r in groups["base"])
     events = raw["events"]
     result = {
+        "base_mb": base,
         "build_ms": 1000 * (events["templates"] - events["build"]),
         "first_ms": 1000 * (events["settle"] - events["first"]),
         "remount_ms": 1000 * (events["repeatRoute"] - events["warm"]),
         "peak_delta_mb": max(r[4] for r in raw["frames"]) - base,
+        "route_peak_delta_mb": max(r[4] for r in groups["route"]) - base,
     }
+    result["build_first_ms"] = result["build_ms"] + result["first_ms"]
     for phase in ["templates", "route", "cleanup"]:
         result[phase + "_delta_mb"] = median(r[4] for r in groups[phase][-10:]) - base
-    for phase in ["base", "first", "route", "swap", "adaptive", "repeatRoute"]:
+    for column, name in [(1, "dynamic_texture_mb"), (4, "instances")]:
+        for phase in ("base", "route", "cleanup"):
+            result[phase + "_" + name] = median(
+                sample[column]
+                for frame, sample in zip(raw["frames"], raw["memory"], strict=True)
+                if frame[0] == phase
+            )
+    for phase in ["base", "first", "route", "swap", "warm", "repeatRoute"]:
         if phase not in groups:
             continue
         samples = groups[phase]
         for p in [50, 95, 99, 100]:
             result[f"{phase}_p{p}_ms"] = percentile([r[2] for r in samples], p)
         result[phase + "_triangles"] = median(r[8] for r in samples)
+        result[phase + "_triangles_min"] = min(r[8] for r in samples)
+        result[phase + "_triangles_max"] = max(r[8] for r in samples)
         result[phase + "_gpu_ms"] = median(r[11] for r in samples)
+        result[phase + "_cpu_ms"] = median(r[10] for r in samples)
+        result[phase + "_gpu_p95_ms"] = percentile([r[11] for r in samples], 95)
         result[phase + "_over50ms"] = sum(r[2] > 50 for r in samples)
     if "swap" in events:
         result["swap_ms"] = 1000 * (events["after"] - events["swap"])
     if "adaptive" in events:
+        route = groups["route"]
+        result["route_stable_medium"] = int(
+            all(f[12] == "Medium" and f[13] > spec["count"] for f in route)
+        )
         for key, mounting, phases in (
             ("adaptive", "first", ("settle", "route", "adaptive")),
             ("remount", "warm", ("repeatRoute",)),
         ):
             previous = "Medium"
             changes = 0
+            completed = 0
+            requested_at = None
+            latencies = []
             for frame in raw["frames"]:
                 # The controller can be absent while the mount itself yields.
                 if frame[0] in phases or (frame[0] == mounting and frame[12] != "-"):
@@ -212,18 +316,145 @@ def summarize(raw, spec):
                         frame[12] in ("Low", "Medium", "High"),
                         "unknown controller tier",
                     )
-                    changes += previous != frame[12]
+                    if previous != frame[12]:
+                        changes += 1
+                        requested_at = frame[1]
+                    require(
+                        type(frame[13]) is int and 1 <= frame[13] <= spec["count"] + 1,
+                        "invalid controller cursor",
+                    )
+                    if requested_at is not None and frame[13] > spec["count"]:
+                        completed += 1
+                        latencies.append(1000 * (frame[1] - requested_at))
+                        requested_at = None
                     previous = frame[12]
             require(
                 previous == raw[phases[-1] + "Tier"],
                 "inconsistent final controller tier in " + key,
             )
             result[key + "_changes"] = changes
+            require(requested_at is None, "unfinished controller switch")
+            result[key + "_drained"] = completed
+            if latencies:
+                result[key + "_max_drain_ms"] = max(latencies)
             result[key + "_final"] = {"Low": 1, "Medium": 2, "High": 3}[previous]
+            result[key + "_seconds"] = (
+                events["unmount" if key == "adaptive" else "cleanup"] - events[mounting]
+            )
     return result
 
 
-def report(directory):
+def read_host(directory, session):
+    with (directory / f"host-{session}.csv").open() as source:
+        rows = [{k: int(v) for k, v in r.items()} for r in csv.DictReader(source)]
+    require(
+        rows
+        and len({r["pid"] for r in rows}) == 1
+        and all(
+            r["pid"] > 0 and min(r["privateBytes"], r["workingSetBytes"]) > 0
+            for r in rows
+        )
+        and all(a["utcMs"] < b["utcMs"] for a, b in itertools.pairwise(rows)),
+        "invalid Studio process samples",
+    )
+    return rows
+
+
+def process_cost(raw, host):
+    start = raw["sampleMs"]
+    samples = [r for r in host if start <= r["utcMs"] <= raw["endMs"]]
+    require(
+        samples
+        and samples[0]["utcMs"] - start < 300
+        and raw["endMs"] - samples[-1]["utcMs"] < 300
+        and all(b["utcMs"] - a["utcMs"] < 500 for a, b in itertools.pairwise(samples)),
+        "missing process samples",
+    )
+    require(not any(r["busy"] for r in samples), "busy host")
+    result = {}
+    events = raw["events"]
+    route_end = next(k for k in ("adaptive", "swap", "unmount") if k in events)
+    for col, key in [("privateBytes", "private"), ("workingSetBytes", "working_set")]:
+        for phase, end in [("base", "build"), ("route", route_end), ("cleanup", None)]:
+            values = [
+                r[col]
+                for r in samples
+                if events[phase] <= (r["utcMs"] - start) / 1000
+                < (events[end] if end else math.inf)
+            ]
+            require(values, "no process sample for " + phase)
+            result[f"{phase}_{key}_mib"] = median(values) / 2**20
+            if phase == "route":
+                result[f"route_peak_{key}_mib"] = max(values) / 2**20
+        result[f"peak_{key}_mib"] = max(r[col] for r in samples) / 2**20
+        for phase in ("route", "cleanup"):
+            result[f"{phase}_{key}_delta_mib"] = (
+                result[f"{phase}_{key}_mib"] - result[f"base_{key}_mib"]
+            )
+    total, idle, studio = (
+        samples[-1][k] - samples[0][k] for k in ("totalTicks", "idleTicks", "cpuTicks")
+    )
+    require(total > 0 and 0 <= idle <= total and studio >= 0, "bad host CPU sample")
+    result["other_cpu_pct"] = 100 * (total - idle - studio) / total
+    return result
+
+
+def checkpoints(directory, viewport):
+    width, height = map(int, viewport.split(", "))
+    previous = None
+    hashes = []
+    for i in range(4):
+        paths = list(directory.glob(f"checkpoint{i}.*"))
+        require(len(paths) == 1, "missing or ambiguous checkpoint")
+        path = paths[0]
+        hashes.append(hashlib.sha256(path.read_bytes()).hexdigest())
+        with Image.open(path) as image:
+            w, h = image.size
+            require(
+                w == min(1920, width) and abs(h - height * w / width) <= 1,
+                "wrong capture size",
+            )
+            # Ignore editor widgets at the edge. Alternate front and rear each block.
+            center = image.crop((w // 8, h // 4, 7 * w // 8, 3 * h // 4)).convert("L")
+        require(ImageStat.Stat(center).stddev[0] > 10, "blank checkpoint")
+        if previous is not None:
+            delta = ImageChops.difference(center, previous)
+            require(ImageStat.Stat(delta).mean[0] > 2, "stale checkpoint")
+        previous = center
+    return hashes
+
+
+def drivers(directory):
+    entries = json.loads((directory / "scripts.json").read_bytes())
+    hashes = {}
+    for entry in entries:
+        name = PureWindowsPath(entry["Path"]).name
+        require(
+            re.fullmatch(r"residency(?:_[a-z]+)?\.(?:js|luau|ps1)", name)
+            and name not in hashes,
+            "unexpected driver",
+        )
+        data = (directory / "driver" / name).read_bytes()
+        hashes[name] = hashlib.sha256(data).hexdigest()
+        require(hashes[name] == entry["Hash"].lower(), "driver changed")
+    core = {"residency.js", "residency.luau", "residency_host.ps1"}
+    batch = {"residency_batch.js", "residency_checkpoint.luau"}
+    require(set(hashes) in (core, core | batch), "incomplete driver manifest")
+    return hashes
+
+
+def aggregate(trials):
+    # A missing drain duration means no completed switch. Never impute zero.
+    keys = [k for k in trials[0] if all(k in t for t in trials)]
+    values = {k: [t[k] for t in trials] for k in keys}
+    return {
+        "trials": trials,
+        "range": {k: [min(v), max(v)] for k, v in values.items()},
+        "median": {k: median(v) for k, v in values.items()},
+    }
+
+
+def report(directory, graphics="Level10"):
     inputs = json.loads((directory / "inputs.json").read_bytes())
     require(
         hashlib.sha256((directory / "Benchmark.rbxlx").read_bytes()).hexdigest()
@@ -231,17 +462,20 @@ def report(directory):
         "place changed",
     )
     expected = plan()
+    state = json.loads((directory / "session.json").read_bytes())
     require(
         json.loads((directory / "plan.json").read_bytes()) == expected, "plan changed"
     )
-    sessions, cells = {}, defaultdict(list)
-    profile, previous = None, 0
+    sessions, cells, audits, gaps = {}, defaultdict(list), {}, []
+    profile, previous, host = None, 0, None
     for spec in expected:
         raw = json.loads((directory / "raw" / f"{spec['index']}.json").read_bytes())
         require(
             raw["place"] == inputs["place"] and raw["startMs"] > previous,
             "wrong input or trial order",
         )
+        if spec["index"] and spec["index"] % 27 == 0:
+            gaps.append((raw["startMs"] - previous) / 1000)
         previous = raw["endMs"]
         key = (raw["viewport"], raw["version"], raw["graphics"])
         profile = profile or key
@@ -251,21 +485,38 @@ def report(directory):
             "session changed",
         )
         label = f"{spec['count']}/{spec['distinct']}/{spec['mode']}"
-        cells[label].append(summarize(raw, spec))
+        try:
+            summary = summarize(raw, spec, graphics)
+            if host is None:
+                host = read_host(directory, raw["session"])
+                require(
+                    state["ProcessIds"] == [host[0]["pid"]]
+                    and state["RunId"] == raw["session"]
+                    and state["Place"] == f"Benchmark-{raw['session']}.rbxlx"
+                    and state["Owner"] == "compiler"
+                    and state["BuildHash"].lower() == inputs["place"],
+                    "wrong managed session",
+                )
+            summary.update(process_cost(raw, host))
+        except ValueError as exc:
+            raise ValueError(f"trial {spec['index']} ({label}): {exc}") from exc
+        cells[label].append(summary)
+        audit = interval_audit(raw)
+        if spec["mode"] == "Auto":
+            audit["observation"] = adaptive_periods(raw)
+        audits[spec["index"]] = {"label": label, **audit}
     require(
         len(set(sessions.values())) == 1, "batch trials in one owned Studio session"
     )
     return {
         "profile": profile,
         "sessions": sessions,
+        "checkpoints": checkpoints(directory, profile[0]),
         "inputs": inputs,
-        "cells": {
-            name: {
-                "trials": trials,
-                "median": {k: median(t[k] for t in trials) for k in trials[0]},
-            }
-            for name, trials in cells.items()
-        },
+        "drivers": drivers(directory),
+        "block_gaps_seconds": gaps,
+        "audits": audits,
+        "cells": {name: aggregate(trials) for name, trials in cells.items()},
     }
 
 
@@ -273,9 +524,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--plan", action="store_true")
+    parser.add_argument(
+        "--graphics", choices=["Level10", "Automatic"], default="Level10"
+    )
     args = parser.parse_args()
     if args.plan:
         with (args.directory / "plan.json").open("x") as f:
             json.dump(plan(), f, indent=2)
     else:
-        print(json.dumps(report(args.directory), indent=2))
+        print(json.dumps(report(args.directory, args.graphics), indent=2))

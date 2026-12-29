@@ -41,18 +41,20 @@
             "local result=trial(json:JSONDecode([=["+JSON.stringify(spec)+"]=]))\n"+
             "result.session='"+session+"' result.place='"+place+"'\n"+
             "local raw=json:JSONEncode(result)\n"+
-            "local f=Instance.new('Folder') f.Name='ResidencyData' f.Parent=game.ReplicatedStorage\n"+
-            "for i=1,#raw,80000 do local v=Instance.new('StringValue') v.Name=tostring(i) v.Value=raw:sub(i,i+79999) v.Parent=f end return tostring(#raw)"
+            "if #raw>80000 then local f=Instance.new('Folder') f.Name='ResidencyData' f.Parent=game.ReplicatedStorage\n"+
+            "for i=80001,#raw,80000 do local v=Instance.new('StringValue') v.Name=tostring(i) v.Value=raw:sub(i,i+79999) v.Parent=f end end\n"+
+            "return tostring(#raw)..':'..raw:sub(1,80000)"
         const response = await call(code)
-        const length = Number(response)
+        const separator = response.indexOf(":")
+        const length = Number(response.slice(0,separator))
         if (!Number.isInteger(length) || length<1 || length>2000000) throw Error(response)
-        let raw=""
-        for(let i=1;i<=length;i+=80000) raw+=await call("return game.ReplicatedStorage.ResidencyData['"+i+"'].Value")
+        let raw=response.slice(separator+1)
+        for(let i=80001;i<=length;i+=80000) raw+=await call("return game.ReplicatedStorage.ResidencyData['"+i+"'].Value")
         if(raw.length!==length) throw Error("truncated trial")
         const saved = await tools.apply_patch("*** Begin Patch\n*** Add File: "+path+"\n+"+raw.replaceAll("\n","\n+")+"\n*** End Patch")
         if (saved?.error || typeof saved==="string" && saved.includes("Failed")) throw Error(String(saved))
         const result = JSON.parse(raw)
-        await call("game.ReplicatedStorage.ResidencyData:Destroy() return true")
+        if (length>80000) await call("game.ReplicatedStorage.ResidencyData:Destroy() return true")
         if (!result.complete || result.spec.index!==spec.index) throw Error(result.failure || "incomplete trial")
         if (typeof notify==="function") notify([spec.index,spec.mode,result.frames.length])
     }
