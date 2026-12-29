@@ -111,9 +111,14 @@ def check(exe, root):
         denied = run("optimize", prop, "--fast", code=1)
         d = denied["diagnosis"]
         assert d["actual"][field] > d["requested"][field] == 0
+        assert "Withhold" in d["action"] and d["action"] in denied["next"]
         assert d["actual"]["packet_bytes"] is None and "visual" not in d
         if cap == "parts":
             assert d["actual"]["texture_rgba_bytes"] is None
+    for cap, minimum in [("texture_bytes", 15), ("packet_bytes", 32)]:
+        limits(**{cap: minimum})
+        denied = run("optimize", prop, "--fast", code=1)
+        assert "Withhold" in denied["diagnosis"]["action"]
     limits(parts=1)
     combined, message = plain("models")
     assert combined["summary"]["ready"] == 2
@@ -132,6 +137,7 @@ def check(exe, root):
     assert partial["actual"] is None and partial["rounds"][0]["actual"]["packet_bytes"] > 0
     d = partial["diagnosis"]
     assert d["scope"] == "candidate" and d["requested"]["packet_bytes"] == 0
+    assert "Withhold" in d["action"] and "allocation" in d["action"]
     assert d["actual"] == partial["assets"][d["asset"]]["fit"]["candidates"][d["candidate"]]["actual"]
     (assets / "scene.blend").touch()
     manual = run("optimize", "models", "--plan", code=1)["diagnosis"]
