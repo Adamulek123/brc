@@ -2,12 +2,13 @@
 
 [Install or update](distribution.md) → [Convert a model](quickstart.md) → [Import a GLB](fit-glb.md#export-a-static-glb) or [run a module](runtime.md)
 
-Run `brc optimize prop.glb --json` from your asset project. For a static prop, import `result.selected.glb` once and duplicate it in Studio. If BRC selects a module, check `result.format_reason` and use `result.selected.module`.
+Run `brc optimize prop.glb --json` from your asset project. Verify `result.selected.glb` or check `result.format_reason` and verify `result.selected.module`. For a [local preview](runtime.md#preview-a-module), choose `--format module` and skip Studio’s 3D Importer. Import can create cloud assets even with **Upload to Roblox** unchecked.
 
 ## Choose a workflow
 
 | Goal | Guide |
 | --- | --- |
+| Preview without uploading | [Offline image or local play preview](local-preview.md) |
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
 | Check a static GLB | [Five angles](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |

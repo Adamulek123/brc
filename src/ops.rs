@@ -92,6 +92,9 @@ pub(super) enum Tool {
         sha256: Option<String>,
     },
     /// Verify a scene or pack and create a new local Studio place without opening Studio.
+    #[command(
+        after_help = "For a static GLB, run brc optimize prop.glb --format module --json first. On success, use result.selected.module as INPUT. No Studio import or upload is needed."
+    )]
     Preview {
         input: PathBuf,
         /// New .rbxlx file (defaults to the module with extension replaced).
@@ -133,6 +136,7 @@ pub(super) enum Tool {
         input: PathBuf,
         /// Default: auto prefers a static GLB per model and reports format_reason
         /// on module fallback. Pin glb or module to require that format.
+        /// Use --format module with brc preview for a local place without uploads.
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<fit::Format>,

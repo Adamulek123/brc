@@ -27,9 +27,9 @@ brc doctor --json
 brc optimize prop.glb --json
 ```
 
-**If BRC selects a GLB**, verify the file at `result.selected.glb` with `brc verify "PATH" --json`. [Import it once in Studio](docs/fit-glb.md#export-a-static-glb) and duplicate the model as needed. No BRC script runs in your game.
+**For a local preview**, skip Studio’s 3D Importer. It can create cloud mesh and image assets even with **Upload to Roblox** unchecked. Run `brc optimize prop.glb --format module --json`, then `brc preview "PATH" --json` with `result.selected.module`. BRC verifies the module and writes a [local place](docs/runtime.md#preview-a-module) without opening Studio.
 
-**If BRC selects a [Roblox module](docs/runtime.md)**, check `result.format_reason`. Run `brc preview "PATH" --json` on `result.selected.module`, open the new place and press **F5**.
+**For a native GLB**, verify `result.selected.glb` with `brc verify "PATH" --json`. Only [import in Studio](docs/fit-glb.md#export-a-static-glb) if cloud asset creation is authorized. If BRC selected a module instead, check `result.format_reason` and use the preview command above.
 
 Use `--format glb` or `--format module` if your workflow requires a specific format. For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
 
