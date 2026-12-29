@@ -20,6 +20,10 @@ import mobile_assets
 from compare_glb import VIEW_SLOTS, valid_directions
 from bench_mobile import ROOT, invoke, invoke_ready
 
+# Archived mobile runs predate the explicit module pin. Keep their flags intact.
+LEGACY_MOBILE = ["--target", "roblox-mobile", "--brief", "--json"]
+MODULE_MOBILE = [*LEGACY_MOBILE, "--format", "module"]
+
 MANIFEST = ROOT / "assets/mobile/sources.json"
 SCRATCH = ROOT / ".local/mobile"
 POLICIES = {
@@ -139,6 +143,7 @@ def trial(exe, model, tier, work, module, measure=invoke, automatic=False):
         )
         request = {
             "op": "optimize",
+            "format": "module",
             "input": source,
             "profile": tier,
             "brief": True,

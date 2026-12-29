@@ -19,6 +19,10 @@ const JSON_LIMIT: usize = 8 << 20;
 const VERTEX_LIMIT: usize = 4_000_000;
 const INDEX_LIMIT: usize = 9_000_000;
 
+pub(crate) fn valid_ior(ior: f32) -> bool {
+    ior == 0. || (1.0..=f32::MAX).contains(&ior)
+}
+
 // Keep the importer and preflight on the same material extension list.
 pub(crate) fn known_layer(ext: &str) -> bool {
     matches!(
@@ -532,8 +536,9 @@ fn classify(
         for (idx, &n) in normals.iter().enumerate() {
             if invalid(n) {
                 bad += 1;
-                // Direct import normalizes finite non-unit normals.
-                unusable |= !Vec3::from_array(n).is_finite() || n == [0.; 3];
+                // Direct import normalizes finite normals. Tiny lengths can underflow to zero.
+                let normal = Vec3::from_array(n);
+                unusable |= !normal.is_finite() || normal.length_squared() == 0.;
             }
             if used[idx] && can_edit && !unique.insert(repair::vertex(g, idx, n)) {
                 repeated += 1;

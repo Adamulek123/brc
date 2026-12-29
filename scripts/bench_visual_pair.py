@@ -9,20 +9,12 @@ import time
 from pathlib import Path
 
 from bench_mobile import ROOT, _deadline, _launch, _reap, _sample
-from mobile_suite import packet_cost, require, sha
+from mobile_suite import MODULE_MOBILE, packet_cost, require, sha
 
 
 def convert(exe, job, scratch, *, timeout=600):
     with tempfile.TemporaryDirectory(dir=scratch) as cwd:
-        cmd = [
-            exe,
-            "optimize",
-            job["source"],
-            "--target",
-            "roblox-mobile",
-            "--brief",
-            "--json",
-        ]
+        cmd = [exe, "optimize", job["source"], *MODULE_MOBILE]
         start = time.perf_counter_ns()
         with _launch(cmd, cwd=cwd, stdout=subprocess.PIPE) as proc:
             with _deadline(proc, timeout):

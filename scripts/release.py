@@ -87,9 +87,12 @@ irm {base}/get.ps1 | iex
 ```
 
 Build with `brc optimize prop.glb --json`. Verify the selected file with
-`brc verify PATH --json`. Import `result.selected.glb` once in Studio and
-duplicate it as needed. For `result.selected.module`, run `brc preview PATH --json`
-and press F5 in the new place.
+`brc verify PATH --json`. Importing `result.selected.glb` in Studio can create
+cloud assets even with **Upload to Roblox** unchecked.
+
+For a [local preview](https://github.com/{repo}/blob/{tag}/docs/local-preview.md),
+run `brc optimize prop.glb --format module --json`. Verify `result.selected.module`,
+then run `brc preview PATH --json` with that module path.
 
 For offline use download [brc-setup.ps1]({base}/brc-setup.ps1) and run
 `./brc-setup.ps1`. It includes the kit. To switch back after an update,

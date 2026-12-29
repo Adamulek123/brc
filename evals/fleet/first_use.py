@@ -76,7 +76,7 @@ def handoff(exe, case, folder):
     setup = case / "setup"
     setup.mkdir()
     record = copy_inputs(["Avocado.glb"], setup)
-    command = ["optimize", "Avocado.glb", "--target", "roblox-mobile"]
+    command = ["optimize", "Avocado.glb", "--target", "roblox-mobile", "--format", "module"]
     plan = brc(exe, setup, *command, "--plan")
     save(case / "setup-plan.json", plan)
     if plan["exit"] != 0:

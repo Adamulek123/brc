@@ -42,6 +42,7 @@ def reference(exe, case):
     result = []
     for index, (source, profile) in enumerate(requests):
         args = ["--target", "roblox-mobile"] if name in ("doctor", "install") else ["--profile", profile]
+        args.extend(["--format", "module"])
         receipt = brc(exe, dest, "optimize", source, *args)
         save(dest / f"build-{index}.json", receipt)
         if receipt["exit"] not in (0, 1):
@@ -140,7 +141,8 @@ def replay_directory(exe, case, reports, manifests):
                 or report["policy"]["profile"] != "standard" or report["gate_passed"] is not True):
             continue
         save(dest / "allocation.json", dict(zip(COSTS, TOTAL)) | {"weights": weights})
-        replay = brc(exe, dest, "optimize", "assets", "--profile", "standard", "--combined", "allocation.json")
+        replay = brc(exe, dest, "optimize", "assets", "--profile", "standard",
+                     "--format", "module", "--combined", "allocation.json")
         save(dest / "directory.json", replay)
         if (replay["exit"] or replay["result"]["actual"] != report["actual"]
                 or not within([report["actual"][k] for k in COSTS], TOTAL)):

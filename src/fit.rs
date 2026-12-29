@@ -28,8 +28,8 @@ pub(super) fn structure_schema() -> Value {
     json!({"type":"boolean","default":false,"description":"Preserve nodes, local pivots and linked meshes. Requires a single static GLB and explicit format glb. Uses standard layout without normal transfer."})
 }
 
-pub(super) fn format_schema() -> Value {
-    json!({"type":"string","enum":["module","glb","auto"],"default":"module",
+pub(super) fn format_schema(default: Format) -> Value {
+    json!({"type":"string","enum":["module","glb","auto"],"default":default,
         "description":"auto prefers an opaque static GLB and reports format_reason for a module fallback. glb requires static export. A .blend fit captures only the saved frame."})
 }
 
@@ -142,7 +142,7 @@ pub(super) fn schema(mcp: bool) -> Value {
     "required":["input","triangles","texture_bytes","packet_bytes"],
     "properties":{
         "input":{"type":"string","description":source},
-        "format":format_schema(),
+        "format":format_schema(Format::default()),
         "preserve_structure":structure_schema(),
         "triangles":{"type":"integer","minimum":16,"maximum":6000},
         "texture_bytes":{"type":"integer","minimum":0,"description":"Total decoded RGBA map bytes"},
@@ -360,7 +360,7 @@ impl Fit {
         if self.preserve_structure {
             report["preserve_structure"] = true.into();
         }
-        if format != Format::Module {
+        if format != Format::Module || (self.automatic && self.format.is_some()) {
             report["format"] = json!(format);
         }
         if format == Format::Auto {

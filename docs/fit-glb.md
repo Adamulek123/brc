@@ -4,10 +4,10 @@ For explicit limits on a static GLB, start with the example below when the scori
 
 ## Export a static GLB
 
-For one prop, `brc optimize prop.glb --json` prefers a Studio import. It uses the project’s standard limits or the built-in mobile limits if there is no `brc.json`. A `--plan` reports `format: "auto"` until BRC evaluates the source.
+For one prop, `brc optimize prop.glb --json` prefers a static GLB. It uses the project’s standard limits or the built-in mobile limits if there is no `brc.json`. A `--plan` reports `format: "auto"` until BRC evaluates the source.
 
-- If the build selects `glb`, import the result in Studio. If it selects `module`, read `result.format_reason` and use `result.selected.module`. A Blender fit captures only the saved frame. Use a [frame range](scenes.md) for motion.
-- With a target, a profile or `fit`, add `--format auto` to request the same selection. Those commands and JSON or MCP requests otherwise default to modules. For a [folder of props](project.md#deliver-a-folder-for-studio), use `optimize DIR --format auto` to choose per model.
+- If the build selects `glb`, verify the exported file. If it selects `module`, read `result.format_reason` and use `result.selected.module`. A Blender fit captures only the saved frame. Use a [frame range](scenes.md) for motion.
+- Targets and profiles keep automatic selection across the CLI, JSON and MCP. For a [folder of props](project.md#deliver-a-folder-for-studio), `optimize DIR` chooses per model. The lower-level `fit` command still defaults to a module. Add `--format auto` to opt in.
 - Choose `--format module` for a module preview. To require a GLB under the mobile limits, run the following commands.
 
 ```sh
@@ -15,7 +15,7 @@ brc optimize prop.glb --target roblox-mobile --format glb --json
 brc verify "PATH" --sha256 "DIGEST" --json
 ```
 
-On success take `PATH` and `DIGEST` from `result.selected.glb` and `result.selected.glb_sha256`. Import the verified `Scene.glb` in [Studio’s 3D Importer](https://create.roblox.com/docs/studio/importer), check the scale, pivot, shading and fine detail, then duplicate the imported model for repeated placements. BRC makes no uploads. This route needs no BRC runtime.
+On success take `PATH` and `DIGEST` from `result.selected.glb` and `result.selected.glb_sha256`. BRC writes local files. **Studio’s [3D Importer](https://create.roblox.com/docs/studio/importer) can create cloud mesh and image assets even with Upload to Roblox unchecked.** Only import with permission to create those assets. Check scale, pivot, shading and fine detail before duplicating an authorized import. For a [local preview](runtime.md#preview-a-module), use `--format module` and skip the importer.
 
 For GLBs, `verify` reports the minimum, maximum and dimensions in meters along X, Y and Z under `result.bounds`. Use these to spot a scale or placement change before importing. `result.glb_textures` lists embedded PNG sizes and decoded RGBA8 costs per map. Packed metallic and roughness channels share one image. Uniform factors cost no image bytes. These totals describe the file and exclude Studio and GPU overhead.
 
