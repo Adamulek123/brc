@@ -60,15 +60,25 @@
             "$driverDir=New-Item -ItemType Directory "+dir+"/driver; Copy-Item -LiteralPath $drivers.Path -Destination $driverDir; "+
             "Start-Process -FilePath \"$PSHOME/pwsh.exe\" -WindowStyle Hidden -ArgumentList "+
             "'-NoProfile','-File','scripts/residency_host.ps1','-RunId','"+session+"' "+
-            "-RedirectStandardError "+dir+"/host-"+session+".err; Start-Sleep -Seconds 4; "+
-            "if ((Get-Content "+dir+"/host-"+session+".csv).Length -lt 3) {throw 'no process samples'}")
+            "-RedirectStandardError "+dir+"/host-"+session+".err; "+
+            "$deadline=[datetime]::UtcNow.AddSeconds(25); foreach ($prefix in 'host','builds') { "+
+            "$csv='"+dir+"/' + $prefix + '-"+session+".csv'; "+
+            "while (!(Test-Path $csv) -or @(Get-Content $csv -TotalCount 3).Count -lt 3) { "+
+            "if ([datetime]::UtcNow -gt $deadline) {throw 'no process samples'}; Start-Sleep -Milliseconds 250 } }")
         await checkpoint(0, token)
-        for (let block=0;block<3;block++) {
+        // Keep the 27-trial image checkpoints. Shorter timed segments leave
+        // headroom before the next save, even for the longest controller rows.
+        const segments = [25,40,60,81]
+        let start = 0
+        const boundaries = [...segments,27,54].sort((a,b)=>a-b)
+        for (const end of boundaries) {
             await shell(control("Renew"))
-            const count = await measure({studio_id,session,run,start:block*27,end:block*27+27})
-            if (count!==27) throw Error("incomplete block")
-            await checkpoint(block+1, token)
-            await shell("& ./scripts/residency_pause.ps1 -RunId "+session+" -Completed "+(block+1))
+            const count = await measure({studio_id,session,run,start,end})
+            if (count!==end-start) throw Error("incomplete segment")
+            if (end%27===0) await checkpoint(end/27, token)
+            if (segments.includes(end))
+                await shell("& ./scripts/residency_pause.ps1 -RunId "+session+" -Completed "+(segments.indexOf(end)+1))
+            start = end
         }
     } finally {
         await shell(control("Stop")+"; if (& ./scripts/studio-session.ps1 Status | "+

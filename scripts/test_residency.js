@@ -58,14 +58,14 @@ async function test() {
     assert.equal(stops(),0)
     state.Owner = "compiler"
     await run(async ({start,end})=>{blocks.push([start,end]);return end-start})
-    assert.deepEqual(blocks,[[0,27],[27,54],[54,81]])
-    assert.deepEqual(commands.filter(c=>c.includes("residency_pause.ps1 -RunId")).map(c=>c.slice(-1)),["1","2","3"])
+    assert.deepEqual(blocks,[[0,25],[25,27],[27,40],[40,54],[54,60],[60,81]])
+    assert.deepEqual(commands.filter(c=>c.includes("residency_pause.ps1 -RunId")).map(c=>c.slice(-1)),["1","2","3","4"])
     assert.equal(rows.length,4)
     assert.equal(stops(),1)
     await assert.rejects(run(measure),/truncated/)
     assert.equal(stops(),2)
     pauseError = true
-    await assert.rejects(run(async ()=>27),/No completed autosave/)
+    await assert.rejects(run(async ()=>25),/No completed autosave/)
     assert.equal(stops(),3)
     studio.persistedToCloud = true
     await assert.rejects(run(measure),/wrong Studio/)

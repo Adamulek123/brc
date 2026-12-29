@@ -360,8 +360,7 @@ def read_host(directory, session):
     return rows
 
 
-def process_cost(raw, host):
-    start = raw["sampleMs"]
+def covered(raw, host):
     samples = [r for r in host if raw["startMs"] <= r["utcMs"] <= raw["endMs"]]
     require(
         samples
@@ -370,9 +369,43 @@ def process_cost(raw, host):
         and all(b["utcMs"] - a["utcMs"] < 500 for a, b in itertools.pairwise(samples)),
         "missing process samples",
     )
-    require(not any(r["busy"] for r in samples), "busy host")
+    start = raw["sampleMs"]
+    require(
+        any(start <= r["utcMs"] < start + 300 for r in samples),
+        "missing process samples",
+    )
+    return samples
+
+
+def read_builds(directory, session):
+    with (directory / f"builds-{session}.csv").open() as source:
+        rows = [{k: int(v) for k, v in r.items()} for r in csv.DictReader(source)]
+    require(
+        rows
+        and all(0 <= r["endMs"] - r["utcMs"] < 500 for r in rows)
+        and all(a["endMs"] < b["utcMs"] for a, b in itertools.pairwise(rows)),
+        "invalid build samples",
+    )
+    return rows
+
+
+def process_cost(raw, host, builds=None):
+    samples = covered(raw, host)
+    if "busy" in samples[0]:
+        require(not any(r["busy"] for r in samples), "busy host")
+    else:
+        require(builds is not None, "missing build evidence")
+        scans = covered(raw, builds)
+        require(
+            not any(r["busy"] for r in scans)
+            and not any(
+                r["busy"] and r["utcMs"] < raw["startMs"] <= r["endMs"]
+                for r in builds
+            ),
+            "busy host",
+        )
+    start = raw["sampleMs"]
     samples = [r for r in samples if r["utcMs"] >= start]
-    require(samples and samples[0]["utcMs"] - start < 300, "missing process samples")
     result = {}
     events = raw["events"]
     route_end = next(k for k in ("adaptive", "swap", "unmount") if k in events)
@@ -447,7 +480,10 @@ def drivers(directory):
 
 
 def autosave_spans(events, gaps):
-    require(len(events) == 4 and len(gaps) == 2, "missing autosave evidence")
+    require(
+        len(gaps) in (2, 3) and len(events) == 2 * len(gaps),
+        "missing autosave evidence",
+    )
     spans = []
     for i, (start, end) in enumerate(gaps):
         begin, finish = events[2 * i : 2 * i + 2]
@@ -485,14 +521,14 @@ def report(directory, graphics="Level10"):
         json.loads((directory / "plan.json").read_bytes()) == expected, "plan changed"
     )
     sessions, cells, audits, gaps = {}, defaultdict(list), {}, []
-    profile, previous, host = None, 0, None
+    profile, previous, host, builds = None, 0, None, None
     for spec in expected:
         raw = json.loads((directory / "raw" / f"{spec['index']}.json").read_bytes())
         require(
             raw["place"] == inputs["place"] and raw["startMs"] > previous,
             "wrong input or trial order",
         )
-        if spec["index"] and spec["index"] % 27 == 0:
+        if spec["index"] in ((25, 40, 60) if builds is not None else (27, 54)):
             gaps.append((previous, raw["startMs"]))
         previous = raw["endMs"]
         key = (raw["viewport"], raw["version"], raw["graphics"])
@@ -507,6 +543,8 @@ def report(directory, graphics="Level10"):
             summary = summarize(raw, spec, graphics)
             if host is None:
                 host = read_host(directory, raw["session"])
+                if "busy" not in host[0]:
+                    builds = read_builds(directory, raw["session"])
                 require(
                     state["ProcessIds"] == [host[0]["pid"]]
                     and state["RunId"] == raw["session"]
@@ -515,7 +553,7 @@ def report(directory, graphics="Level10"):
                     and state["BuildHash"].lower() == inputs["place"],
                     "wrong managed session",
                 )
-            summary.update(process_cost(raw, host))
+            summary.update(process_cost(raw, host, builds))
         except ValueError as exc:
             raise ValueError(f"trial {spec['index']} ({label}): {exc}") from exc
         cells[label].append(summary)
@@ -527,6 +565,8 @@ def report(directory, graphics="Level10"):
         len(set(sessions.values())) == 1, "batch trials in one owned Studio session"
     )
     hashes = drivers(directory)
+    if builds is not None:
+        require("residency_pause.ps1" in hashes, "missing autosave driver")
     saves = None
     if "residency_pause.ps1" in hashes:
         saves = autosave_spans(
@@ -538,7 +578,7 @@ def report(directory, graphics="Level10"):
         "checkpoints": checkpoints(directory, profile[0]),
         "inputs": inputs,
         "drivers": hashes,
-        "block_gaps_seconds": [(end - start) / 1000 for start, end in gaps],
+        "segment_gaps_seconds": [(end - start) / 1000 for start, end in gaps],
         "autosave_ms": saves,
         "audits": audits,
         "cells": {name: aggregate(trials) for name, trials in cells.items()},

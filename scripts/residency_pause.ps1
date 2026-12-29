@@ -1,7 +1,7 @@
 # Align each block with the disposable editor's recovery cycle. Never change settings.
 param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
-    [Parameter(Mandatory)][ValidateRange(1,3)][int]$Completed
+    [Parameter(Mandatory)][ValidateRange(1,4)][int]$Completed
 )
 $ErrorActionPreference = 'Stop'
 $state = & "$PSScriptRoot/studio-session.ps1" Status -RunId $RunId
@@ -18,10 +18,10 @@ $logs = @(Get-ChildItem "$env:LOCALAPPDATA/Roblox/logs" -Filter '*_Studio_*.log'
         (Select-String -Quiet -LiteralPath $_.FullName -SimpleMatch $state.Place) })
 if ($logs.Count -ne 1) { throw 'Expected one log for the disposable place' }
 
-# The first two calls wait for a completed save. The final call only checks
-# that a third save hasn't started. Store just the event times for the report.
-$deadline = [datetime]::UtcNow.AddSeconds(150)
-$expected = [Math]::Min(2, $Completed)
+# The first three calls wait for a completed save. The final call only checks
+# that a fourth save hasn't started. Store just the event times for the report.
+$deadline = [datetime]::UtcNow.AddSeconds(210)
+$expected = [Math]::Min(3, $Completed)
 do {
     if ($studio.HasExited -or [datetime]::UtcNow -ge $state.ExpiresUtc) { throw 'Lease ended' }
     $events = @(Select-String -LiteralPath $logs[0].FullName -Pattern '\[FLog::DataModelAutoSaver\] (Start auto-save|Auto-saving finished in \d+ ms)' |
@@ -33,13 +33,13 @@ do {
         })
     if ($events.Count -gt 2 * $expected) { throw 'Unexpected autosave during a measured block' }
     if ($events.Count -eq 2 * $expected) { break }
-    if ($Completed -eq 3 -or [datetime]::UtcNow -ge $deadline) { throw 'No completed autosave in gap' }
+    if ($Completed -eq 4 -or [datetime]::UtcNow -ge $deadline) { throw 'No completed autosave in gap' }
     Start-Sleep -Seconds 2
 } while ($true)
 for ($i = 0; $i -lt $events.Count; $i++) {
     if ($events[$i].start -ne ($i % 2 -eq 0)) { throw 'Unexpected autosave log order' }
 }
-if ($Completed -lt 3) {
+if ($Completed -lt 4) {
     Start-Sleep -Seconds 5
 } else {
     $events | ConvertTo-Json | Out-File "$dir/autosaves.json" -NoClobber -Encoding utf8

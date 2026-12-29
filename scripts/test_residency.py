@@ -19,6 +19,7 @@ from residency_report import (
     interval_audit,
     plan,
     process_cost,
+    read_builds,
     summarize,
 )
 
@@ -287,6 +288,36 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "blank"):
                 checkpoints(path, "320, 200")
 
+    def test_separate_build_clock(self):
+        raw = fixture("Optimized")
+        host = [
+            dict(
+                utcMs=i,
+                privateBytes=1,
+                workingSetBytes=1,
+                idleTicks=i * 4,
+                totalTicks=i * 10,
+                cpuTicks=i,
+            )
+            for i in range(1000, raw["endMs"], 100)
+        ]
+        builds = [dict(utcMs=r["utcMs"], endMs=r["utcMs"] + 5, busy=0) for r in host]
+        self.assertEqual(process_cost(raw, host, builds)["other_cpu_pct"], 50)
+        with self.assertRaisesRegex(ValueError, "missing build evidence"):
+            process_cost(raw, host)
+        with self.assertRaisesRegex(ValueError, "missing process samples"):
+            process_cost(raw, host, builds[:4] + builds[8:])
+        with self.assertRaisesRegex(ValueError, "busy host"):
+            process_cost(raw, host, [dict(utcMs=960, endMs=1000, busy=1), *builds])
+        builds[2]["busy"] = 1
+        with self.assertRaisesRegex(ValueError, "busy host"):
+            process_cost(raw, host, builds)
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
+            path = Path(tmp)
+            (path / "builds-test.csv").write_text("utcMs,endMs,busy\n100,600,0\n")
+            with self.assertRaisesRegex(ValueError, "invalid build samples"):
+                read_builds(path, "test")
+
     def test_driver_snapshots(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
             path = Path(tmp)
@@ -315,6 +346,13 @@ class Tests(unittest.TestCase):
             for i, t in enumerate([110, 125, 280, 290])
         ]
         self.assertEqual(autosave_spans(events, gaps), [15, 10])
+        self.assertEqual(
+            autosave_spans(
+                events + [{"start": True, "utcMs": 321}, {"start": False, "utcMs": 350}],
+                gaps + [(320, 370)],
+            ),
+            [15, 10, 29],
+        )
         for invalid in [events[:2], events + events[:2], events[::-1]]:
             with self.assertRaises(ValueError):
                 autosave_spans(invalid, gaps)
