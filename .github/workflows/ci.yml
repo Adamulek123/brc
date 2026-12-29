@@ -38,6 +38,7 @@ jobs:
           python-version: '3.12'
       - name: Offline contracts
         run: |
+          python scripts/audit_snapshot.py HEAD
           python scripts/test_mobile_suite.py
           python scripts/test_production.py
           python scripts/test_quality_fit.py
@@ -76,7 +77,7 @@ jobs:
             runner: ubuntu-24.04
             exe: brc-kit/brc
             installer: scripts/install.sh
-            notes: ''
+            notes: release-notes-linux.md
             setup: ''
             blender: blender-4.5.17-linux-x64.tar.xz
             digest: b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d
@@ -92,6 +93,8 @@ jobs:
       - name: Validate release tag against Cargo version
         if: startsWith(github.ref, 'refs/tags/v')
         run: python -c "import os, sys; sys.path.insert(0, 'scripts'); from release import TAG; sys.exit(0 if TAG == os.environ['GITHUB_REF_NAME'] else 'Expected ' + TAG)"
+      - name: Audit tracked release contents
+        run: python scripts/audit_snapshot.py HEAD
       - name: Install Rust and run offline Python checks in parallel
         shell: bash
         run: |
@@ -199,6 +202,9 @@ jobs:
       - name: Audit the Windows x64 alpha and generate draft notes
         if: runner.os == 'Windows'
         run: python scripts/release.py target/dist --setup target/brc-setup.ps1 > release-notes.md
+      - name: Audit the Linux x64 test kit and generate draft notes
+        if: runner.os == 'Linux'
+        run: python scripts/release.py target/dist --linux > release-notes-linux.md
       - name: Install checksum-pinned Blender 4.5 for headless tests
         shell: bash
         env:

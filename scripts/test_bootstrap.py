@@ -27,6 +27,12 @@ def check_portable(ps, stage, env, digest):
             cwd=stage, env=env, capture_output=True, timeout=60,
         )
 
+    extra = stage / "brc-other-windows-x86_64.zip"
+    extra.touch()
+    ambiguous = run(digest)
+    assert ambiguous.returncode and b"Expected one BRC Windows x64 ZIP" in ambiguous.stderr
+    assert not folder.exists()
+    extra.unlink()
     bad = run("0" * 64)
     assert bad.returncode and b"Unexpected BRC archive" in bad.stderr and not folder.exists(), bad
     ok = run(digest)

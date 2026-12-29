@@ -25,7 +25,7 @@ Use Python 3.11+ and a trusted BRC executable. There are two required capabiliti
 Run from the same asset project root as the export. Substitute your checkout and executable paths.
 
 ```powershell
-python C:/path/to/brc/studio/Sync/prepare.py Import1/handoff.json Review1 --brc C:/path/to/brc.exe
+python "<checkout>/studio/Sync/prepare.py" Import1/handoff.json Review1 --brc "<kit>/brc.exe"
 ```
 
 The helper checks the exact ID-to-`{path, sha256}` map, rejects duplicate keys, checks GLB hashes and calls BRC for mesh counts and bounds. It writes only **Review1/sync.json** in a new directory. Paths in the handoff must be project-relative files beside the manifest. Each ID comes from the source path. Keep the same input root across builds. Multiple IDs can reference one GLB. Module rows are reported and skipped. No module is loaded or executed.

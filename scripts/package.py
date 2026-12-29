@@ -112,6 +112,8 @@ def contents():
         "local-preview",
         "asset-report",
         "fit-glb",
+        "glb-structure",
+        "optimize-failures",
         "quality-search",
         "agents",
         "runtime",

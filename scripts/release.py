@@ -1,9 +1,10 @@
-"""Audit one Windows x64 alpha and print draft notes. No network or tag writes."""
+"""Audit one unsigned x64 kit and print draft notes. No network or tag writes."""
 
 import argparse
 import base64
 import hashlib
 import os
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -12,31 +13,38 @@ from package import (
     TAG,
     VERSION,
     bootstrap,
+    contents,
     release_base,
     windows_arch,
     windows_contents,
 )
 
 ARCHIVE = f"brc-{VERSION}-windows-x86_64.zip"
+LINUX_ARCHIVE = f"brc-{VERSION}-linux-x86_64.tar.gz"
 
 
-def verify(tag, directory, executable=None, repo=REPO):
+def check_files(tag, directory, repo, name, script):
     if tag != TAG:
         raise ValueError(f"Expected tag {TAG}, got {tag!r}")
-    kit = directory / ARCHIVE
-    checksum = directory / (ARCHIVE + ".sha256")
-    installer = directory / "get.ps1"
+    kit = directory / name
+    checksum = directory / (name + ".sha256")
+    installer = directory / script
     if {p.name for p in directory.iterdir()} != {
         kit.name,
         checksum.name,
         installer.name,
     } or any(p.is_symlink() or not p.is_file() for p in (kit, checksum, installer)):
-        raise ValueError(f"Expected only {kit.name}, its checksum and get.ps1")
+        raise ValueError(f"Expected only {kit.name}, its checksum and {script}")
     digest = hashlib.sha256(kit.read_bytes()).hexdigest()
     if checksum.read_text("ascii") != f"{digest}  {kit.name}\n":
         raise ValueError(f"Invalid checksum for {kit}")
     if installer.read_bytes() != bootstrap(kit.name, digest, repo)[1]:
-        raise ValueError("Installer does not match the reviewed template and ZIP")
+        raise ValueError("Installer does not match the reviewed template and archive")
+    return kit, digest
+
+
+def verify(tag, directory, executable=None, repo=REPO):
+    kit, digest = check_files(tag, directory, repo, ARCHIVE, "get.ps1")
     expected = windows_contents()
     with zipfile.ZipFile(kit) as archive:
         if sorted(archive.namelist()) != sorted([*expected, "brc.exe"]):
@@ -62,6 +70,43 @@ def verify(tag, directory, executable=None, repo=REPO):
     return {kit.name: digest}
 
 
+def verify_linux(tag, directory, executable, repo=REPO):
+    kit, digest = check_files(tag, directory, repo, LINUX_ARCHIVE, "get.sh")
+    expected = contents()
+    binary = executable.read_bytes()
+    # ELF64, little endian, EM_X86_64. The file name alone cannot identify the CPU.
+    if binary[:6] != b"\x7fELF\x02\x01" or binary[18:20] != b"\x3e\x00":
+        raise ValueError("Expected a Linux x86-64 executable")
+    expected["brc"] = binary
+    with tarfile.open(kit, "r:gz") as archive:
+        for entry in archive:
+            data = expected.pop(entry.name, None)
+            mode = 0o755 if entry.name == "brc" else 0o644
+            if data is None or not entry.isfile() or entry.mode != mode:
+                raise ValueError(f"Unexpected, duplicate or invalid tar entry: {entry.name}")
+            if entry.size != len(data) or archive.extractfile(entry).read() != data:
+                raise ValueError(f"Kit file differs from source or build: {entry.name}")
+    if expected:
+        raise ValueError(f"Missing kit files: {sorted(expected)}")
+    return digest
+
+
+def linux_notes(repo, tag, digest):
+    base = release_base(repo, tag)
+    return f"""**Linux x64 test kit · unsigned alpha**
+
+Download [get.sh]({base}/get.sh) and the [archive]({base}/{LINUX_ARCHIVE})
+into the same folder. Review the installer before running it offline.
+
+```sh
+printf '%s  %s\\n' '{digest}' '{LINUX_ARCHIVE}' | sha256sum -c - &&
+  sh get.sh
+```
+
+After installation run `"$HOME/.brc/bin/brc" doctor --json`.
+For portable use, extract the verified archive into a fresh folder and run `./brc` there."""
+
+
 def windows_setup(directory, digest, repo):
     """Combine the reviewed installer and its pinned archive for offline use."""
     _, script = bootstrap(ARCHIVE, digest, repo)
@@ -72,7 +117,10 @@ def windows_setup(directory, digest, repo):
 def notes(repo, tag, kits):
     base = release_base(repo, tag)
     digest = kits[ARCHIVE]
-    return f"""**Windows x64 only · unsigned alpha**
+    return f"""**Windows x64 · unsigned alpha**
+
+Read the [upgrade notes](https://github.com/{repo}/blob/{tag}/CHANGELOG.md)
+before switching a script or MCP host to this kit.
 
 For trusted static props. Review transparency, fine lettering and engraving in
 [known limitations](https://github.com/{repo}/blob/{tag}/docs/release-readiness.md).
@@ -122,10 +170,18 @@ if __name__ == "__main__":
         "--exe", type=Path, help="Override the local release build path"
     )
     parser.add_argument("--tag", default=TAG)
+    parser.add_argument("--linux", action="store_true", help="Audit the Linux x64 test kit")
     parser.add_argument("--setup", type=Path, help="Write a new offline Windows installer outside the kit folder")
     args = parser.parse_args()
     if not args.repo:
         parser.error("Provide --repo OWNER/REPOSITORY or GITHUB_REPOSITORY")
+    if args.linux:
+        if args.setup:
+            parser.error("--setup is only available for Windows")
+        exe = args.exe or args.directory.parent / "release" / "brc"
+        digest = verify_linux(args.tag, args.directory, exe, args.repo)
+        print(linux_notes(args.repo, args.tag, digest))
+        raise SystemExit(0)
     exe = args.exe or args.directory.parent / "release" / "brc.exe"
     kits = verify(args.tag, args.directory, exe, args.repo)
     if args.setup:

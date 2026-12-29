@@ -1,6 +1,7 @@
 """Offline checks for an installed native kit and the draft release inputs."""
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,8 +14,8 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from audit_snapshot import unexpected_artifact
-from package import ROOT, bootstrap, kit_file, windows_contents
-from release import ARCHIVE, TAG, notes, verify
+from package import ROOT, bootstrap, contents, kit_file, windows_contents
+from release import ARCHIVE, LINUX_ARCHIVE, TAG, linux_notes, notes, verify, verify_linux
 
 
 def check_sources(work):
@@ -76,7 +77,9 @@ import production_views
         check=True, capture_output=True,
     )
     assert not (kit / "scripts").exists()
-    assert (kit / "docs/README.md").is_file()
+    index = (kit / "docs/README.md").read_text(encoding="utf-8")
+    for guide in ("glb-structure.md", "optimize-failures.md"):
+        assert f"]({guide})" in index, guide
     start = kit / "START.md"
     if os.name == "nt":
         assert "unsigned alpha" in start.read_text(encoding="utf-8")
@@ -209,6 +212,54 @@ def check_release(directory):
     rejected()
 
 
+def check_linux_release(directory, exe):
+    kit = directory / LINUX_ARCHIVE
+    installer = directory / "get.sh"
+    checksum = directory / (kit.name + ".sha256")
+    binary = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00"
+    exe.write_bytes(binary)
+    files = list(contents().items())
+
+    def build(entries, mode=0o755):
+        with tarfile.open(kit, "w:gz") as archive:
+            for name, data in [*entries, ("brc", exe.read_bytes())]:
+                entry = tarfile.TarInfo(name)
+                entry.size = len(data)
+                entry.mode = mode if name == "brc" else 0o644
+                archive.addfile(entry, io.BytesIO(data))
+        digest = hashlib.sha256(kit.read_bytes()).hexdigest()
+        checksum.write_text(f"{digest}  {kit.name}\n", encoding="ascii")
+        installer.write_bytes(bootstrap(kit.name, digest)[1])
+        return digest
+
+    def rejected():
+        try:
+            verify_linux(TAG, directory, exe)
+        except ValueError:
+            return
+        raise AssertionError("Accepted invalid Linux test kit")
+
+    digest = build(files)
+    assert verify_linux(TAG, directory, exe) == digest
+    body = linux_notes("owner/project", TAG, digest)
+    assert digest in body and f"/{TAG}/{kit.name}" in body and f"/{TAG}/get.sh" in body
+    exe.write_bytes(binary + b"changed")
+    rejected()
+    exe.write_bytes(binary)
+    installer.write_bytes(b"changed")
+    rejected()
+    # Even a byte-identical build cannot ship under the wrong CPU label.
+    exe.write_bytes(binary[:18] + b"\xb7\x00")
+    build(files)
+    rejected()
+    exe.write_bytes(binary)
+    for entries in (files[1:], [*files, files[0]], [*files, ("private", b"x")]):
+        build(entries)
+        rejected()
+    build(files, mode=0o644)
+    rejected()
+
+
 def check_updates(work, archive, installed):
     home = work / "test home"
     key = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -268,4 +319,7 @@ if __name__ == "__main__":
         assets = Path(temp) / "assets"
         assets.mkdir()
         check_release(assets)
+        linux = Path(temp) / "linux"
+        linux.mkdir()
+        check_linux_release(linux, Path(temp) / "test-elf")
     print("Kit links and notices, installer safeguards and release checks passed")
