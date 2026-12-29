@@ -395,15 +395,17 @@ function Sync.apply(plan, storage, workspace, selection, history)
 		history:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end)
 	if not ok then
-		-- Restore each original identity even when recording cancellation is unavailable.
 		local errors = {tostring(err)}
 		local function recover(fn)
 			local restored, problem = pcall(fn)
 			if not restored then table.insert(errors, "Rollback failed: " .. tostring(problem)) end
 		end
+		-- Cancel can undo manual reparenting too. Close the recording first,
+		-- then repair any remaining changes even if cancellation failed.
+		recover(function() history:FinishRecording(recording, Enum.FinishRecordingOperation.Cancel) end)
 		for i = started, 1, -1 do
 			local row = changes[i]
-			recover(function() row.copy.Parent = nil end)
+			if row.copy.Parent then recover(function() row.copy.Parent = nil end) end
 			if row.bound then
 				recover(function()
 					if row.target:GetAttribute("BRCAsset") == row.id then
@@ -411,9 +413,10 @@ function Sync.apply(plan, storage, workspace, selection, history)
 					end
 				end)
 			end
-			if row.old then recover(function() row.old.Parent = row.target end) end
+			if row.old and row.old.Parent ~= row.target then
+				recover(function() row.old.Parent = row.target end)
+			end
 		end
-		recover(function() history:FinishRecording(recording, Enum.FinishRecordingOperation.Cancel) end)
 		error(table.concat(errors, "\n"), 0)
 	end
 	return #changes

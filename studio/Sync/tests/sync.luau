@@ -386,8 +386,18 @@ for i, target in forest do assert(target.BRCVisual == saved[i].old) end
 inserted:Destroy()
 history.TryBeginRecording = begin
 history.fail = true
+-- Studio Cancel can detach originals that were reattached while the
+-- recording was open. Recovery must leave them in place after Cancel.
+local finish = history.FinishRecording
+function history:FinishRecording(token, op)
+	finish(self, token, op)
+	if op == rb.Enum.FinishRecordingOperation.Cancel then
+		for _, record in saved do record.old.Parent = nil end
+	end
+end
 blocked("commit fault", function() apply(preview(forest, b), forest) end)
 for i, target in forest do assert(target.BRCVisual == saved[i].old) end
+history.FinishRecording = finish
 history.fail = false
 assert(apply(preview(forest, b), forest) == 400)
 assert(apply(preview(forest, b), forest) == 0)
