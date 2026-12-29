@@ -189,15 +189,18 @@ test("automatic CLI report with a generated triangle GLB", t => {
     const worker = spawnSync(exe,["--worker"],{cwd,input:job+"\n",encoding:"utf8"});
     assert.equal(worker.status,0);
     assert.equal(JSON.parse(worker.stdout).result.asset_report,undefined);
-    // A read-only stdout handle forces the final write to fail even on Windows.
-    const fd = fs.openSync(path.join(cwd,input),"r");
-    try {
-        for (const options of [["--json"],["--reference",reference]]) {
-            const failed = spawnSync(exe,["optimize",input,...options],{cwd,stdio:["ignore",fd,"pipe"]});
-            assert.equal(failed.status,2,failed.stderr?.toString());
+    // Rust stdout can treat EBADF as a closed stream on Unix. Linux's
+    // /dev/full reliably returns ENOSPC. Windows rejects a read-only handle.
+    if (process.platform === "linux" || process.platform === "win32") {
+        const fd = process.platform === "linux" ? fs.openSync("/dev/full","w") : fs.openSync(path.join(cwd,input),"r");
+        try {
+            for (const options of [["--json"],["--reference",reference]]) {
+                const failed = spawnSync(exe,["optimize",input,...options],{cwd,stdio:["ignore",fd,"pipe"]});
+                assert.equal(failed.status,2,failed.stderr?.toString());
+            }
+        } finally {
+            fs.closeSync(fd);
         }
-    } finally {
-        fs.closeSync(fd);
     }
     for (const previous of reports) assert.ok(fs.existsSync(path.join(cwd,previous)));
     assert.equal(fs.readdirSync(path.join(cwd,"runs"),{recursive:true})
