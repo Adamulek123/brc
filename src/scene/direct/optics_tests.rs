@@ -105,6 +105,39 @@ fn hollow_proxy_requires_a_varying_thickness_channel() {
 }
 
 #[test]
+fn uniform_tinted_wall_splits_one_traversal_across_two_interfaces() {
+    let data = json!({
+        "extensions":{
+            "KHR_materials_transmission":{"transmissionFactor":1},
+            "KHR_materials_volume":{
+                "thicknessFactor":0.25, "attenuationDistance":0.5,
+                "attenuationColor":[0.36,0.64,1.]
+            }
+        }
+    });
+    let layers = material(data.clone()).unwrap().layers;
+    let alpha = layers.tinted_wall_alpha(Vec3::ONE).unwrap();
+    let pair = (1. - f32::from(alpha) / 255.).powi(2);
+    assert!((pair - layers.slab_throughput * 0.6).abs() < 1. / 255.);
+    assert_eq!(layers.tinted_wall_alpha(Vec3::splat(0.5)), None);
+    for (ext, field, value) in [
+        ("volume", "thicknessTexture", json!({"index":0})),
+        ("volume", "attenuationColor", json!([1., 1., 1.])),
+        ("volume", "thicknessFactor", json!(0.)),
+        ("transmission", "transmissionFactor", json!(0.8)),
+        ("transmission", "transmissionTexture", json!({"index":0})),
+        ("clearcoat", "clearcoatFactor", json!(0.1)),
+    ] {
+        let mut d = data.clone();
+        d["extensions"][format!("KHR_materials_{ext}")][field] = value;
+        assert_eq!(
+            material(d).unwrap().layers.tinted_wall_alpha(Vec3::ONE),
+            None
+        );
+    }
+}
+
+#[test]
 fn mapped_volume_requires_both_color_and_roughness_variation() {
     let m = material(json!({
         "pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":0}},

@@ -49,6 +49,7 @@ jobs:
           cargo build --locked --bin brc
           BRC_BIN=target/debug/brc node --test tests/test-*.mjs scripts/test-*.mjs
           python scripts/test_project.py target/debug/brc
+          python -B scripts/material_fidelity/test_compiler.py target/debug/brc
           ./target/debug/brc --brief --scores-only --against baselines/preview.json --name ci --json
 
   native:
@@ -96,6 +97,7 @@ jobs:
             python -m pip install --disable-pip-version-check --no-compile numpy pillow
             python scripts/test_generators.py
             python scripts/test_detail_review.py
+            python -B scripts/material_fidelity/test_material_fidelity.py
           ) &
           details=$!
           (
