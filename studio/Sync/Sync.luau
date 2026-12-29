@@ -163,8 +163,15 @@ local function templates(index, storage, watched)
 	return models
 end
 
-local function placement(target, workspace)
+local function placement(target, workspace, selected)
 	assert(target:IsDescendantOf(workspace), "Select placements inside Workspace")
+	local ancestor = target
+	while ancestor ~= workspace do
+		assert(ancestor:GetAttribute(OWNER) == nil and (ancestor == target or not selected[Sync.key(ancestor)]),
+			"Nested placements or managed selection")
+		assert(not ancestor:FindFirstChildOfClass("PackageLink"), "Unlink the package before sync")
+		ancestor = ancestor.Parent
+	end
 	assert(not target:HasTag("BRCProp"), "Remove the runtime quality binding before static sync")
 	local anchor, scale
 	if target.ClassName == "Model" then
@@ -251,22 +258,15 @@ end
 
 function Sync.preview(index, storage, workspace, selection, bind)
 	assert(#selection > 0 and #selection <= 1000, "Select 1–1000 placements")
-	local plan = {rows = {}, changes = 0, watched = {}, index = index, bind = bind}
+	local plan = {rows = {}, changes = 0, watched = {}, selected = {}, index = index, bind = bind}
 	local models = templates(index, storage, plan.watched)
-	local seen, removed, cost, existing = {}, {}, 0, 0
+	local removed, cost, existing = {}, 0, 0
 	for _, target in selection do
-		assert(not seen[Sync.key(target)], "Duplicate selection")
-		seen[Sync.key(target)] = true
+		assert(not plan.selected[Sync.key(target)], "Duplicate selection")
+		plan.selected[Sync.key(target)] = true
 	end
 	for _, target in selection do
-		local old, pivot, scale, anchor = placement(target, workspace)
-		local ancestor = target
-		while ancestor ~= workspace do
-			assert(ancestor:GetAttribute(OWNER) == nil and (ancestor == target or not seen[Sync.key(ancestor)]),
-				"Nested placements or managed selection")
-			assert(not ancestor:FindFirstChildOfClass("PackageLink"), "Unlink the package before sync")
-			ancestor = ancestor.Parent
-		end
+		local old, pivot, scale, anchor = placement(target, workspace, plan.selected)
 		local current = target:GetAttribute("BRCAsset")
 		local id = current
 		if id == nil and not old and bind ~= "" then id = bind end
@@ -360,7 +360,7 @@ function Sync.apply(plan, storage, workspace, selection, history)
 		for i, row in changes do
 			-- Recording startup and earlier swaps can trigger other plugins.
 			-- Check each host and its disposable subtree immediately before removal.
-			local old, pivot, scale, anchor = placement(row.target, workspace)
+			local old, pivot, scale, anchor = placement(row.target, workspace, now.selected)
 			assert(old == row.old and anchor == row.anchor and scale == row.scale and pivot == row.pivot,
 				"Placement changed during apply")
 			assert(row.target:GetAttribute("BRCAsset") == row.current, stale)

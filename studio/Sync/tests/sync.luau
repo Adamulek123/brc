@@ -322,8 +322,31 @@ for i = 1, 400 do
 end
 assert(apply(preview(forest), forest) == 400)
 for i, target in forest do saved[i].old = target.BRCVisual end
-model.Parent = nil
 local nextModel = imported(b)
+-- Recording startup can move a later replacement under a KEEP host or an unselected visual.
+do
+	local mixed = Sync.index({version, row(oak, a), row(ash, b)})
+	local hosts = {forest[1], forest[2], forest[3]}
+	for _, parent in {hosts[2], forest[4].BRCVisual} do
+		local pending = Sync.preview(mixed, storage, workspace, hosts, "")
+		assert(pending.changes == 2 and pending.rows[2].action == "KEEP")
+		local fault = {}
+		function fault:TryBeginRecording()
+			hosts[3].Parent = parent
+			return "fixture"
+		end
+		function fault:FinishRecording(_, operation)
+			self.cancelled = operation == rb.Enum.FinishRecordingOperation.Cancel
+		end
+		blocked("Nested placements or managed selection", function()
+			Sync.apply(pending, storage, workspace, hosts, fault)
+		end)
+		assert(fault.cancelled and hosts[3].Parent == parent)
+		for i, host in hosts do assert(host.BRCVisual == saved[i].old) end
+		hosts[3].Parent = workspace
+	end
+end
+model.Parent = nil
 local link = new("ObjectValue", "Ref", workspace)
 link.Value = forest[3].BRCVisual.Geometry.Trunk
 blocked("Gameplay reference", function() preview(forest, b) end)
