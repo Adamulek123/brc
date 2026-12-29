@@ -20,6 +20,8 @@ For an unchecked draft, add `--fast` to the mobile command. It keeps every cap a
 
 ## Check the result
 
+Open [the local comparison report](asset-report.md) at `result.asset_report` in a browser. A single-file build saves this HTML file on a pass or refusal. It shows the measured costs, warnings and any views BRC scored. Plans and input errors have no report.
+
 - **Exit 0** · After a build, check `result.selected.actual`, warnings and decisions. Copy the path from `result.selected.glb` or `result.selected.module`. A plan produces no file.
 - **Exit 1** · No candidate passed. Check `result.candidates` for costs and failed checks. Keep the requested limits. A null score means unmeasured.
 - **Exit 2** · Read the error and correct the input or command.

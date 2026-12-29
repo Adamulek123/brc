@@ -2077,21 +2077,34 @@ impl Scene {
                     );
                 }
             }
+            let wall = if m.glass_reflection(paint_options)
+                && materials.len() <= 16
+                && m.metal == 0.
+                && m.tint.is_none()
+                && !m.sides
+                && strips.is_none()
+            {
+                if m.base == Vec3::ONE
+                    && m.rough == 0.
+                    && m.textures().count() == 1
+                    && m.layers.clear_wall(&images)
+                {
+                    Some(super::hollow::Wall::Clear(m.layers.slab_throughput))
+                } else if m.rough <= 0.2 && m.textures().next().is_none() {
+                    m.layers
+                        .tinted_wall_alpha(m.base)
+                        .map(super::hollow::Wall::Tinted)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             tiles.push(Tile {
                 name: m.name.clone(),
                 rect: [x + 2, y + 2, stride - 4],
                 fit_height: Some(height - 4),
-                clear_wall: (m.glass_reflection(paint_options)
-                    && materials.len() <= 16
-                    && m.base == Vec3::ONE
-                    && m.metal == 0.
-                    && m.rough == 0.
-                    && m.tint.is_none()
-                    && m.textures().count() == 1
-                    && !m.sides
-                    && strips.is_none()
-                    && m.layers.clear_wall(&images))
-                .then_some(m.layers.slab_throughput),
+                wall,
                 strips: strips.clone(),
                 constant: m.tint.is_none() && m.textures().next().is_none(),
                 clear_sheet: m.glass_reflection(paint_options)
