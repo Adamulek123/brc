@@ -278,11 +278,14 @@ function Sync.preview(index, storage, workspace, selection, bind)
 		existing += if before then before.cost else 0
 		assert(existing <= 20000, "Over 20,000 existing visual instances. Select a smaller batch.")
 		local action = if not old then "ADD" elseif before.sha == file.sha then "KEEP" else "REPLACE"
-		if action == "KEEP" then
-			assert(before.count == file.count and matchesBound(before.lo, file.lo, before.legacy)
-				and matchesBound(before.hi, file.hi, before.legacy),
+		-- An unchanged alias can still attest the outgoing digest during replacement.
+		local known = before and index.files["BRC_" .. before.sha]
+		if known then
+			assert(before.count == known.count and matchesBound(before.lo, known.lo, before.legacy)
+				and matchesBound(before.hi, known.hi, before.legacy),
 				"Same digest with different import scale or geometry")
-		else
+		end
+		if action ~= "KEEP" then
 			cost += model.cost
 			assert(cost <= 20000, "Over 20,000 new instances. Select a smaller batch.")
 			plan.changes += 1
@@ -354,9 +357,13 @@ function Sync.apply(plan, storage, workspace, selection, history)
 	local started = 0
 	local ok, err = pcall(function()
 		for i, row in changes do
+			assert(row.target:GetAttribute("BRCAsset") == row.current, stale)
 			started = i
 			if row.old then row.old.Parent = nil end
-			if row.current == nil then row.target:SetAttribute("BRCAsset", row.id) end
+			if row.current == nil then
+				row.target:SetAttribute("BRCAsset", row.id)
+				row.bound = true
+			end
 			row.copy.Parent = row.target
 			assert(row.copy.Parent == row.target and row.target:GetAttribute("BRCAsset") == row.id
 				and aligned(row.target:GetPivot(), row.pivot),
@@ -374,7 +381,13 @@ function Sync.apply(plan, storage, workspace, selection, history)
 		for i = started, 1, -1 do
 			local row = changes[i]
 			recover(function() row.copy.Parent = nil end)
-			if row.current == nil then recover(function() row.target:SetAttribute("BRCAsset", nil) end) end
+			if row.bound then
+				recover(function()
+					if row.target:GetAttribute("BRCAsset") == row.id then
+						row.target:SetAttribute("BRCAsset", nil)
+					end
+				end)
+			end
 			if row.old then recover(function() row.old.Parent = row.target end) end
 		end
 		recover(function() history:FinishRecording(recording, Enum.FinishRecordingOperation.Cancel) end)

@@ -125,6 +125,26 @@ end
 
 blocked("Missing GLB", function() preview() end)
 local function first() return preview(nil, a, oak) end
+do
+	local other = new("Part", "Other", workspace)
+	other.Anchored = true
+	local hosts = {tree, other}
+	local fault = {}
+	function fault:TryBeginRecording()
+		other:SetAttribute("BRCAsset", ash)
+		return "fixture"
+	end
+	function fault:FinishRecording(_, operation)
+		assert(operation == rb.Enum.FinishRecordingOperation.Cancel)
+		self.cancelled = true
+	end
+	blocked("Selection or scene changed", function()
+		Sync.apply(preview(hosts, a, oak), storage, workspace, hosts, fault)
+	end)
+	assert(fault.cancelled and other:GetAttribute("BRCAsset") == ash and not tree:GetAttribute("BRCAsset"))
+	assert(not other:FindFirstChild("BRCVisual") and not tree:FindFirstChild("BRCVisual"))
+	other:Destroy()
+end
 model.Parent = nil
 blocked("Missing template", first)
 model.Parent = folder
@@ -262,6 +282,15 @@ local function fractionalBounds(studs)
 	local changedModel, changedMesh = imported(b)
 	changedMesh.Size, changedMesh.CFrame = mesh.Size, mesh.CFrame
 	local revision = delivery(b, studs)
+	local original = replace:GetAttribute("BRCSyncMin")
+	local raw = buffer.create(4)
+	buffer.writef32(raw, 0, file.lo.X)
+	buffer.writeu32(raw, 0, buffer.readu32(raw, 0) + 1)
+	replace:SetAttribute("BRCSyncMin", ("%.9g,%.9g,%.9g"):format(buffer.readf32(raw,0),file.lo.Y,file.lo.Z))
+	blocked("different import scale", function()
+		Sync.preview(revision, storage, workspace, {hosts[2]}, "")
+	end)
+	replace:SetAttribute("BRCSyncMin", original)
 	local mixed = check(revision)
 	assert(mixed.rows[1].action == "KEEP" and mixed.rows[2].action == "REPLACE")
 	assert(apply(mixed, hosts) == 1 and hosts[1].BRCVisual == keep and hosts[2].BRCVisual ~= replace)
