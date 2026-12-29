@@ -3,6 +3,7 @@
 use super::*;
 use crate::studio::CHUNK_SIZE;
 use base64::prelude::*;
+use glam::Vec3;
 
 // Serde structs also accept positional arrays. The player reads named fields.
 struct Object<T>(T);
@@ -130,7 +131,7 @@ pub(super) fn check(p: &Path, expected: Option<String>) -> Result<Value> {
     check_bytes(&xml, expected)
 }
 
-fn check_png(data: &[u8]) -> Result<()> {
+fn check_png(data: &[u8]) -> Result<(u32, u32)> {
     let mut cursor = std::io::Cursor::new(data);
     let mut options = png::DecodeOptions::default();
     options.set_ignore_checksums(false);
@@ -152,7 +153,7 @@ fn check_png(data: &[u8]) -> Result<()> {
     while reader.next_row()?.is_some() {}
     reader.finish()?;
     ensure!(cursor.position() == data.len() as u64, "trailing PNG data");
-    Ok(())
+    Ok((w, h))
 }
 
 fn check_primitive(
@@ -160,8 +161,7 @@ fn check_primitive(
     bin: &[u8],
     textured: bool,
     vertex_view: usize,
-) -> Result<(usize, usize)> {
-    use glam::Vec3;
+) -> Result<(usize, usize, Vec3, Vec3)> {
     use gltf::{
         Semantic,
         accessor::{DataType as T, Dimensions as D},
@@ -282,7 +282,7 @@ fn check_primitive(
         }
     }
     ensure!(used.into_iter().all(|v| v), "unused GLB vertex");
-    Ok((n, index.count() / 3))
+    Ok((n, index.count() / 3, min, max))
 }
 
 pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
@@ -362,16 +362,22 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
             && root.textures.iter().map(|t| t.source.value()).eq(0..maps),
         "invalid GLB texture bindings"
     );
+    // The encoder omits maps represented by factors and shares the remaining images
+    // between sidedness variants. Image zero can belong to any of the slots.
+    let mut bindings = Vec::new();
     for m in doc.materials() {
         let pbr = m.pbr_metallic_roughness();
-        let slots = [pbr.base_color_texture(), pbr.metallic_roughness_texture()]
-            .into_iter()
-            .flatten()
-            .map(|t| (t.tex_coord(), t.texture().index()))
-            .chain(
-                m.normal_texture()
-                    .map(|t| (t.tex_coord(), t.texture().index())),
-            );
+        let slots: Vec<_> = [
+            pbr.base_color_texture()
+                .map(|t| ("base_color", t.tex_coord(), t.texture().index())),
+            pbr.metallic_roughness_texture()
+                .map(|t| ("metallic_roughness", t.tex_coord(), t.texture().index())),
+            m.normal_texture()
+                .map(|t| ("normal", t.tex_coord(), t.texture().index())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let [r, g, b, a] = pbr.base_color_factor();
         let factors = [r, g, b, pbr.metallic_factor(), pbr.roughness_factor()];
         ensure!(
@@ -383,10 +389,20 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
                 && m.emissive_factor() == [0.; 3]
                 && m.occlusion_texture().is_none()
                 && m.extensions().is_none()
-                && slots.eq((0..maps).map(|i| (0, i))),
+                && slots.len() == maps
+                && slots
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &(_, uv, id))| uv == 0 && id == i)
+                && (bindings.is_empty() || bindings == slots),
             "expected opaque BRC materials"
         );
+        bindings = slots;
     }
+    // Count each packed PNG once, excluding view padding. RGBA8 is one
+    // decoded copy per image, independent of the module's separate maps.
+    let mut channels = BTreeMap::new();
+    let (mut png_bytes, mut rgba_bytes) = (0, 0);
     for (i, image) in root.images.iter().enumerate() {
         ensure!(
             image.uri.is_none()
@@ -399,7 +415,14 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
             view.length() <= 8 << 20 && view.stride().is_none() && view.target().is_none(),
             "invalid PNG view size, stride or target"
         );
-        check_png(&bin[view.offset()..view.offset() + view.length()])?;
+        let (w, h) = check_png(&bin[view.offset()..view.offset() + view.length()])?;
+        let rgba = u64::from(w) * u64::from(h) * 4;
+        png_bytes += view.length();
+        rgba_bytes += rgba;
+        channels.insert(
+            bindings[i].0,
+            json!({"width":w,"height":h,"png_bytes":view.length(),"rgba_bytes":rgba}),
+        );
     }
     // The encoder appends one vertex/index pair per mesh after the images.
     // Distinct views and attribute offsets make every accessor single-use.
@@ -408,9 +431,13 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
         "unexpected GLB buffer view count"
     );
     let (mut vertices, mut triangles, mut accessors) = (0, 0, 0);
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = -min;
     for (i, primitive) in doc.meshes().flat_map(|m| m.primitives()).enumerate() {
         accessors += primitive.attributes().len() + 1;
-        let (n, faces) = check_primitive(primitive, bin, maps != 0, maps + 2 * i)?;
+        let (n, faces, lo, hi) = check_primitive(primitive, bin, maps != 0, maps + 2 * i)?;
+        min = min.min(lo);
+        max = max.max(hi);
         vertices += n;
         triangles += faces;
         ensure!(
@@ -419,9 +446,14 @@ pub(super) fn check_glb(p: &Path, expected: Option<String>) -> Result<Value> {
         );
     }
     ensure!(accessors == root.accessors.len(), "unused GLB accessor");
+    // Opposite finite f32 endpoints can span more than f32::MAX.
+    let dimensions = max.as_dvec3() - min.as_dvec3();
     let digest = hash(&bytes);
     Ok(
         json!({"op":"verify","glb_sha256":digest,"glb_bytes":bytes.len(),
+        "bounds":{"space":"glb","min":min.to_array(),"max":max.to_array(),
+            "dimensions":dimensions.to_array()},
+        "glb_textures":{"channels":channels,"png_bytes":png_bytes,"rgba_bytes":rgba_bytes},
         "triangles":triangles,"mesh_parts":root.meshes.len(),"expected_sha256":expected,
         "gate_passed":expected.as_ref().is_none_or(|s| *s == digest),"visual_passed":null}),
     )

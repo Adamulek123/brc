@@ -19,6 +19,7 @@ pub(crate) use place::preview;
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Doctor {},
+    Profiles {},
     Timeline {
         input: PathBuf,
     },
@@ -53,7 +54,7 @@ fn digest<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::E
 pub(crate) fn schema(op: &str) -> Value {
     let mut props = json!({});
     let mut required = vec![];
-    if op != "doctor" {
+    if !matches!(op, "doctor" | "profiles") {
         props["input"] = json!({"type":"string","minLength":1,"description":match op{
             "compare"=>"Reference opaque 256px PNG on black",
             "explain"=>"Fit response or scene manifest JSON",
@@ -262,6 +263,7 @@ fn explain(p: &Path) -> Result<Value> {
 pub(crate) fn run(request: &Value, root: Option<&Path>) -> Result<Value> {
     match serde_json::from_value(request.clone())? {
         Request::Doctor {} => Ok(doctor::run(false)),
+        Request::Profiles {} => crate::ops::profiles(),
         Request::Timeline { input } => {
             let input = path(root, &input, "blend", false)?;
             let output = crate::scene::blender_command()?

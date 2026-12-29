@@ -1,5 +1,5 @@
 //! A single import set for an optional client-side quality menu.
-use super::{Budget, COMPACT, STANDARD, TIGHT, parse_policy, project, read};
+use super::{Budget, COMPACT, Policy, STANDARD, TIGHT, project, read_policy};
 use crate::{automation, fit, hash, output_dir, scene};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -71,7 +71,7 @@ impl Options {
                 ("detailed".to_owned(), super::DETAILED),
                 ("hero".to_owned(), super::HERO),
             ]),
-            _ => parse_policy(&read(path)?)?.profiles,
+            _ => Policy::parse(&read_policy(path)?)?.profiles,
         };
         let get = |name: &str| -> Result<Budget> {
             let b = *profiles.get(name).with_context(|| {

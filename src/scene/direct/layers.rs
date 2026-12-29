@@ -146,20 +146,6 @@ pub(super) struct Layers {
     pub emissive_strength: f32,
 }
 
-pub(super) fn known(ext: &str) -> bool {
-    matches!(
-        ext,
-        "KHR_materials_specular"
-            | "KHR_materials_clearcoat"
-            | "KHR_materials_sheen"
-            | "KHR_materials_ior"
-            | "KHR_materials_emissive_strength"
-            | "KHR_materials_transmission"
-            | "KHR_materials_volume"
-            | "KHR_materials_diffuse_transmission"
-    )
-}
-
 impl Layers {
     // Restrict the vessel approximation to clear, uncoated, untinted
     // interfaces. A color absorption map or a varying transmission mask

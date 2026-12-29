@@ -16,7 +16,7 @@ Use `brc optimize prop.glb --json` for a single prop. It prefers a static GLB. R
 Honor user and project limits. Resolve conflicts before building. Run the chosen command with `--plan` first, check `result.limits`, then remove `--plan` to build. Plans write nothing and have no selection.
 
 - For explicit limits on a static GLB with no prescribed scoring method, substitute the actual numbers in `brc fit prop.glb --adaptive --coverage-control --triangles 3000 --texture-bytes 524288 --packet-bytes 1600000 --parts 12 --plan --json`. Omit `--parts` only if uncapped.
-- For a reviewed profile in the current directory's `brc.json`, use `brc optimize prop.glb --profile tight --plan --json` with that profile name.
+- List available budgets with `brc profiles --json`. For a reviewed profile in the current directory's `brc.json`, use `brc optimize prop.glb --profile tight --plan --json` with that profile name.
 - Inspect `selected.decisions` for review flags. On detailed static GLBs, use the checkout's `scripts/quality_fit.py` with Blender before approval. It chooses among three fits or refuses all.
 - For a general mobile request, check `result.optimize.targets["roblox-mobile"]` in capabilities. Use `brc optimize prop.glb --target roblox-mobile --format auto --plan --json` if `result.optimize.format.enum` lists `auto`. On older versions select `glb` or `module` explicitly. Report `result.policy.source`. The built-in limits apply only without a policy file.
 
