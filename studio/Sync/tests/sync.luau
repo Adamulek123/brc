@@ -343,6 +343,24 @@ blocked("Placement changed", function() apply(revision, forest) end)
 assert(history.cancelled == 2)
 for i, target in forest do assert(target.BRCVisual == saved[i].old) end
 collider.CFrame = originalFrame
+local inserted
+function history:TryBeginRecording()
+	inserted = new("Script", "FreshGameplay", saved[201].old)
+	return "fixture"
+end
+blocked("Unsafe visual", function() apply(preview(forest, b), forest) end)
+assert(history.cancelled == 3 and inserted.Parent == forest[201].BRCVisual)
+for i, target in forest do assert(target.BRCVisual == saved[i].old) end
+inserted:Destroy()
+function history:TryBeginRecording()
+	inserted = new("ObjectValue", "FreshReference", storage)
+	inserted.Value = saved[201].old
+	return "fixture"
+end
+blocked("Gameplay reference", function() apply(preview(forest, b), forest) end)
+assert(history.cancelled == 4 and inserted.Value == forest[201].BRCVisual)
+for i, target in forest do assert(target.BRCVisual == saved[i].old) end
+inserted:Destroy()
 history.TryBeginRecording = begin
 history.fail = true
 blocked("commit fault", function() apply(preview(forest, b), forest) end)

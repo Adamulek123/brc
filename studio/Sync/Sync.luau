@@ -297,7 +297,7 @@ function Sync.preview(index, storage, workspace, selection, bind)
 		table.insert(plan.rows, {
 			target = target, path = target:GetFullName(), anchor = anchor, current = current,
 			id = id, file = file, template = model.model, old = old, from = before and before.sha,
-			action = action, pivot = pivot, scale = scale,
+			action = action, pivot = pivot, scale = scale, before = before,
 		})
 	end
 	checkReferences(workspace, removed)
@@ -356,8 +356,25 @@ function Sync.apply(plan, storage, workspace, selection, history)
 	local recording = assert(history:TryBeginRecording("BRCSync", "Sync BRC visuals"), "Studio undo unavailable")
 	local started = 0
 	local ok, err = pcall(function()
+		local removed = {}
 		for i, row in changes do
+			-- Recording startup and earlier swaps can trigger other plugins.
+			-- Check each host and its disposable subtree immediately before removal.
+			local old, pivot, scale, anchor = placement(row.target, workspace)
+			assert(old == row.old and anchor == row.anchor and scale == row.scale and pivot == row.pivot,
+				"Placement changed during apply")
 			assert(row.target:GetAttribute("BRCAsset") == row.current, stale)
+			if old then
+				local nodes = {}
+				local live = previous(old, row.id, pivot, scale, nodes)
+				local saved = row.before
+				assert(live.sha == saved.sha and live.count == saved.count and live.cost == saved.cost
+					and live.lo == saved.lo and live.hi == saved.hi and live.legacy == saved.legacy, stale)
+				for key, entry in nodes do
+					assert(now.watched[key] and now.watched[key].parent == entry.parent, stale)
+					removed[key] = true
+				end
+			end
 			started = i
 			if row.old then row.old.Parent = nil end
 			if row.current == nil then
@@ -368,6 +385,10 @@ function Sync.apply(plan, storage, workspace, selection, history)
 			assert(row.copy.Parent == row.target and row.target:GetAttribute("BRCAsset") == row.id
 				and aligned(row.target:GetPivot(), row.pivot),
 				"Placement changed during apply")
+		end
+		if next(removed) then
+			checkReferences(workspace, removed)
+			checkReferences(storage, removed)
 		end
 		history:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end)
