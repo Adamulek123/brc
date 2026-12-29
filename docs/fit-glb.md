@@ -7,7 +7,7 @@ For explicit limits on a static GLB, start with the example below when the scori
 For one prop, `brc optimize prop.glb --json` prefers a Studio import. It uses the project’s standard limits or the built-in mobile limits if there is no `brc.json`. A `--plan` reports `format: "auto"` until BRC evaluates the source.
 
 - If the build selects `glb`, import the result in Studio. If it selects `module`, read `result.format_reason` and use `result.selected.module`. A Blender fit captures only the saved frame. Use a [frame range](scenes.md) for motion.
-- With a target, a profile or `fit`, add `--format auto` to request the same selection. Those commands and JSON or MCP requests otherwise default to modules. Directories support modules only.
+- With a target, a profile or `fit`, add `--format auto` to request the same selection. Those commands and JSON or MCP requests otherwise default to modules. For a [folder of props](project.md#deliver-a-folder-for-studio), use `optimize DIR --format auto` to choose per model.
 - Choose `--format module` for a module preview. To require a GLB under the mobile limits, run the following commands.
 
 ```sh

@@ -14,11 +14,12 @@ Run BRC from the asset project with trusted inputs. Honor the user's caps and lo
 | Fit under explicit mobile limits | `brc optimize prop.glb --target roblox-mobile --json` defaults to a module. Add `--format auto` to prefer GLB. |
 | Select detail when no mobile cap was requested | `brc optimize prop.glb --target roblox-auto --json` checks increasing [triangle ceilings](docs/project.md#choose-detail) up to 16,000, bounded by the project standard |
 | Import one opaque prop without a runtime script | Add [`--format glb`](docs/fit-glb.md#export-a-static-glb). Verify `result.selected.glb` using `--sha256` with `selected.glb_sha256`. |
+| Prepare a [folder of props](docs/project.md#deliver-a-folder-for-studio) | `brc optimize DIR --format auto --out Import1 --json` chooses per prop. Check `result.status` and run `brc handoff Import1/handoff.json --json`. |
 | Named project budget | Replace the target with `--profile NAME` |
 | Explicit limits | Use [fit](docs/fit-glb.md) with the actual triangle, part, decoded texture and packet caps |
 | Quick draft | Add `--fast` only when an unchecked draft is wanted. Keep every cap. |
 | Check file hashes or save a verdict per SKU | [`brc_handoff`](docs/automation.md#verify-a-manifest) or `brc handoff MANIFEST --verdicts-out REPORT.json --json`. Omit the output for read-only checks. Exit 1 still includes verdicts. |
-| Recover modules by SHA-256 | `brc handoff MANIFEST --search DIR --stage DEST --json` verifies copies. Repeat `--search` for allowed roots. Use `--exclude SKU` or `--revoke SHA256` for restrictions. |
+| Recover GLBs or modules by SHA-256 | `brc handoff MANIFEST --search DIR --stage DEST --json` verifies copies. Repeat `--search` for allowed roots. Use `--exclude SKU` or `--revoke SHA256` for restrictions. |
 | Revise placements, LOD or scene limits | Keep both specs. Build with [`brc pack NEW --against OLD --json`](docs/pack.md) to check the diff. For comparison only, add `--plan` or call `brc_pack_diff`. |
 | Motion or effects | Read `brc_timeline` or `brc timeline FILE.blend --json`. [Export](docs/scenes.md) with `brc --input FILE.blend --frames START:END:STEP --name RUN --json`. Native FPS is automatic. Use step 1 for every frame or [snapshots](docs/brcmesh.md) to compare frames |
 
