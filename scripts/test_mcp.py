@@ -7,7 +7,23 @@ import tempfile
 from pathlib import Path
 
 from test_kit import fixture, runner
+from test_source import encode_glb
 from test_worker import ask, check_reply, mcp_server, text_worker
+
+
+def with_degenerate(path):
+    fixture(path)
+    blob = path.read_bytes()
+    size = int.from_bytes(blob[12:16], "little")
+    scene = json.loads(blob[20 : 20 + size])
+    binary = blob[28 + size :]
+    scene["nodes"][0]["name"] = "Broken"
+    scene["meshes"][0]["primitives"][0]["indices"] = 2
+    scene["bufferViews"].append(dict(buffer=0, byteOffset=len(binary), byteLength=6))
+    scene["accessors"].append(dict(bufferView=2, componentType=5121, count=6, type="SCALAR"))
+    binary += bytes([0, 1, 2, 0, 0, 1])
+    scene["buffers"][0]["byteLength"] = len(binary)
+    path.write_bytes(encode_glb(scene, binary))
 
 
 def check(exe, work):
@@ -113,6 +129,56 @@ def check(exe, work):
                 mismatch = call("verify", 1, input=path, sha256="0" * 64)
                 assert mismatch["result"]["gate_passed"] is False
 
+        # Agents can request one small receipt. Preserve every advisory and
+        # keep the normal per-asset evidence available without another build.
+        assert props["compact_reply"]["type"] == "boolean"
+        assert "compact_reply" in run("--capabilities")["optimize"]
+        assert call("optimize", 2, compact_reply="yes", out="Invalid", **mixed)["error"]
+        assert call("optimize", 2, compact_reply=True, **mixed)["error"]
+        one = dict(input="prop set/glass.glb", out="Invalid", compact_reply=True)
+        assert call("optimize", 2, **one)["error"] and not (work / "Invalid").exists()
+        brief = dict(mixed, compact_reply=True)
+        plan = call("optimize", plan=True, out="Plan", **brief)["result"]
+        assert plan["status"] == "planned" and not (work / "Plan").exists()
+        assert "delivery" not in plan
+        copy = assets / "twin.glb"
+        copy.write_bytes((assets / "glass.glb").read_bytes())
+        cli = run("optimize", assets.name, "--format", "auto", "--out", "Short", "--compact-reply")
+        remote = call("optimize", out="ShortMcp", **brief)["result"]
+        assert remote["decision"]["status"] == "passed"
+        for short in (cli, remote, ask(worker, dict(op="optimize", out="ShortWorker", **brief))):
+            assert short["compact_reply"] and short["gate_passed"] and short["fit_calls"] == 2
+            info = short["delivery"]
+            assert info["files"] == 2 and "items" not in info and "sources" not in info
+            assert len(short["assets"]) == 3 and short["assets"][0]["file"] == short["assets"][2]["file"]
+            saved = json.loads((work / info["report"]).read_bytes())
+            assert saved["actual"] == short["actual"] and "compact_reply" not in saved
+            assert len(json.dumps(short)) < len(json.dumps(saved)) / 2
+            assert run("explain", info["report"])["reported_gate"] is True
+            assert run("handoff", info["manifest"])["gate_passed"]
+            for row, full in zip(short["assets"], saved["assets"], strict=True):
+                assert row["path"] == full["path"]
+                assert saved["delivery"]["items"][row["id"]]["path"] == row["file"]
+                assert row["advisories"] == full["decision"]["advisories"]
+                assert row.get("visual_risks", []) == [r["code"] for r in full["decision"].get("visual_risks", [])]
+                assert row["format"] == full["fit"]["format"]
+                assert row.get("format_reason") == full["fit"].get("format_reason")
+        (work / "short.json").write_text(json.dumps(cli))
+        assert "delivery.report" in run("explain", "short.json", code=2)["error"]
+        copy.unlink()
+
+        # Fixed module fits can omit fit.format. Receipts always name the
+        # actual artifact, even when the caller uses the directory default.
+        fixed = dict(input=assets.name, compact_reply=True)
+        for receipt in (
+            run("optimize", assets.name, "--out", "Default", "--compact-reply"),
+            run("optimize", assets.name, "--out", "Explicit", "--format", "module", "--compact-reply"),
+            call("optimize", out="DefaultMcp", **fixed)["result"],
+            ask(worker, dict(op="optimize", out="FixedWorker", format="module", **fixed)),
+        ):
+            assert len(receipt["assets"]) == 2
+            assert all(row["format"] == "module" and row["file"].endswith(".rbxmx") for row in receipt["assets"])
+
         export = call("optimize", out="Import", **mixed)["result"]["delivery"]
         manifest = export["manifest"]
         assert json.loads((work / manifest).read_text()) == export["items"]
@@ -160,12 +226,28 @@ def check(exe, work):
 
         # A failed project can still contain verified individual selections.
         capped = dict(mixed, combined=cap.name, out="Blocked")
+        miss = call("optimize", 1, compact_reply=True, **capped)["result"]
+        assert "compact_reply" not in miss and "delivery" not in miss
+        assert miss["assets"][0]["fit"]["selected"] and not (work / "Blocked").exists()
         blocked = call("optimize", 1, **capped)
         report = blocked["result"]
         assert report["decision"]["status"] == "blocked" and report["resource_passed"] is False
         assert report["summary"]["ready"] == 2 and report["rounds"][-1]["violations"] == ["parts"]
         assert ask(worker, dict(op="optimize", **capped), 1)["rounds"] == report["rounds"]
         assert not (work / "Blocked").exists() and "delivery" not in report
+        # A compact success receipt must not make a refusal harder to debug.
+        with_degenerate(solid / "Block.GLB")
+        for rejected in (
+            run("optimize", assets.name, "--format", "auto", "--out", "Blocked",
+                "--combined", cap.name, "--compact-reply", code=1),
+            ask(worker, dict(op="optimize", compact_reply=True, **capped), 1),
+        ):
+            assert "compact_reply" not in rejected and "delivery" not in rejected
+            issues = rejected["assets"][1]["fit"]["selected"]["issues"]
+            assert any(i["code"] == "degenerate" and i["object"] == "Broken"
+                       and i["source_triangle"] == 1 for i in issues)
+        assert not (work / "Blocked").exists()
+        fixture(solid / "Block.GLB")
         incompatible = dict(input=assets.name, format="glb")
         refused = call("optimize", 2, **incompatible)["result"]
         assert refused["decision"]["status"] == "blocked"

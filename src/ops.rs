@@ -141,6 +141,10 @@ pub(super) enum Tool {
         #[arg(long, value_name = "DIR", conflicts_with = "fast")]
         #[serde(skip_serializing_if = "Option::is_none")]
         out: Option<PathBuf>,
+        /// For a successful folder export, save the detailed result as report.json
+        /// in --out and return a compact list of assets and review warnings.
+        #[arg(long, requires = "out")]
+        compact_reply: bool,
         /// Directory totals JSON (triangles, parts, texture_bytes, packet_bytes, optional path weights).
         #[arg(long, value_name = "FILE")]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -299,7 +303,7 @@ pub(super) fn optimize_capabilities() -> Value {
             (name, json!({"profile":profile,"fallback":fallback}))
         })
         .collect();
-    json!({"out":{"path":"new relative directory","requires":"scored optimize","manifest":"delivery.manifest"},"directory":project::capabilities(),"targets":targets,
+    json!({"compact_reply":{"requires":"optimize DIR with out","on_success":"delivery.report contains the detailed result"},"out":{"path":"new relative directory","requires":"scored optimize","manifest":"delivery.manifest"},"directory":project::capabilities(),"targets":targets,
         "format":fit::format_schema(),
         "single_file_cli":{"command":"brc optimize FILE","format":"auto","profile":"standard",
             "fallback":"roblox-mobile","with_target_or_profile":"module"},
@@ -353,6 +357,8 @@ struct Job {
     target: Option<String>,
     combined: Option<PathBuf>,
     out: Option<PathBuf>,
+    #[serde(default)]
+    compact_reply: bool,
     format: Option<fit::Format>,
     #[serde(default)]
     plan: bool,
@@ -529,6 +535,10 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
         delivery::check(&job, out)?;
     }
     let directory = job.op == "optimize" && job.input.is_dir();
+    ensure!(
+        !job.compact_reply || directory && job.out.is_some(),
+        "compact_reply requires optimize DIR with out"
+    );
     // Keep named policies, directory builds and existing wire requests
     // reproducible. --json on a positional command only changes the envelope.
     let standalone =

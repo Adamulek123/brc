@@ -118,6 +118,7 @@ fn tools() -> Value {
                 "properties":{"input":{"type":"string","description":"Relative GLB file or folder, or a trusted .blend for format glb or auto"},
                     "format":fit::format_schema(),
                     "combined":{"type":"string","description":"Optional relative JSON path to shared limits and weights for a folder."},
+                    "compact_reply":{"type":"boolean","description":"With out on a folder, return short asset rows and save the detailed result at delivery.report on success."},
                     "out":{"type":"string","description":"New relative folder for verified outputs and handoff.json. Incompatible with fast."},
                     "profile":{"type":"string","minLength":1,"description":"Exact profile name in the root brc.json. Conflicts with target."},
                     "target":{"type":"string","enum":ops::TARGETS,"description":"Defaults to roblox-mobile. roblox-auto tries increasing triangle ceilings and checks extra GLB views. Conflicts with profile. Auto requires visual scoring."},
@@ -221,6 +222,7 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                         "input"
                             | "format"
                             | "out"
+                            | "compact_reply"
                             | "combined"
                             | "target"
                             | "profile"
@@ -230,7 +232,7 @@ fn execute(root: &Path, op: &str, args: &serde_json::Map<String, Value>) -> Resu
                             | "fast"
                             | "multi_angle"
                     )),
-                "expected input, optional profile or target, format, out, combined, plan, fast, probe_recovery, multi_angle and reference"
+                "expected input, optional profile or target, format, out, compact_reply, combined, plan, fast, probe_recovery, multi_angle and reference"
             );
             let input = Path::new(
                 args.get("input")
@@ -390,7 +392,12 @@ pub(crate) fn build_decision(report: &Value) -> Value {
         }) {
             blockers.push("assets");
         }
-        return json!({"status":status,"blockers":blockers,"advisories":[],"details":"assets[].decision"});
+        let details = if report["compact_reply"] == true {
+            "assets[].advisories and delivery.report"
+        } else {
+            "assets[].decision"
+        };
+        return json!({"status":status,"blockers":blockers,"advisories":[],"details":details});
     }
     let selected = &report["selected"];
     let mut blockers = Vec::new();
