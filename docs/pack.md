@@ -72,6 +72,8 @@ All four limits are inclusive, nonnegative integers. The compiler tries a mobile
 
 Insert the generated `Scene.rbxmx` under ReplicatedStorage. The module stays inert until mounted. By default each mount creates its own editable images, surface appearances and templates for the unique near and available far geometry. Rendered copies share those resources within that handle.
 
+Both near and far copies carry [uniform fractional opacity](scenes.md#uniform-transparency) on the visible MeshPart. Preserve its initial `Transparency` if you fade a placement.
+
 ```luau
 local create = require(game.ReplicatedStorage.CompiledScene)
 local scene = create("new", {parent = workspace, pivot = CFrame.identity})

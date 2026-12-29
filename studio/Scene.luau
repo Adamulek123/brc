@@ -319,7 +319,7 @@ local function player(opts)
     end
 
     local function createSurface(scene)
-        local maps = {}
+        local maps, transparency = {}, nil
         for name, map in scene.maps do
             local size = Vector2.new(map.size, map.size)
             local image = own(Assets:CreateEditableImage({Size=size}),name)
@@ -328,6 +328,19 @@ local function player(opts)
                 illuminate(scene.lighting,image,size,rgba)
             else
                 if type(rgba)~="buffer" then rgba=decode(rgba) end
+                -- Uniform fractional ColorMap alpha can be cut out or made
+                -- opaque in Edit. Move it to the part exactly once, leaving
+                -- the packet and any cached RGBA buffer unchanged.
+                if name=="ColorMap" and map.size==1 then
+                    local alpha=buffer.readu8(rgba,3)
+                    if alpha>0 and alpha<255 then
+                        transparency=1-alpha/255
+                        local opaque=buffer.create(4)
+                        buffer.copy(opaque,0,rgba,0,3)
+                        buffer.writeu8(opaque,3,255)
+                        rgba=opaque
+                    end
+                end
                 image:WritePixelsBuffer(Vector2.zero,size,rgba)
                 -- After a successful private upload, keep large maps decoded
                 -- in place. Equal strings can share storage, so leave them
@@ -350,7 +363,7 @@ local function player(opts)
             active.shared.resources=active.resources
             active.resources={}
         end
-        return surface
+        return {appearance=surface,transparency=transparency}
     end
 
     local function canShare(scene,opts)
@@ -513,7 +526,8 @@ local function player(opts)
                     j.bone.Parent=j.parent and j.parent.bone or part
                 end
             end
-            surface:Clone().Parent = part
+            if surface.transparency then part.Transparency=surface.transparency end
+            surface.appearance:Clone().Parent = part
             table.insert(track.pieces,{mesh=mesh,vertices=vertices,rig=rig,part=part})
         end
         return track
