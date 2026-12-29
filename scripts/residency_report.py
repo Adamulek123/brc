@@ -99,8 +99,9 @@ def validate(raw, spec):
         and all(a < b for a, b in itertools.pairwise(starts)),
         "bad phase timing",
     )
+    swap_target = "Low" if mode == "High" else "High"
     for phase in ["settle", "repeatRoute", *extra[-1:]]:
-        expected = ("Low" if mode == "High" else "High") if phase == "after" else mode
+        expected = swap_target if phase == "after" else mode
         actual = raw[phase + "Tier"]
         require(
             raw[phase + "Count"] == count
@@ -124,6 +125,9 @@ def validate(raw, spec):
         )
         phase = row[0]
         index = phases.index(phase)
+        if fixed and phase in ("settle", "route", "swap", "after", "repeatRoute"):
+            expected = swap_target if phase in ("swap", "after") else mode
+            require(row[12] == expected, "wrong fixed tier in " + phase)
         require(
             index >= order and row[1] > last and min(row[2:5]) > 0,
             "disordered or empty frame",

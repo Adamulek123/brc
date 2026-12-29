@@ -10,6 +10,8 @@ from residency_report import plan, summarize
 def fixture(mode):
     spec = next(row for row in plan() if row["mode"] == mode)
     tier = "Medium" if mode == "Auto" else mode
+    target = "Low" if mode == "High" else "High"
+    triangles = {"Low": 150000, "Medium": 300000, "High": 600000}
     raw = {
         "spec": spec,
         "complete": True,
@@ -31,21 +33,22 @@ def fixture(mode):
     ]
     if mode == "Auto":
         phases.append(("adaptive", 720))
-    if mode == "High":
+    if mode in triangles:
         phases.extend([("swap", 25), ("after", 20)])
     phases.extend([("unmount", 15), ("warm", 2), ("repeatRoute", 60), ("cleanup", 30)])
     elapsed = 0
     for phase, frames in phases:
         raw["events"][phase] = elapsed
         raw[phase + "Count"] = spec["count"]
-        raw[phase + "Tier"] = "Low" if phase == "after" else tier
+        requested = target if phase in ("swap", "after") else tier
+        raw[phase + "Tier"] = requested
         for i in range(frames):
             dt = 70 if phase == "route" and 5 <= i < 10 else 16
             elapsed += dt / 1000
             tris = (
                 24
                 if phase in ("base", "build", "templates", "cleanup", "unmount")
-                else 600000
+                else triangles.get(requested, 600000)
             )
             raw["frames"].append(
                 [
@@ -57,11 +60,11 @@ def fixture(mode):
                     0,
                     1,
                     1,
-                    150000 if phase == "after" else tris,
+                    tris,
                     5,
                     4,
                     2,
-                    tier,
+                    requested,
                     1,
                 ]
             )
@@ -93,6 +96,20 @@ class Tests(unittest.TestCase):
             self.assertEqual(stats["route_over50ms"], 5)
             if mode == "High":
                 self.assertAlmostEqual(stats["swap_ms"], 400)
+
+    def test_fixed_telemetry(self):
+        for mode in ("High", "Medium", "Low"):
+            raw = fixture(mode)
+            self.assertAlmostEqual(summarize(raw, raw["spec"])["swap_ms"], 400)
+            for phase in ("settle", "route", "swap", "after", "repeatRoute"):
+                row = next(r for r in raw["frames"] if r[0] == phase)
+                expected = row[12]
+                for wrong in ("-", "Low" if expected == "High" else "High"):
+                    with self.subTest(mode=mode, phase=phase, wrong=wrong):
+                        row[12] = wrong
+                        with self.assertRaisesRegex(ValueError, "wrong fixed tier"):
+                            summarize(raw, raw["spec"])
+                row[12] = expected
 
     def test_settling_and_early_auto(self):
         raw = fixture("Auto")
