@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BRC Studio asset audit v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "root", "visited", "parts", "mesh", "texture", "operations",
+    "review", "collidableCandidates", "fullyTransparent", "viewport"
+  ],
+  "properties": {
+    "schema": { "const": "brc.studio-audit.v1" },
+    "root": { "type": "string" },
+    "visited": { "$ref": "#/$defs/positive" },
+    "parts": { "$ref": "#/$defs/count" },
+    "mesh": {
+      "$ref": "#/$defs/inventory",
+      "properties": {
+        "groups": { "items": { "not": { "required": ["width"] } } }
+      }
+    },
+    "texture": {
+      "$ref": "#/$defs/inventory",
+      "properties": {
+        "groups": {
+          "items": { "not": { "anyOf": [{ "required": ["collisionCandidates"] }, { "required": ["faces"] }] } }
+        }
+      }
+    },
+    "operations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["placements", "measured", "knownTriangles"],
+      "properties": {
+        "placements": { "$ref": "#/$defs/count" },
+        "measured": { "$ref": "#/$defs/count" },
+        "knownTriangles": { "$ref": "#/$defs/count" },
+        "largest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["triangles", "path"],
+          "properties": {
+            "triangles": { "$ref": "#/$defs/count" },
+            "path": { "type": "string" }
+          }
+        }
+      },
+      "if": { "properties": { "measured": { "const": 0 } } },
+      "then": { "not": { "required": ["largest"] }, "properties": { "knownTriangles": { "const": 0 } } },
+      "else": { "required": ["largest"] }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["defaultCollision", "preciseCollision", "unknownCollision", "partialTransparency", "alphaMode"],
+      "properties": {
+        "defaultCollision": { "$ref": "#/$defs/bucket" },
+        "preciseCollision": { "$ref": "#/$defs/bucket" },
+        "unknownCollision": { "$ref": "#/$defs/bucket" },
+        "partialTransparency": { "$ref": "#/$defs/bucket" },
+        "alphaMode": { "$ref": "#/$defs/bucket" }
+      }
+    },
+    "collidableCandidates": { "$ref": "#/$defs/count" },
+    "fullyTransparent": { "$ref": "#/$defs/count" },
+    "viewport": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": { "status": { "enum": ["unavailable", "skipped"] } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "triangles", "drawCalls", "passes"],
+          "properties": {
+            "status": { "const": "measured" },
+            "triangles": { "$ref": "#/$defs/count" },
+            "drawCalls": { "$ref": "#/$defs/count" },
+            "passes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "triangles", "drawCalls"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "triangles": { "$ref": "#/$defs/count" },
+                  "drawCalls": { "$ref": "#/$defs/count" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "positive": { "type": "integer", "minimum": 1 },
+    "paths": { "type": "array", "maxItems": 2, "items": { "type": "string" } },
+    "bucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "paths"],
+      "properties": {
+        "count": { "$ref": "#/$defs/count" },
+        "paths": { "$ref": "#/$defs/paths" }
+      }
+    },
+    "inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ids", "objects", "placements", "references", "repeated", "omitted", "groups", "unresolved"],
+      "properties": {
+        "ids": { "$ref": "#/$defs/count" },
+        "objects": { "$ref": "#/$defs/count" },
+        "placements": { "$ref": "#/$defs/count" },
+        "references": { "$ref": "#/$defs/count" },
+        "repeated": { "$ref": "#/$defs/count" },
+        "omitted": { "$ref": "#/$defs/count" },
+        "unresolved": { "$ref": "#/$defs/bucket" },
+        "groups": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "placements", "references", "paths"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^(object:)?[1-9][0-9]*$" },
+              "placements": { "$ref": "#/$defs/positive" },
+              "references": { "$ref": "#/$defs/positive" },
+              "collisionCandidates": { "$ref": "#/$defs/positive" },
+              "paths": { "$ref": "#/$defs/paths", "minItems": 1 },
+              "faces": { "$ref": "#/$defs/count" },
+              "width": { "$ref": "#/$defs/positive" },
+              "height": { "$ref": "#/$defs/positive" }
+            },
+            "dependentRequired": { "width": ["height"], "height": ["width"] },
+            "if": { "properties": { "id": { "pattern": "^[0-9]" } } },
+            "then": { "not": { "anyOf": [{ "required": ["width"] }, { "required": ["faces"] }] } }
+          }
+        }
+      }
+    }
+  }
+}

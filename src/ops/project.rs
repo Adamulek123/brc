@@ -440,6 +440,9 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
         "minimum_parts":models.len(),"part_blocker":combined.parts < models.len() as u64,"plan":job.plan.then(capabilities),"resource_passed":resources,"gate_passed":gate,
         "summary":{"ready":count("ready"),"draft":count("draft"),"planned":count("planned"),"failed":failed,"manual_review":manual},
         "ms":(!job.plan).then(|| start.elapsed().as_millis())});
+    if exit != 0 {
+        report["diagnosis"] = crate::diagnosis::blocked(&rows, actual, combined);
+    }
     report["assets"] = Value::Array(rows);
     Ok(report)
 }

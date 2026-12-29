@@ -205,6 +205,7 @@ impl Controls {
         for (direction, reference) in &self.images {
             let mut view = Target::new(*direction);
             view.packed(parts, atlas, size)?;
+            crate::asset_report::angle(*direction, reference, &view.pixels);
             let (iou, color) = metrics(reference, &view.pixels);
             passed = iou >= raster::IOU && color <= raster::COLOR;
             views.push(json!({"direction":direction,"iou":iou,"color":color,"passed":passed}));

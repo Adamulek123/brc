@@ -205,7 +205,16 @@ impl Fit {
         self.coverage_control = !fast && self.reference.is_none();
         self.adaptive = !fast && self.has_extension("glb");
         self.bake_normals = self.adaptive;
-        self.run(brief)
+        if self.plan {
+            return self.run(brief);
+        }
+        let mut result = self
+            .run(brief)
+            .with_context(|| format!("optimize {:?}", self.input))?;
+        if result["selected"].is_null() {
+            result["diagnosis"] = diagnosis::rejected(&result);
+        }
+        Ok(result)
     }
 
     pub fn run(&self, brief: bool) -> Result<Value> {

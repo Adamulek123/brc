@@ -54,6 +54,7 @@ jobs:
           python scripts/test_local_preview.py target/debug/brc
           python scripts/test_mcp.py target/debug/brc
           python scripts/test_handoff.py target/debug/brc
+          python -B scripts/material_fidelity/test_compiler.py target/debug/brc
           ./target/debug/brc --brief --scores-only --against baselines/preview.json --name ci --json
 
   native:
@@ -101,6 +102,7 @@ jobs:
             python -m pip install --disable-pip-version-check --no-compile numpy pillow
             python scripts/test_generators.py
             python scripts/test_detail_review.py
+            python -B scripts/material_fidelity/test_material_fidelity.py
           ) &
           details=$!
           (
@@ -160,6 +162,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'session-test'
           New-Item -ItemType File -Force "$env:LOCALAPPDATA/Roblox/Versions/stub/RobloxStudioBeta.exe" | Out-Null
           ./tests/test-session.ps1
+          ./tests/test-studio-owner.ps1
       - name: Test source install and keep its target/dist kit for installer and release checks
         shell: bash
         run: python scripts/test_first_run.py

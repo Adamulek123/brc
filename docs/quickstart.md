@@ -38,12 +38,20 @@ Run this block in the same window. After verification, it prints limits, actual 
     @{
         limits = $result.limits
         actual = $s.actual
+        asset_report = $result.asset_report
         issues = $s.issues
         risks = $s.decisions.visual_risks
-    } | ConvertTo-Json -Depth 10
+        review_other_angles = $s.decisions.review_other_angles
+        review_fine_detail = $s.decisions.review_fine_detail
+        review_transparency = $s.decisions.review_transparency
+    } | ConvertTo-Json -Depth 10 -Compress
     (Get-Item -LiteralPath $file).FullName
 }
 ```
+
+Follow each true review flag even if `risks` is empty. Check other angles, zoom in on fine details and inspect transparency against light and dark backgrounds as indicated.
+
+When `result.asset_report` is present, open the [local comparison report](asset-report.md) in a browser to see costs, warnings and measured views. Current source writes it for single-file CLI builds, including refusals. The published v0.2.1-alpha kit and JSON requests on stdin omit it.
 
 Keep the same working directory. Repeated builds get new paths. Never pick the newest file in `runs/`.
 
@@ -60,13 +68,19 @@ The default check covers one CPU view. Verification checks the file. For a modul
 
 ## If the build stops
 
-**Exit 1** means no candidate passed. Read `result.candidates[].violations` and measured costs. Keep the limits and checks. **Exit 2** means read the error and fix the input, working directory or command. A failed verification blocks delivery even if a previous build passed.
+**Exit 1** means no candidate passed. Read `result.diagnosis` when available. For each entry in `result.candidates`, compare `actual` and `violations` with `result.limits`.
+
+A candidate can meet every resource limit and still fail the visual check. If `visual_passed` is false, compare `metrics.color` with the maximum `result.thresholds.color` and `metrics.iou` with the minimum `result.thresholds.iou`. Keep the limits and checks. A null score is unmeasured.
+
+**Exit 2** means read the error and fix the input, working directory or command. A failed verification blocks delivery even if a previous build passed.
 
 ## Budgets and automation
 
 BRC uses the [standard project budget](project.md) in the current folder's `brc.json` or built-in mobile limits when absent. Check `result.policy.source` and `result.limits`. Use `--profile NAME` for a named budget or `--plan` to check limits without building.
 
 The single-file CLI prefers GLB. Require `--format glb` for a native file or `--format module` for runtime use. [Fit](fit-glb.md) defaults to a module for explicit limits.
+
+Use `--fast` only for an unchecked draft. It keeps all resource limits and skips visual checks. A draft's null `gate_passed` prevents the verification block above from treating it as a scored build.
 
 - **Published v0.2.1-alpha** · Adding a target or profile changes the default to a module. Add `--format auto` to keep the GLB preference. Outside a project, single-file JSON optimize accepts `"format":"auto"` without a target. Omitting both fields gives exit 2.
 - **Current source** · Optimize prefers GLB across targets, profiles, [JSON and MCP](agents.md). Without a project or target, JSON uses the same built-in limits as the CLI. Check `result.optimize.format.default` in `brc --capabilities --json` to distinguish builds that report the same version.
