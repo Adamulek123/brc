@@ -9,9 +9,10 @@ Run `brc optimize prop.glb --json` from your asset project. For a static prop, i
 | Goal | Guide |
 | --- | --- |
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
+| Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
 | Check a static GLB | [Five angles](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |
-| Add motion or lighting | [Scenes](scenes.md) · [Relighting](relighting.md) · [Cloth](fabrics.md) · [Effects](effects.md) |
+| Add motion or lighting | [Scenes](scenes.md) · [Relighting](relighting.md) · [Cloth](fabrics.md) · [Effects](effects.md) · [Rigid wind sign](wind-sign.md) |
 | Understand a failure | [Optimize failures](optimize-failures.md) · [Diagnostics](automation.md) · [Packet limits](project.md#packet-limits) |
 | Check or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) |
 | Check animation timing or compare placements | [Timeline](scenes.md) · [Pack revisions](pack.md#preview-a-revision) |
@@ -31,6 +32,7 @@ To find missing wires, blurred labels or color changes that whole-view averages 
 | Did a dense model lose detail? | [24-scene benchmark](production.md) · [Results and misses](production-results.md) · [Visual comparisons](gallery/README.md) |
 | Which props failed the mobile checks? | [30-model lighting and close-up screen](release-readiness.md#mobile-visual-reliability-on-windows) · [Separate 30-prop first-use set](production-props.md) |
 | What ran on a client? | [Desktop Studio results](production-results.md#studio-client-checks-on-the-previous-build) · [Phone probe](phone-probe.md) |
+| Does storing multiple mesh tiers pay off? | [Studio residency benchmark and blocked results](studio-residency.md) |
 
 ## Development
 
