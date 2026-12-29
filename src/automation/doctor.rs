@@ -97,6 +97,25 @@ fn local_directory(meta: &fs::Metadata) -> bool {
     meta.is_dir()
 }
 
+// Do not echo arbitrary parser diagnostics or local paths in a shareable
+// doctor report. The explicit profiles operation gives the detailed error.
+fn project_policy() -> Value {
+    match crate::ops::profiles() {
+        Ok(info) if info["requires_init_for_profile"] == true => json!({
+            "status":"absent", "profile_count":0,
+            "advice":"Use --target for built-in limits or run brc init for named profiles."
+        }),
+        Ok(info) => {
+            let names = info["profiles"].as_object().expect("profile map");
+            json!({"status":"valid","profile_count":names.len(),
+                "advice":(!names.contains_key("standard")).then_some(
+                    "No standard profile. Run brc profiles --json and choose a profile or define standard in brc.json.")})
+        }
+        Err(_) => json!({"status":"invalid","profile_count":0,
+            "advice":"Run brc profiles --json to diagnose brc.json before optimizing this project."}),
+    }
+}
+
 pub(crate) fn run(probe: bool) -> Value {
     let start = Instant::now();
     let runs = match fs::symlink_metadata("runs") {
@@ -127,10 +146,11 @@ pub(crate) fn run(probe: bool) -> Value {
     if !found {
         advice.push("Set BLENDER to a Blender 4.5 executable for .blend files.");
     }
+    let policy = project_policy();
     let checks_ms = start.elapsed().as_millis();
     let result = probe.then(probe_installation);
     json!({"op":"doctor","version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,
-        "arch":std::env::consts::ARCH,"native_glb":true,"runs":runs,
+        "project_policy":policy,"arch":std::env::consts::ARCH,"native_glb":true,"runs":runs,
         "runs_advice":(!runs_ok).then_some("Use a writable project directory where runs is absent or a real directory, not a file or link."),
         "runs_write_tested":false,"blender_required":false,"blender_bridge":missing.is_empty(),
         "blender_bridge_missing":missing,"blender_executable_found":found,"blender_executed":false,

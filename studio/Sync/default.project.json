@@ -1,0 +1,7 @@
+{
+  "name": "BRCSync",
+  "tree": {
+    "$path": "Plugin.server.luau",
+    "Sync": { "$path": "Sync.luau" }
+  }
+}

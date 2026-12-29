@@ -314,6 +314,68 @@ def check_directory(exe, work):
     assert "exceeds 64 models" in run("-", request=dict(spec, plan=True), code=2)["error"]
 
 
+def check_profiles(exe, work):
+    from test_worker import ask, text_worker
+
+    run = runner(exe, work)
+    config = work / "brc.json"
+    request = {"op": "profiles"}
+    builtin = run("profiles")
+    assert builtin == run("-", request=request)
+    assert builtin["source"] == "builtin" and "sha256" not in builtin
+    assert builtin["requires_init_for_profile"] and "brc init" in builtin["next"]
+    targets = run("--capabilities")["optimize"]["targets"]
+    assert builtin["targets"] == {
+        name: {"limits": spec["fallback"]} for name, spec in targets.items()
+    }
+    run("profiles", "--profile", "tight", code=2)
+    run("-", request=dict(request, input=None), code=2)
+    with text_worker(exe, work) as worker:
+        assert ask(worker, request) == builtin
+        assert not list(work.iterdir())
+        initial = run("init")["policy"]
+        assert builtin["profiles"] == initial["profiles"]
+        assert builtin["version"] == initial["version"]
+        standard = dict(initial["profiles"]["standard"], triangles=8500, texture_bytes=0)
+        names = {"standard": standard, "tower": initial["profiles"]["tight"]}
+        data = json.dumps(dict(version=1, profiles=names), indent=2).encode() + b"\n"
+        config.write_bytes(data)
+        local = ask(worker, request)
+        assert local == run("profiles")
+        assert local["source"] == "brc.json" and not local["requires_init_for_profile"]
+        assert local["sha256"] == hashlib.sha256(data).hexdigest()
+        assert local["profiles"] == names
+        assert local["targets"] == {"roblox-auto": {"profile": "standard", "limits": standard}}
+        assert config.read_bytes() == data and list(work.iterdir()) == [config]
+        for bad in (b"not json", data + b" " * 65536, data.replace(b'"version": 1', b'"version": 2')):
+            config.write_bytes(bad)
+            ask(worker, request, code=2, error="brc.json")
+            assert config.read_bytes() == bad
+        config.unlink()
+        assert ask(worker, request) == builtin
+
+    config.mkdir()
+    run("profiles", code=2)
+    config.rmdir()
+    target = work / "other.json"
+    if os.name == "nt":
+        import _winapi
+
+        target.mkdir()
+        _winapi.CreateJunction(str(target), str(config))
+        try:
+            assert "reparse point" in run("profiles", code=2)["error"]
+        finally:
+            config.rmdir()
+    else:
+        config.symlink_to(target)
+        run("profiles", code=2)
+        target.write_bytes(data)
+        run("profiles", code=2)
+        assert target.read_bytes() == data
+    assert not (work / "runs").exists()
+
+
 def check_detail_targets(exe, work):
     run = runner(exe, work)
     fixture(work / "prop.glb")
@@ -342,6 +404,9 @@ def check_detail_targets(exe, work):
         standard["triangles"] = maximum
         config.write_text(json.dumps(policy))
         plan = run(*auto, "--plan")
+        available = run("profiles")["targets"]
+        assert available["roblox-auto"]["limits"] == standard
+        assert ("roblox-mobile" in available) == (maximum <= 6000)
         assert plan["optimization"]["triangle_steps"] == steps
         jobs = plan["plan"]["jobs"][1:]
         assert {j["budget"] for j in jobs} == set(steps)
@@ -351,7 +416,17 @@ def check_detail_targets(exe, work):
     assert run("optimize", "prop.glb", "--plan")["limits"]["triangles"] == 8500
     standard["triangles"] = 16001
     config.write_text(json.dumps(policy))
-    run(*auto, "--plan", code=2)
+    for target in ("roblox-mobile", "roblox-auto"):
+        message = run(*args, target, "--plan", code=2)["error"]
+        assert "16000" in message and "--profile standard" not in message
+    standard["triangles"] = 6000
+    policy["profiles"]["broken"] = dict(standard, triangles=15)
+    config.write_text(json.dumps(policy))
+    for request in (("profiles",), (*auto, "--plan"), ("estimate", "prop.glb")):
+        assert "broken" in run(*request, code=2)["error"]
+    del policy["profiles"]["broken"]
+    config.write_text(json.dumps(policy), encoding="utf-8-sig")
+    assert run("profiles")["sha256"] == run(*auto, "--plan")["policy"]["sha256"]
     standard.update(triangles=4200, texture_bytes=0)
     config.write_text(json.dumps(policy))
     rejected = run(*auto, code=1)
@@ -550,6 +625,8 @@ def check_blender_errors(exe, work):
 
 
 def check(exe, work):
+    with tempfile.TemporaryDirectory(dir=work) as project:
+        check_profiles(exe, Path(project))
     run = runner(exe, work)
     fixture(work / "prop.glb")
     run("estimate", "prop.glb", code=2)
@@ -579,6 +656,7 @@ def check(exe, work):
     ]:
         config.write_text(invalid)
         run("estimate", "prop.glb", code=2)
+        run("profiles", code=2)
     assert not (work / "runs").exists()
     config.write_bytes(data)
     built = run("optimize", "prop.glb", "--profile", "tight", "--brief")

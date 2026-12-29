@@ -6,7 +6,7 @@ BRC turns trusted Blender scenes and GLBs into Roblox modules or static GLBs und
 
 If BRC MCP is connected, search its tool catalog for the task before opening a shell. Use `brc_handoff` for approved file hashes (`manifest`, optional `verdicts_out` or `search` and `stage`), `brc_pack_diff` for a revision (`input` and `against`) and `brc_timeline` for Blender frame timing (`input`). The CLI equivalents below also work offline.
 
-Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`. Use the native operations below before writing verification loops or Blender probes. See the [documentation index](docs/README.md) for installation, budgets and runtime examples.
+Run BRC from the asset project with trusted inputs. Honor the user's caps and local `brc.json`. List available budgets with `brc profiles --json` or `brc_profiles`. Use the native operations below before writing verification loops or Blender probes. See the [documentation index](docs/README.md) for installation, budgets and runtime examples.
 
 | Request | Action |
 |---|---|
@@ -83,7 +83,8 @@ console.log(Object.keys(brc))
 
 - Check `git rev-parse --show-toplevel` and `git status -sb`. On local `main`, use `t3_worktree_handoff` to move to an external worktree before editing unless the user directs otherwise. Preserve existing changes. Never reset automatically or nest worktrees.
 - Delegate only when authorized. Check capabilities and placement before `delegate_task`. Give each editor a separate T3 worktree from the same local commit (`isolation: "worktree"`). If unavailable, report the blocker. Never create child checkouts manually or delegate recursively.
-- Use one owner per file, one Studio operator and the [queue](docs/workflow.md). Keep `target/` and `runs/` per checkout.
+- Use one owner per file. Keep `target/` and `runs/` per checkout.
+- Designate one [Studio operator](docs/studio-owner.md) per batch. Only that thread uses the shared session harness and its existing connector. Everyone else works offline or [queues work](docs/workflow.md), with no Studio tools, even for metadata. Stop only the exact disposable RunId in cleanup. Leave host-managed MCP processes and personal editors alone.
 
 ### Pull requests
 

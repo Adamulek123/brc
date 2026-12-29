@@ -215,6 +215,128 @@ def check_doctor(exe, root):
     assert blocked.read_bytes() == b"user data"
 
 
+def check_inspect_hints(root, ask):
+    """The direct importer considers only the selected scene's bound materials."""
+    import zlib
+
+    raw = source((0, 0, 2), external="white.png")  # Normalizable, though not unit.
+    end = 20 + struct.unpack_from("<I", raw, 12)[0]
+    doc = json.loads(raw[20:end])
+    binary = raw[end + 8:]
+    mat = doc["materials"][0]
+    pbr = mat["pbrMetallicRoughness"]
+    attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+
+    def check(fmt, *codes):
+        (root / "hint.glb").write_bytes(encode_glb(doc, binary))
+        result = ask(op="inspect", input="hint.glb")
+        hint = result["static_glb"]
+        assert hint["recommended_format"] == fmt, hint
+        assert hint["status"] == {"glb": "candidate", "module": "blocked", None: "unsupported"}[fmt]
+        assert {b["code"] for b in hint["blockers"]} == set(codes), hint
+        return result
+
+    # Inactive geometry and an unreadable unused texture still have findings.
+    doc["images"].append({"uri": "unused.png"})
+    doc["materials"].append({"emissiveFactor": [1, 0, 0]})
+    doc["meshes"].append({"primitives": [{"attributes": {"POSITION": 0}, "material": 1}]})
+    doc["scenes"].append({"nodes": [2]})
+    doc["nodes"].append({"mesh": 1})
+    check(None, "missing_default_scene")
+    doc["scene"] = 0
+    report = check("glb")
+    assert report["textures"]["rgba_bytes"] is None
+    assert report["cost_drivers"]["largest_image"]["image"] == 0
+    doc["scene"] = 1
+    check(None, "missing_normals", "emission")
+
+    # A strip still binds its image even though it contributes no triangles.
+    primitives = doc["meshes"][0]["primitives"]
+    primitives[0]["mode"] = 5
+    inactive = check(None, "missing_normals", "emission")
+    assert inactive["cost_drivers"]["largest_image"] is None
+    doc["scene"] = 0
+    strip = check(None, "unsupported_topology")
+    assert strip["triangles"] == 0
+    assert strip["cost_drivers"]["largest_image"] == report["cost_drivers"]["largest_image"]
+    primitives.append({"attributes": attrs})
+    mixed = check(None, "unsupported_topology")
+    assert mixed["triangles"] == 4
+    assert mixed["cost_drivers"]["largest_image"] == report["cost_drivers"]["largest_image"]
+    primitives.pop()
+    del primitives[0]["mode"]
+
+    mat.update(alphaMode="BLEND", emissiveTexture={"index": 0})
+    check("glb")
+    pbr["baseColorFactor"] = [1, 1, 1, 0.9999]
+    check("module", "transparency")
+    mat["alphaMode"] = "MASK"
+    pbr["baseColorFactor"][3] = 0.5
+    check("glb")
+    mat["alphaCutoff"] = 0.6
+    check("module", "transparency")
+    pbr["baseColorFactor"][3] = 1
+    # tRNS adds an alpha plane even when the keyed color occurs nowhere.
+    rgb = png(b"\xff" * 3)
+    key = b"tRNS" + bytes(6)
+    trns = struct.pack(">I", 6) + key + struct.pack(">I", zlib.crc32(key))
+    (root / "key.png").write_bytes(rgb[:33] + trns + rgb[33:])
+    doc["images"][0]["uri"] = "key.png"
+    hint = check("module", "transparency")["static_glb"]
+    assert hint["blockers"][0]["alpha_plane"]
+    mat["alphaMode"] = "OPAQUE"
+    check("glb")
+
+    mat["emissiveFactor"] = [1, 0, 0]
+    mat["extensions"] = {
+        "KHR_materials_transmission": {"transmissionFactor": 0.4},
+        "KHR_materials_diffuse_transmission": {"diffuseTransmissionFactor": 0.1},
+    }
+    check("module", "transmission", "diffuse_transmission", "emission")
+    mat["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": 0}}
+    check("glb")
+    attrs["TEXCOORD_1"] = attrs["TEXCOORD_0"]
+    mat["occlusionTexture"] = {"index": 0, "texCoord": 1}
+    check("glb")
+    mat["normalTexture"] = mat.pop("occlusionTexture")
+    check(None, "mixed_uv_sets")
+    del mat["normalTexture"]
+    doc["samplers"] = [{"wrapS": 33071}]
+    doc["textures"][0]["sampler"] = 0
+    check(None, "non_repeating_texture")
+    del doc["textures"][0]["sampler"]
+    doc["skins"] = [{"joints": [0]}]
+    check(None, "animated")
+    del doc["skins"]
+    doc["nodes"][0]["extensions"] = {"EXT_mesh_gpu_instancing": {}}
+    check(None, "gpu_instancing")
+    del doc["nodes"][0]["extensions"]
+    doc["extensionsUsed"] = ["KHR_materials_unlit"]
+    check("glb")
+    mat["extensions"]["KHR_materials_unlit"] = {}
+    check(None, "unsupported_extension", "unsupported_material_extension")
+    del mat["extensions"]["KHR_materials_unlit"]
+
+    # Varying alpha on the loose vertex is ignored. Drawn vertices must agree.
+    doc["images"][0]["uri"] = "white.png"
+    mat["alphaMode"] = "BLEND"
+    attrs["COLOR_0"] = len(doc["accessors"])
+    doc["accessors"].append(dict(bufferView=len(doc["bufferViews"]), componentType=5121,
+                                 type="VEC4", normalized=True, count=6))
+    doc["bufferViews"].append(dict(buffer=0, byteOffset=len(binary), byteLength=24))
+    binary += bytes([255] * 23 + [0])
+    doc["buffers"][0]["byteLength"] = len(binary)
+    check("glb")
+    binary = binary[:-24] + bytes([255, 255, 255, 128] * 6)
+    check("module", "transparency")
+    binary = binary[:-24] + bytes([255] * 4) + binary[-20:]
+    check(None, "varying_vertex_opacity")
+    mat["alphaMode"] = "OPAQUE"
+    check("glb")
+    attrs["WEIGHTS_0"] = attrs.pop("COLOR_0")
+    check(None, "joint_or_weight_attributes")
+
+
 def exercise(exe, root):
     def cli(*args, code=0):
         result = subprocess.run(
@@ -230,6 +352,7 @@ def exercise(exe, root):
         return reply["error"] if code == 2 else reply.get("result")
 
     check_doctor(exe, root)
+    check_profiles(exe, root)
     (root / "white.png").write_bytes(png(b"\xff" * 3))
     (root / "black.png").write_bytes(png(b"\0" * 3))
     (root / "input.glb").write_bytes(source(external="white.png"))
@@ -237,6 +360,14 @@ def exercise(exe, root):
     doctor = cli("doctor")
     assert doctor["native_glb"]
     inspected = cli("inspect", "input.glb")
+    assert inspected["static_glb"]["recommended_format"] is None
+    assert inspected["static_glb"]["blockers"] == [
+        {"code": "missing_normals", "mesh": 0, "primitive": 0}
+    ]
+    assert inspected["cost_drivers"] == {
+        "largest_mesh": {"mesh": 0, "instances": 2, "triangles": 6},
+        "largest_image": {"image": 0, "width": 256, "height": 256, "rgba_bytes": 256**2 * 4},
+    }
     assert inspected["triangles"] == 6 and inspected["stored_triangles"] == 3
     assert inspected["textures"]["rgba_bytes"] == 256**2 * 4
     assert {i["code"] for i in inspected["issues"]} == {
@@ -246,6 +377,7 @@ def exercise(exe, root):
     }
     assert inspected["repairable"] and inspected["source_sha256"] == before
     repaired = cli("repair", "input.glb", "--output", "clean.glb")
+    assert repaired["after"]["static_glb"]["status"] == "candidate"
     assert repaired["after"]["triangles"] == 4 and not repaired["after"]["issues"]
     assert_repaired(root / "clean.glb", 4)
     cli("repair", "input.glb", "--output", "input.glb", code=2)
@@ -263,6 +395,12 @@ def exercise(exe, root):
         def ask(code=0, *, error=None, **data):
             return worker_ask(worker, data, code, error=error)
 
+        check_inspect_hints(root, ask)
+        for opts, code in [({"normals": (0, 0, 0)}, "invalid_normals"),
+                           ({"normals": (0, 0, 1), "dead": True}, "empty_geometry")]:
+            (root / "hint.glb").write_bytes(source(**opts))
+            hint = ask(op="inspect", input="hint.glb")["static_glb"]
+            assert hint["recommended_format"] is None and hint["blockers"][0]["code"] == code
         inspection = ask(op="inspect", input="input.glb")
         assert inspection == inspected
         for opts, count in [
@@ -301,6 +439,9 @@ def exercise(exe, root):
         assert missing["textures"]["external_failures"] == [
             {"index": 0, "uri": "missing.png", "code": "missing_image"}
         ]
+        assert {b["code"] for b in missing["static_glb"]["blockers"]} == {
+            "missing_image", "missing_normals", "singular_transform"
+        }
         issues = missing["issues"]
         assert {"singular_transform", "missing_image"} <= {x["code"] for x in issues}
         job = {
@@ -524,6 +665,80 @@ def exercise(exe, root):
         assert verified["packet_valid"]
         call("compare", 1, input="white.png", other="black.png")
         call("explain", input="miss.json")
+
+
+def check_profiles(exe, root):
+    from test_kit import runner
+
+    project = root / "policies" / "asset project"
+    project.mkdir(parents=True)
+    # A parent policy supplies the init defaults but must never be inherited.
+    defaults = runner(exe, project.parent)("init")["policy"]["profiles"]
+    config = project / "brc.json"
+    run = runner(exe, project)
+    assert "profiles" in run("--capabilities")["operations"]
+
+    def snapshot():
+        return {
+            p.name: (p.lstat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+            for p in project.iterdir()
+        }
+
+    with text_worker(exe, project) as worker, mcp_server(exe, project) as rpc:
+        tool = next(t for t in rpc("tools/list")["tools"] if t["name"] == "brc_profiles")
+        assert tool["annotations"]["readOnlyHint"] and not tool["inputSchema"].get("required")
+
+        def check(source=None, profiles=None):
+            before = snapshot()
+            code = 2 if source is None else 0
+            cli = run("profiles", code=code)
+            result = worker_ask(worker, {"op": "profiles"}, code)
+            call = rpc("tools/call", {"name": "brc_profiles", "arguments": {}})
+            reply = call["structuredContent"]
+            assert reply["exit"] == code and call["isError"] is bool(code), call
+            diagnosis = worker_ask(worker, {"op": "doctor"})["project_policy"]
+            expected = {None: "invalid", "builtin": "absent", "brc.json": "valid"}
+            assert diagnosis["status"] == expected[source]
+            assert diagnosis["profile_count"] == (len(profiles) if source == "brc.json" else 0)
+            assert "Hero Prop" not in json.dumps(diagnosis)
+            if code:
+                assert "brc profiles" in diagnosis["advice"]
+                assert cli["error"] and reply["error"] and result is None
+            else:
+                assert cli == result == reply["result"]
+                assert cli["op"] == "profiles" and cli["source"] == source, cli
+                assert cli["profiles"] == profiles, cli
+            assert snapshot() == before
+
+        check("builtin", defaults)
+        named = {"Hero Prop": defaults["hero"], "tiny": dict(defaults["tight"], texture_bytes=0)}
+        raw = json.dumps(dict(version=1, profiles=named)).encode()
+        config.write_bytes(raw)
+        check("brc.json", named)
+        duplicate = b'{"version":1,' + raw[1:]
+        for bad in (b"{", b'{"version":1,"profiles":{}}', duplicate, raw.ljust(65537)):
+            config.write_bytes(bad)
+            check()
+        config.unlink()
+        check("builtin", defaults)
+
+        outside = project.parent / "brc.json"
+        try:
+            config.symlink_to(outside)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:  # Windows symlink privilege
+                raise
+            import _winapi
+
+            target = project.parent / "redirect"
+            target.mkdir()
+            _winapi.CreateJunction(str(target), str(config))
+            check()
+            target.rmdir()
+        else:
+            check()
+            outside.unlink()
+        check()  # A dangling link is not a missing policy.
 
 
 if __name__ == "__main__":

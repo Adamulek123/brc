@@ -1,6 +1,6 @@
 # Real Studio validation
 
-Use only a new local, unpublished Benchmark.rbxlx, in Edit mode. Leave unrelated sessions alone. The Studio operator lists instances, identifies the exact owned session and loads applicable MCP guidance for import and evidence. Do not start a playtest. No uploads, plugin installation or server required.
+Use only a new local, unpublished Benchmark.rbxlx, in Edit mode. Leave unrelated sessions alone. The [designated Studio operator](studio-owner.md) lists instances, identifies the exact owned session and loads applicable MCP guidance for import and evidence. Do not start a playtest. No uploads, plugin installation or server required.
 
 1. From the repository run `pwsh -File scripts/check.ps1 -All -Name candidate`. Use a unique name. For a shorter queue pass `-Only drape` instead of `-All`. The output is a local place containing an inert ModuleScript and one indexed mesh packet per frame.
 2. Run `pwsh -NoProfile -File scripts/studio-session.ps1 Start -Run candidate -Owner compiler`. Keep the returned RunId. Match the exact Benchmark-<RunId>.rbxlx in the MCP list and verify Edit mode and local ownership. Never use an unrelated empty editor. Preserve the viewport and lighting.
