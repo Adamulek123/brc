@@ -137,7 +137,9 @@ irm {base}/get.ps1 | iex
 Build with `brc optimize prop.glb --json`. For a GLB, run
 `brc verify "PATH" --sha256 "DIGEST" --json` with `result.selected.glb` and
 `result.selected.glb_sha256`. Importing in Studio can create cloud assets
-even with **Upload to Roblox** unchecked.
+even with **Upload to Roblox** unchecked. In one door import, Studio centered
+both hinge pivots and assigned distinct mesh IDs to linked handles.
+Check pivot axes and mesh sharing after import.
 
 For a [local preview](https://github.com/{repo}/blob/{tag}/docs/local-preview.md),
 run `brc optimize prop.glb --format module --json`. Use `result.selected.module`

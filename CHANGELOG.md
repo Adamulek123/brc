@@ -12,8 +12,12 @@
 ### New workflows
 
 - [Deliver a folder](docs/project.md#deliver-a-folder-for-studio) with `brc optimize Props --out Import1 --json`. Require exit 0 and `result.status` of `ready`, then run `brc handoff Import1/handoff.json --json`. Add `--compact-reply` to the build for a short receipt. Add `--against` to the handoff check to compare revisions.
-- Keep pivots, hierarchy and shared meshes in a single static GLB with [`--format glb --preserve-structure`](docs/glb-structure.md). Each placement counts against the limits. Verify the imported pivots and scale separately.
+- Keep pivots, hierarchy and shared meshes in the exported GLB with [`--format glb --preserve-structure`](docs/glb-structure.md). Each placement counts against the limits.
 - Check `result.diagnosis` for [failed optimizations](docs/optimize-failures.md). Single-file CLI builds also save a [local comparison report](docs/asset-report.md), including on exit 1. Review paths and images before sharing it.
+
+### Studio import limits
+
+In one native door import, Studio created four meshes and one image with **Upload to Roblox** unchecked. Both hinges had centered pivots instead of the intended axes, and the linked handles received distinct mesh IDs. Check the imported scale, rotate each hinge and inspect mesh sharing before relying on the result. A successful GLB verification covers the exported file only.
 
 ## 0.2.1-alpha
 
