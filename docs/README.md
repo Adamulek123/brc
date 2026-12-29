@@ -32,6 +32,7 @@ To find missing wires, blurred labels or color changes that whole-view averages 
 | Did a dense model lose detail? | [24-scene benchmark](production.md) · [Results and misses](production-results.md) · [Visual comparisons](gallery/README.md) |
 | Which props failed the mobile checks? | [30-model lighting and close-up screen](release-readiness.md#mobile-visual-reliability-on-windows) · [Separate 30-prop first-use set](production-props.md) |
 | What ran on a client? | [Desktop Studio results](production-results.md#studio-client-checks-on-the-previous-build) · [Phone probe](phone-probe.md) |
+| Does storing multiple mesh tiers pay off? | [Studio residency benchmark and blocked results](studio-residency.md) |
 
 ## Development
 
