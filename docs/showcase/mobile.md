@@ -25,7 +25,7 @@ We ran each combination four times on Windows, rotating the order. The clock inc
 
 ### Visual checks
 
-The direct route uses `brc optimize MODEL.glb --target roblox-mobile --brief --json`. Fast mode adds `--fast`, skips the control render, adaptive layout and normal transfer, and reports no visual verdict. The two preprocessing routes use default BRC settings after reduction. The module bytes were stable across repeated builds of each variant. All 16 passed separate five-view silhouette and base-color comparisons against the original GLBs. Only the four default direct builds had their lighting checked for this comparison. [Samples, hashes and view scores](../measurements/readme-windows.json)
+The original direct route used `brc optimize MODEL.glb --target roblox-mobile --brief --json`. On current builds add `--format module` to reproduce the module comparison. Fast mode adds `--fast`, skips the control render, adaptive layout and normal transfer, and reports no visual verdict. The two preprocessing routes use default BRC settings after reduction. The module bytes were stable across repeated builds of each variant. All 16 passed separate five-view silhouette and base-color comparisons against the original GLBs. Only the four default direct builds had their lighting checked for this comparison. [Samples, hashes and view scores](../measurements/readme-windows.json)
 
 The broader [production check](../release-readiness.md) verified 27 of 30 default builds. Bright glass on the car, vase and lamp remains a limitation. Inspect lettering and small attachments independently, then check the result in Studio.
 

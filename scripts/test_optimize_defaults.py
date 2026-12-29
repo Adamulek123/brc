@@ -64,6 +64,8 @@ def check(exe, work):
                 data = (work / selected[kind]).read_bytes()
                 assert data == (work / cli["selected"][kind]).read_bytes()
                 digest = hashlib.sha256(data).hexdigest()
+                if kind == "glb":
+                    assert selected["glb_sha256"] == digest
                 assert run("verify", selected[kind], "--sha256", digest)["gate_passed"]
             return cli
 
