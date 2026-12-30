@@ -27,6 +27,12 @@ def check_portable(ps, stage, env, digest):
             cwd=stage, env=env, capture_output=True, timeout=60,
         )
 
+    extra = stage / "brc-other-windows-x86_64.zip"
+    extra.touch()
+    ambiguous = run(digest)
+    assert ambiguous.returncode and b"Expected one BRC Windows x64 ZIP" in ambiguous.stderr
+    assert not folder.exists()
+    extra.unlink()
     bad = run("0" * 64)
     assert bad.returncode and b"Unexpected BRC archive" in bad.stderr and not folder.exists(), bad
     ok = run(digest)
@@ -210,6 +216,8 @@ fi
 
     installed = run()
     assert b"optimize prop.glb --json" in installed and b"result.selected.glb" in installed
+    assert b"verify PATH --sha256 DIGEST --json" in installed and b"result.selected.glb_sha256" in installed
+    assert b"result.selected.module" in installed and b"verify PATH --json" in installed
     first_conversion(work, launcher, env)
     original = launcher.read_bytes()
     # A previous installation must survive reactivation for pinned native paths.

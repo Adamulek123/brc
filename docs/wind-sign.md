@@ -4,10 +4,10 @@ Use two native meshes and one optional client [ModuleScript](../studio/Motion/Wi
 
 ## Make the two meshes
 
-The [generator](../examples/wind-sign/generate.py) uses only Python 3.11+ and original geometry under the repository license. Run from the checkout root in a fresh output directory with BRC on PATH.
+The [generator](../examples/wind-sign/generate.py) uses only Python 3.11+ and original geometry under the repository license. Run from a writable asset project with BRC on PATH. Replace `<kit>` with the absolute path to the folder containing the native executable, or the checkout root. On Linux use `python3`.
 
 ```sh
-python -B examples/wind-sign/generate.py runs/wind-sign
+python -B "<kit>/examples/wind-sign/generate.py" runs/wind-sign
 brc fit runs/wind-sign/Rail.glb --format glb --triangles 32 --parts 1 --texture-bytes 65536 --packet-bytes 32768 --json
 brc fit runs/wind-sign/Panel.glb --format glb --triangles 32 --parts 1 --texture-bytes 65536 --packet-bytes 32768 --json
 ```
