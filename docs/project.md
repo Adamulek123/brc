@@ -36,13 +36,15 @@ Check the folder's `result.status` is `ready` and review each asset's advisories
 
 Save a complete [Studio inventory](studio-audit.md) locally as `scan.json`. Run `brc audit scan.json --json` to validate it, or `brc audit scan.json --input Props --json` to join sources. Input is a single `brc.studio-audit.v1` report or a `brc.studio-handoff.v1` object containing `reports` (an array of such reports) and `placements` (an array of `{"id":"Oak_aabbccddeeff","path":"Workspace/Grove/Oak[2]"}` records). The latter matches exact BRCAsset IDs to source paths. Repeated IDs are allowed on distinct hosts. Unmatched placements have null `source`.
 
+The Studio Audit plugin can export up to 2 MiB. For `brc audit`, the complete UTF-8 file must fit within **1 MiB**, including all reports and placements. If the combined chunks exceed that limit, select a smaller area in Studio and export a fresh scan. Keep every chunk in order.
+
 For ordinary numeric asset IDs, add an optional top-level `bindings` object beside `profiles` in version 1 `brc.json`. Use only mappings you have confirmed from project records.
 
 ```json
 {"mesh":{"9007199254740993":"trees/Oak.glb"},"texture":{"1234":"trees/Oak.glb"}}
 ```
 
-Keys are decimal strings, scoped by kind. Values are exact slash-separated paths relative to the source root. Scan-local `object:N` groups cannot be bound. Read `result.groups` for the report index, kind, group, declared binding, matched source ID or null, placement count and sample paths. The original reports retain omissions, unresolved references and viewport evidence. Never infer identity from sample paths or assign viewport totals to an individual prop. The audit JSON limit is 1 MiB. Narrow the scan if necessary.
+Keys are decimal strings, scoped by kind. Values are exact slash-separated paths relative to the source root. Scan-local `object:N` groups cannot be bound. Read `result.groups` for the report index, kind, group, declared binding, matched source ID or null, placement count and sample paths. The original reports retain omissions, unresolved references and viewport evidence. Never infer identity from sample paths or assign viewport totals to an individual prop.
 
 ### Preview a verified update
 
