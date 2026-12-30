@@ -78,15 +78,23 @@ function Shadows.apply(plan, world, selection, history, guard)
 		local errors = {tostring(problem)}
 		local function recover(fn)
 			local restored, message = pcall(fn)
-			if not restored then table.insert(errors, "Rollback failed · " .. tostring(message)) end
+			if not restored then table.insert(errors, tostring(message)) end
 		end
 		recover(function() history:FinishRecording(ticket, Enum.FinishRecordingOperation.Cancel) end)
 		for i = started, 1, -1 do
 			recover(function()
 				local part = plan.rows[i].part
 				if not part.CastShadow then part.CastShadow = true end
-				assert(part.CastShadow, "Shadow was not restored")
 			end)
+		end
+		-- A restore callback can change a part restored earlier in the batch.
+		for i = 1, started do
+			recover(function()
+				assert(plan.rows[i].part.CastShadow, "Shadow was not restored")
+			end)
+		end
+		if #errors > 1 then
+			table.insert(errors, 1, "Rollback failed. Discard the local copy.")
 		end
 		error(table.concat(errors, "\n"), 0)
 	end

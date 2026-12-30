@@ -154,6 +154,7 @@ local function prop()
 			if key == "CastShadow" then
 				if t.fail == value then error("write denied") end
 				t.value = value
+				if value and t.onRestore then t.onRestore() end
 			else rawset(t, key, value) end
 		end,
 	})
@@ -219,6 +220,27 @@ one.fail, fail = true, true
 blocked("Rollback failed", function() apply(preview()) end)
 assert(not one.CastShadow and two.CastShadow)
 one.fail, one.value = nil, true
+
+-- Restoring the first part can trigger an edit to an already restored part.
+for _, reason in {"write denied", "commit failed"} do
+	local first, second = prop(), prop()
+	picked = {first, second}
+	cancel, fail = nil, reason == "commit failed"
+	if not fail then
+		local third = prop()
+		third.fail = false
+		table.insert(picked, third)
+	end
+	first.onRestore = function()
+		assert(cancel and second.CastShadow)
+		second.CastShadow = false
+	end
+	local ok, message = pcall(apply, injected.preview(picked, world, selection))
+	assert(not ok and cancel and not commit and first.CastShadow and not second.CastShadow)
+	assert(message:find("Rollback failed. Discard the local copy.", 1, true) == 1, message)
+	assert(message:find(reason, 1, true) and message:find("Shadow was not restored", 1, true))
+end
+picked = {one, two}
 fail = nil
 local plan = preview()
 assert(apply(plan) == 2 and commit and not one.CastShadow and not two.CastShadow)
