@@ -16,6 +16,62 @@ Five pilot rows at 100 mixed placements were rejected. The viewport went blank a
 
 Do not use the 3D Importer under a no-upload constraint. One separate pilot with **Upload to Roblox** unchecked created a new mesh and four image records, confirmed by their creation timestamps. [Roblox explains the setting](https://devforum.roblox.com/t/3d-import-uploads-animations-even-though-i-unchecked-upload-to-roblox/3138984/3). The importer comparison is blocked. The harness below decodes the pinned GLB arrays locally, freezes each mesh using `CreateDataModelContentAsync` and uses editable PBR maps. This tests session-scoped native MeshParts. Imported asset streaming, caching, tangent handling and LODs can differ.
 
+## December 30 Studio results
+
+**Keep optimized Automatic as the default for these static props.** At 100 mixed placements, both optimized fidelities drew 600,018 triangles and took 0.79 ms of GPU time. At 1,000, Automatic drew 2,692,518 triangles at 1.77 ms versus Precise's 6,000,018 at 2.96 ms. The shared runtime drew 6,000,018 at 4.43 ms. These are medians of the three route medians. The three GPU ranges at 1,000 did not overlap. The counter shows a scene-wide difference and cannot identify the LOD of any individual mesh. We did not independently verify the editable runtime's fidelity setting.
+
+Fixed High reproduced optimized Automatic's triangle counts. Fixed Medium reduced GPU time to 1.43 ms and Low to 0.86 ms at 1,000. The cost was substantial. Including template construction, initial placement took 4.65–4.73 seconds across the fixed-mode medians, compared with 340 ms for optimized Automatic. At 100 the shared runtime mounted faster initially (152 vs 233 ms) and took longer to remount (117 vs 33 ms). At 1,000 the initial ranges overlapped and remount took 299 vs 150 ms.
+
+Auto stayed at Medium throughout the common route in all six trials. With no artificial load it requested High 11.03–11.08 seconds after first mounting began. All six changes completed. The queue took 415–432 ms at 100 and 4,216–5,049 ms at 1,000. At 1,000, only 2.37–2.87 seconds of settled High remained in the observation, with median GPU times of 2.14–2.25 ms over that different portion of the path. Fixed sweeps took 449–500 ms and 4,232–4,501 ms respectively. There were no Auto downshifts or further changes on remount. Test sustained pressure and recovery on real devices before relying on Auto.
+
+### Mixed placements
+
+Each entry gives the median of three trials with the full range in parentheses. GPU is the median render counter on the common route. The p95 and p99 columns use PreRender intervals. The private-memory change and other CPU use cover the whole editor and outside workload respectively. Other CPU is an estimate over each trial as a percentage of machine capacity. All times are milliseconds.
+
+| Mixed | Mode | Build + mount ms | Remount ms | GPU ms | Frame p95 ms | Frame p99 ms | Private Δ MiB | Other CPU % |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | Original Automatic | 527 (440–656) | 33 (32–34) | 1.16 (1.16–1.17) | 17.8 (17.3–17.9) | 18.2 (17.9–33.1) | 197.0 (193.3–319.7) | 38 (18–43) |
+| 100 | Original Precise | 575 (458–644) | 33 (33–34) | 1.17 (1.16–1.19) | 17.7 (17.5–18.2) | 33.4 (17.8–33.7) | 47.4 (29.3–66.4) | 50 (32–55) |
+| 100 | Optimized Automatic | 233 (232–233) | 33 (32–34) | 0.79 (0.77–0.79) | 17.5 (17.4–18.2) | 33.4 (17.6–33.7) | -73.0 (-89.5 to −61.8) | 32 (19–42) |
+| 100 | Optimized Precise | 218 (216–238) | 33 (32–33) | 0.79 (0.79–0.80) | 17.9 (17.4–18.0) | 18.4 (18.3–33.7) | -0.7 (-1.7–11.1) | 37 (22–45) |
+| 100 | Shared runtime | 152 (120–187) | 117 (116–133) | 1.00 (0.98–1.00) | 17.7 (17.3–17.8) | 32.7 (17.8–33.5) | 17.7 (17.2–24.7) | 44 (23–44) |
+| 100 | Fixed Low | 867 (850–917) | 466 (450–466) | 0.52 (0.51–0.52) | 17.6 (17.4–17.7) | 18.0 (17.8–32.5) | -1.9 (-5.9 to −0.8) | 19 (19–45) |
+| 100 | Fixed Medium | 884 (868–917) | 451 (449–466) | 0.61 (0.41–0.62) | 17.7 (17.6–17.8) | 18.0 (17.9–33.6) | 4.0 (2.9–7.1) | 29 (25–48) |
+| 100 | Fixed High | 884 (869–916) | 450 (449–466) | 0.78 (0.69–0.79) | 17.5 (17.3–17.9) | 33.2 (32.8–33.6) | 5.8 (-4.6–7.3) | 26 (23–46) |
+| 100 | Auto (Medium) | 866 (849–919) | 467 (450–467) | 0.61 (0.60–0.62) | 17.8 (17.5–17.9) | 33.7 (33.6–34.1) | 3.8 (3.3–6.7) | 27 (21–39) |
+| 1000 | Original Automatic | 590 (589–640) | 154 (150–184) | 3.11 (2.97–3.13) | 17.6 (17.3–17.8) | 18.2 (17.7–33.0) | 198.5 (188.1–212.9) | 26 (25–28) |
+| 1000 | Original Precise | 589 (588–657) | 150 (150–170) | 5.21 (4.66–5.28) | 17.3 (17.2–17.4) | 17.6 (17.5–33.1) | 66.5 (55.3–67.9) | 27 (21–35) |
+| 1000 | Optimized Automatic | 340 (319–350) | 150 (133–150) | 1.77 (1.75–1.84) | 17.5 (17.4–17.7) | 33.2 (18.2–33.5) | -85.6 (-86.5 to −58.4) | 24 (16–26) |
+| 1000 | Optimized Precise | 350 (317–350) | 165 (132–166) | 2.96 (2.95–3.08) | 17.7 (17.3–17.8) | 33.5 (18.0–34.0) | 8.8 (2.2–10.5) | 39 (18–41) |
+| 1000 | Shared runtime | 318 (283–367) | 299 (275–333) | 4.43 (3.85–4.64) | 17.7 (17.4–17.9) | 32.8 (18.0–33.7) | 20.5 (18.5–24.5) | 23 (16–28) |
+| 1000 | Fixed Low | 4668 (4667–4698) | 4300 (4249–4549) | 0.86 (0.86–0.89) | 17.7 (17.5–17.8) | 32.9 (18.2–55.7) | 2.7 (2.1–8.7) | 25 (25–39) |
+| 1000 | Fixed Medium | 4651 (4633–4685) | 4250 (4250–4267) | 1.43 (1.41–1.44) | 17.6 (17.5–17.8) | 17.9 (17.8–18.1) | 15.1 (13.0–15.8) | 23 (22–32) |
+| 1000 | Fixed High | 4734 (4652–4933) | 4249 (4232–4383) | 1.75 (1.74–1.77) | 17.4 (17.3–17.4) | 32.8 (19.4–32.9) | 14.8 (-4.1–15.3) | 34 (20–50) |
+| 1000 | Auto (Medium) | 4852 (4717–4867) | 4265 (4216–4484) | 1.42 (0.94–1.44) | 17.7 (17.5–18.0) | 32.9 (32.6–34.3) | 8.4 (7.6–14.2) | 33 (26–48) |
+
+With one prop or three distinct props all three controls (optimized, runtime and fixed High) used 0.37–0.38 ms of GPU time. With 100 identical vases they used 0.83, 1.04 and 0.84 ms respectively. The three corresponding initial times were 117, 55 and 600 ms. The raw report retains all 27 conditions.
+
+### Fixed template costs
+
+These are sums over distinct GLBs before placement. The local decoder expands four RGBA maps and uses 32 bytes per vertex, six per triangle and a 40-byte header per template. The same full place holds all encoded inputs throughout the run. Only the requested templates are constructed. These byte counts exclude editor, GPU, allocator, placement and controller overhead.
+
+| Templates | GLB bytes | Vertices | Triangles | Vertex and index bytes | RGBA bytes | Decoded bytes including headers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Three High | 1,479,220 | 12,479 | 18,000 | 507,328 | 3,145,728 | 3,653,176 |
+| Nine across three tiers | 2,350,128 | 23,572 | 31,482 | 943,196 | 4,128,768 | 5,072,324 |
+
+### Timing, workload and memory limits
+
+This was one Windows Edit session on the pilot machine, Studio 0.751.0.7511608, 794 × 461, graphics Automatic. DPI and the actual graphics backend were unconfirmed. The quality counter read zero. The first two preflight samples of six readings each averaged 20.8% and 23% CPU. The third averaged 12.7%, peaked at 22% and showed a separate player using up to 0.16 cores. During the run the build monitor found no compiler, linker or Blender activity in 9,454 scans. Other CPU use varied from 8% to 57% across trials. This is a desktop case study with concurrent activity. It cannot establish isolated latency, an FPS gain or mobile performance.
+
+All 81 trials passed the checks below. The four alternating front and rear High lineups showed the same three textured props, and empty counts were 18–28 triangles at baseline and 18 over the last ten cleanup frames. The 3.710, 2.325 and 3.820 second autosaves fit entirely inside 100.814, 147.162 and 128.430 second gaps. Maximum warmup was 266 ms.
+
+Across all 36,198 frames, 129 PreRender and 145 wall intervals exceeded 50 ms. The worst were 355.27 and 353.50 ms during the first mount of 1,000 shared runtime placements (index 67, adjacent samples). The only such interval on the initial route was fixed Low at 1,000 (index 68, 55.68 and 55.73 ms). No interval exceeded 50 ms in Auto's observation phase.
+
+The 10,438 host samples spanned 2,474–3,009 MiB private and 2,180–2,626 MiB working set. The longest interval was 322 ms. Empty baselines ranged from 2,181 to 2,521 Studio MB. Dynamic texture readings ranged from 0.70 to 144.70 MB, dynamic mesh read zero and the local texture and instance glob counters were invariant. At 1,000, optimized Automatic had median changes of −85.6 MiB private, −53.4 MiB working set and −53.2 Studio MB. The corresponding Auto changes were +8.4, +8.6 and +8.9. The negative values are consistent with reclamation between trials. **These results cannot rank memory savings.** Use separate processes with matched startup and idle controls to investigate.
+
+The measured checkout was `71f2571906fdfe8a2266f2e3e15c8a7c6e4dfc92` including [#194](https://github.com/Adamulek123/brc/pull/194). The nine GLBs, original inputs and three runtime packet hashes matched the earlier builds. Each runtime loader grew by 826 bytes. Module SHA-256 prefixes for vase, stove and cat were `6510b78b`, `e4b258fe` and `f4ed6864`. The binary SHA-256 was `f4f4df47f6951875f7c1065b2e31600532440fb4745fa451186c3e32f02fcf02` and the place SHA-256 was `e28ce23fc7965a7de70c2b701a2cb3f870a4b51c2e9010335ab7d3f4696b8586`. The local evidence bundle `runs/resFinal01` retains all rows, checkpoints, receipts, hashes, host traces and the report. Earlier attempts below are excluded.
+
 ## Rejected runs and controls
 
 Three fresh Studio Edit sessions on the pilot machine used BRC `dea61456aacf8423f4a900e5f1970c97a57424b8`, the same Studio version and viewport, and editor graphics Automatic. All 12 rebuilt payloads matched the pilot hashes. Each session completed 81 trials, but **all three batches were rejected**. The first run also recorded a 1,397 ms Auto remount stall and the second a 1,488 ms Low → High swap stall.
