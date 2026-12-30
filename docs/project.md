@@ -75,7 +75,7 @@ brc optimize assets --cache-dir .brc-cache --out Import2 --compact-reply --json
 brc handoff Import2/handoff.json --against Import1/handoff.json --json
 ```
 
-In CLI JSON or JSON Lines use `{"op":"optimize","input":"assets","cache_dir":".brc-cache","out":"Import2","compact_reply":true}`. The cache also works without `out`. Choose a project-relative cache directory separate from the input, `runs` and delivery. A plan checks the path without creating or consulting entries. Single files and `--fast` cannot use the cache. Omit `--cache-dir` to skip it entirely.
+In CLI JSON or JSON Lines use `{"op":"optimize","input":"assets","cache_dir":".brc-cache","out":"Import2","compact_reply":true}`. The embedded host rejects `cache_dir` because its executable hash cannot identify the loaded compiler library. The cache also works without `out`. Choose a project-relative cache directory separate from the input, `runs` and delivery. A plan checks the path without creating or consulting entries. Single files and `--fast` cannot use the cache. Omit `--cache-dir` to skip it entirely.
 
 Read `result.cache.hits`, `misses` and `invalid` (a subset of misses), plus `result.fit_calls` for actual searches. Counts cover both allocation rounds. Each final asset reports `cache` as `hit`, `miss` or `reused` for a duplicate in the same round. The detailed report includes `initial_cache` for retried assets. Compact rows map source `path` to `id` and `file` even on hits. Reuse preserves warnings and sets the original fit time to null.
 

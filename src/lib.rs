@@ -1655,6 +1655,13 @@ fn dispatch(line: &str, host: JsonHost<'_>) -> Result<serde_json::Value> {
                 && let Ok(value) = ops::parse(line.as_bytes())
                 && value.get("op").is_some()
             {
+                // In a shared library current_exe identifies the host, not this compiler.
+                ensure!(
+                    !matches!(host, JsonHost::Embedded)
+                        || value["op"] != "optimize"
+                        || value.get("cache_dir").is_none(),
+                    "cache_dir requires the CLI or JSON Lines worker"
+                );
                 if value["op"] == "optimize"
                     && value["plan"] != true
                     && value["input"].as_str().is_some_and(|s| {
