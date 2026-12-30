@@ -117,11 +117,16 @@ local function record(items, index, instance, owner, path, field, fallback, obse
 end
 
 local function finish(items, limit, observer)
-    table.sort(items.groups, function(a, b)
+    local function earlier(a, b)
         if a.placements ~= b.placements then return a.placements > b.placements end
         if a.references ~= b.references then return a.references > b.references end
         return a.id < b.id
-    end)
+    end
+    if observer then
+        items.groups = observer.sort(items.groups, earlier, "bindings")
+    else
+        table.sort(items.groups, earlier)
+    end
     items.omitted = math.max(0, #items.groups - limit)
     local measured = 0
     for i, group in ipairs(items.groups) do

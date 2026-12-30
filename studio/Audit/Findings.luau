@@ -72,6 +72,56 @@ local function budget(value, cap, unit)
 	return ("%s%s / %s %s"):format(if value > cap then "OVER  " else "", value, cap, unit)
 end
 
+-- Native sort comparators cannot yield. Sort bounded runs, then merge references
+-- with checkpoints even while copying the last, unpaired run. All three callers
+-- have a total order (including the original ordinal for otherwise tied findings).
+local BLOCK = 256
+local function sorted(items, less, checkpoint)
+	local size, width = #items, BLOCK
+	if size <= width then
+		table.sort(items, less)
+		return items
+	end
+	local run, ordered = {}, true
+	for first = 1, size, width do
+		local last = math.min(first + width - 1, size)
+		for i = first + 1, last do
+			if less(items[i], items[i - 1]) then
+				table.clear(run)
+				table.move(items, first, last, 1, run)
+				table.sort(run, less)
+				table.move(run, 1, #run, first, items)
+				break
+			end
+		end
+		if first > 1 and less(items[first], items[first - 1]) then ordered = false end
+		checkpoint()
+	end
+	if ordered then return items end
+
+	local output = table.create(size)
+	while width < size do
+		for first = 1, size, width * 2 do
+			local middle = first + width
+			local last = math.min(middle + width - 1, size)
+			local left, right = first, middle
+			for i = first, last do
+				if right <= last and (left >= middle or less(items[right], items[left])) then
+					output[i] = items[right]
+					right += 1
+				else
+					output[i] = items[left]
+					left += 1
+				end
+				if i % BLOCK == 0 or i == size then checkpoint() end
+			end
+		end
+		items, output = output, items
+		width *= 2
+	end
+	return items
+end
+
 function Findings.scan(audit, shadows, world, picked, index, caps, tick)
 	local root, virtual = scope(world, picked)
 	local entries, placements, bindings, ancestors = {}, {}, {}, {}
@@ -80,6 +130,10 @@ function Findings.scan(audit, shadows, world, picked, index, caps, tick)
 	local totals = {triangles = 0, bytes = 0, unknownMeshes = 0, unknownImages = 0,
 		sourceTriangles = 0, sourceBytes = 0, unknownSources = 0, matched = 0}
 	local observer = {tick = tick}
+	function observer.sort(items, less, phase)
+		tick(raw.visited, phase)
+		return sorted(items, less, function() tick(raw.visited, phase) end)
+	end
 	local function add(category, rank, weight, title, detail, nodes)
 		if #entries % 128 == 0 then tick(raw.visited) end
 		table.insert(entries, {category = category, rank = rank, weight = weight, title = title,
@@ -248,7 +302,7 @@ function Findings.scan(audit, shadows, world, picked, index, caps, tick)
 	for hash, ids in duplicates do
 		if #ids > 1 then
 			local nodes = {}
-			table.sort(ids)
+			ids = observer.sort(ids, function(a, b) return a < b end, "aliases")
 			for _, id in ids do
 				for _, node in sources[id] do
 					table.insert(nodes, node)
@@ -268,12 +322,11 @@ function Findings.scan(audit, shadows, world, picked, index, caps, tick)
 		add("Shadows", 4, #nodes, ("Decorative shadow candidates  ·  %d–%d"):format(i, i + #nodes - 1),
 			"Select to preview disabling CastShadow. Compare lighting and render time.", nodes)
 	end
-	tick(report.visited)
-	table.sort(entries, function(a, b)
+	entries = observer.sort(entries, function(a, b)
 		if a.rank ~= b.rank then return a.rank < b.rank end
 		if a.weight ~= b.weight then return a.weight > b.weight end
 		return a.order < b.order
-	end)
+	end, "findings")
 	local summary = ("%s · %d parts\n%s · %d unknown\n%s · %d unknown"):format(
 		if #report.root <= 40 then report.root else "Scan", report.parts,
 		budget(totals.triangles, caps.triangles, "known mesh/CSG tris"), totals.unknownMeshes,

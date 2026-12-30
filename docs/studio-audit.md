@@ -9,7 +9,7 @@ Use **BRC Audit** in Edit mode to find a costly area, select the objects behind 
 3. Click **All** and choose **Areas**. Each direct Model or Folder with parts shows a breakdown when clicked. The click selects that area. Click **Selection** to recompute budgets and recommendations for it. To compare several areas, select their roots together in Explorer. These are hierarchy boundaries, independent of visibility and physics queries.
 4. Click a finding to select its objects and read the suggested check below. Amber highlights individual overages, collidable candidates and duplicate local content. The panel ranks individual overages first, then collision and duplicate reviews, costs and areas, other checks and reuse. **Previous** and **Next** page through ten rows at a time. Groups select up to the first 100 examples. Narrow the scope to inspect the rest.
 
-Keep the scene still while scanning. Closing the panel cancels a scan and clears results. Rescan after edits. The plugin yields during traversal, limits each scan to 100,000 nodes, about 16 MB of aggregate paths and 20,000 identities of either kind, and probes at most 512 bound editable objects per kind in placement order. Larger scenes need smaller scopes. Individual engine calls, sorting and JSON encoding can still pause the editor. Run audits outside profiling windows.
+Keep the scene still while scanning. Closing the panel cancels a scan and clears results. Rescan after edits. The plugin checks for cancellation during traversal and sorting. It limits each scan to 100,000 nodes, about 16 MB of aggregate paths and 20,000 identities of either kind, and probes at most 512 bound editable objects per kind in placement order. Larger scenes need smaller scopes. Individual engine calls and JSON encoding can still pause the editor. Run audits outside profiling windows.
 
 ### Read the budgets
 
@@ -94,6 +94,7 @@ From the checkout root with Lune 0.10.4 and Rojo 7.6.1, create a fresh `runs/aud
 rojo build studio/Audit -o runs/audit-assistant/BRCAudit.rbxmx
 rojo build studio/Audit/tests/acceptance.project.json -o runs/audit-assistant/Benchmark.rbxlx
 lune run studio/Audit/tests/core.luau
+lune run studio/Audit/tests/sorting.luau runs/audit-assistant/BRCAudit.rbxmx
 lune run studio/Audit/tests/plugin.luau runs/audit-assistant/BRCAudit.rbxmx runs/audit-assistant/Benchmark.rbxlx
 ```
 
