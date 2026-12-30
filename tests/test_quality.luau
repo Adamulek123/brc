@@ -49,7 +49,13 @@ local folder = new("ModuleScript", "BRCQuality")
 local anchors = {}
 local heartbeat, added, removed = signal(), signal(), signal()
 local services = {
-	RunService = {Heartbeat = heartbeat, IsClient = function() return true end, IsEdit = function() return false end},
+	RunService = {
+		Heartbeat = heartbeat,
+		IsClient = function() return true end,
+		IsRunning = function() return true end,
+		IsStudio = function() return false end,
+		IsEdit = function() error("Requires PluginOrOpenCloud") end,
+	},
 	CollectionService = {
 		GetTagged = function() return anchors end,
 		GetInstanceAddedSignal = function() return added end,
@@ -76,6 +82,19 @@ local env = {
 	end},
 }
 local Q = luau.load(source, {environment = env})()
+local live = services.RunService
+local studio = table.clone(live)
+studio.IsClient = function() return false end
+studio.IsStudio = function() return true end
+services.RunService = studio
+local editQuality = luau.load(source, {environment = env})()
+assert(not pcall(editQuality.start) and connections == 0, "running server")
+studio.IsRunning = function() return false end
+local edit = editQuality.start()
+assert(not heartbeat.fire, "Edit fixture must advance explicitly")
+edit:Destroy()
+assert(connections == 0)
+services.RunService = live
 local function template(name, count)
 	local model = new("Model", name, folder)
 	for _ = 1, count do new("MeshPart", "Mesh", model) end

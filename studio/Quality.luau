@@ -373,7 +373,9 @@ local function limit(value, default, min, max)
 end
 
 function Quality.start(mode, options)
-	assert(RunService:IsClient() or RunService:IsEdit(), "Start BRCQuality from a LocalScript")
+	-- IsEdit requires plugin permissions. The Edit fixture drives steps itself.
+	local running = RunService:IsRunning()
+	assert(RunService:IsClient() or (not running and RunService:IsStudio()), "Start BRCQuality from a LocalScript")
 	assert(not active, "Use one BRCQuality controller per client")
 	if mode == nil then mode = "Auto" end
 	checkMode(mode)
@@ -412,7 +414,7 @@ function Quality.start(mode, options)
 		CollectionService:GetInstanceAddedSignal("BRCProp"):Connect(function(anchor) self:_add(anchor) end),
 		CollectionService:GetInstanceRemovedSignal("BRCProp"):Connect(function(anchor) self:_remove(anchor) end),
 	}
-	if not RunService:IsEdit() then
+	if running then
 		table.insert(self.connections, RunService.Heartbeat:Connect(function(dt) self:_step(dt) end))
 	end
 	for _, model in script:GetChildren() do self:_track(model) end
