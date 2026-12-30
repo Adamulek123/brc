@@ -11,6 +11,107 @@ from pathlib import Path
 from test_kit import fixture, runner
 
 
+def check_variants(exe, work):
+    import xml.etree.ElementTree as ET
+    from test_pack import grid
+
+    run = runner(exe, work)
+    assert run("--capabilities")["variants"]["experimental"]
+    root = work / "props"
+    (root / "nested").mkdir(parents=True)
+    source = root / "lamp.glb"
+    fixture(source)
+    fixture(root / "nested/lamp.glb")
+    plan = run("variants", "props", "--plan")
+    assert len(plan["assets"]) == 2 and "directory" not in plan and plan["gate_passed"] is None
+    long_name = "Alarm-Clock sample " + "x" * 36 + ".glb"
+    fixture(root / long_name)
+    slug = Path(long_name).stem[:48].replace(" ", "_")
+    expected = f"{slug}_{hashlib.sha256(long_name.encode()).hexdigest()[:12]}"
+    assert expected in run("variants", "props", "--plan")["assets"]
+    assert expected in run("variants", f"props/{long_name}", "--plan")["assets"]
+    (root / long_name).unlink()
+    assert "nondecreasing" in run("variants", "props", "--low", "hero", code=2)["error"]
+    assert not (work / "runs").exists()
+    result = run("variants", "props")
+    assert result["assets"].keys() == plan["assets"].keys()
+    assert result["fits"] == result["unique_models"] == 1
+    dest = work / result["directory"]
+    assert json.loads((dest / "variants.json").read_bytes()) == result
+    (model,) = (dest / "Import").glob("*.glb")
+    script = ET.parse(dest / "BRCQuality.rbxmx").findtext(".//ProtectedString")
+    studio = Path(__file__).resolve().parents[1] / "studio"
+    assert script.endswith((studio / "Quality.luau").read_text(encoding="utf-8"))
+    menu = "QualityMenu.client.luau"
+    assert (dest / menu).read_text(encoding="utf-8") == (studio / menu).read_text(encoding="utf-8")
+    for key, asset in result["assets"].items():
+        assert key in script
+        for tier in ("Low", "Medium", "High"):
+            row = asset["tiers"][tier]
+            assert model.stem == row["model"] and model.stem in script
+            assert row["sha256"] == hashlib.sha256(model.read_bytes()).hexdigest()
+    run("verify", str(model), "--sha256", row["sha256"])
+    repeated = run("variants", "props/lamp.glb")
+    (same_id,) = repeated["assets"]
+    assert result["assets"][same_id]["source"] == "lamp.glb"
+    assert repeated["assets"][same_id]["tiers"]["Low"]["model"] == model.stem
+
+    policy = run("init")["policy"]
+    config = work / "brc.json"
+    # Real reductions and duplicate paths. Pin output to the native profile fits.
+    source.write_bytes(grid(64))
+    (root / "nested/lamp.glb").write_bytes(source.read_bytes())
+    detailed = run("variants", "props")
+    assert detailed["fits"] == detailed["unique_models"] == 3
+    folder = work / detailed["directory"] / "Import"
+    first, second = detailed["assets"].values()
+    assert first["tiers"] == second["tiers"]
+    for tier, profile in detailed["profiles"].items():
+        selection = run("optimize", "props/lamp.glb", "--profile", profile, "--format", "glb", "--brief")["selected"]
+        row = first["tiers"][tier]
+        assert row["sha256"] == selection["glb_sha256"] and row["actual"] == selection["actual"]
+        assert row["issue_counts"] == selection["issue_counts"]
+        assert row["material_blocker_count"] == selection.get("material_blocker_count")
+        for key, limit in detailed["limits"][tier].items():
+            cost = {"parts": "mesh_parts", "texture_bytes": "texture_rgba_bytes"}.get(key, key)
+            assert row["actual"][cost] <= limit
+        run("verify", str(folder / (row["model"] + ".glb")), "--sha256", row["sha256"])
+    assert run("optimize", "props/lamp.glb")["selected"]["glb_sha256"] == first["tiers"]["High"]["sha256"]
+    fixture(source)
+    fixture(root / "nested/lamp.glb")
+    for key, cap in policy["profiles"]["tight"].items():
+        invalid = json.loads(json.dumps(policy))
+        invalid["profiles"]["compact"][key] = cap + 1
+        config.write_text(json.dumps(invalid))
+        assert "nondecreasing" in run("variants", "props", "--plan", code=2)["error"]
+    policy["profiles"]["unused"] = dict(policy["profiles"]["standard"], triangles=15)
+    config.write_text(json.dumps(policy))
+    assert "unused" in run("variants", "props", "--plan", code=2)["error"]
+    del policy["profiles"]["unused"]
+    policy["profiles"]["compact"]["packet_bytes"] = 1
+    config.write_text(json.dumps(policy), encoding="utf-8-sig")
+    fixture(root / "glass.glb", alpha=True)
+    (root / "bad.glb").write_bytes(b"bad")
+    mixed = run("variants", "props", code=1)
+    rows = {r["source"]: r for r in mixed["assets"].values()}
+    assert "opaque" in rows["glass.glb"]["error"] and rows["bad.glb"]["error"]
+    assert mixed["unique_models"] == 1 and not mixed["gate_passed"]
+    low = rows["lamp.glb"]["tiers"]["Low"]
+    assert low["rejected"] and low["fallback"] is None and "model" not in low
+    assert low["diagnosis"]["action"] == low["next"]
+    assert rows["lamp.glb"]["tiers"]["Medium"]["model"]
+    assert len(list((work / mixed["directory"] / "Import").glob("*.glb"))) == 1
+    run("variants", "props", "--low", "invalid", code=2)
+    assert model.is_file()
+    (root / "review.blend").touch()
+    planned = run("variants", "props", "--plan", code=1)
+    review = next(row for row in planned["assets"].values() if row["source"] == "review.blend")
+    assert "individually" in review["next"] and "tiers" not in review
+    for i in range(60):
+        fixture(root / f"copy{i}.glb")
+    assert "exceeds 64 models" in run("variants", "props", "--plan", code=2)["error"]
+
+
 def check_refusal_reuse(exe, work):
     from test_fit_recovery import check_interrupted_probe
     from test_normal_fit import relief
@@ -151,12 +252,29 @@ def check_directory(exe, work):
     # Manual-only directories never reach the individual fit option checks.
     placeholder = assets / "placeholder.blend"
     placeholder.touch()
+    assert "manual review required for placeholder.blend" in run("audit", "assets", code=2)["error"]
     directory = dict(op="optimize", input="assets", target="roblox-mobile")
     conflict = dict(directory, fast=True, multi_angle=True)
     for plan_only in (False, True):
         error = run("-", request=dict(conflict, plan=plan_only), code=2)["error"]
         assert "fast" in error and "multi_angle" in error
     placeholder.unlink()
+    # These images pass glTF document validation but Image::source would panic.
+    bad = assets / "broken.glb"
+    for image, missing in (({}, "URI"), ({"bufferView": 0}, "MIME type")):
+        bad.write_bytes(encode_glb({
+            "asset": {"version": "2.0"}, "images": [image], "buffers": [{"byteLength": 4}],
+            "bufferViews": [{"buffer": 0, "byteLength": 4}],
+        }, bytes(4)))
+        reason = f"invalid GLB structure: missing image {missing}"
+        error = run("audit", "assets", code=2)["error"]
+        assert bad.name in error and reason in error
+        (failed,) = run("variants", "assets", "--plan", code=1)["assets"].values()
+        assert failed["source"] == bad.name and reason in failed["error"] and "tiers" not in failed
+        for command in ("optimize", "watch"):
+            (row,) = run(command, "assets", "--plan", code=2)["assets"]
+            assert row["path"] == bad.name and reason in row["error"]
+    bad.unlink()
     for name, color in [("c", 210), ("b", 50), ("a", 210)]:
         folder = assets / name
         folder.mkdir()
@@ -195,6 +313,7 @@ def check_directory(exe, work):
             link.symlink_to(outside, target_is_directory=True)
         try:
             run(*args, "--plan", code=2)
+            run("variants", "assets", code=2)
             assert not list(outside.iterdir())
         finally:
             if os.name == "nt":
@@ -202,6 +321,13 @@ def check_directory(exe, work):
             else:
                 link.unlink()
     assert not (work / "runs").exists()
+    variants = run("variants", "assets")
+    assert variants["fits"] == variants["unique_models"] == 2
+    assert len({asset["tiers"]["Low"]["model"] for asset in variants["assets"].values()}) == 2
+    inventory = run("audit", "assets")["assets"]
+    assert len({row["content_sha256"] for row in inventory}) == 2
+    ids = {row["path"]: row["id"] for row in inventory}
+    assert ids == {row["source"]: key for key, row in variants["assets"].items()}
     result = run(*args, "--format", "module")
     assert result["requested_format"] == "module"
     assert result["fit_calls"] == 2 and result["summary"]["ready"] == 3
@@ -217,6 +343,7 @@ def check_directory(exe, work):
         assert costs[name] == sum(s["actual"][key] for s in selected)
     exported = run(*args, "--format", "glb", "--out", "Import")
     delivery = exported["delivery"]
+    assert delivery["sources"] == ids
     assert delivery["files"] == 2 and len(delivery["sources"]) == 3
     assert len(list((work / "Import").glob("*.glb"))) == 2
     for row in exported["assets"]:
@@ -367,6 +494,7 @@ def check_profiles(exe, work):
         _winapi.CreateJunction(str(target), str(config))
         try:
             assert "reparse point" in run("profiles", code=2)["error"]
+            assert "reparse point" in run("variants", "prop.glb", "--plan", code=2)["error"]
         finally:
             config.rmdir()
     else:
@@ -374,6 +502,7 @@ def check_profiles(exe, work):
         run("profiles", code=2)
         target.write_bytes(data)
         run("profiles", code=2)
+        assert "link or special file" in run("variants", "prop.glb", "--plan", code=2)["error"]
         assert target.read_bytes() == data
     assert not (work / "runs").exists()
 
@@ -705,7 +834,8 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
     for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory,
-                 check_refusal_reuse, check_mixed_texture_budget, check_optimize_diagnosis, check_local_project):
+                 check_refusal_reuse, check_mixed_texture_budget, check_optimize_diagnosis,
+                 check_local_project, check_variants):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")

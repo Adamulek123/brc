@@ -211,7 +211,21 @@ impl Fit {
         Ok(direct)
     }
 
-    pub fn optimize(mut self, brief: bool, fast: bool, ascending: bool) -> Result<Value> {
+    pub fn optimize(self, brief: bool, fast: bool, ascending: bool) -> Result<Value> {
+        let fit = self.optimized(fast, ascending);
+        if fit.plan {
+            return fit.run(brief);
+        }
+        let mut result = fit
+            .run(brief)
+            .with_context(|| format!("optimize {:?}", fit.input))?;
+        if result["selected"].is_null() {
+            result["diagnosis"] = diagnosis::rejected(&result);
+        }
+        Ok(result)
+    }
+
+    pub(super) fn optimized(mut self, fast: bool, ascending: bool) -> Self {
         self.automatic = true;
         self.ascending = ascending;
         self.multi_angle |= ascending && self.has_extension("glb") && self.reference.is_none();
@@ -219,16 +233,7 @@ impl Fit {
         self.coverage_control = !fast && self.reference.is_none();
         self.adaptive = !self.preserve_structure && !fast && self.has_extension("glb");
         self.bake_normals = self.adaptive;
-        if self.plan {
-            return self.run(brief);
-        }
-        let mut result = self
-            .run(brief)
-            .with_context(|| format!("optimize {:?}", self.input))?;
-        if result["selected"].is_null() {
-            result["diagnosis"] = diagnosis::rejected(&result);
-        }
-        Ok(result)
+        self
     }
 
     pub fn run(&self, brief: bool) -> Result<Value> {

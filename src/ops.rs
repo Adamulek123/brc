@@ -6,6 +6,7 @@ use std::io::Read;
 mod delivery;
 pub(crate) mod local;
 mod project;
+mod variants;
 
 // Dynamic tool arguments, unlike a derived named struct, would otherwise
 // silently take the last value of a repeated path, policy or budget.
@@ -65,6 +66,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
 #[derive(clap::Subcommand, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Tool {
+    /// Experimental: build static GLB tiers and an opt-in client quality switcher.
+    Variants(variants::Options),
     /// Check the working directory and optional Blender setup. Add --probe to test conversion.
     #[command(
         after_help = "Run brc doctor --probe --json for an offline conversion and verification check. Blender is optional. Exit 1 means a required check failed."
@@ -249,6 +252,7 @@ impl Tool {
                 freeze_static,
             } => automation::preview(&input, output, freeze_static),
             Self::Handoff(options) => options.run(),
+            Self::Variants(options) => options.run(),
             Self::Compare {
                 ref input,
                 ref other,

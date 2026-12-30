@@ -53,12 +53,9 @@ fn inventory(input: &Path) -> Result<BTreeMap<String, Value>> {
         let id = delivery::sku(&name);
         ensure!(ids.insert(id.clone()), "ambiguous delivery ID {id}");
         let mut info = Value::Null;
-        let key = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            project::identify(&path, &mut info)
-        }))
-        .map_err(|_| anyhow::anyhow!("invalid GLB structure in {name}"))?
-        .with_context(|| format!("identify {name}"))?
-        .with_context(|| format!("manual review required for {name}"))?;
+        let key = project::checked_identity(&path, &mut info)
+            .with_context(|| format!("identify {name}"))?
+            .with_context(|| format!("manual review required for {name}"))?;
         let scan = match scans.entry(key.clone()) {
             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::btree_map::Entry::Vacant(e) => e.insert(

@@ -242,6 +242,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
             .expect("directory capabilities")
             .remove("cache_dir");
     }
+    caps["variants"] = json!({"cli":"brc variants INPUT --json","experimental":true,"format":"glb","tiers":{"Low":"compact","Medium":"tight","High":"standard"},"profiles":"brc.json","folder":"static GLBs, up to 64 models","plan":true});
     caps["visual_risks"] = json!({
         "operations":["fit","optimize"],"path":"selected.decisions.visual_risks",
         "mcp_summary":"decision.visual_risks","advisory_only":true,"includes_fast":true,
