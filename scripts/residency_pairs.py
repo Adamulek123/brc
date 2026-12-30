@@ -118,6 +118,11 @@ def queues(raw):
 def stages(raw, host):
     """Align the clocks before taking per-channel medians or sampled maxima."""
     frames, events = raw["frames"], raw["events"]
+    idle_start, idle_end = 0.25, 2.25
+    require(
+        events["base"] <= idle_start and idle_end <= events["build"],
+        "idle drift window outside empty phase",
+    )
 
     def window(start, end, reduce=median):
         samples = [
@@ -144,7 +149,7 @@ def stages(raw, host):
         return window(samples[0][1], samples[-1][1] + 0.000001)
 
     return {
-        "idle1": window(0.25, 2.25),
+        "idle1": window(idle_start, idle_end),
         "idle": tail("base", 120),
         "templates": tail("templates", 90),
         "initial": tail("route", 80),

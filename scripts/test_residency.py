@@ -25,7 +25,7 @@ from residency_report import (
 )
 
 
-def fixture(mode, paired=None):
+def fixture(mode, paired=None, *, base_ms=16):
     spec = paired or next(row for row in plan() if row["mode"] == mode)
     tier = "Medium" if mode == "Auto" else mode
     target = "Low" if mode == "High" else "High"
@@ -80,6 +80,8 @@ def fixture(mode, paired=None):
                     requested = "High"
                     cursor = min(1001, 1 + (i - 300) * 4)
             dt = 70 if phase == "route" and 5 <= i < 10 else 16
+            if phase == "base":
+                dt = base_ms
             elapsed += dt / 1000
             tris = (
                 24
@@ -140,6 +142,17 @@ class Tests(unittest.TestCase):
                 pairs.stages(broken, host)
         with self.assertRaises(ValueError):
             summarize(fixture("Auto"), fixture("Auto")["spec"], paired=True)
+
+    def test_paired_drift_requires_empty_window(self):
+        spec = pairs.plan()[0]
+        raw = fixture(spec["mode"], paired=spec, base_ms=5)
+        summarize(raw, spec, paired=True)
+        host = [
+            dict(utcMs=i, privateBytes=2**20, workingSetBytes=2**21)
+            for i in range(raw["sampleMs"], raw["endMs"], 100)
+        ]
+        with self.assertRaisesRegex(ValueError, "idle drift window"):
+            pairs.stages(raw, host)
 
     def test_paired_drift_and_order(self):
         rows = pairs.plan()
