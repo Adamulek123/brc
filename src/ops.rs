@@ -151,6 +151,13 @@ pub(super) enum Tool {
         #[arg(long, value_name = "PATH", conflicts_with = "fast")]
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_dir: Option<PathBuf>,
+        /// Apply brc.json groups to direct child directories under one input root.
+        #[arg(long, conflicts_with_all = ["combined", "fast"])]
+        groups: bool,
+        /// Compare grouped output hashes and list visual checks for new or changed IDs.
+        #[arg(long, value_name = "HANDOFF.json", requires_all = ["groups", "out"])]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        against: Option<PathBuf>,
         /// For a successful folder export, save the detailed result as report.json
         /// in --out and return a compact list of assets and review warnings.
         #[arg(long, requires = "out")]
@@ -350,6 +357,8 @@ fn init() -> Result<Value> {
 #[serde(deny_unknown_fields)]
 struct Policy {
     version: u32,
+    #[serde(default)]
+    groups: project::Groups,
     profiles: BTreeMap<String, Budget>,
 }
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -370,6 +379,9 @@ struct Job {
     combined: Option<PathBuf>,
     out: Option<PathBuf>,
     cache_dir: Option<PathBuf>,
+    #[serde(default)]
+    groups: bool,
+    against: Option<PathBuf>,
     #[serde(default)]
     compact_reply: bool,
     format: Option<fit::Format>,
@@ -398,6 +410,9 @@ impl Policy {
                     .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
             "expected named profiles in brc.json"
         );
+        if let Some(groups) = raw.get("groups") {
+            project::validate_groups(groups)?;
+        }
         let cfg: Self = serde_json::from_value(raw).context("invalid policy in brc.json")?;
         ensure!(cfg.version == 1, "unsupported brc.json version");
         for (name, budget) in &cfg.profiles {
@@ -473,7 +488,7 @@ fn read_policy(path: &Path) -> Result<Vec<u8>> {
     read(path).context("read brc.json")
 }
 
-fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
+fn resolve_policy(job: &Job) -> Result<(Budget, Value, project::Groups)> {
     let path = Path::new("brc.json");
     let preset = job.target.as_deref().map(target_policy).transpose()?;
     let profile = preset
@@ -493,7 +508,11 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
         match path.symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 policy["source"] = json!("builtin");
-                return Ok((preset.map_or(STANDARD, |(_, budget)| budget), policy));
+                return Ok((
+                    preset.map_or(STANDARD, |(_, budget)| budget),
+                    policy,
+                    BTreeMap::new(),
+                ));
             }
             Err(e) => return Err(e).context("check brc.json"),
             Ok(_) => policy["source"] = json!("brc.json"),
@@ -506,9 +525,10 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
             "Check that brc.json is a readable policy file"
         }
     })?;
-    let limits = Policy::parse(&bytes)?.limits(profile, preset.map(|(_, ceiling)| ceiling))?;
+    let cfg = Policy::parse(&bytes)?;
+    let limits = cfg.limits(profile, preset.map(|(_, ceiling)| ceiling))?;
     policy["sha256"] = json!(hash(&bytes));
-    Ok((limits, policy))
+    Ok((limits, policy, cfg.groups))
 }
 
 impl Job {
@@ -543,10 +563,23 @@ fn policy(request: &Value) -> Result<Value> {
         job.op == "optimize" || request.get("preserve_structure").is_none(),
         "preserve_structure requires optimize"
     );
+    if job.groups {
+        for path in job.out.iter().chain(&job.against) {
+            project::grouped_path(path)?;
+        }
+    }
     if let Some(out) = &job.out {
         delivery::check(&job, out)?;
     }
     let directory = job.op == "optimize" && job.input.is_dir();
+    ensure!(
+        !job.groups || directory && job.combined.is_none() && !job.fast,
+        "groups requires scored optimize DIR without combined"
+    );
+    ensure!(
+        job.against.is_none() || job.groups && job.out.is_some(),
+        "against requires groups and out"
+    );
     ensure!(
         job.cache_dir.is_none() || directory && !job.fast,
         "cache_dir requires scored optimize DIR"
@@ -571,7 +604,7 @@ fn policy(request: &Value) -> Result<Value> {
     if directory && Path::new("brc.json").symlink_metadata().is_ok() {
         project::regular(Path::new("brc.json"))?;
     }
-    let (limits, policy) = resolve_policy(&job)?;
+    let (limits, policy, groups) = resolve_policy(&job)?;
     let estimate = job.op == "estimate";
     ensure!(
         !estimate || !request.as_object().unwrap().contains_key("fast"),
@@ -599,8 +632,9 @@ fn policy(request: &Value) -> Result<Value> {
             !job.fast || !job.multi_angle,
             "fast conflicts with multi_angle"
         );
-        let mut result = project::run(&job, limits, policy)?;
-        delivery::publish(&job, &mut result)?;
+        let previous = job.against.as_deref().map(delivery::previous).transpose()?;
+        let mut result = project::run(&job, limits, policy, &groups)?;
+        delivery::publish(&job, &mut result, previous)?;
         return Ok(result);
     }
     let mut result = job.fit(&job.input, limits)?;
@@ -612,7 +646,7 @@ fn policy(request: &Value) -> Result<Value> {
         }));
     }
     result["policy"] = policy;
-    delivery::publish(&job, &mut result)?;
+    delivery::publish(&job, &mut result, None)?;
     Ok(result)
 }
 pub(super) fn run(request: &Value) -> Result<Value> {

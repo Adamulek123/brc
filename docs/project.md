@@ -26,7 +26,7 @@ brc handoff Import1/handoff.json --json
 
 `--out` works on one file or a directory. It copies and verifies the final selections only after the entire build passes. A plan writes nothing, a rejected build keeps its evidence under `runs`, and fast drafts cannot be delivered. Choose a new relative folder outside the input tree with an existing parent.
 
-`result.delivery.sources` maps each source name to a stable ID derived from its relative path. Look up that ID in `delivery.items` for the file path and SHA-256. Reused selections share a single file. Studio import can create cloud assets even with **Upload to Roblox** unchecked. Only import with permission. For [local previews](runtime.md#preview-a-module), build with `--format module`. Follow the [module instructions](runtime.md) for any `.rbxmx` files.
+`result.delivery.sources` maps each source name to a stable ID derived from its relative path. Look up that ID in `delivery.items` for the file path and SHA-256. Equal verified outputs of the same format share one physical file even when separate fits produced them. Each ID remains in the manifest. Studio import can create cloud assets even with **Upload to Roblox** unchecked. Only import with permission. For [local previews](runtime.md#preview-a-module), build with `--format module`. Follow the [module instructions](runtime.md) for any `.rbxmx` files.
 
 For a shorter agent response add `--compact-reply` to a folder build with `--out`, or send `"compact_reply":true` over JSON Lines or MCP. Each successful row lists the source path, stable ID, delivered file, format, advisories and any visual risk codes. Shared files still count once per source toward the budget. The regular result, including costs by asset and risk evidence, is saved at `delivery.report`. Use `--brief` to shorten that file as well. Keep that file local if it contains project paths. Use `brc explain Import1/report.json --json` for details. Plans and failures keep the usual diagnostics and write no delivery.
 
@@ -82,6 +82,40 @@ Read `result.cache.hits`, `misses` and `invalid` (a subset of misses), plus `res
 The local index references passing fits in `runs/`. BRC hashes the complete GLB and every declared local image, checks the compiler build, profile, combined limits and weights, effective per-round caps, format, scoring, recovery and brief settings, then verifies evidence and the selected artifact before reuse. Missing or damaged entries rebuild. Invalid inputs and unsafe paths still block delivery. Every build recalculates totals and verifies fresh copies. A passing fit from a blocked folder can be reused individually. The full folder must still pass.
 
 Keep inputs stable during each build. Only share a cache with trusted local processes. Concurrent writers publish complete entries by rename. Remove the index when idle to reclaim its space or force fresh searches. This leaves run evidence and deliveries intact. For a reproducible 500-prop timing test, run `python scripts/bench_folder_cache.py target/release/brc` from the checkout. It uses eight separately budgeted folders to respect the 64-model limit.
+
+## Deliver several budgeted groups together
+
+Use `--groups` when each child directory has its own total budget and all the props belong to one project. For example, put the models in `inputs/Foundry/` and `inputs/Harbor/`. Give each prop a per-model profile and declare the exact child names and their four aggregate limits in `brc.json`.
+
+```json
+{
+  "version": 1,
+  "profiles": {
+    "standard": {"triangles": 192, "parts": 2, "texture_bytes": 524288, "packet_bytes": 800000}
+  },
+  "groups": {
+    "Foundry": {"triangles": 7168, "parts": 128, "texture_bytes": 33554432, "packet_bytes": 51200000},
+    "Harbor": {"triangles": 5000, "parts": 64, "texture_bytes": 16777216, "packet_bytes": 25600000}
+  }
+}
+```
+
+```sh
+brc optimize inputs --groups --profile standard --format glb --plan --json
+brc optimize inputs --groups --profile standard --format glb --cache-dir Cache --out Import1 --brief --compact-reply --json
+brc handoff Import1/handoff.json --json
+# Edit the sources, then build to a fresh directory.
+brc optimize inputs --groups --profile standard --format glb --cache-dir Cache --out Import2 --against Import1/handoff.json --brief --compact-reply --json
+brc handoff Import2/handoff.json --against Import1/handoff.json --json
+```
+
+In CLI JSON or JSON Lines use `"groups":true` and optionally `"against":"Import1/handoff.json"` with `out`. Omitting `--groups` keeps ordinary single-folder discovery and budgets. Grouped builds require scored fits and conflict with `--fast` and `--combined`. The chosen profile or target still limits every asset. Each group independently pays for all paths, including duplicates, and can retry affected fits once. Spare capacity stays in that group.
+
+Use project-relative paths and 1–8 direct children, each with 1–64 GLBs including nested folders. The whole tree retains the 10,000-entry limit and runs one fit at a time. Use 1–64 ASCII letters, digits, hyphens or underscores for each group name. Match case exactly, avoid case aliases and keep `runs` reserved. Keep the root free of other entries. Groups accept GLBs and local PNG or JPEG images. Links, Blender scenes and unrelated files block the build. Normal GLB size and dependency checks still apply.
+
+Read `result.groups[name]` for totals, limits, rounds and diagnostics. The flat `assets` list uses paths relative to `inputs`. For example, `Foundry/item-001.glb` and `Harbor/item-001.glb` keep different IDs, exactly as in a single build rooted at `inputs`. If any group fails, BRC withholds the entire delivery and keeps fit evidence. On success, the files sit beside one verified `handoff.json`. Use `--brief` with `--compact-reply` for large projects. The saved detailed report is limited to 8 MiB and the manifest to 1 MiB.
+
+Use `fit_calls` and `cache.hits` to distinguish searches from revalidation. A policy edit can cause new searches even if output bytes stay identical. With `--against`, `manifest_changes` compares the previous manifest's IDs, formats and digests, and `visual_changes` lists the new and changed outputs with their existing fit metrics, advisories and evidence paths. This comparison reads the earlier manifest only. Run `brc handoff` separately to recheck the earlier files.
 
 ## Choose detail
 

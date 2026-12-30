@@ -1,5 +1,6 @@
 //! Independent assets for a directory, with a shared deployment budget.
 mod cache;
+mod groups;
 
 use super::{Budget, Job, parse, read};
 use crate::{
@@ -19,6 +20,8 @@ use std::{
 
 const MAX_MODELS: usize = 64;
 const MAX_ENTRIES: usize = 10_000;
+pub(super) type Groups = BTreeMap<String, Costs>;
+pub(super) use groups::{grouped_path, scan_groups, validate_groups};
 
 pub(super) fn capabilities() -> Value {
     let mut format = fit::format_schema(super::OPTIMIZE_FORMAT);
@@ -27,6 +30,9 @@ pub(super) fn capabilities() -> Value {
     );
     json!({"models":["glb"],"manual_review":["blend"],"recursive":true,
         "format":format,
+        "groups":{"policy":"brc.json groups keyed by exact child name","max_groups":groups::MAX_GROUPS,
+            "max_models_per_group":MAX_MODELS,"conflicts":["fast","combined"],
+            "against":"previous handoff.json with grouped out"},
         "cache_dir":{"path":"project-relative directory outside input, runs and out",
             "requires":"scored optimize DIR","evidence":"retain runs","plan":"no lookups or writes"},
         "max_glb_bytes":256 << 20,"max_json_bytes":8 << 20,"max_external_images":256,"max_external_bytes":256 << 20,
@@ -72,19 +78,30 @@ pub(super) fn check_path(path: &Path) -> Result<()> {
 }
 
 fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    scan_counted(root, &mut 0, |_, _| Ok(()))
+}
+
+fn scan_counted(
+    root: &Path,
+    count: &mut usize,
+    mut visit: impl FnMut(&Path, &fs::Metadata) -> Result<()>,
+) -> Result<BTreeMap<String, PathBuf>> {
     check_path(root)?;
     let mut pending = vec![root.to_owned()];
     let mut models = BTreeMap::new();
-    let mut count = 0;
     while let Some(dir) = pending.pop() {
         for item in fs::read_dir(&dir)? {
-            count += 1;
+            *count += 1;
             ensure!(
-                count <= MAX_ENTRIES,
+                *count <= MAX_ENTRIES,
                 "directory exceeds {MAX_ENTRIES} entries"
             );
             let path = item?.path();
-            if regular(&path)?.is_dir() {
+            let meta = regular(&path)?;
+            if meta.is_file() {
+                visit(&path, &meta)?;
+            }
+            if meta.is_dir() {
                 let name = path.file_name().unwrap();
                 let excluded = [".git", "runs"].iter().any(|&dir| {
                     if cfg!(windows) {
@@ -265,7 +282,7 @@ fn allocate(
         .collect()
 }
 
-pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value> {
+pub(super) fn run(job: &Job, limits: Budget, mut policy: Value, groups: &Groups) -> Result<Value> {
     let start = Instant::now();
     ensure!(job.reference.is_none(), "reference requires a single model");
     ensure!(
@@ -273,6 +290,9 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
         "triangles must be in 16..16000"
     );
     mcp::outputs(&std::env::current_dir()?.canonicalize()?)?;
+    if job.groups {
+        return groups::run(job, limits, policy, groups);
+    }
     let models = discover(&job.input)?;
     let mut priorities: BTreeMap<String, u64> = BTreeMap::new();
     let combined: Costs = if let Some(path) = &job.combined {
@@ -297,6 +317,24 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
     } else {
         serde_json::from_value(serde_json::to_value(limits)?)?
     };
+    let mut disk = cache::Cache::open(job, &policy, limits)?;
+    let mut report = fit_folder(job, limits, &models, combined, &priorities, &mut disk)?;
+    report["policy"] = policy;
+    if let Some(disk) = disk {
+        report["cache"] = disk.summary();
+    }
+    report["ms"] = json!((!job.plan).then(|| start.elapsed().as_millis()));
+    Ok(report)
+}
+
+fn fit_folder(
+    job: &Job,
+    limits: Budget,
+    models: &BTreeMap<String, PathBuf>,
+    combined: Costs,
+    priorities: &BTreeMap<String, u64>,
+    disk: &mut Option<cache::Cache>,
+) -> Result<Value> {
     let weights: Vec<_> = models
         .keys()
         .map(|name| priorities.get(name).copied().unwrap_or(1))
@@ -308,7 +346,6 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
     let mut actual = None;
     let mut passed = None;
     let mut calls = 0;
-    let mut disk = cache::Cache::open(job, &policy, limits)?;
     for round in 0..2 {
         let mut cache: BTreeMap<(String, Budget), usize> = BTreeMap::new();
         for (i, (name, path)) in models.iter().enumerate() {
@@ -348,10 +385,12 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
                     }
                 } else {
                     let mut build = || {
-                        calls += 1;
+                        if !job.groups || !job.plan {
+                            calls += 1;
+                        }
                         job.fit(path, budget)
                     };
-                    row["fit"] = match &mut disk {
+                    row["fit"] = match disk {
                         Some(disk) => disk.fit(&key, budget, &mut row, build)?,
                         None => build()?,
                     };
@@ -451,17 +490,13 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             .any(|r| r["fit"]["resource_passed"] == false)
             .then_some(false)
     });
-    let mut report = json!({"project":true,"project_exit":exit,"status":status,"input":job.input,"policy":policy,
+    let mut report = json!({"project":true,"project_exit":exit,"status":status,"input":job.input,
         "requested_format":job.format,
         "limits":limits,"combined":combined,"actual":actual,"rounds":rounds,"fit_calls":calls,
         "minimum_parts":models.len(),"part_blocker":combined.parts < models.len() as u64,"plan":job.plan.then(capabilities),"resource_passed":resources,"gate_passed":gate,
-        "summary":{"ready":count("ready"),"draft":count("draft"),"planned":count("planned"),"failed":failed,"manual_review":manual},
-        "ms":(!job.plan).then(|| start.elapsed().as_millis())});
+        "summary":{"ready":count("ready"),"draft":count("draft"),"planned":count("planned"),"failed":failed,"manual_review":manual}});
     if exit != 0 {
         report["diagnosis"] = crate::diagnosis::blocked(&rows, actual, combined);
-    }
-    if let Some(disk) = disk {
-        report["cache"] = disk.summary();
     }
     report["assets"] = Value::Array(rows);
     Ok(report)
