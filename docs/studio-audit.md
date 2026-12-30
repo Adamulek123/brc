@@ -1,6 +1,48 @@
-# Find shared assets in Studio
+# Review asset costs in Studio
 
-Use this read-only inventory to choose one group of placements to investigate. It works on ordinary Roblox instances. It needs no BRC export, plugin, HTTP access or upload. Run it outside your profiling window because traversal, sorting and JSON encoding also take time.
+Use **BRC Audit** in Edit mode to find a costly area, select the objects behind a finding and preview a local shadow change. For an inventory without installing a plugin, use the [read-only Command Bar version](#run-without-installing-anything-in-the-place). Both work on ordinary Roblox instances without HTTP access, downloads by the tool, uploads or an installed runtime. Keep names, paths and asset IDs private.
+
+## Review a local copy
+
+1. From a checkout run `rojo build studio/Audit -o BRCAudit.rbxmx` with Rojo 7.6.1. Open Studio's **Plugins Folder**, close Studio, copy the trusted file there and restart Studio. Keep it outside the place. To uninstall, close Studio and remove that file.
+2. Open a disposable local copy and choose **BRC Audit → Audit**. Enter whole review limits in triangles and MiB of decoded RGBA8 maps. The initial 16,000 triangles and 16 MiB are examples. They do not read or change project limits. Scan **Workspace**, or select up to 1,000 Workspace descendants in Explorer and click **Selection**. An ancestor includes its selected descendants once. Multiple independent roots share a virtual folder called `Selection`, counted in `visited`.
+3. Click **All** and choose **Areas**. Each direct Model or Folder with parts shows a breakdown when clicked. The click selects that area. Click **Selection** to recompute budgets and recommendations for it. To compare several areas, select their roots together in Explorer. These are hierarchy boundaries, independent of visibility and physics queries.
+4. Click a finding to select its objects and read the suggested check below. Amber highlights individual overages, collidable candidates and duplicate local content. The panel ranks individual overages first, then collision and duplicate reviews, costs and areas, other checks and reuse. **Previous** and **Next** page through ten rows at a time. Groups select up to the first 100 examples. Narrow the scope to inspect the rest.
+
+Keep the scene still while scanning. Closing the panel cancels a scan and clears results. Rescan after edits. The plugin checks for cancellation during traversal and sorting. It limits each scan to 100,000 nodes, about 16 MB of aggregate paths and 20,000 identities of either kind, and probes at most 512 bound editable objects per kind in placement order. Larger scenes need smaller scopes. Individual engine calls and JSON encoding can still pause the editor. Run audits outside profiling windows.
+
+### Read the budgets
+
+- **Cost** sums readable CSG triangles plus bound EditableMesh faces times placements. Each measured EditableImage contributes `width × height × 4` bytes once per scope. The same image can appear in several areas. Never add those area totals together. The separate unknown counts include unmeasured geometry placements or image identities and unresolved slots. The plugin can include groups beyond the raw report's first 100. Ordinary primitives, empty bindings and other unsupported content are outside the totals.
+- **OVER** means a known subtotal exceeds your limit. Equality is allowed. A total below the limit with missing costs cannot establish a fit. The panel does not measure rendered triangles, mipmaps, GPU residency, frame time or physics cost.
+- **Physics** separates PreciseConvexDecomposition, Default and unknown modes, splitting out collidable parts. Check collision hulls, character movement, touch and raycasts before considering simpler proxies. Audit never changes collision.
+- **Reuse** groups repeated mesh and texture bindings across placements. A shared ID may already be beneficial. Different IDs can still reference identical content. The plugin never fetches those assets to compare them.
+
+### Match original sources
+
+With a checkout or executable supporting [project audit](project.md), run the following in the asset project. Use the same input root as your folder build. Save the complete successful JSON reply as UTF-8, for example in PowerShell 7 or a Linux shell.
+
+```sh
+brc audit Props --json > project-audit.json
+```
+
+Choose **Open project**, pick that file and rescan. Cancel the picker to clear the project. **Sources** joins the exact string attribute `BRCAsset` on a Model or part to the path-derived ID in the local report. [Sync](../studio/Sync/README.md) already assigns this to its hosts. For other placements establish provenance first and assign the ID to the host yourself. The scanner counts each host once and flags invalid or nested bindings within the scan. Selecting only a child omits its host. Names and Roblox asset IDs never substitute for the binding.
+
+The loader accepts up to 4 MiB and 5,000 assets from a successful `brc.project-audit.v1` reply. Source triangles are multiplied by matched placements. Header-based RGBA8 image estimates count once per distinct source content hash. A missing texture cost stays unknown. Shared images across different sources can be counted more than once. Keep these estimates separate from Studio counts. Equal `content_sha256` for different matched IDs confirms duplicate source content in that trusted report, including external images. It does not prove that the placed assets match those bytes or that removing anything is safe. Refresh the report after revisions.
+
+Choose **Raw JSON** for the unchanged `brc.studio-audit.v1` format or **CLI handoff** for `brc.studio-handoff.v1` with one raw report in `reports` and a `placements` array of `{id, path}` rows. Copy all the text in the box. For multiple chunks, use **Next** and concatenate in order without separators. Click **Close** in the page controls to return. Exports above 2 MiB require a smaller scope. Save the complete handoff as `studio.json` in the project and run
+
+```sh
+brc audit studio.json --input Props --json
+```
+
+Inspect unmatched IDs and review the reported costs. A placement path is a snapshot hint. Never use one to apply edits by name.
+
+### Preview a shadow change
+
+Filter to **Shadows** and click a batch. **Preview shadows** lists up to 20 selected Parts or MeshParts and the proposed `CastShadow` change from true to false. Check all targets in Explorer. Only anchored, unlocked, visible-by-transparency shadow casters with collision, touch and queries disabled are candidates. A linked package blocks preview. Scripts may still depend on shadows. Check the effect in a local copy before saving.
+
+**Apply** rechecks the preview, selection, ancestry and properties and records one Studio Undo operation. It changes only `CastShadow`. A stale target or unavailable recording blocks the batch. On failure the plugin attempts cancellation and restores outstanding writes. If rollback fails, discard the local copy. After success compare lighting and profile the same camera route, then use **Undo** to restore the batch. Rescan after Apply or Undo. No saving or publishing is automatic.
 
 ## Run without installing anything in the place
 
@@ -39,9 +81,23 @@ To reuse the audit, click **Save** in the Command Bar and reopen the command fro
 
 1. Record the client or server, device, graphics settings, viewport, camera route, streaming state and workload. Use the same warm-up each time. Capture several baseline [MicroProfiler](https://create.roblox.com/docs/performance-optimization/microprofiler) traces with the audit idle. Check slow frames against typical frames. Identify the long render, physics or script work on the timeline.
 2. Match the hypothesis to the evidence. For expensive transparent rendering, use the sample paths to locate overlapping surfaces and compare the Transparent pass. For physics work, inspect collidable candidates, contact activity and PhysicsParts memory. A script spike needs script evidence.
-3. In a disposable local copy, change only the suspected factor for that group. For example, test opaque surfaces at fixed geometry, or simpler collision with visuals unchanged. The audit makes no edits. Repeat the same captures and restore the baseline for another run.
+3. In a disposable local copy, change only the suspected factor for that group. For example, test opaque surfaces at fixed geometry, or simpler collision with visuals unchanged. The Command Bar inventory makes no edits. Repeat the same captures and restore the baseline for another run.
 4. Save both sets of traces, the changed paths and comparable frame times in milliseconds, including slow frames. Check whether the relevant task time changes consistently beyond run-to-run variation and returns on restoration. Verify appearance, contacts, touch and raycast behavior. If evidence disagrees, leave the cause unresolved. Report Studio, emulator and physical client results separately.
 
 ## Offline checks in a source checkout
 
 With Lune on PATH, run `lune run tests/test_studio_audit.luau` to print fixture reports. With Python 3.11+ and `jsonschema` 4.x, `python tests/check_studio_audit.py` runs the fixtures and validates both accepted and rejected examples. These tests use synthetic instances and service responses. They provide no live Studio or device measurements.
+
+From the checkout root with Lune 0.10.4 and Rojo 7.6.1, create a fresh `runs/audit-assistant` directory and run
+
+```sh
+rojo build studio/Audit -o runs/audit-assistant/BRCAudit.rbxmx
+rojo build studio/Audit/tests/acceptance.project.json -o runs/audit-assistant/Benchmark.rbxlx
+lune run studio/Audit/tests/core.luau
+lune run studio/Audit/tests/sorting.luau runs/audit-assistant/BRCAudit.rbxmx
+lune run studio/Audit/tests/plugin.luau runs/audit-assistant/BRCAudit.rbxmx runs/audit-assistant/Benchmark.rbxlx
+```
+
+The plugin test checks the packaged entry point, controls, selection, invalidation and fixture with simulated services. To test the CLI round trip, pass a real `project-audit.json` and a fresh output filename as the two arguments to `core.luau`. Use the resulting four synthetic placements with the same `--input` root.
+
+Only the designated [Studio operator](studio-owner.md) runs the Edit fixture. Register the fresh local `Benchmark.rbxlx` by hash with the session harness. Leave the selection empty. No installation, importer, playtest, save or history reset. Run `return require(game.ReplicatedStorage.AuditTest)()` once to schedule the check. Wait and repeat the command to retrieve JSON. Keep the output. Require `ok`, `staleRejected`, `undo`, `redo` and `restored` all true. A scheduling acknowledgement or `running` is incomplete. Stop only that RunId in cleanup. Use a fresh copy for retries. Toolbar layout, actual file picking, clipboard transfer and rendering need separate manual evidence.

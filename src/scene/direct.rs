@@ -1,5 +1,6 @@
 //! Static GLB path with embedded geometry and embedded or local textures.
 mod coat;
+pub(crate) mod compare;
 mod filter;
 mod layers;
 mod layout;

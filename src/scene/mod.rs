@@ -15,6 +15,7 @@ mod relief;
 
 pub(crate) use blend::check_blend_size;
 mod direct;
+pub(crate) use direct::compare;
 mod glb;
 mod gloss;
 mod lighting;

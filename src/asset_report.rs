@@ -144,7 +144,7 @@ pub(crate) fn angle(direction: [i32; 3], before: &[[u8; 4]], after: &[[u8; 4]]) 
     });
 }
 
-fn png_data(data: &[u8], angle: bool) -> Result<String> {
+pub(crate) fn png_data(data: &[u8], angle: bool) -> Result<String> {
     let side = if angle { 512 } else { 256 };
     let mut bytes = vec![];
     let mut enc = png::Encoder::new(&mut bytes, side, side);
@@ -269,22 +269,37 @@ impl Captures {
             trial,
             images: self.images(row)?,
         };
-        // Prevent a path, material name or diagnostic from closing the data block.
-        let data = serde_json::to_string(&model)?.replace('<', "\\u003c");
-        let script = include_str!("../scripts/asset_report/report.js").replace("\r\n", "\n");
-        let hash = BASE64_STANDARD.encode(Sha256::digest(script.as_bytes()));
-        let style = include_str!("../scripts/asset_report/style.css");
-        Ok(format!(
-            r#"<!doctype html>
+        page(
+            "BRC asset report",
+            &model,
+            include_str!("../scripts/asset_report/report.js"),
+            include_str!("../scripts/asset_report/style.css"),
+        )
+    }
+}
+
+pub(crate) fn page(
+    title: &'static str,
+    model: &impl serde::Serialize,
+    script: &str,
+    style: &str,
+) -> Result<String> {
+    // Prevent a path, material name or diagnostic from closing the data block.
+    let data = serde_json::to_string(model)?.replace('<', "\\u003c");
+    let script = script.replace("\r\n", "\n");
+    let hash = BASE64_STANDARD.encode(Sha256::digest(script.as_bytes()));
+    Ok(format!(
+        r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{hash}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BRC asset report</title><style>{style}</style></head>
-<body><main id="report"><noscript>Enable local JavaScript to read this report or inspect the original optimize JSON.</noscript></main>
+<title>{title}</title><style>{style}</style></head>
+<body><main id="report"><noscript>Enable local JavaScript to read this report or inspect the original JSON.</noscript></main>
 <script type="application/json" id="data">{data}</script><script>{script}</script></body></html>"#
-        ))
-    }
+    ))
+}
 
+impl Captures {
     /// Create only in a fresh compiler-owned directory. A failed report never
     /// alters the fit verdict, the selected artifact or an existing report.
     fn save(
