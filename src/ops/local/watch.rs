@@ -78,6 +78,81 @@ fn history(root: &Path) -> Result<History> {
 
 type Stamp = BTreeMap<PathBuf, (u64, SystemTime)>;
 
+fn inputs(report: &Value) -> Result<Vec<(&Value, &Value, &Value)>> {
+    Ok(report["assets"]
+        .as_array()
+        .context("missing project assets")?
+        .iter()
+        .map(|r| (&r["path"], &r["source_sha256"], &r["external_images"]))
+        .collect())
+}
+
+// Planning, folder identification and the actual decoder read files separately.
+// A file restored before the final metadata check can hide a different fit.
+fn check_build(plan: &Value, report: &Value) -> Result<()> {
+    let rows = report["assets"]
+        .as_array()
+        .context("missing built assets")?;
+    ensure!(
+        plan["policy"] == report["policy"] && inputs(plan)? == inputs(report)?,
+        "inputs changed between plan and build"
+    );
+    for row in rows {
+        let dir = row["fit"]["selected"]["evidence"]
+            .as_str()
+            .context("missing fit evidence")?;
+        let proof = read_json_mib(&Path::new(dir).join("manifest.json"), 8)?;
+        ensure!(
+            proof["source_sha256"].is_string() && proof["source_sha256"] == row["source_sha256"],
+            "source changed during fit"
+        );
+        // The decoder only reads images used by the selected scene.
+        if let Some(images) = proof.get("external_images") {
+            for image in images.as_array().context("invalid image evidence")? {
+                let uri = image["uri"].as_str().context("missing image URI")?;
+                ensure!(
+                    image["sha256"].is_string() && image["sha256"] == row["external_images"][uri],
+                    "image changed during fit: {uri}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn watch_checks_planned_identified_and_decoded_inputs() -> Result<()> {
+    let dir = crate::output_dir(None)?;
+    let manifest = dir.join("manifest.json");
+    let plan = json!({"policy":{"sha256":"policy"},"assets":[{
+        "path":"prop.glb","source_sha256":"source","external_images":{"a.png":"a","unused.png":"b"}
+    }]});
+    let mut report = plan.clone();
+    report["assets"][0]["fit"] = json!({"selected":{"evidence":dir}});
+    let proof = json!({"source_sha256":"source","external_images":[{"uri":"a.png","sha256":"a"}]});
+    write_json(&manifest, &proof)?;
+    check_build(&plan, &report)?;
+    for field in [
+        "/policy/sha256",
+        "/assets/0/path",
+        "/assets/0/source_sha256",
+        "/assets/0/external_images/a.png",
+    ] {
+        let mut changed = plan.clone();
+        *changed.pointer_mut(field).unwrap() = json!("changed");
+        assert!(check_build(&changed, &report).is_err());
+    }
+    for field in ["/source_sha256", "/external_images/0/sha256"] {
+        let mut changed = proof.clone();
+        *changed.pointer_mut(field).unwrap() = json!("changed");
+        fs::write(&manifest, serde_json::to_vec(&changed)?)?;
+        assert!(check_build(&plan, &report).is_err());
+    }
+    fs::remove_file(manifest)?;
+    fs::remove_dir(dir)?;
+    Ok(())
+}
+
 impl Watch {
     // Metadata polling keeps idle ticks independent of image and GLB sizes.
     // The full content check below decides whether an edit actually needs a build.
@@ -128,18 +203,12 @@ impl Watch {
         if crate::quality_exit(&plan) != 0 {
             return Ok(plan);
         }
-        let inputs = plan["assets"]
-            .as_array()
-            .context("missing planned assets")?
-            .iter()
-            .map(|r| json!([r["path"], r["source_sha256"], r["external_images"]]))
-            .collect::<Vec<_>>();
         let key = hash(&serde_json::to_vec(&(
             compiler,
             &job,
             &plan["policy"],
             self.studs_per_meter,
-            inputs,
+            inputs(&plan)?,
         ))?);
         let mut old = None;
         if let Some(dir) = &last {
@@ -214,6 +283,7 @@ impl Watch {
                 && build["resource_passed"] == true,
             "no verified delivery"
         );
+        check_build(&plan, &read_json_mib(&next.join("report.json"), 8)?)?;
         let manifest = next.join("handoff.json");
         let sync::Index { data, mut summary } = sync::prepare(&manifest, self.studs_per_meter)?;
         let changes = old

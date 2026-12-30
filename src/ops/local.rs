@@ -56,14 +56,18 @@ fn destination(path: &Path) -> Result<PathBuf> {
 }
 
 fn read_json(path: &Path) -> Result<Value> {
+    read_json_mib(path, 1)
+}
+
+fn read_json_mib(path: &Path, mib: usize) -> Result<Value> {
     local(path)?;
     project::check_path(path)?;
     ensure!(path.is_file(), "expected file: {}", path.display());
     let mut bytes = vec![];
     fs::File::open(path)?
-        .take((1 << 20) + 1)
+        .take((mib << 20) as u64 + 1)
         .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 1 << 20, "JSON exceeds 1 MiB");
+    ensure!(bytes.len() <= mib << 20, "JSON exceeds {mib} MiB");
     parse(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
         .with_context(|| format!("parse {}", path.display()))
 }
