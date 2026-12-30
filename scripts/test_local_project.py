@@ -1,5 +1,6 @@
 """Offline release CLI checks. All sources, edits and deliveries live in a temporary project."""
 
+from contextlib import contextmanager
 import copy
 import hashlib
 import json
@@ -198,62 +199,107 @@ def sync(run, work, asset):
     return entries
 
 
-def stream(exe, work, image):
-    # Watch a real process across a failed change, a burst of writes and recovery.
+@contextmanager
+def watch_events(exe, work, *args):
     lines = queue.Queue()
-    with subprocess.Popen([exe, "watch", "--debounce-ms", "250", "--json"], cwd=work,
+    with subprocess.Popen([exe, *args, "--debounce-ms", "250", "--json"], cwd=work,
                           stdout=subprocess.PIPE) as proc:
         def collect():
             for line in proc.stdout:
-                lines.put(json.loads(line))
+                lines.put(line)
 
         reader = threading.Thread(target=collect, daemon=True)
         reader.start()
         try:
-            assert lines.get(timeout=30)["result"]["status"] == "unchanged"
-            image.write_bytes(b"invalid")
-            assert lines.get(timeout=30)["exit"] != 0
-            for n in range(3):
-                image.write_bytes(png(12, 144, n+40))
-                time.sleep(0.03)
-            event = lines.get(timeout=30)
-            assert event["exit"] == 0 and event["result"]["status"] == "ready", event
-            def replace(path, data):
-                old = path.stat()
-                assert old.st_size == len(data) and data != path.read_bytes()
-                temp = work / "incoming"
-                temp.write_bytes(data)
-                os.utime(temp, ns=(old.st_atime_ns, old.st_mtime_ns))
-                temp.replace(path)
-                assert path.stat().st_mtime_ns == old.st_mtime_ns
-                return lines.get(timeout=15)
-
-            source = image.parent / "a.glb"
-            original = source.read_bytes()
-            assert replace(source, b"!" * len(original))["exit"] != 0
-            assert replace(source, original)["result"]["status"] == "unchanged"
-            event = replace(image, png(16, 144, 42))
-            assert len(event["result"]["changes"]["changed"]) == 2, event
-            policy = work / "brc.json"
-            event = replace(policy, policy.read_bytes().replace(b'"parts": 24', b'"parts": 23'))
-            assert event["result"]["changes"]["changed"] == [], event
-            (work / "runs" / "ignored.glb").write_bytes(b"unrelated")
-            time.sleep(3.75)
-            assert lines.empty() and proc.poll() is None
+            yield proc, lines
         finally:
             proc.terminate()
             proc.wait(timeout=10)
             reader.join(timeout=10)
 
 
-def review_updates(run, work):
+def stream(exe, work, image):
+    # Watch a real process across a failed change, a burst of writes and recovery.
+    with watch_events(exe, work, "watch") as (proc, lines):
+        def event():
+            return json.loads(lines.get(timeout=30))
+
+        assert event()["result"]["status"] == "unchanged"
+        image.write_bytes(b"invalid")
+        assert event()["exit"] != 0
+        for n in range(3):
+            image.write_bytes(png(12, 144, n+40))
+            time.sleep(0.03)
+        ready = event()
+        assert ready["exit"] == 0 and ready["result"]["status"] == "ready", ready
+
+        def replace(path, data):
+            old = path.stat()
+            assert old.st_size == len(data) and data != path.read_bytes()
+            temp = work / "incoming"
+            temp.write_bytes(data)
+            os.utime(temp, ns=(old.st_atime_ns, old.st_mtime_ns))
+            temp.replace(path)
+            assert path.stat().st_mtime_ns == old.st_mtime_ns
+            return event()
+
+        source = image.parent / "a.glb"
+        original = source.read_bytes()
+        assert replace(source, b"!" * len(original))["exit"] != 0
+        assert replace(source, original)["result"]["status"] == "unchanged"
+        ready = replace(image, png(16, 144, 42))
+        assert len(ready["result"]["changes"]["changed"]) == 2, ready
+        policy = work / "brc.json"
+        ready = replace(policy, policy.read_bytes().replace(b'"parts": 24', b'"parts": 23'))
+        assert ready["result"]["changes"]["changed"] == [], ready
+        (work / "runs" / "ignored.glb").write_bytes(b"unrelated")
+        time.sleep(3.75)
+        assert lines.empty() and proc.poll() is None
+
+
+def review_restart(exe, run, work, args, ready):
+    def snapshot():
+        return {p: (p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None)
+                for p in (work / ready["revision"]).parent.rglob("*")}
+
+    def check(reply):
+        assert reply["status"] == "unchanged"
+        for key in ("revision", "fingerprint", "report"):
+            assert reply[key] == ready[key]
+        assert reply["manifest"] == ready["sync"]["manifest"]
+        assert reply["sync"]["index"] == ready["sync"]["index"]
+        for key in ("html", "report", "html_sha256", "report_sha256"):
+            assert reply["review"][key] == ready["review"][key]
+        assert "changes" not in reply and "build" not in reply
+        assert "comparisons" not in reply["review"]
+        assert all(key not in json.dumps(reply) for key in ('"proposal"', '"updates"', 'updates.json'))
+
+    before = snapshot()
+    for mode in ("--once", "--plan"):
+        check(run(*args, mode))
+        assert snapshot() == before
+    with watch_events(exe, work, *args) as (proc, lines):
+        first = json.loads(lines.get(timeout=30))
+        assert first["exit"] == 0
+        check(first["result"])
+        time.sleep(3.75)
+        assert proc.poll() is None and lines.empty()
+    assert snapshot() == before
+
+
+def review_updates(exe, run, work):
     models = work / "Models"
     models.mkdir()
     prop = models / "prop.glb"
     fixture(prop)
     fixture(models / "other.glb", black=True)
-    ident = run("audit", "Models")["assets"][1]["id"]
-    hosts = [dict(id=ident, path="World/<script>"), dict(id=ident, path="World/Pier")]
+    for i, name in enumerate(("pier.glb", "barrel.glb")):
+        (models / name).write_bytes(triangle(embedded=png(10+i, 100, 66)))
+    ids = {row["path"]: row["id"] for row in run("audit", "Models")["assets"]}
+    expected = {ids["prop.glb"]: ["World/<script>", "World/Pier"],
+                ids["pier.glb"]: ["World/Barrel"], ids["barrel.glb"]: ["World/Łódź & East"]}
+    hosts = [dict(id=key, path=path) for key, paths in expected.items() for path in paths]
+    hosts.append(dict(id=ids["other.glb"], path="World/prop.glb"))
     handoff = dict(schema="brc.studio-handoff.v1", reports=[studio_report()], placements=hosts)
     save(work / "hosts.json", handoff)
     args = ("watch", "Models", "--out", "Updates", "--audit", "hosts.json")
@@ -262,10 +308,11 @@ def review_updates(run, work):
     args += ("--cache-dir", "Reuse")
     assert run(*args, "--plan")["status"] == "planned"
     assert not (work / "Reuse").exists() and not (work / "Updates").exists()
+    continuous = args
     args += ("--once",)
     baseline = run(*args)
     assert baseline["review"]["status"] == "baseline" and not baseline["review"]["comparisons"]
-    assert "proposal" not in baseline["review"] and baseline["build"]["cache"]["misses"] == 2
+    assert "proposal" not in baseline["review"] and baseline["build"]["cache"]["misses"] == 4
     assert run(*args)["status"] == "unchanged"
     assert run("watch", "Models", "--out", "Updates", "--audit", "hosts.json", "--once")["status"] == "unchanged"
     save(work / "Reuse/nested.json", handoff)
@@ -274,21 +321,25 @@ def review_updates(run, work):
     save(work / "hosts.json", dict(handoff, placements=hosts + hosts))
     run(*args, code=2)
     save(work / "hosts.json", handoff)
-    prop.write_bytes(triangle(embedded=png(120, 100, 66)))
+    for i, name in enumerate(("prop.glb", "pier.glb", "barrel.glb")):
+        (models / name).write_bytes(triangle(embedded=png(120+i, 100, 66)))
     result = run(*args)
-    assert result["build"]["cache"]["hits"] == 1 and result["build"]["fit_calls"] == 1
+    assert result["build"]["cache"]["hits"] == 1 and result["build"]["fit_calls"] == 3
+    assert sorted(result["changes"]["changed"]) == sorted(expected)
     review = result["review"]
-    assert review["status"] == "verified" and review["comparisons"] == 1
+    assert review["status"] == "verified" and review["comparisons"] == 3
     assert "&lt;script&gt;" in (work / review["html"]).read_text(encoding="utf-8")
-    item, = json.loads((work / review["report"]).read_bytes())["items"]
-    assert item["id"] == ident and item["placements"] == [h["path"] for h in hosts]
-    comparison = item["comparison"]
-    views = json.loads((work / comparison["report"]).read_bytes())["views"]
-    assert len(views) == 5 and all(v["passed"] for v in views)
+    items = json.loads((work / review["report"]).read_bytes())["items"]
+    assert len(items) == 3 and {item["id"]: item["placements"] for item in items} == expected
+    for item in items:
+        comparison = item["comparison"]
+        views = json.loads((work / comparison["report"]).read_bytes())["views"]
+        assert len(views) == 5 and all(v["passed"] for v in views)
     index = json.loads((work / review["proposal"]["index"]).read_bytes())
     full = json.loads((work / result["sync"]["index"]).read_bytes())
-    assert index == ["brc-sync-1", next(row for row in full[1:] if row[0] == ident)]
-    assert run(*args)["status"] == "unchanged"
+    assert index[0] == "brc-sync-1" and len(index) == 4
+    assert {row[0] for row in index[1:]} == set(expected) and all(row in full for row in index)
+    review_restart(exe, run, work, continuous, result)
     fixture(prop, alpha=True)
     second = work / result["revision"]
     missing = work / comparison["html"]
@@ -412,7 +463,7 @@ def check(exe, work):
     regenerated = run("sync", first["sync"]["manifest"], "--out", "DoorReview",
                       "--studs-per-meter", scale)
     assert (work / regenerated["index"]).read_bytes() == (work / first["sync"]["index"]).read_bytes()
-    review_updates(run, work)
+    review_updates(exe, run, work)
 
 
 if __name__ == "__main__":

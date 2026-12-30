@@ -263,9 +263,19 @@ impl Watch {
                 "previous compiler identity changed"
             );
             self.stable(before, tracked)?;
-            let mut result = receipt.clone();
-            result["status"] = json!("unchanged");
-            result["manifest"] = receipt["sync"]["manifest"].clone();
+            // The receipt describes a past build. Return stable references
+            // without replaying its changes, visual verdict or Sync proposal.
+            let mut result = json!({
+                "status":"unchanged", "revision":last, "fingerprint":key,
+                "manifest":receipt["sync"]["manifest"], "sync":receipt["sync"],
+                "report":receipt["report"]
+            });
+            result["sync"]["next"] = json!("No changes. No update proposed.");
+            if let Some(review) = receipt.get("review") {
+                for field in ["html", "report", "html_sha256", "report_sha256"] {
+                    result["review"][field] = review[field].clone();
+                }
+            }
             return Ok(result);
         }
         if self.plan {
