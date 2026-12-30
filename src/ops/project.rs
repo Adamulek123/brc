@@ -131,7 +131,12 @@ pub(super) fn scan(
     Ok(models)
 }
 
-pub(super) fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
+pub(super) fn checked_identity(path: &Path, row: &mut Value) -> Result<Option<String>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| identify(path, row)))
+        .map_err(|_| anyhow::anyhow!("invalid GLB structure"))?
+}
+
+fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     if path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("blend"))
@@ -156,8 +161,18 @@ pub(super) fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     row["source_sha256"] = json!(digest);
     let mut images = BTreeMap::new();
     let mut image_bytes = 0;
-    for image in doc.images() {
-        if let gltf::image::Source::Uri { uri, .. } = image.source() {
+    // Image::source unwraps missing fields even after document validation.
+    for image in &doc.as_json().images {
+        if image.buffer_view.is_some() {
+            ensure!(
+                image.mime_type.is_some(),
+                "invalid GLB structure: missing image MIME type"
+            );
+        } else {
+            let uri = image
+                .uri
+                .as_deref()
+                .context("invalid GLB structure: missing image URI")?;
             ensure!(glb::valid_image_uri(uri), "unsafe external image {uri:?}");
             if !images.contains_key(uri) {
                 let file = path.parent().context("missing GLB directory")?.join(uri);
@@ -329,11 +344,7 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             }
             let mut row = json!({"path":name,"input":path,"weight":weights[i],"limits":budget});
             let mut attempt = || -> Result<&'static str> {
-                let Some(key) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    identify(path, &mut row)
-                }))
-                .map_err(|_| anyhow::anyhow!("invalid GLB structure"))??
-                else {
+                let Some(key) = checked_identity(path, &mut row)? else {
                     return Ok("manual_review");
                 };
                 let first = sources.entry(key.clone()).or_insert_with(|| name.clone());
