@@ -133,6 +133,8 @@ def contents():
         "README",
         "distribution",
         "release-readiness",
+        "production-props",
+        "studio-residency",
         "quickstart",
         "local-preview",
         "studio-audit",

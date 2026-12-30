@@ -120,7 +120,9 @@ def notes(repo, tag, kits):
     return f"""**Windows x64 · unsigned alpha**
 
 Read the [upgrade notes](https://github.com/{repo}/blob/{tag}/CHANGELOG.md)
-before switching a script or MCP host to this kit.
+before switching a script or MCP host to this kit. `optimize` now prefers GLB
+across explicit targets, profiles, folders, JSON and MCP. If your integration
+reads `selected.module`, request `--format module` or `"format":"module"`.
 
 For trusted static props. Review transparency, fine lettering and engraving in
 [known limitations](https://github.com/{repo}/blob/{tag}/docs/release-readiness.md).
@@ -129,7 +131,15 @@ Hollow tinted glass is experimental and outside strict visual acceptance.
 The native Glass experiment failed all six amber and jade view checks and lost
 the transparent backing. BRC does not automatically substitute native Glass.
 Rebuild Scene and Pack modules for the separate single-texel opacity fix.
-Studio simulations do not establish physical phone performance.
+Check [shared emission tint](https://github.com/{repo}/blob/{tag}/docs/agents.md#review-visual-risks)
+in lit and unlit views. The [offline material comparison](https://github.com/{repo}/blob/{tag}/scripts/material_fidelity/README.md#extended-comparison-after-189)
+still shows failures on all three hollow vessels.
+
+For repeated props, start with optimized native meshes and Automatic render
+fidelity. The [Studio benchmark](https://github.com/{repo}/blob/{tag}/docs/studio-residency.md#december-30-studio-results)
+did not establish an adaptive memory or FPS advantage. Phone performance remains
+unverified. See the [separate prop screen](https://github.com/{repo}/blob/{tag}/docs/production-props.md)
+and [validation report]({base}/validation.json) for measured failures.
 
 From PowerShell on Windows x64, run the [installer]({base}/get.ps1)
 if you trust this public release. No Python, Rust or administrator rights required.

@@ -9,6 +9,7 @@
 - For a GLB, run `brc verify "PATH" --sha256 "DIGEST" --json` with `result.selected.glb` and `result.selected.glb_sha256`. For a module, check `result.format_reason` on fallback and run `brc verify "PATH" --json` with `result.selected.module`. A failed budget or visual check still blocks delivery.
 - Studio's 3D Importer can create cloud assets even with **Upload to Roblox** unchecked. For a [local preview](docs/local-preview.md), request a module and run `brc preview "PATH" --json` after verification.
 - Rebuild Scene and Pack modules to pick up [uniform transparency](docs/scenes.md#uniform-transparency) for single-texel maps with fractional alpha. Preserve the initial MeshPart transparency when fading a placement. Mixed-opacity textures still require inspection.
+- Check [`shared_emission_tint`](docs/agents.md#review-visual-risks) and `selected.decisions.review_emission`. Strong constant glow can change the fitted color of a plain opaque surface. Inspect both lit and unlit views.
 
 ### New workflows
 
@@ -23,6 +24,8 @@
 In one native door import, Studio created four meshes and one image with **Upload to Roblox** unchecked. Both hinges had centered pivots instead of the intended axes, and the linked handles received distinct mesh IDs. Check the imported scale, rotate each hinge and inspect mesh sharing before relying on the result. A successful GLB verification covers the exported file only.
 
 Both kits include [buildable local plugins](docs/distribution.md#build-local-studio-plugins). Use Pivots for compatible existing imports and [Sync](studio/Sync/README.md) for revisions using existing templates. Installation is manual. Check the [Studio replay results and limits](docs/release-readiness.md#studio-import-and-local-plugins) before use.
+
+For repeated static props, start with optimized native meshes and Automatic render fidelity. The [desktop Studio benchmark](docs/studio-residency.md#december-30-studio-results) found higher setup costs for extra tiers and did not establish memory savings or an FPS gain.
 
 ## 0.2.1-alpha
 

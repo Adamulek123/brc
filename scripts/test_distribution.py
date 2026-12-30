@@ -154,6 +154,7 @@ import production_views
     for guide in (
         "glb-structure.md", "optimize-failures.md", "studio-audit.md", "wind-sign.md",
         "distribution.md#build-local-studio-plugins", "../studio/Sync/README.md",
+        "production-props.md", "studio-residency.md#december-30-studio-results",
     ):
         assert f"]({guide})" in index, guide
     start = kit / "START.md"
@@ -268,6 +269,12 @@ def check_release(directory):
     )
     assert "unsigned" in body and "install.ps1" in body and "install.sh" not in body
     assert f"/{TAG}/CHANGELOG.md" in body and "result.selected.glb_sha256" in body
+    assert f"/{TAG}/docs/studio-residency.md#december-30-studio-results" in body
+    assert f"/{TAG}/docs/production-props.md" in body
+    assert f"/releases/download/{TAG}/validation.json" in body
+    assert "--format module" in body and '"format":"module"' in body
+    assert f"/{TAG}/docs/agents.md#review-visual-risks" in body
+    assert f"/{TAG}/scripts/material_fidelity/README.md#extended-comparison-after-189" in body
     assert (
         f"irm https://github.com/owner/project/releases/download/{TAG}/get.ps1 | iex"
         in body

@@ -187,17 +187,39 @@ During alpha, aim for a release every two weeks if there are useful changes. Shi
 | Manual `benchmark` or `upload_kit` | Full Windows and Linux integration, including prebuilt installation and independent asset checks. Only `upload_kit` on main retains kits. |
 | Version tag | Full matrix and unsigned candidate kits. The owner reviews both jobs before publishing. |
 
-1. Update Cargo.toml and Cargo.lock together. Review the changelog and outstanding visual failures. For a rehearsal use **Run workflow** with **benchmark** or **upload_kit**. Record the exact SHA. A skipped job or an exhausted Actions allowance leaves that platform unverified.
-2. With owner approval, tag the exact commit `v<Cargo version>-alpha`. A version tag runs the full suite and saves unsigned kits. No workflow creates tags or publishes releases.
-3. Check both jobs. Full runs add all preview fixtures, worker and pack tests, pinned Blender 4.5.17, native import and retention checks, library inputs and both manual and automatic 600-build mobile matrices. Linux runs the more expensive [30-prop visual checks](showcase/mobile.md#visual-checks) once. A missing input, changed selection or new unsupported prop blocks approval. Six known failures remain visible. Inspect their metrics before approval. Run the independent suite locally with `--require-all` to reject any missed selection.
-4. Save the reports, archive digests and installer files before artifacts expire in seven days. Only promote a fully successful workflow. A single platform can finish while the other is still running. Treat Linux as a test kit during the Windows alpha. Studio and phone validation remain separate.
+### Rehearse on main
+
+Update Cargo.toml and Cargo.lock together. Review the [upgrade notes](../CHANGELOG.md) and [outstanding visual failures](release-readiness.md). After the changes merge, record the approved commit on `main`. To run both platforms and retain rehearsal kits, select **Run workflow** on `main` with **upload_kit** enabled, or use the [GitHub CLI](https://cli.github.com/manual/gh_workflow_run) once.
+
+```sh
+gh workflow run ci.yml --repo Adamulek123/brc --ref main -f upload_kit=true
+```
+
+Record the run URL. Confirm the event is `workflow_dispatch`, the workflow is `.github/workflows/ci.yml` and `head_sha` matches the approved commit. If the branch advanced, check which revision actually ran. A successful smoke job alone does not cover the release matrix.
+
+Require **Verify windows x64** and **Verify linux x64** to succeed. A skipped platform or exhausted Actions allowance leaves it unverified. Full runs include all preview fixtures, worker and pack tests, pinned Blender 4.5.17, native import and retention checks, library inputs and manual and automatic 600-build mobile matrices. Linux also runs the [30-model visual checks](showcase/mobile.md#visual-checks) and [separate prop screen](production-props.md). Missing inputs, changed selections or new unsupported props block approval. Review measured failures even on green runs. Use `--require-all` on the independent suite to reject any missed selection.
+
+### Collect the tagged build
+
+With owner approval, tag the same tested commit `v<Cargo version>-alpha`. The tag triggers a fresh full matrix. Confirm the tag run's `push` event, tag, commit and both platform results. No workflow creates tags or publishes releases.
+
+Save these four artifacts from the successful tag run within seven days. Record each artifact ID, SHA-256 and producing job. Benchmark uploads run even on failure. After a retry, select the IDs from the successful platform jobs' upload logs. Multiple attempts can leave several reports with the same name. Check each downloaded artifact ZIP against its own digest before extracting to a separate fresh directory.
+
+| Artifact | Required contents |
+| --- | --- |
+| `brc-windows-x86_64` | `target/dist/` with ZIP, checksum and `get.ps1`, plus `scripts/install.ps1`, `target/brc-setup.ps1` and `release-notes.md` |
+| `brc-linux-x86_64` | `target/dist/` with tarball, checksum and `get.sh`, plus `scripts/install.sh` and `release-notes-linux.md` |
+| `benchmarks-windows-x86_64` | `library.json`, `packs.json`, `mobile.json`, `automatic.json` |
+| `benchmarks-linux-x86_64` | Same four reports plus `production/report.json`, `props/report.json` and `details/regions.json` |
 
 The workflow audits the tracked tree and runs `scripts/release.py` on each platform's distribution directory. The script checks the archive name, checksum, generated installer, x64 executable and bundled files against the checkout and release build. Use `--linux` for the Linux tarball, or `--setup PATH` to generate the Windows offline installer. Use `--exe PATH` to compare with a build outside the usual release directory.
 
-Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Confirm clean installs on both platforms. Combine the two generated drafts (`release-notes.md` and `release-notes-linux.md`) with upgrade guidance and known failures.
+### Verify the prerelease
+
+Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Check each inner archive's SHA-256 against its sidecar. Retest clean installs on both platforms using the tag artifacts. Combine the two generated drafts (`release-notes.md` and `release-notes-linux.md`) with upgrade guidance and known failures. Keep Linux labeled as a test kit.
 
 Prepare the same eleven attachments as the [previous alpha](https://github.com/Adamulek123/brc/releases/tag/v0.2.1-alpha).
 
 - Take the ZIP, tarball, both `.sha256` files, `get.ps1`, `get.sh`, `brc-setup.ps1`, `install.ps1` and `install.sh` from the successful tag run.
 - Create `validation.json` from that run. Include the tag, commit, workflow URL, archive and binary hashes, report hashes, measured results, failures and scope of local checks. Exclude private paths and raw captures.
-- Generate `SHA256SUMS` over the ten files above, including `validation.json`. Check it against a fresh download of the prerelease before updating the advertised version.
+- Generate `SHA256SUMS` over the ten files above, including `validation.json`. Keep the release marked as a prerelease. Compare the published manifest to the local copy, then verify every fresh download against it before updating the advertised version.

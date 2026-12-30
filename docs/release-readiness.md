@@ -4,6 +4,8 @@ The Windows x64 alpha targets trusted static props. Adaptive glass and high-to-l
 
 ## Hollow tinted glass
 
+The [offline material comparison](../scripts/material_fidelity/README.md#extended-comparison-after-189) found lower response errors for the tumbler, amber and jade vessels. All three still failed on dark and light backgrounds and on the change between backgrounds. Jade's dark rim got worse. All emission views passed, though the cyan card became brighter and less accurate under lighting. Review the [shared tint advisory](agents.md#review-visual-risks) with lights on and off.
+
 Hollow tinted glass remains experimental and outside strict visual acceptance. BRC does not automatically substitute Roblox's native Glass material. After calibration on blue in Studio 0.751.0.7511608, the native Glass experiment failed all six response checks on the amber and jade holdouts. The front, rear and rim views each failed on both repeats. In the separate overlap test, changing the transparent backing produced zero measured response behind native Glass on all 12 trials.
 
 The [uniform transparency fix](scenes.md#uniform-transparency) in #194 makes fractional opacity visible for single-texel Scene and Pack maps. It does not reproduce tinted transmission, refraction or overlapping transparent layers. Inspect those effects against both light and dark backgrounds before accepting a prop.
@@ -24,7 +26,9 @@ The [local Pivots plugin](distribution.md#build-local-studio-plugins) changes ne
 
 ## Before claiming mobile performance
 
-The first accepted 81-row Studio matrix including #194 showed no evidence that adaptive detail reduced memory use or improved frame rate over optimized native Automatic. The editor ran a mixed workload. Keep Automatic as the default. These measurements cannot establish performance on phones.
+Start with one optimized native mesh per prop and Automatic render fidelity. In the [81-trial Studio benchmark](studio-residency.md#december-30-studio-results), 1,000 mixed placements took a median 340 ms to build and mount with optimized Automatic. The experimental Auto controller took 4,852 ms and stayed at Medium on the common route. Median GPU time on that route fell from 1.77 to 1.42 ms, with lower detail. This is separate from the compiler's `roblox-auto` budget selection.
+
+The report replay at `9110029` matched all 81 rows. The measurements came from one desktop Edit session with other workloads. Memory reclamation between trials prevents ranking memory savings. The run did not establish an FPS improvement or phone performance.
 
 See the [desktop startup measurements](phone-probe.md#investigate-the-first-mount-on-windows) for the first-mount investigation. Use an approved private experience with the required Roblox mesh and image permissions. Run the [phone probe](phone-probe.md) on a low-memory Android phone and an iPhone, with repeated cold and warmed sessions. Keep device, OS, graphics and thermal conditions with each result. Investigate allocation failures and frame spikes separately. Test the intended scene density and gameplay alongside the individual prop probe. Desktop Studio presets and Android emulators are useful rehearsals. Neither establishes a physical device's memory limit or sustained frame rate.
 
