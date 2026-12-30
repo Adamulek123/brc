@@ -242,6 +242,10 @@ impl Watch {
                         sha.as_str().context("missing image digest")?.to_owned(),
                     );
                 }
+            } else if row["status"] == "failed" && row["source_sha256"].is_string() {
+                // Identification hashed the model but failed before finishing
+                // its images. Preserve the blocked plan and retry the scan.
+                return Ok(plan);
             }
         }
         let tracked = snapshot.insert(tracked);
@@ -488,6 +492,7 @@ impl Watch {
                 // A persistent lock should not emit the same error on every retry.
                 let scan_error = match &result {
                     Err(e) if tracked.is_none() => Some(format!("{e:#}")),
+                    Ok(plan) if tracked.is_none() => Some(hash(&serde_json::to_vec(plan)?)),
                     _ => None,
                 };
                 let repeated = scan_error.is_some() && scan_error == last_scan_error;

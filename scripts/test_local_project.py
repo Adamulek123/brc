@@ -218,7 +218,42 @@ def watch_events(exe, work, *args):
             reader.join(timeout=10)
 
 
+@contextmanager
+def watch_after_lock(exe, work, path, *args):
+    # Metadata remains readable during a Windows sharing violation.
+    # Unlocking changes no timestamps, so only an idle retry can recover.
+    import _winapi
+
+    with ExitStack() as running:
+        handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+        try:
+            proc, lines = running.enter_context(watch_events(exe, work, *args))
+            error = json.loads(lines.get(timeout=30))
+            assert error["exit"] == 2, error
+            time.sleep(3.75)
+            assert proc.poll() is None and lines.empty()
+        finally:
+            _winapi.CloseHandle(handle)
+        yield error, lines
+
+
 def stream(exe, work, image):
+    if os.name == "nt":
+        with watch_after_lock(exe, work, image, "watch") as (error, lines):
+            row = error["result"]["assets"][0]
+            assert row["status"] == "failed" and "os error 32" in row["error"], error
+            assert row["source_sha256"] and "external_images" not in row
+            old = image.stat()
+            temp = work / "incoming"
+            temp.write_bytes(png(16, 144, 42))
+            assert temp.stat().st_size == old.st_size and temp.read_bytes() != image.read_bytes()
+            os.utime(temp, ns=(old.st_atime_ns, old.st_mtime_ns))
+            temp.replace(image)
+            assert image.stat().st_mtime_ns == old.st_mtime_ns
+            ready = json.loads(lines.get(timeout=30))
+            assert ready["exit"] == 0 and ready["result"]["status"] == "ready", ready
+            assert len(ready["result"]["changes"]["changed"]) == 2, ready
+
     # Watch a real process across a failed change, a burst of writes and recovery.
     with watch_events(exe, work, "watch") as (proc, lines):
         def event():
@@ -314,21 +349,8 @@ def review_updates(exe, run, work):
     assert baseline["review"]["status"] == "baseline" and not baseline["review"]["comparisons"]
     assert "proposal" not in baseline["review"] and baseline["build"]["cache"]["misses"] == 4
     if os.name == "nt":
-        # Metadata remains readable during a sharing violation. Unlocking
-        # changes no timestamps, so only an idle retry can recover.
-        import _winapi
-
-        with ExitStack() as running:
-            handle = _winapi.CreateFile(str(work / "hosts.json"), _winapi.GENERIC_READ, 0,
-                                        0, _winapi.OPEN_EXISTING, 0, 0)
-            try:
-                proc, lines = running.enter_context(watch_events(exe, work, *continuous))
-                error = json.loads(lines.get(timeout=30))
-                assert error["exit"] == 2 and "os error 32" in error["error"], error
-                time.sleep(3.75)
-                assert proc.poll() is None and lines.empty()
-            finally:
-                _winapi.CloseHandle(handle)
+        with watch_after_lock(exe, work, work / "hosts.json", *continuous) as (error, lines):
+            assert "os error 32" in error["error"], error
             assert json.loads(lines.get(timeout=30))["result"]["status"] == "unchanged"
     assert run(*args)["status"] == "unchanged"
     assert run("watch", "Models", "--out", "Updates", "--audit", "hosts.json", "--once")["status"] == "unchanged"
