@@ -198,6 +198,16 @@ impl Hints {
         {
             self.block("invalid_material_factor", json!({"material":mat}));
         }
+        if let Some(ior) = m
+            .extension_value("KHR_materials_ior")
+            .and_then(|v| v.get("ior"))
+            && !ior.as_f64().is_some_and(|x| valid_ior(x as f32))
+        {
+            self.block(
+                "invalid_material_factor",
+                json!({"material":mat,"factor":"ior"}),
+            );
+        }
         for (ext, key, code) in [
             (
                 "KHR_materials_transmission",

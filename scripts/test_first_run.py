@@ -44,7 +44,7 @@ def first_conversion(folder, launcher, env=None):
     assert not (folder / "runs").exists()
     native = run("optimize", "test prop.glb")["selected"]
     run("verify", native["glb"], "--sha256", native["glb_sha256"])
-    selected = run(*args)["selected"]
+    selected = run(*args, "--format", "module")["selected"]
     assert native["actual"] == selected["actual"]
     module = Path(selected["module"])
     assert (folder / module).is_file()

@@ -11,14 +11,16 @@ Run BRC from the asset project with trusted inputs. Honor the user's caps and lo
 | Request | Action |
 |---|---|
 | Fit a static GLB or saved Blender frame | `brc optimize prop.glb --json` prefers a GLB. Report `result.format_reason` when it falls back to a module. |
-| Fit under explicit mobile limits | `brc optimize prop.glb --target roblox-mobile --json` defaults to a module. Add `--format auto` to prefer GLB. |
+| Fit under explicit mobile limits | `brc optimize prop.glb --target roblox-mobile --json` prefers GLB. Pin `--format module` for module preview or `--format glb` for a required native import. |
 | Select detail when no mobile cap was requested | `brc optimize prop.glb --target roblox-auto --json` checks increasing [triangle ceilings](docs/project.md#choose-detail) up to 16,000, bounded by the project standard |
 | Import one opaque prop without a runtime script | Add [`--format glb`](docs/fit-glb.md#export-a-static-glb). Verify `result.selected.glb` using `--sha256` with `selected.glb_sha256`. |
+| Preview locally without uploads | Use `--format module` and [`brc preview "PATH" --json`](docs/runtime.md#preview-a-module) on the selected module. Skip Studio’s 3D Importer. It can create cloud assets even with **Upload to Roblox** unchecked. |
+| Prepare a [folder of props](docs/project.md#deliver-a-folder-for-studio) | `brc optimize DIR --out Import1 --json` chooses per prop. Check `result.status` and run `brc handoff Import1/handoff.json --json`. |
 | Named project budget | Replace the target with `--profile NAME` |
 | Explicit limits | Use [fit](docs/fit-glb.md) with the actual triangle, part, decoded texture and packet caps |
 | Quick draft | Add `--fast` only when an unchecked draft is wanted. Keep every cap. |
 | Check file hashes or save a verdict per SKU | [`brc_handoff`](docs/automation.md#verify-a-manifest) or `brc handoff MANIFEST --verdicts-out REPORT.json --json`. Omit the output for read-only checks. Exit 1 still includes verdicts. |
-| Recover modules by SHA-256 | `brc handoff MANIFEST --search DIR --stage DEST --json` verifies copies. Repeat `--search` for allowed roots. Use `--exclude SKU` or `--revoke SHA256` for restrictions. |
+| Recover GLBs or modules by SHA-256 | `brc handoff MANIFEST --search DIR --stage DEST --json` verifies copies. Repeat `--search` for allowed roots. Use `--exclude SKU` or `--revoke SHA256` for restrictions. |
 | Revise placements, LOD or scene limits | Keep both specs. Build with [`brc pack NEW --against OLD --json`](docs/pack.md) to check the diff. For comparison only, add `--plan` or call `brc_pack_diff`. |
 | Motion or effects | Read `brc_timeline` or `brc timeline FILE.blend --json`. [Export](docs/scenes.md) with `brc --input FILE.blend --frames START:END:STEP --name RUN --json`. Native FPS is automatic. Use step 1 for every frame or [snapshots](docs/brcmesh.md) to compare frames |
 
@@ -82,7 +84,8 @@ console.log(Object.keys(brc))
 
 - Check `git rev-parse --show-toplevel` and `git status -sb`. On local `main`, use `t3_worktree_handoff` to move to an external worktree before editing unless the user directs otherwise. Preserve existing changes. Never reset automatically or nest worktrees.
 - Delegate only when authorized. Check capabilities and placement before `delegate_task`. Give each editor a separate T3 worktree from the same local commit (`isolation: "worktree"`). If unavailable, report the blocker. Never create child checkouts manually or delegate recursively.
-- Use one owner per file, one Studio operator and the [queue](docs/workflow.md). Keep `target/` and `runs/` per checkout.
+- Use one owner per file. Keep `target/` and `runs/` per checkout.
+- Designate one [Studio operator](docs/studio-owner.md) per batch. Only that thread uses the shared session harness and its existing connector. Everyone else works offline or [queues work](docs/workflow.md), with no Studio tools, even for metadata. Stop only the exact disposable RunId in cleanup. Leave host-managed MCP processes and personal editors alone.
 
 ### Pull requests
 

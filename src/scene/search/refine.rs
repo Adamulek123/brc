@@ -106,8 +106,19 @@ impl Candidate {
                     &scene.atlas,
                     scene.size,
                     scene.basis,
+                    scene.layout.as_deref(),
                 )?;
                 let dest = dir.join("Scene.glb");
+                if scene.layout.is_some() {
+                    let verified = crate::automation::check_glb_bytes(&bytes, None)?;
+                    ensure!(
+                        verified["triangles"] == row["actual"]["triangles"]
+                            && verified["mesh_parts"] == row["actual"]["mesh_parts"],
+                        "structured GLB differs from fitted resource counts"
+                    );
+                    row["structure"] = verified["structure"].clone();
+                    manifest["structure"] = verified["structure"].clone();
+                }
                 let digest = hash(&bytes);
                 let mut file = fs::File::create_new(&dest)?;
                 if let Err(e) = file.write_all(&bytes).and_then(|_| file.flush()) {
@@ -175,6 +186,7 @@ mod tests {
                 row: json!({}),
                 manifest: json!({"evidence":dir,"resources":{"passed":true},"gate_passed":true}),
                 data: Output::Glb(Export {
+                    layout: None,
                     parts: vec![part], atlas: vec![255,255,255,255,128,128,255,0,255,0],
                     size: 1, center: [0.;3], scale:1.,
                     basis: Some(glam::Mat4::IDENTITY.to_cols_array_2d()),

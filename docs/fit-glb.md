@@ -4,10 +4,10 @@ For explicit limits on a static GLB, start with the example below when the scori
 
 ## Export a static GLB
 
-For one prop, `brc optimize prop.glb --json` prefers a Studio import. It uses the project’s standard limits or the built-in mobile limits if there is no `brc.json`. A `--plan` reports `format: "auto"` until BRC evaluates the source.
+For one prop, `brc optimize prop.glb --json` prefers a static GLB. It uses the project’s standard limits or the built-in mobile limits if there is no `brc.json`. A `--plan` reports `format: "auto"` until BRC evaluates the source.
 
-- If the build selects `glb`, import the result in Studio. If it selects `module`, read `result.format_reason` and use `result.selected.module`. A Blender fit captures only the saved frame. Use a [frame range](scenes.md) for motion.
-- With a target, a profile or `fit`, add `--format auto` to request the same selection. Those commands and JSON or MCP requests otherwise default to modules. Directories support modules only.
+- If the build selects `glb`, verify the exported file. If it selects `module`, read `result.format_reason` and use `result.selected.module`. A Blender fit captures only the saved frame. Use a [frame range](scenes.md) for motion.
+- Targets and profiles keep automatic selection across the CLI, JSON and MCP. For a [folder of props](project.md#deliver-a-folder-for-studio), `optimize DIR` chooses per model. The lower-level `fit` command still defaults to a module. Add `--format auto` to opt in.
 - Choose `--format module` for a module preview. To require a GLB under the mobile limits, run the following commands.
 
 ```sh
@@ -15,13 +15,13 @@ brc optimize prop.glb --target roblox-mobile --format glb --json
 brc verify "PATH" --sha256 "DIGEST" --json
 ```
 
-On success take `PATH` and `DIGEST` from `result.selected.glb` and `result.selected.glb_sha256`. Import the verified `Scene.glb` in [Studio’s 3D Importer](https://create.roblox.com/docs/studio/importer), check the scale, pivot, shading and fine detail, then duplicate the imported model for repeated placements. BRC makes no uploads. This route needs no BRC runtime.
+On success take `PATH` and `DIGEST` from `result.selected.glb` and `result.selected.glb_sha256`. BRC writes local files. **Studio’s [3D Importer](https://create.roblox.com/docs/studio/importer) can create cloud mesh and image assets even with Upload to Roblox unchecked.** Only import with permission to create those assets. Check scale, pivot, shading and fine detail before duplicating an authorized import. For a [local preview](runtime.md#preview-a-module), use `--format module` and skip the importer.
 
 For GLBs, `verify` reports the minimum, maximum and dimensions in meters along X, Y and Z under `result.bounds`. Use these to spot a scale or placement change before importing. `result.glb_textures` lists embedded PNG sizes and decoded RGBA8 costs per map. Packed metallic and roughness channels share one image. Uniform factors cost no image bytes. These totals describe the file and exclude Studio and GPU overhead.
 
 - GLB export requires opaque, non-emissive geometry. For a trusted Blender 4.5 scene, apply animation, constraints and modifiers referencing other objects to a static copy first. Use one material output for all renderers. Auto keeps scene lights in a module. Explicit GLB export omits the lights and reports `ignored_lights`.
 - Realize instances, apply Geometry Nodes and match render and viewport modifiers before fitting. Auto stops if either output could omit that geometry or a GLB has multiple scenes without a default. Animated GLB input still requires Blender. A failed import, budget or visual check never triggers a retry in a different format.
-- The file contains the selected geometry in meters, with transforms baked relative to the scene origin. Individual object pivots, hierarchy and instance links are flattened. The fit may combine parts. Varying base color, normal and metallic/roughness maps are embedded. Uniform channels can use factors.
+- By default, BRC can combine parts and bakes transforms relative to the scene origin in meters. To keep object pivots, hierarchy and mesh links from a static GLB, use [`--format glb --preserve-structure`](glb-structure.md). Varying base color, normal and metallic/roughness maps are embedded. Uniform channels can use factors.
 - The same triangle, part, decoded RGBA and equivalent packet limits apply in both formats. The packet cost is calculated without writing a module. `selected.glb_bytes` gives the actual file size. Neither figure measures runtime device memory.
 - The visual gate checks the fitted scene before encoding. `verify` checks the exported structure, geometry, material bindings, embedded PNGs and optional digest. Reimport to check appearance independently.
 
@@ -74,7 +74,8 @@ Adaptive glass can report `glass_specular_proxy`. For eligible transmitting surf
 The mobile optimizer makes these decisions from the source geometry and materials. The independent camera views and reference images are used only for evaluation.
 
 - **Cutout glass.** `reflective_cutout` reserves alpha for the holes in a masked sheet. The surviving pixels reflect light and can hide objects behind the pane. Check against a background that matters to the scene. Clear sheets and tinted volumes use separate approximations for reflected light and absorption. Curved glass can still look too bright.
-- **Hollow glass.** `selected.decisions.hollow_glass` and the `hollow_glass_proxy` issue identify a clear, round vessel with separate inner and outer wall shading. This changes tint and opacity through the cavity and foot while retaining the geometry. Inspect the rim from above, look through the side at an object behind the glass and check the foot against light and dark backgrounds. Refraction and internal reflections remain approximations.
+- **Hollow glass.** Check `selected.decisions.hollow_glass` and the `hollow_glass_proxy` issue. Clear vessels can use [separate inner and outer wall shading](optics.md#glossy-panels-and-thick-vessel-bases). For [uniform tinted walls](../scripts/material_fidelity/README.md#uniform-tinted-walls), `thickness: "uniform"` means BRC split one wall's opacity across two interfaces without moving geometry. The part keeps its original face culling. Inspect the rim from above, look through the side at an object behind the glass and check the foot against light and dark backgrounds. Refraction and internal reflections remain approximations.
+- **Emission.** Check `selected.decisions.review_emission` on surfaces with different base and glow hues. Strong, constant emission on plain opaque dielectrics can use a mask fitted to the encoded tint. The two hues still share one color map. Compare the surface with and without lighting.
 - **Repeated fabric.** `periodic_texture` preserves the phase of a repeated pattern across triangle edges. An eligible single-material opaque sheen mesh can also report `periodic_surface_fit` when the optimizer redistributes triangles over the surface. Ambiguous overlapping charts skip the surface fit. Check `sheen_roughness_only` and `ignored_occlusion` for lost layer color or an independently mapped occlusion texture.
 - **Coated metal.** The optimizer redistributes some colored metal response to approximate the neutral coat reflection. It can soften unresolved normal detail. A single roughness value cannot reproduce both highlights independently.
 - **Small attachments.** The reducer compares projected area loss before accepting extra anchors. Raised labels and their backing faces keep dedicated constraints because even a small change in depth can hide lettering. Check those details close up.

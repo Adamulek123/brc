@@ -38,6 +38,7 @@ jobs:
           python-version: '3.12'
       - name: Offline contracts
         run: |
+          python scripts/audit_snapshot.py HEAD
           python scripts/test_mobile_suite.py
           python scripts/test_production.py
           python scripts/test_quality_fit.py
@@ -49,6 +50,13 @@ jobs:
           cargo build --locked --bin brc
           BRC_BIN=target/debug/brc node --test tests/test-*.mjs scripts/test-*.mjs
           python scripts/test_project.py target/debug/brc
+          python scripts/test_optimize_defaults.py target/debug/brc
+          python scripts/test_quickstart.py target/debug/brc
+          python scripts/test_local_preview.py target/debug/brc
+          python scripts/test_glb_structure.py target/debug/brc
+          python scripts/test_mcp.py target/debug/brc
+          python scripts/test_handoff.py target/debug/brc
+          python -B scripts/material_fidelity/test_compiler.py target/debug/brc
           ./target/debug/brc --brief --scores-only --against baselines/preview.json --name ci --json
 
   native:
@@ -70,7 +78,7 @@ jobs:
             runner: ubuntu-24.04
             exe: brc-kit/brc
             installer: scripts/install.sh
-            notes: ''
+            notes: release-notes-linux.md
             setup: ''
             blender: blender-4.5.17-linux-x64.tar.xz
             digest: b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d
@@ -86,6 +94,8 @@ jobs:
       - name: Validate release tag against Cargo version
         if: startsWith(github.ref, 'refs/tags/v')
         run: python -c "import os, sys; sys.path.insert(0, 'scripts'); from release import TAG; sys.exit(0 if TAG == os.environ['GITHUB_REF_NAME'] else 'Expected ' + TAG)"
+      - name: Audit tracked release contents
+        run: python scripts/audit_snapshot.py HEAD
       - name: Install Rust and run offline Python checks in parallel
         shell: bash
         run: |
@@ -96,6 +106,7 @@ jobs:
             python -m pip install --disable-pip-version-check --no-compile numpy pillow
             python scripts/test_generators.py
             python scripts/test_detail_review.py
+            python -B scripts/material_fidelity/test_material_fidelity.py
           ) &
           details=$!
           (
@@ -155,6 +166,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'session-test'
           New-Item -ItemType File -Force "$env:LOCALAPPDATA/Roblox/Versions/stub/RobloxStudioBeta.exe" | Out-Null
           ./tests/test-session.ps1
+          ./tests/test-studio-owner.ps1
       - name: Test source install and keep its target/dist kit for installer and release checks
         shell: bash
         run: python scripts/test_first_run.py
@@ -176,7 +188,7 @@ jobs:
       - name: Test installed CLI, JSON Lines, MCP, visual checks and scene packs
         shell: bash
         run: |
-          tests=(kit normal_fit project glb_materials glb_export fit_recovery multi_angle automation pack worker focus snapshot_profiles)
+          tests=(kit quickstart normal_fit project optimize_defaults local_preview mcp handoff glb_materials glb_export glb_structure fit_recovery multi_angle automation pack worker focus snapshot_profiles)
           for test in "${tests[@]}"; do
             echo "Testing $test"
             python "scripts/test_$test.py" "${{ matrix.exe }}"
@@ -191,6 +203,9 @@ jobs:
       - name: Audit the Windows x64 alpha and generate draft notes
         if: runner.os == 'Windows'
         run: python scripts/release.py target/dist --setup target/brc-setup.ps1 > release-notes.md
+      - name: Audit the Linux x64 test kit and generate draft notes
+        if: runner.os == 'Linux'
+        run: python scripts/release.py target/dist --linux > release-notes-linux.md
       - name: Install checksum-pinned Blender 4.5 for headless tests
         shell: bash
         env:

@@ -54,6 +54,7 @@ install_brc() (
     esac
     printf 'Run "%s" doctor --json to check your setup.\n' "$launcher"
     printf 'Build a prop with "%s" optimize prop.glb --json\n' "$launcher"
-    printf 'Verify result.selected.glb or result.selected.module with "%s" verify PATH --json\n' "$launcher"
+    printf 'For result.selected.glb use "%s" verify PATH --sha256 DIGEST --json with result.selected.glb_sha256\n' "$launcher"
+    printf 'For result.selected.module use "%s" verify PATH --json\n' "$launcher"
 )
 install_brc

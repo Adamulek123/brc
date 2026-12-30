@@ -458,9 +458,14 @@ class ReleaseGate(unittest.TestCase):
 
         with redirect_stdout(io.StringIO()):
             release.check(original(), require_repairs=False)
+            pinned = original()
+            pinned["options"].extend(["--format", "module"])
+            release.check(pinned, require_repairs=False)
             with self.assertRaisesRegex(ValueError, "lost automatic visual repairs"):
                 release.check(original())
             for mutate in (
+                lambda d: d["options"].extend(["--format", "auto"]),
+                lambda d: d["options"].extend(["--format", "module", "--fast"]),
                 lambda d: d["verified"].clear(),
                 lambda d: d["standard_retry"].clear(),
                 lambda d: d["rows"]["ph-drill-press-01"]["actual"].update(

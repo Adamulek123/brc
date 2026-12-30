@@ -1,5 +1,5 @@
 //! Static GLB from the final fitted pose and atlas. Positions are in source
-//! units relative to the original scene origin. Each runtime piece is a mesh.
+//! units relative to the original scene origin. The optional hierarchy uses source-local rows.
 use super::{Part, decode_vertex, direct::decode_table, map_size, raster::TangentFrame};
 use crate::pixels::Image;
 use anyhow::{Context, Result, ensure};
@@ -215,7 +215,7 @@ struct Vertex {
 // +green-up tangent frame as the normal bake, including on mirrored charts.
 fn piece(
     part: &Part,
-    pose: &[u8],
+    vertex: impl Fn(usize) -> (Vec3, Vec3),
     chunk: &[u32],
     remap: &mut [[u16; 2]],
     mapped: bool,
@@ -228,7 +228,7 @@ fn piece(
             if let Some(v) = vertices.get(remap[i][0] as usize) {
                 (v.position, v.normal)
             } else {
-                let (p, n) = decode_vertex(&pose[12 * i..]);
+                let (p, n) = vertex(i);
                 (p, n.normalize_or(Vec3::Y))
             }
         });
@@ -291,6 +291,7 @@ pub(super) fn encode(
     atlas: &[u8],
     side: usize,
     basis: Option<[[f32; 4]; 4]>,
+    layout: Option<&super::structure::Layout>,
 ) -> Result<Vec<u8>> {
     ensure!(
         (1..=1024).contains(&side) && atlas.len() == side * side * 10,
@@ -323,12 +324,24 @@ pub(super) fn encode(
     let mapped = material.get("normalTexture").is_some();
     let mut materials = Vec::new();
     let mut nodes = Vec::new();
-    let mut meshes = Vec::new();
+    let mut meshes = layout.map_or_else(Vec::new, |l| l.source.meshes.clone());
     let mut vertices_left = MAX_VERTICES;
     let mut indices_left = MAX_INDICES;
     let mut metadata_left = MAX_JSON;
-    for part in parts {
-        let level = part.levels.first().context("missing GLB geometry")?;
+    let local = World {
+        rotation: Mat3::IDENTITY,
+        center: Vec3::ZERO,
+        scale: 1.,
+    };
+    let count = layout.map_or(parts.len(), |l| l.unique.len());
+    let first = &parts[layout.map_or(0, |l| l.unique[0].part)];
+    for i in 0..count {
+        let linked = layout.map(|l| (l, &l.unique[i]));
+        let part = &parts[linked.map_or(i, |(_, p)| p.part)];
+        let level = match linked {
+            Some((_, p)) => &p.indices,
+            None => part.levels.first().context("missing GLB geometry")?,
+        };
         let count = part.uv.len();
         ensure!(
             part.keys == [1]
@@ -357,7 +370,7 @@ pub(super) fn encode(
             .map_err(|_| anyhow::anyhow!("invalid GLB pose data"))?;
         ensure!(pose.len() == count * 12, "invalid GLB pose length");
         let mut remap = vec![[u16::MAX; 2]; count];
-        let index = usize::from(part.double_sided != parts[0].double_sided);
+        let index = usize::from(part.double_sided != first.double_sided);
         if index == materials.len() {
             let mut variant = material.clone();
             variant["doubleSided"] = part.double_sided.into();
@@ -369,13 +382,25 @@ pub(super) fn encode(
             metadata_left = metadata_left
                 .checked_sub(256 + part.name.len())
                 .context("GLB metadata exceeds inspection limit")?;
-            let (mut vertices, indices) = piece(part, &pose, chunk, &mut remap, mapped);
+            let vertex = |id: usize| match linked {
+                Some((l, p)) => l.vertex(p, id),
+                None => decode_vertex(&pose[12 * id..]),
+            };
+            let (mut vertices, indices) = piece(part, vertex, chunk, &mut remap, mapped);
             vertices_left = vertices_left
                 .checked_sub(vertices.len())
                 .context("GLB vertex count exceeds inspection limit")?;
-            let primitive = out.primitive(&mut vertices, &indices, index, &world, mapped)?;
-            nodes.push(json!({"mesh":meshes.len(),"name":part.name}));
-            meshes.push(json!({"primitives":[primitive]}));
+            let space = if linked.is_some() { &local } else { &world };
+            let primitive = out.primitive(&mut vertices, &indices, index, space, mapped)?;
+            if let Some((l, p)) = linked {
+                meshes[l.mesh(p)]["primitives"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(primitive);
+            } else {
+                nodes.push(json!({"mesh":meshes.len(),"name":part.name}));
+                meshes.push(json!({"primitives":[primitive]}));
+            }
             if level.len() > PIECE {
                 for &i in chunk {
                     remap[i as usize] = [u16::MAX; 2];
@@ -385,7 +410,13 @@ pub(super) fn encode(
     }
     let mut doc = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],
         "buffers":[{"byteLength":out.bin.len()}],"materials":materials});
-    doc["nodes"] = nodes.into();
+    if let Some(l) = layout {
+        doc["asset"]["generator"] = super::structure::GENERATOR.into();
+        doc["scenes"] = l.source.scenes.clone();
+        doc["nodes"] = l.source.nodes.clone();
+    } else {
+        doc["nodes"] = nodes.into();
+    }
     doc["meshes"] = meshes.into();
     doc["bufferViews"] = out.views.into();
     doc["accessors"] = out.accessors.into();
@@ -467,6 +498,7 @@ mod tests {
                     &FLAT.repeat(4),
                     2,
                     basis,
+                    None,
                 )
             };
             let bytes = build()?;
@@ -520,7 +552,7 @@ mod tests {
         back.double_sided = true;
         let mut atlas = FLAT.repeat(4);
         atlas[10..20].copy_from_slice(&[21, 22, 23, 255, 128, 204, 230, 17, 91, 0]);
-        let bytes = encode(&[p, back], [0.; 3], 1., &atlas, 2, Some(UP))?;
+        let bytes = encode(&[p, back], [0.; 3], 1., &atlas, 2, Some(UP), None)?;
         let glb = gltf::Gltf::from_slice(&bytes)?;
         assert_eq!(glb.images().len(), 3);
         assert!(glb.materials().map(|m| m.double_sided()).eq([false, true]));
@@ -571,12 +603,24 @@ mod tests {
         );
         p.uv = vec![[0.5, 0.], [1., 0.], [0.5, 1.], [0., 0.]];
         let pose = BASE64_STANDARD.decode(&p.poses[0]).unwrap();
-        let (v, ids) = piece(&p, &pose, &p.levels[0], &mut [[u16::MAX; 2]; 4], true);
+        let (v, ids) = piece(
+            &p,
+            |i| decode_vertex(&pose[12 * i..]),
+            &p.levels[0],
+            &mut [[u16::MAX; 2]; 4],
+            true,
+        );
         assert_eq!(ids, [0, 1, 2, 3, 4, 5]);
         assert_eq!(v[0].tangent, Vec3::X.extend(-1.));
         assert_eq!(v[3].tangent, Vec3::NEG_Y.extend(-1.));
         p.levels[0].extend([0, 1, 2]);
-        let (v, ids) = piece(&p, &pose, &p.levels[0], &mut [[u16::MAX; 2]; 4], true);
+        let (v, ids) = piece(
+            &p,
+            |i| decode_vertex(&pose[12 * i..]),
+            &p.levels[0],
+            &mut [[u16::MAX; 2]; 4],
+            true,
+        );
         assert_eq!(v.len(), 6);
         assert_eq!(&ids[6..], &[0, 1, 2]);
     }
@@ -589,7 +633,7 @@ mod tests {
         pixel[4..7].copy_from_slice(&[128, 204, 230]);
         let mut atlas = pixel.repeat(4);
         atlas[8] = 50;
-        let bytes = encode(&[p], [0.; 3], 1., &atlas, 2, Some(UP))?;
+        let bytes = encode(&[p], [0.; 3], 1., &atlas, 2, Some(UP), None)?;
         let glb = gltf::Gltf::from_slice(&bytes)?;
         let prim = glb.meshes().next().unwrap().primitives().next().unwrap();
         let mat = prim.material();
@@ -618,7 +662,7 @@ mod tests {
         let parts = [p, plate()];
         let mut atlas = FLAT.repeat(4);
         atlas[0] = 100;
-        let bytes = encode(&parts, [0.; 3], 1., &atlas, 2, Some(UP))?;
+        let bytes = encode(&parts, [0.; 3], 1., &atlas, 2, Some(UP), None)?;
         let glb = gltf::Gltf::from_slice(&bytes)?;
         let counts: Vec<_> = glb
             .meshes()
@@ -645,9 +689,9 @@ mod tests {
 
     #[test]
     fn refuses_ambiguous_or_malformed_geometry() {
-        let build = |p, basis| encode(&[p], [0.; 3], 1., &FLAT, 1, basis);
+        let build = |p, basis| encode(&[p], [0.; 3], 1., &FLAT, 1, basis, None);
         assert!(build(plate(), None).is_err());
-        assert!(encode(&[plate()], [8192., 0., 0.], 4096., &FLAT, 1, Some(UP)).is_err());
+        assert!(encode(&[plate()], [8192., 0., 0.], 4096., &FLAT, 1, Some(UP), None).is_err());
         assert!(build(plate(), Some([[0.; 4]; 4])).is_err());
         let mut p = plate();
         p.poses[0].pop();
@@ -658,6 +702,6 @@ mod tests {
         let mut p = plate();
         p.keys.push(1);
         assert!(build(p, Some(UP)).is_err());
-        assert!(encode(&[plate()], [0.; 3], 1., &FLAT, usize::MAX, Some(UP)).is_err());
+        assert!(encode(&[plate()], [0.; 3], 1., &FLAT, usize::MAX, Some(UP), None).is_err());
     }
 }

@@ -46,7 +46,7 @@ def check(exe, work):
     fixture(work / "prop.glb")
     fixture(work / "dark.glb", black=True)
     spec = dict(input="prop.glb", op="optimize", target="roblox-mobile", multi_angle=True)
-    args = ["optimize", "prop.glb", "--target", "roblox-mobile"]
+    args = ["optimize", "prop.glb", "--target", "roblox-mobile", "--format", "module"]
     plan = run(*args, "--multi-angle", "--plan")
     assert plan["multi_angle"] == run("--capabilities")["optimize"]["multi_angle"]
     assert len(plan["multi_angle"]["directions"]) == 5 and not (work / "runs").exists()
@@ -147,7 +147,7 @@ def check(exe, work):
         rejected = [r for r in result["candidates"] if r.get("multi_angle")]
         assert rejected
         for row in rejected:
-            assert not row["module"] and row["visual_passed"] is False
+            assert not row.get("module") and not row.get("glb") and row["visual_passed"] is False
             score = row["multi_angle"]
             assert not score["passed"] and not score["views"][-1]["passed"]
             folder = work / row["evidence"]
@@ -209,6 +209,7 @@ def mobile(exe, work):
             req = {
                 "input": str(src),
                 "op": "optimize",
+                "format": "module",
                 "target": "roblox-mobile",
                 "multi_angle": True,
                 "brief": True,

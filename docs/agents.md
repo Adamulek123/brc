@@ -6,7 +6,9 @@ Give the agent the executable path, asset project and delivery requirements. Kee
 
 Follow the [quick start](quickstart.md) for a mobile build. Report the verified file, actual costs against limits, warnings and views checked. For modules, use `brc preview PATH --json` to create a [local Studio place](runtime.md) when requested.
 
-For a [static Studio import](fit-glb.md#export-a-static-glb), set `"format":"glb"` on a single-file optimize or fit request. For automatic selection, check for `auto` in `result.optimize.format.enum` and set `"format":"auto"`. The positional CLI shortcut `brc optimize FILE --json` uses auto. JSON requests, MCP, explicit targets and profiles keep the module default. Check `result.format_reason` on fallback. Verify `selected.glb` with `selected.glb_sha256` or verify `selected.module`. Report `selected.glb_bytes` separately from the packet budget.
+`optimize` defaults to `auto` across CLI, JSON, workers and MCP, including targets and profiles. Check `result.optimize.format.default` in capabilities. For each [static Studio import](fit-glb.md#export-a-static-glb), verify `selected.glb` with `selected.glb_sha256` and report `selected.glb_bytes` separately from the packet budget. On fallback report `result.format_reason` and verify `selected.module`.
+
+**Migrating scripts** — If a caller needs a module, pass `--format module` or `"format":"module"`. Use `glb` to reject incompatible assets. Low-level `fit`, including batches, still defaults to modules. Without a target or profile, all optimize requests use the local `standard` profile or built-in mobile limits when `brc.json` is absent. Pin `"target":"roblox-mobile"` to require its 6,000-triangle ceiling even if the project standard is larger.
 
 Use [project profiles](project.md) for named budgets and [fit](fit-glb.md) for explicit caps. For automatic detail selection, review the [project ceilings](project.md#choose-detail) first. Without a project, `roblox-auto` can exceed the mobile target's 6,000 triangles.
 
@@ -18,7 +20,8 @@ For static GLBs, `--multi-angle` adds [five source views](fit-glb.md#check-five-
 
 Successful fit and optimize builds include `selected.decisions.visual_risks`, also in brief output and MCP `decision.visual_risks`. Report each `code` with its `evidence`, `uncertainty` and suggested `check`. The list is advisory. An empty list cannot establish visual fidelity. Fast drafts and budget-only fits remain unscored.
 
-- `material_transparency` flags non-opaque texels in referenced material tiles or transmission channels. Check overlaps on light and dark backgrounds.
+- `material_transparency` flags non-opaque texels in referenced material tiles or transmission channels. Check overlaps on light and dark backgrounds. For tinted hollow glass, also inspect the base and rim. Straight alpha cannot filter each background color channel independently.
+- `shared_emission_tint` flags emission channels. The mask controls strength and shares the surface color. Compare the glow with the lights off and the surface with the lights on. The advisory is `review_emission`.
 - `small_components` flags position-welded islands spanning at most 5% of the largest island along their longest bounding-box axis. The basis is GLB source geometry or the first packed pose for Blender and large meshes. Simplification can remove or split islands.
 - `fine_texture_detail` flags protected contrast tiles or narrow, high-contrast features sampled along both axes within GLB base-color UV bounds. Patterns and unused texels can trigger it. Sampling can miss markings. Check any lettering manually.
 
@@ -93,7 +96,7 @@ Two adjacent groups of small opaque models can run together on the existing work
 
 1. Validate policies before submitting. Malformed specifications reject the whole array before any output. Plans and Blender scenes require the individual request form.
 2. Read `result.fits` in input order even on nonzero process exit. Each row has its own compact `exit` and `result` or `error`. The outer exit is the largest row exit. Missing files and conversion failures produce a row with exit 2 and later jobs still run.
-3. Use only a successful row's `result.selected.module` or `result.selected.glb`. Verify each GLB separately. `brc handoff` accepts module manifests. Retry only affected rows. Use the outer `result.ms` for the whole pack and include launch and transport time when measuring agent latency.
+3. Use only a successful row's `result.selected.module` or `result.selected.glb`. Verify the selected files separately or [check a mixed manifest](automation.md#verify-a-manifest). Retry only affected rows. Use the outer `result.ms` for the whole pack and include launch and transport time when measuring agent latency.
 
 ## Repeat Blender fits
 
@@ -122,9 +125,11 @@ On servers whose schema lacks `profile`, run `brc optimize props/chair.glb --pro
 
 The local [stdio tool](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) is `brc_fit`. Pass the inner fit object only, with relative GLB and optional PNG paths. Use `plan:true` first. The response includes the compact envelope in `structuredContent` and in text. A nonzero exit sets `isError`. Read the measured rejection before retrying. Each request is limited to 64 KiB. Only use trusted files and a trusted writable root. Paths are checked, but concurrent path replacement and resource exhaustion are outside this trust model.
 
-Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. `brc_fit_blend`, `brc_timeline` and `brc_optimize` with a `.blend` input and format `glb` or `auto` can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
+Discover the exact schemas with `tools/list`. The server also exposes `brc_doctor`, `brc_inspect`, `brc_repair`, `brc_explain`, `brc_verify`, `brc_handoff`, `brc_pack_diff`, `brc_compare`, `brc_pack`, `brc_fit_batch`, `brc_fit_blend` and `brc_timeline`. `brc_fit_blend`, `brc_timeline` and `brc_optimize` with a `.blend` input can launch headless Blender. Only allow trusted scenes and dependencies. Linked files may be read outside the root by Blender even with automatic script execution disabled.
 
-BRC writes builds under `runs` and repairs beside the source. It cannot upload, publish or insert a module into Studio. Use the returned path for the [local module handoff](runtime.md). An agent connected to Studio can separately inspect and test the imported module. No Studio connection is needed to compile.
+For [folder delivery](project.md#deliver-a-folder-for-studio), call `brc_optimize` with `{"input":"assets","out":"Import1"}`. Use `combined` for the shared limits file. Check `result.status` and pass `result.delivery.manifest` to `brc_handoff`. If the project is blocked, save the reply and call `brc_explain` on that file. Keep the requested caps.
+
+BRC writes local files. Studio’s 3D Importer can create cloud mesh and image assets even with **Upload to Roblox** unchecked. Require explicit permission before importing or publishing. For [local preview](runtime.md#preview-a-module), set `"format":"module"`, then run `brc preview "PATH" --json` on `selected.module`. Return the generated place path without opening Studio unless requested.
 
 Use one release binary per checkout. A worker runs locally with the caller's filesystem permissions. Only send it trusted local input. Start a new worker after updating the binary.
 

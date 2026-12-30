@@ -1,6 +1,8 @@
-# BRC · Blender to Roblox
+# BRC · 3D asset optimization for Roblox
 
-**Optimize Blender assets for Roblox.** BRC automatically fits models to triangle and texture budgets, checks the result against a higher-detail view and builds a Roblox module or a static GLB for Studio. Use it from the command line or give an AI agent the same tools through JSON or MCP.
+Fit a trusted GLB or saved Blender frame to a Roblox project's triangle, mesh part, texture and packet limits. BRC checks one CPU view for visible changes and reports what passed or why it stopped.
+
+**[Optimize and verify your first prop](docs/quickstart.md)** · [Install BRC](docs/distribution.md) · [Automate with JSON](docs/agents.md)
 
 [![Flight helmet, hydrants, strawberry cake and drill press. Original models above and BRC mobile modules below, rendered in Blender.](docs/showcase/mobile.png)](docs/showcase/mobile.md)
 
@@ -8,32 +10,26 @@
 
 ## Get started
 
-Choose **v0.2.1-alpha** from [GitHub Releases](https://github.com/Adamulek123/brc/releases). If a download is unavailable, [build from source](docs/distribution.md#install-from-source) with `python scripts/kit.py --build` and use the printed launcher path in place of `brc`.
+On Windows x64, download the unsigned [v0.2.2-alpha kit](https://github.com/Adamulek123/brc/releases/tag/v0.2.2-alpha). Run `.\brc-setup.ps1` in PowerShell if you trust the installer, or [unpack the portable ZIP](docs/distribution.md#portable-install-on-restricted-windows-machines). Static GLBs need only the kit. See also the [Linux test kit](docs/distribution.md#linux-x64-test-kit) and [source builds](docs/distribution.md#install-from-source).
 
-**Windows x64** · The prebuilt kit handles static GLBs without Blender, Python, Rust, npm or admin rights.
-
-If you trust the unsigned prerelease, download `brc-setup.ps1` and run `.\brc-setup.ps1` from its folder in PowerShell, or use this one-line installer.
-
-```powershell
-irm https://github.com/Adamulek123/brc/releases/download/v0.2.1-alpha/get.ps1 | iex
-```
-
-[Windows with restricted scripts](docs/distribution.md#portable-install-on-restricted-windows-machines) · [Linux x64 test kit](docs/distribution.md#linux-x64-test-kit) · [Agent setup](docs/agents.md)
-
-In your asset project, check the installation and build a trusted model. Replace `prop.glb` with its filename.
+In your asset folder, replace `prop.glb` with your filename. For the portable kit in PowerShell, use `& $brc` in place of `brc` after saving the executable path.
 
 ```sh
 brc doctor --json
-brc optimize prop.glb --json
+brc optimize "prop.glb" --json
 ```
 
-**If BRC selects a GLB**, verify the file at `result.selected.glb` with `brc verify "PATH" --json`. [Import it once in Studio](docs/fit-glb.md#export-a-static-glb) and duplicate the model as needed. No BRC script runs in your game.
+On exit 0, use the path in **this reply's** `result.selected`. The [quick start](docs/quickstart.md) verifies it directly from the JSON. On exit 1, check failed candidates. On exit 2, read the diagnostic.
 
-**If BRC selects a [Roblox module](docs/runtime.md)**, check `result.format_reason`. Run `brc preview "PATH" --json` on `result.selected.module`, open the new place and press **F5**.
+| What you need | What to use |
+| --- | --- |
+| A static prop | Verify `selected.glb` with `selected.glb_sha256`. With permission to create cloud assets, [import once and duplicate in Studio](docs/fit-glb.md#export-a-static-glb). No BRC script is required. |
+| Optional behavior on an imported prop | Add your own Luau controller in Studio, for example to rotate a display model. BRC does not generate a controller for a GLB. |
+| A runtime mesh | Verify `selected.module` and [preview the module locally](docs/runtime.md#preview-a-module). The module builds geometry when mounted. Check `result.format_reason` if BRC chose this route automatically. |
 
-Use `--format glb` or `--format module` if your workflow requires a specific format. For a trusted `.blend` file, install Blender 4.5 and pass the file in place of `prop.glb`.
+**For a [local preview](docs/local-preview.md), skip Studio’s 3D Importer.** It can create cloud assets even with **Upload to Roblox** unchecked. Use `brc optimize "prop.glb" --format module --json`, then `brc preview "PATH" --json` on the verified module. This writes a local place without opening Studio.
 
-The default fit checks one CPU view. Inspect fine details and glass from other angles. Add `--fast` for an unchecked draft with the same resource limits.
+For a saved frame, use a trusted `.blend` with Blender 4.5. For motion, use a [frame range](docs/scenes.md). Check other angles, glass and fine detail in Studio before shipping.
 
 ## Four models, four workflows
 

@@ -2,15 +2,15 @@
 
 ## Preview a module
 
-Use a trusted scene or pack. Replace `PATH` with the module path from the build.
+Use a trusted scene or pack. Replace `PATH` with the selected module path. Starting from a GLB? Follow the [offline preview guide](local-preview.md) to create a module with `--format module`. Skip Studio’s 3D Importer, which can create cloud assets even with **Upload to Roblox** unchecked.
 
 ```sh
-brc preview PATH --json
+brc preview "PATH" --json
 ```
 
-The command verifies the module and writes a local `.rbxlx` beside it without opening Studio. It never replaces a file. Use `--output NAME.rbxlx` to choose another destination. On Windows, the optional PowerShell helper `brc-studio.ps1 PATH -Open` creates and opens the place in one step.
+`preview` verifies the module and embeds it in a new local `.rbxlx` beside it. Read `result.output` and `result.studio_opened` (false). Use `--output NAME.rbxlx` to choose another unused path. These commands work offline. They do not open Studio or upload assets.
 
-Open the place in Studio and press **F5**. Drag to orbit, scroll to zoom and press **R** to reset. Check Output for permission errors. If a static scene runs out of editable mesh memory, try `--freeze-static` with a fresh output name. Packs do not support this option. Inspect glass for unexpected opacity. Close the preview without publishing it.
+For an authorized playtest, open the local place in Studio and press **F5**. On Windows, `brc-studio.ps1 PATH -Open` can create and open the place in one step. Drag to orbit, scroll to zoom and press **R** to reset. Check Output for permission errors. If a static scene runs out of editable mesh memory, try `--freeze-static` with a fresh output name. Packs do not support this option. Inspect glass for unexpected opacity. Close the preview without publishing it.
 
 ## Use the module in a game
 

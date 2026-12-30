@@ -149,6 +149,7 @@ pub(super) fn merge_static(mut parts: Vec<Part>, opaque: &[bool], pool: bool) ->
 
 // One fit group shares source objects and material order across atlas trials.
 pub(super) struct Geometry {
+    pub layout: Option<std::sync::Arc<structure::Layout>>,
     pub source: usize,
     pub parts: Vec<Part>,
     pub issues: Vec<Value>,
@@ -177,6 +178,7 @@ type Camera = std::sync::Arc<std::sync::OnceLock<Vec<(glam::Vec4, glam::Vec4)>>>
 // Hold the winning fit until packet refinement is decided. No second
 // simplification, source read or ModuleScript parsing during GLB export.
 pub(super) struct Export {
+    pub layout: Option<std::sync::Arc<structure::Layout>>,
     pub parts: Vec<Part>,
     pub atlas: Vec<u8>,
     pub size: usize,
@@ -340,11 +342,19 @@ pub(crate) fn fit_profiles(
         reason: None,
     };
     let source = if jobs[0].direct_glb {
+        let preserve = report["preserve_structure"] == true;
         if group.source.is_none() {
-            group.source = Some(direct::decode(input, 512).context(
-                "static GLB import failed, try Blender evaluation with --input or save as .blend",
-            )?);
+            let context = if preserve {
+                "cannot preserve the static GLB hierarchy"
+            } else {
+                "static GLB import failed, try Blender evaluation with --input or save as .blend"
+            };
+            group.source = Some(direct::decode_fit(input, 512, preserve).context(context)?);
         }
+        ensure!(
+            group.source.as_ref().unwrap().scene.structure.is_some() == preserve,
+            "cached GLB structure policy mismatch"
+        );
         if scratch.delivery.glb()
             && let Some(reason) = group.source.as_ref().unwrap().scene.check_export()?
         {
@@ -456,6 +466,10 @@ pub(crate) fn fit_profiles(
             value["reference"] = json!(path);
             value
         } else {
+            crate::asset_report::begin(
+                &dir,
+                held.as_ref().and_then(|c| c.row["evidence"].as_str()),
+            );
             let prepared = if let Some(source) = source {
                 Prepared::Direct(dir, Box::new(source.clone()), Instant::now())
             } else {
@@ -544,10 +558,10 @@ pub(crate) fn fit_profiles(
         if let Some(risks) = result.get_mut("visual_risks") {
             let decisions = &mut row["decisions"];
             for risk in risks.as_array().context("missing visual risk list")? {
-                let flag = if risk["code"] == "material_transparency" {
-                    "review_transparency"
-                } else {
-                    "review_fine_detail"
+                let flag = match risk["code"].as_str() {
+                    Some("material_transparency") => "review_transparency",
+                    Some("shared_emission_tint") => "review_emission",
+                    _ => "review_fine_detail",
                 };
                 decisions[flag] = true.into();
             }

@@ -395,8 +395,8 @@ def check(exe, work):
         assert built["policy"] == plan["policy"] == cli["policy"]
         assert built["limits"] == plan["limits"] == cli["limits"]
         assert built["selected"]["actual"] == cli["selected"]["actual"]
-        assert (work / built["selected"]["module"]).read_bytes() == (work / cli["selected"]["module"]).read_bytes()
-        run("verify", built["selected"]["module"])
+        assert (work / built["selected"]["glb"]).read_bytes() == (work / cli["selected"]["glb"]).read_bytes()
+        run("verify", built["selected"]["glb"], "--sha256", cli["selected"]["glb_sha256"])
         checked = call("brc_optimize", **named, multi_angle=True)["structuredContent"]["result"]
         assert checked["limits"] == cli["limits"]
         assert checked["selected"]["multi_angle"]["passed"]

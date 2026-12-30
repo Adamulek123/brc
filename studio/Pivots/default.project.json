@@ -1,0 +1,8 @@
+{
+  "name": "BRCPivots",
+  "tree": {
+    "$path": "Plugin.server.luau",
+    "Hierarchy": { "$path": "Hierarchy.luau" },
+    "Pivots": { "$path": "Pivots.luau" }
+  }
+}

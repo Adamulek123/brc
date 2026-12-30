@@ -12,17 +12,38 @@ brc optimize prop.glb --profile tight --brief --json > fit.json
 brc explain fit.json --json
 ```
 
-Only deliver the path in **result.selected.module** from a successful build. Run `brc verify PATH --json` on that module and validate it in an isolated client. A successful plan has no module. Read the exit code before using redirected output. If a repair is indicated, use [repair on a separate copy](automation.md) and rerun inspection on the new GLB.
+After a successful build, verify the [selected GLB or module](fit-glb.md#export-a-static-glb) with `brc verify PATH --json` and validate it in an isolated client. A plan selects no file. Read the exit code before using redirected output. If a repair is indicated, use [repair on a separate copy](automation.md) and rerun inspection on the new GLB.
+
+## Deliver a folder for Studio
+
+Run these commands from the same project directory. Use a fresh destination each time.
+
+```sh
+brc optimize assets --plan --json
+brc optimize assets --out Import1 --json
+brc handoff Import1/handoff.json --json
+```
+
+`--out` works on one file or a directory. It copies and verifies the final selections only after the entire build passes. A plan writes nothing, a rejected build keeps its evidence under `runs`, and fast drafts cannot be delivered. Choose a new relative folder outside the input tree with an existing parent.
+
+`result.delivery.sources` maps each source name to a stable ID derived from its relative path. Look up that ID in `delivery.items` for the file path and SHA-256. Reused selections share a single file. Studio import can create cloud assets even with **Upload to Roblox** unchecked. Only import with permission. For [local previews](runtime.md#preview-a-module), build with `--format module`. Follow the [module instructions](runtime.md) for any `.rbxmx` files.
+
+For a shorter agent response add `--compact-reply` to a folder build with `--out`, or send `"compact_reply":true` over JSON Lines or MCP. Each successful row lists the source path, stable ID, delivered file, format, advisories and any visual risk codes. Shared files still count once per source toward the budget. The regular result, including costs by asset and risk evidence, is saved at `delivery.report`. Use `--brief` to shorten that file as well. Keep that file local if it contains project paths. Use `brc explain Import1/report.json --json` for details. Plans and failures keep the usual diagnostics and write no delivery.
+
+On the next build use `--out Import2`. Run `brc handoff Import2/handoff.json --against Import1/handoff.json --json` to [identify changes](automation.md#verify-a-manifest). Moving a source to a new relative path changes its ID.
 
 ## Fit a directory
 
-Run from the asset project. Use a directory of trusted static GLBs when you want independent modules under a shared budget. For placements, LODs or one packet with shared maps, use [pack](pack.md).
+Run from the asset project. Use a directory of trusted static GLBs for independent outputs under a shared budget. For placements, LODs or one packet with shared maps, use [pack](pack.md).
 
 ```sh
 brc optimize ./assets --target roblox-mobile --plan --json
 brc optimize ./assets --target roblox-mobile --json
-brc optimize ./assets --target roblox-mobile --combined totals.json --json
+brc optimize ./assets --target roblox-mobile --format glb --json
+brc optimize ./assets --target roblox-mobile --format auto --combined totals.json --json
 ```
+
+Directories default to `auto`. BRC chooses separately for each model, so an opaque prop can yield a GLB while glass yields a module. Read `result.requested_format`, `assets[].fit.format` and any `fit.format_reason`. Use `--format module` for a module-only pipeline or `--format glb` to require [static GLB export](fit-glb.md#export-a-static-glb) for every model. An incompatible material then blocks the project with exit 2. A missed budget or visual check never triggers a format switch. Without a target or profile, BRC uses the project standard or built-in mobile limits if `brc.json` is absent.
 
 The resolved profile caps **each model and the sum of all paths**. With the built-in mobile target the shared triangle limit is 6,000. To change only the shared limits, pass a JSON file like this. All four totals are required. Optional weights are integers from 1 to 100, default 1, keyed by exact slash-separated paths relative to the input directory.
 
@@ -32,11 +53,17 @@ The resolved profile caps **each model and the sum of all paths**. With the buil
 
 Discovery sorts paths recursively, skips `.git` and `runs` directories and rejects links, special files and parent traversal. Keep files stable. Limits are 10,000 entries and 64 models, 256 MiB per GLB with 8 MiB of JSON, and up to 256 local images totaling 256 MiB per model (64 MiB each). All declared external images must be present. Blender scenes and animated, skinned or morph GLBs require manual review. Supply a reference only for a single file.
 
-Plans check paths and dependencies without writing files or measuring costs. Builds run one fit at a time. When the measured sum exceeds a limit, BRC divides the contested resources by weight, returns unused shares to larger models and retries affected fits once. It checks every final sum again. A rejection can mean this bounded search found no fit. Equal GLB and local image hashes at equal limits can reuse a successful module or a completed refusal within one round. Each path still pays its full cost, including decoded maps and packet bytes.
+Plans check paths and dependencies without writing files or measuring costs. With `--format auto`, output choices remain pending until the build.
 
-On a reused refusal, `reused_from` identifies the row that measured the evidence and timings. The copied timings are null. Any recovery retry targets the current path. Execution errors and interrupted probes are never reused.
+Builds run one fit at a time. When the measured sum exceeds a limit, BRC divides the contested resources by weight, returns unused shares to larger models and retries affected fits once. It checks every final sum again. A rejection can mean this bounded search found no fit. Equal GLB and local image hashes at equal limits can reuse a successful output or a completed refusal within one round. Each path still pays its full cost, including decoded maps and equivalent BRC packet bytes. For GLB outputs, `fit.selected.glb_bytes` reports the file size separately.
 
-Check the exit and `result.status` before using any module. Only `ready` means the whole directory passed the active resource and visual checks. A `draft` skips visual scoring. A `blocked` project can contain individually passing rows. Exit 1 covers rejection or outstanding manual inputs. Exit 2 covers invalid inputs and execution errors. Read `assets[].status`, `decision.advisories`, `fit.selected` and `rounds`. Verify each final module separately. Earlier selections are evidence only. For JSON requests use the same `optimize` operation with a directory `input` and optional `combined` file path.
+On reuse, `reused_from` identifies the row that produced the evidence. The copied timings are null. Both `fit.input` and any recovery retry identify the current path. Execution errors and interrupted probes are never reused.
+
+Check the exit and `result.status` before using any output. Only `ready` means the whole directory passed the active resource and visual checks. A `draft` skips visual scoring. A `blocked` project can contain individually passing rows. Exit 1 covers rejection or outstanding manual inputs. Exit 2 covers invalid inputs and execution errors. Read `assets[].status`, `decision.advisories`, `fit.selected` and `rounds`. Earlier selections under `initial` are evidence only.
+
+Verify each final `fit.selected.module` with `brc verify PATH --json`. For `fit.selected.glb`, run `brc verify PATH --sha256 DIGEST --json` with `fit.selected.glb_sha256`.
+
+For JSON requests use the same `optimize` operation with a directory `input`, optional `format` and optional `combined` file path.
 
 ## Choose detail
 
@@ -44,7 +71,7 @@ Run `brc profiles --json` in the asset directory to see the available targets an
 
 `brc doctor --json` reports missing or invalid settings in `result.project_policy`. This is advisory. The doctor gate covers installation checks. A malformed profile or any triangle limit outside 16 to 16,000 blocks use of the project policy. If a target is missing, check its corresponding profile and triangle ceiling before changing any limits.
 
-For a static GLB with no fixed triangle target, try `brc optimize prop.glb --target roblox-auto --json`. This tries increasing triangle ceilings and stops at the first passing candidate. It checks the lit view and five additional opaque views. Inspect the module in Studio for lost lettering, reflections or thin parts. A passing score can miss those details.
+For a static GLB with no fixed triangle target, try `brc optimize prop.glb --target roblox-auto --json`. This tries increasing triangle ceilings and stops at the first passing candidate. It checks the lit view and five additional opaque views. Inspect the result in Studio for lost lettering, reflections or thin parts. A passing score can miss those details.
 
 | Target | Project profile | Triangle ceiling | Typical use |
 | --- | --- | ---: | --- |
@@ -99,7 +126,7 @@ For fixed targets and named profiles, when only the packet is too large, GLB opt
 
 `plan.packet_refit` describes this conditional trial. The optimizer estimates the fixed texture payload, reserves 3% of the remaining packet space and skips a target below 75% of the measured triangles. Usually the retry lowers the triangle target. For directional texture strips, it keeps the original mesh and rounds UVs to five decimal places before measuring and scoring the packet. This moves each coordinate by at most 0.0013 texels at 256 pixels. The trial reports `decisions.compact_uv`. The estimate changes no limits. Every candidate must pass the original resource and visual checks.
 
-A passing retry competes with the first passing ordinary candidate. To keep the larger atlas it must reduce lit color error by at least 0.003 and 12%, with at most 0.003 loss in silhouette IoU. If only the retry passes, it wins. Look for `decisions.packet_refit` on the extra trial and `selected.decisions.packet_choice` for `texture` (retry) or `geometry` (ordinary winner) when a retry qualified. Only the winner gets a module. Check other angles and small features before delivery.
+A passing retry competes with the first passing ordinary candidate. To keep the larger atlas it must reduce lit color error by at least 0.003 and 12%, with at most 0.003 loss in silhouette IoU. If only the retry passes, it wins. Look for `decisions.packet_refit` on the extra trial and `selected.decisions.packet_choice` for `texture` (retry) or `geometry` (ordinary winner) when a retry qualified. BRC writes only the winning asset. Check other angles and small features before delivery.
 
 Exit 1 means measured rejection. Exit 2 means invalid input or an execution error. An absent score or null gate is unmeasured.
 

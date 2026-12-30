@@ -3,6 +3,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::io::Read;
 
+mod delivery;
 mod project;
 mod variants;
 
@@ -86,7 +87,7 @@ pub(super) enum Tool {
         output: PathBuf,
     },
     /// Verify a Roblox module or exported GLB and optionally compare its SHA-256.
-    /// For a manifest of approved Roblox modules, use brc handoff instead.
+    /// For a manifest of approved files, use brc handoff instead.
     Verify {
         input: PathBuf,
         #[arg(long)]
@@ -94,6 +95,9 @@ pub(super) enum Tool {
         sha256: Option<String>,
     },
     /// Verify a scene or pack and create a new local Studio place without opening Studio.
+    #[command(
+        after_help = "For a static GLB, run brc optimize prop.glb --format module --json first. On success, use result.selected.module as INPUT. No Studio import or upload is needed."
+    )]
     Preview {
         input: PathBuf,
         /// New .rbxlx file (defaults to the module with extension replaced).
@@ -133,11 +137,23 @@ pub(super) enum Tool {
     Optimize {
         #[arg(value_name = "FILE.glb|FILE.blend|DIR")]
         input: PathBuf,
-        /// A single file defaults to auto (GLB if eligible, otherwise module).
-        /// Explicit targets and profiles default to module. Directories support module only.
+        /// Default: auto prefers a static GLB per model and reports format_reason
+        /// on module fallback. Pin glb or module to require that format.
+        /// Use --format module with brc preview for a local place without uploads.
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<fit::Format>,
+        /// Keep GLB nodes, local pivots and mesh links. Requires --format glb.
+        #[arg(long)]
+        preserve_structure: bool,
+        /// Copy verified final selections and a handoff manifest to a new project folder.
+        #[arg(long, value_name = "DIR", conflicts_with = "fast")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        out: Option<PathBuf>,
+        /// For a successful folder export, save the detailed result as report.json
+        /// in --out and return a compact list of assets and review warnings.
+        #[arg(long, requires = "out")]
+        compact_reply: bool,
         /// Directory totals JSON (triangles, parts, texture_bytes, packet_bytes, optional path weights).
         #[arg(long, value_name = "FILE")]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -242,7 +258,6 @@ impl Tool {
                 Ok(result)
             }
             Self::Clean { days, apply } => clean(days, apply),
-            Self::Optimize { .. } => policy(&serde_json::to_value(self)?, true),
             _ => run(&serde_json::to_value(self)?),
         }
     }
@@ -295,6 +310,8 @@ const STANDARD: Budget = Budget {
     packet_bytes: 3200000,
 };
 
+pub(super) const OPTIMIZE_FORMAT: fit::Format = fit::Format::Auto;
+
 pub(super) fn optimize_capabilities() -> Value {
     let targets: BTreeMap<_, _> = TARGETS
         .into_iter()
@@ -303,11 +320,12 @@ pub(super) fn optimize_capabilities() -> Value {
             (name, json!({"profile":profile,"fallback":fallback}))
         })
         .collect();
-    json!({"directory":project::capabilities(),"targets":targets,
-        "format":fit::format_schema(),
-        "single_file_cli":{"command":"brc optimize FILE","format":"auto","profile":"standard",
-            "fallback":"roblox-mobile","with_target_or_profile":"module"},
-        "glb":{"inputs":["glb","blend"],"scope":"one opaque static prop","output":"selected.glb","digest":"selected.glb_sha256","bytes":"selected.glb_bytes","packet_bytes":"equivalent BRC packet, not GLB size"},"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
+    json!({"compact_reply":{"requires":"optimize DIR with out","on_success":"delivery.report contains the detailed result"},"out":{"path":"new relative directory","requires":"scored optimize","manifest":"delivery.manifest"},"directory":project::capabilities(),"targets":targets,
+        "format":fit::format_schema(OPTIMIZE_FORMAT),
+        "preserve_structure":fit::structure_schema(),
+        "single_file_cli":{"command":"brc optimize FILE","format":OPTIMIZE_FORMAT,"profile":"standard",
+            "fallback":"roblox-mobile","with_target_or_profile":OPTIMIZE_FORMAT},
+        "glb":{"inputs":["glb","blend"],"scope":"opaque static props","output":"selected.glb","digest":"selected.glb_sha256","bytes":"selected.glb_bytes","packet_bytes":"equivalent BRC packet, not GLB size"},"auto":{"target":"roblox-auto","triangle_steps":fit::STEPS,"multi_angle":"automatic on GLB without a supplied reference","conflicts":["fast"]},
         "recovery":fit::recovery::capabilities(),
         "automatic":["coverage_control","adaptive_glb","normal_transfer_with_retry"],
         "fast":{"visual":"disabled","normal_transfer":false,"requires":"optimize","conflicts":["reference","multi_angle"]},
@@ -356,7 +374,12 @@ struct Job {
     profile: Option<String>,
     target: Option<String>,
     combined: Option<PathBuf>,
+    out: Option<PathBuf>,
+    #[serde(default)]
+    compact_reply: bool,
     format: Option<fit::Format>,
+    #[serde(default)]
+    preserve_structure: bool,
     #[serde(default)]
     plan: bool,
     #[serde(default)]
@@ -455,7 +478,7 @@ fn read_policy(path: &Path) -> Result<Vec<u8>> {
     read(path).context("read brc.json")
 }
 
-fn resolve_policy(job: &Job, allow_builtin: bool) -> Result<(Budget, Value)> {
+fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
     let path = Path::new("brc.json");
     let preset = job.target.as_deref().map(target_policy).transpose()?;
     let profile = preset
@@ -469,17 +492,13 @@ fn resolve_policy(job: &Job, allow_builtin: bool) -> Result<(Budget, Value)> {
         ensure!(job.profile.is_none(), "target conflicts with profile");
         policy["target"] = json!(target);
     }
-    // The standalone shortcut respects an existing standard profile, even
-    // when it is larger than the explicit mobile target's triangle ceiling.
-    if let Some(fallback) = preset
-        .map(|(_, budget)| budget)
-        .or(allow_builtin.then_some(STANDARD))
-    {
+    // Format never changes the budget. A named profile always needs a policy.
+    if job.op == "optimize" && job.profile.is_none() {
         // A broken link or unreadable project must not bypass the user's limits.
         match path.symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 policy["source"] = json!("builtin");
-                return Ok((fallback, policy));
+                return Ok((preset.map_or(STANDARD, |(_, budget)| budget), policy));
             }
             Err(e) => return Err(e).context("check brc.json"),
             Ok(_) => policy["source"] = json!("brc.json"),
@@ -487,11 +506,7 @@ fn resolve_policy(job: &Job, allow_builtin: bool) -> Result<(Budget, Value)> {
     }
     let bytes = read_policy(path).with_context(|| {
         if path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
-            if job.op == "optimize" && job.profile.is_none() {
-                "No brc.json in this directory. Run from the project directory. For a new project, use --target roblox-mobile for built-in limits or run brc init to define your own"
-            } else {
-                "No brc.json in this directory. Run from the project directory or run brc init and define the requested profile"
-            }
+            "No brc.json in this directory. Run from the project directory or run brc init and define the requested profile"
         } else {
             "Check that brc.json is a readable policy file"
         }
@@ -505,6 +520,7 @@ impl Job {
     fn fit(&self, input: &Path, budget: Budget) -> Result<Value> {
         let mut spec = serde_json::to_value(budget)?;
         spec["input"] = json!(input);
+        spec["preserve_structure"] = json!(self.preserve_structure);
         if let Some(format) = self.format {
             spec["format"] = json!(format);
         }
@@ -522,28 +538,33 @@ impl Job {
     }
 }
 
-fn policy(request: &Value, cli: bool) -> Result<Value> {
+fn policy(request: &Value) -> Result<Value> {
     ensure!(
         !request.as_object().unwrap().values().any(Value::is_null),
         "omit unused options instead of passing null"
     );
     let mut job: Job = serde_json::from_value(request.clone())?;
-    let directory = job.op == "optimize" && job.input.is_dir();
-    // Keep named policies, directory builds and existing wire requests
-    // reproducible. --json on a positional command only changes the envelope.
-    let standalone =
-        !directory && job.op == "optimize" && job.target.is_none() && job.profile.is_none();
-    if cli && standalone {
-        job.format.get_or_insert(fit::Format::Auto);
+    ensure!(
+        job.op == "optimize" || request.get("preserve_structure").is_none(),
+        "preserve_structure requires optimize"
+    );
+    if let Some(out) = &job.out {
+        delivery::check(&job, out)?;
     }
+    let directory = job.op == "optimize" && job.input.is_dir();
     ensure!(
-        job.format.is_none() || job.op == "optimize",
-        "format requires optimize"
+        !directory || !job.preserve_structure,
+        "preserve_structure requires a single .glb file"
     );
     ensure!(
-        !directory || job.format.unwrap_or_default() == fit::Format::Module,
-        "GLB or auto export requires a single .glb or .blend file"
+        !job.compact_reply || directory && job.out.is_some(),
+        "compact_reply requires optimize DIR with out"
     );
+    if job.op == "optimize" {
+        job.format.get_or_insert(OPTIMIZE_FORMAT);
+    } else {
+        ensure!(job.format.is_none(), "format requires optimize");
+    }
     ensure!(
         directory || job.combined.is_none(),
         "combined requires optimize DIR"
@@ -551,10 +572,7 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
     if directory && Path::new("brc.json").symlink_metadata().is_ok() {
         project::regular(Path::new("brc.json"))?;
     }
-    let (limits, policy) = resolve_policy(
-        &job,
-        standalone && (cli || job.format == Some(fit::Format::Auto)),
-    )?;
+    let (limits, policy) = resolve_policy(&job)?;
     let estimate = job.op == "estimate";
     ensure!(
         !estimate || !request.as_object().unwrap().contains_key("fast"),
@@ -582,7 +600,9 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
             !job.fast || !job.multi_angle,
             "fast conflicts with multi_angle"
         );
-        return project::run(&job, limits, policy);
+        let mut result = project::run(&job, limits, policy)?;
+        delivery::publish(&job, &mut result)?;
+        return Ok(result);
     }
     let mut result = job.fit(&job.input, limits)?;
     if estimate {
@@ -593,11 +613,19 @@ fn policy(request: &Value, cli: bool) -> Result<Value> {
         }));
     }
     result["policy"] = policy;
+    delivery::publish(&job, &mut result)?;
     Ok(result)
 }
 pub(super) fn run(request: &Value) -> Result<Value> {
     match request["op"].as_str() {
         Some("pack") => pack::run(request),
+        Some("handoff") => {
+            let mut args = request.clone();
+            args.as_object_mut()
+                .context("expected a handoff object")?
+                .remove("op");
+            automation::handoff::request(None, &args)
+        }
         Some("init") => {
             ensure!(
                 request.as_object().unwrap().len() == 1,
@@ -605,7 +633,7 @@ pub(super) fn run(request: &Value) -> Result<Value> {
             );
             init()
         }
-        Some("optimize" | "estimate") => policy(request, false),
+        Some("optimize" | "estimate") => policy(request),
         _ => automation::run(request, None),
     }
 }
