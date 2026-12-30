@@ -1,7 +1,8 @@
 // Evaluate as an expression in the Studio MCP adapter, as in docs/studio.md.
-(async function measure({studio_id, session, run, start=0, end, group="raw"}) {
+(async function measure({studio_id, session, run, start=0, end, group="raw", goal}) {
     if (!/^[a-zA-Z0-9_-]+$/.test(run) || !/^[a-zA-Z0-9_-]+$/.test(group)
         || !/^[a-f0-9]{32}$/.test(session)) throw Error("unsafe run")
+    if (goal!==undefined && (!Number.isSafeInteger(goal) || goal<1e12)) throw Error("invalid start time")
     const directory = "runs/"+run
     const list = JSON.parse((await tools.mcp__Roblox_Studio__list_roblox_studios({})).content[0].text)
     if (!list.studios.some(s=>s.id===studio_id && s.mode==="Edit" && !s.persistedToCloud &&
@@ -24,6 +25,13 @@
     if (state.Owner!=="compiler" || state.RunId!==session || state.BuildHash.toLowerCase()!==place ||
         state.Place!=="Benchmark-"+session+".rbxlx") throw Error("unowned Studio session")
     const plan = JSON.parse(await read(directory+"/plan.json"))
+    if (goal!==undefined) {
+        const row = plan[start]
+        const mode = "ABBABAAB"[start]==="A" ? "Optimized" : "Auto"
+        if (plan.length!==8 || end!==start+1 || row?.index!==start || row.block!==Math.floor(start/2) ||
+            row.mode!==mode || row.count!==1000 || row.distinct!==3 || row.source!=="High" ||
+            row.fidelity!=="Automatic") throw Error("wrong paired plan")
+    }
     const call = async code=>{
         const result = await tools.mcp__Roblox_Studio__execute_luau({studio_id,datamodel_type:"Edit",code,timeout:100})
         if (result.isError) throw Error(result.content[0].text)
@@ -38,7 +46,7 @@
         const code = "assert(require(game.ReplicatedStorage.ResidencyInput)=='"+token+"')\n"+
             "local trial=(function()\n"+source+"\nend)()\n"+
             "local json=game:GetService('HttpService')\n"+
-            "local result=trial(json:JSONDecode([=["+JSON.stringify(spec)+"]=]))\n"+
+            "local result=trial(json:JSONDecode([=["+JSON.stringify(spec)+"]=]),"+(goal??"nil")+")\n"+
             "result.session='"+session+"' result.place='"+place+"'\n"+
             "local raw=json:JSONEncode(result)\n"+
             "if #raw>80000 then local f=Instance.new('Folder') f.Name='ResidencyData' f.Parent=game.ReplicatedStorage\n"+

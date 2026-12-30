@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+import residency_pairs as pairs
 from residency_report import (
     adaptive_periods,
     aggregate,
@@ -24,8 +25,8 @@ from residency_report import (
 )
 
 
-def fixture(mode):
-    spec = next(row for row in plan() if row["mode"] == mode)
+def fixture(mode, paired=None, *, base_ms=16):
+    spec = paired or next(row for row in plan() if row["mode"] == mode)
     tier = "Medium" if mode == "Auto" else mode
     target = "Low" if mode == "High" else "High"
     triangles = {"Low": 150000, "Medium": 300000, "High": 600000}
@@ -50,19 +51,41 @@ def fixture(mode):
         ("settle", 15),
         ("route", 90),
     ]
-    if mode == "Auto":
+    if paired:
+        phases.append(("adaptive", 962))
+        lengths = {"base": 360, "templates": 120, "cleanup": 240}
+        if mode == "Auto":
+            # Sample one four-placement batch per step, then two drained frames.
+            mount_frames = 1 + math.ceil(spec["count"] / 4) + 2
+            lengths.update(first=mount_frames, warm=mount_frames)
+    elif mode == "Auto":
         phases.append(("adaptive", 720))
     if mode in triangles:
         phases.extend([("swap", 25), ("after", 20)])
     phases.extend([("unmount", 15), ("warm", 2), ("repeatRoute", 60), ("cleanup", 30)])
     elapsed = 0
     for phase, frames in phases:
+        if paired:
+            frames = lengths.get(phase, frames)
         raw["events"][phase] = elapsed
         raw[phase + "Count"] = spec["count"]
         requested = target if phase in ("swap", "after") else tier
-        raw[phase + "Tier"] = requested
+        raw[phase + "Tier"] = (
+            "High" if paired and mode == "Auto" and phase == "adaptive" else requested
+        )
         for i in range(frames):
+            cursor = spec["count"] + 1
+            if paired and mode == "Optimized":
+                requested, cursor = "-", 0
+            if paired and mode == "Auto":
+                if phase in ("first", "warm"):
+                    cursor = min(spec["count"] + 1, 1 + i * 4)
+                if phase == "adaptive" and i >= 300:
+                    requested = "High"
+                    cursor = min(1001, 1 + (i - 300) * 4)
             dt = 70 if phase == "route" and 5 <= i < 10 else 16
+            if phase == "base":
+                dt = base_ms
             elapsed += dt / 1000
             tris = (
                 24
@@ -85,7 +108,7 @@ def fixture(mode):
                     4,
                     2,
                     requested,
-                    spec["count"] + 1,
+                    cursor,
                 ]
             )
     raw["endMs"] = round(1000 + elapsed * 1000)
@@ -93,6 +116,132 @@ def fixture(mode):
 
 
 class Tests(unittest.TestCase):
+    def test_paired_queues_and_stages(self):
+        for spec in pairs.plan()[:2]:
+            raw = fixture(spec["mode"], paired=spec)
+            summarize(raw, spec, paired=True)
+            pairs.queues(raw)
+            host = [
+                dict(utcMs=i, privateBytes=2**20, workingSetBytes=2**21)
+                for i in range(1000, raw["endMs"], 100)
+            ]
+            host[100]["privateBytes"] *= 7
+            data = pairs.stages(raw, host)
+            self.assertEqual(data["peak"]["private"], 7)
+            self.assertEqual(data["settled"]["private"], 1)
+            self.assertEqual(data["idle"]["ws"], 2)
+        for name, i in [("route", 0), ("warm", -1), ("adaptive", -125), ("repeatRoute", 0)]:
+            broken = copy.deepcopy(raw)
+            [f for f in broken["frames"] if f[0] == name][i][13] = 5
+            with self.assertRaises(ValueError):
+                pairs.queues(broken)
+        with self.assertRaisesRegex(ValueError, "mounted tiers"):
+            pairs.queues(dict(raw, settleTier="Low"))
+        with self.assertRaisesRegex(ValueError, "route length"):
+            pairs.queues(dict(raw, frames=raw["frames"] + [["route"]]))
+        for phase, count in [("templates", 90), ("cleanup", 120)]:
+            broken = copy.deepcopy(raw)
+            [f for f in broken["frames"] if f[0] == phase][-count][8] = 6000000
+            with self.assertRaisesRegex(ValueError, "stale geometry"):
+                pairs.stages(broken, host)
+        with self.assertRaises(ValueError):
+            summarize(fixture("Auto"), fixture("Auto")["spec"], paired=True)
+
+    def test_paired_sweep_rejects_cursor_reset(self):
+        spec = pairs.plan()[1]
+        for phase in ("first", "adaptive", "warm"):
+            with self.subTest(phase=phase):
+                raw = fixture("Auto", paired=spec)
+                sweep = [
+                    f for f in raw["frames"]
+                    if f[0] == phase and 1 < f[13] <= spec["count"]
+                ]
+                sweep[len(sweep) // 2][13] = 1
+                with self.assertRaisesRegex(ValueError, "incomplete controller sweep"):
+                    pairs.queues(raw)
+
+    def test_paired_drift_requires_empty_window(self):
+        spec = pairs.plan()[0]
+        raw = fixture(spec["mode"], paired=spec, base_ms=5)
+        summarize(raw, spec, paired=True)
+        host = [
+            dict(utcMs=i, privateBytes=2**20, workingSetBytes=2**21)
+            for i in range(raw["sampleMs"], raw["endMs"], 100)
+        ]
+        with self.assertRaisesRegex(ValueError, "idle drift window"):
+            pairs.stages(raw, host)
+
+    def test_paired_drift_and_order(self):
+        rows = pairs.plan()
+        self.assertEqual(
+            [r["mode"] for r in rows],
+            ["Optimized", "Auto", "Auto", "Optimized", "Auto", "Optimized", "Optimized", "Auto"],
+        )
+        for row in rows:
+            row["absolute"] = {
+                "idle1": {"ws": 11},
+                "idle": {"ws": 10},
+                "settled": {"ws": 27 if row["mode"] == "Auto" else 24},
+            }
+        result = pairs.compare(rows, "settled", "ws")
+        self.assertEqual(result["auto_minus_native"], [3] * 4)
+        self.assertEqual(result["auto"], "higher")
+        for value in (25, 30):
+            rows[0]["absolute"]["settled"]["ws"] = value
+            self.assertIsNone(pairs.compare(rows, "settled", "ws")["auto"])
+
+    def test_paired_guard_and_cleanup(self):
+        samples = [
+            dict(utc=f"2026-01-01T00:00:0{i}Z", cpu=17, active=0, playerCores=0, vmCores=0)
+            for i in range(6)
+        ]
+        launch = 1767225607000
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
+            path = Path(tmp) / "guard0_1.json"
+            path.write_text(json.dumps(samples))
+            with self.assertRaises(FileNotFoundError):
+                pairs.guard(path, 0, launch)
+
+            def save(rows):
+                path.write_text(json.dumps(rows))
+                receipt = dict(
+                    guard=hashlib.sha256(path.read_bytes()).hexdigest(), passedMs=launch - 1
+                )
+                path.with_suffix(".json.pass").write_text(json.dumps(receipt))
+
+            save(samples)
+            pairs.guard(path, 0, launch)
+            with self.assertRaisesRegex(ValueError, "preflight"):
+                pairs.guard(path, launch - 1000, launch)
+            path.write_text(json.dumps(samples, indent=2))
+            with self.assertRaisesRegex(ValueError, "preflight"):
+                pairs.guard(path, 0, launch)
+            for key, bad in [("cpu", 18), ("playerCores", 0.31), ("vmCores", 0.26), ("active", 1)]:
+                save([dict(samples[0], **{key: bad}), *samples[1:]])
+                with self.assertRaisesRegex(ValueError, "preflight"):
+                    pairs.guard(path, 0, launch)
+        raw = dict(
+            session="test", place="abc", version="v",
+            startMs=launch + 40000, endMs=launch + 80000,
+        )
+        state = dict(
+            ProcessIds=[7], RunId="test", Owner="compiler",
+            Place="Benchmark-test.rbxlx", BuildHash="ABC", StudioVersion="v",
+        )
+        closed = dict(
+            session="test", processId=7, registryEmpty=True,
+            processExited=True, closedMs=launch + 90000,
+        )
+        pairs.lifecycle(raw, state, launch, closed, 7)
+        with self.assertRaisesRegex(ValueError, "startup drift"):
+            pairs.lifecycle(raw, state, launch - 501, closed, 7)
+        for key, bad in [
+            ("session", "wrong"), ("processId", 8), ("registryEmpty", False),
+            ("processExited", False), ("closedMs", launch),
+        ]:
+            with self.assertRaisesRegex(ValueError, "cleanup"):
+                pairs.lifecycle(raw, state, launch, dict(closed, **{key: bad}), 7)
+
     def test_orders(self):
         rows = plan()
         self.assertEqual(len(rows), 81)

@@ -122,7 +122,7 @@ def adaptive_periods(raw):
     }
 
 
-def validate(raw, spec, graphics="Level10"):
+def validate(raw, spec, graphics="Level10", *, paired=False):
     require(
         raw.get("complete") is True and "failure" not in raw and raw["spec"] == spec,
         "failed or wrong trial",
@@ -140,7 +140,8 @@ def validate(raw, spec, graphics="Level10"):
     )
     mode, count = spec["mode"], spec["count"]
     fixed = mode in ("High", "Medium", "Low")
-    extra = ["swap", "after"] if fixed else ["adaptive"] if mode == "Auto" else []
+    observe = paired or mode == "Auto"
+    extra = ["swap", "after"] if fixed else ["adaptive"] if observe else []
     phases = [
         "base",
         "build",
@@ -229,17 +230,17 @@ def validate(raw, spec, graphics="Level10"):
         "missing or invalid memory samples",
     )
     for phase, minimum in {
-        "base": 18,
-        "templates": 22,
+        "base": 358 if paired else 18,
+        "templates": 118 if paired else 22,
         "first": 1,
         "settle": 14,
         "route": 90,
         "unmount": 14,
         "warm": 1,
         "repeatRoute": 60,
-        "cleanup": 29,
+        "cleanup": 239 if paired else 29,
         **({"swap": 1, "after": 19} if fixed else {}),
-        **({"adaptive": 720} if mode == "Auto" else {}),
+        **({"adaptive": 960 if paired else 720} if observe else {}),
     }.items():
         require(len(groups[phase]) >= minimum, "missing frames in " + phase)
     if fixed or mode == "Auto":
@@ -272,8 +273,8 @@ def validate(raw, spec, graphics="Level10"):
     return groups
 
 
-def summarize(raw, spec, graphics="Level10"):
-    groups = validate(raw, spec, graphics)
+def summarize(raw, spec, graphics="Level10", *, paired=False):
+    groups = validate(raw, spec, graphics, paired=paired)
     base = median(r[4] for r in groups["base"])
     events = raw["events"]
     result = {
@@ -309,7 +310,7 @@ def summarize(raw, spec, graphics="Level10"):
         result[phase + "_over50ms"] = sum(r[2] > 50 for r in samples)
     if "swap" in events:
         result["swap_ms"] = 1000 * (events["after"] - events["swap"])
-    if "adaptive" in events:
+    if spec["mode"] == "Auto":
         # Stability covers the full route, including the five frames omitted from timings.
         route = (f for f in raw["frames"] if f[0] == "route")
         result["route_stable_medium"] = int(
@@ -445,11 +446,11 @@ def process_cost(raw, host, builds=None):
     return result
 
 
-def checkpoints(directory, viewport):
+def checkpoints(directory, viewport, *, paired=False):
     width, height = map(int, viewport.split(", "))
     previous = None
     hashes = []
-    for i in range(4):
+    for i in range(2 if paired else 4):
         paths = list(directory.glob(f"checkpoint{i}.*"))
         require(len(paths) == 1, "missing or ambiguous checkpoint")
         path = paths[0]
