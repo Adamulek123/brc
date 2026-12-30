@@ -47,11 +47,15 @@ A Blender 4.5.17 run on the original red GLB (`47c6a95246a6838a78b41304902534ff4
 
 The builder tightens the generated hero and standard texture budgets because these materials use solid swatches. The tower uses a 64×64 color atlas and three constant maps. The pier uses a 32×32 atlas, and the gulls use constant maps. Together the three mounted modules used 20,520 decoded map bytes. Swaps clear the old tower and wait two render steps before allocating its replacement.
 
+The client uses [`freezeStatic`](../../docs/runtime.md#reducing-editable-memory) on Signal. Its four rigid pier pieces release their editable meshes after conversion. The cloth stays writable. Three independent wing keys animate one flock mesh. This leaves two editable meshes before the tower loads, down from eight. The tower keeps an editable mesh so the audit can inspect it. Frozen content can appear as unresolved bindings.
+
 The two motion modules each have separate limits of 1,200 triangles, eight parts, 4,108 decoded map bytes and 200,000 packet bytes. They get structural, timing and content checks only. The tower budgets exclude those effects and the client's scenery. Decoded map and packet bytes do not measure graphics memory.
 
 ## Capture a 54-second walkthrough
 
-Only the designated, authorized [Studio operator](../../docs/studio-owner.md) should open `BeaconReach.rbxlx` as an unpublished local place. Verify its SHA-256 against `result.json`. Skip the 3D Importer entirely. Press **F5** and use a landscape viewport, preferably 1920 × 1080. Wait for the tower and counters. The Play client checks Studio, client context and a zero place ID. The place needs access to editable meshes and images. On a load error, keep Output, stop and investigate before recording. Leave permissions alone. Studio itself may use the network.
+Only the designated, authorized [Studio operator](../../docs/studio-owner.md) should open `BeaconReach.rbxlx` as an unpublished local place. Verify its SHA-256 against `result.json`. Skip the 3D Importer entirely. Press **F5** and use a landscape viewport, preferably 1920 × 1080. The Play client checks Studio, client context and a zero place ID. The place needs access to editable meshes and images. Leave permissions alone. Studio itself may use the network.
+
+Before recording, check the cold Dense load and run three cycles of **2 → 3 → 1**. Confirm the tower appears each time and wait for `Beacon Reach mounted` with the matching build name and costs in Output before the next switch. Keep Output and a viewport frame on any load error. Stop and investigate before recording.
 
 | Time | Picture and action |
 | --- | --- |
@@ -63,6 +67,8 @@ Only the designated, authorized [Studio operator](../../docs/studio-owner.md) sh
 | 43–54 s | Cut to the changed handoff ID and verdict. **C** returns wide. **3 Revised** changes the roof and stripes while the pier stays in place. |
 
 The buttons also work by click. FPS and mean frame time come from client render intervals over roughly half a second. Avoid using the audit or mounting windows to infer speedups. The [audit](../../docs/studio-audit.md) scans only the mounted model on demand. Missing face counts remain unknown. Repeated maps can reflect intentional sharing. The contact counter accumulates solver corrections. Preserve the raw takes and Output separately, record the viewport and hardware, then stop Play and close without saving or publishing.
+
+The December 30, 2026 Windows Studio Play check at `58e3382` completed 13 tower mounts at 794 × 461. Audit reported 93 parts and four unresolved mesh bindings, with the largest readable mesh changing from 13,298 to 5,922 faces. Use the wide camera to inspect the lantern. At this viewport the counter panel partly covers it in the flag close-up. This was a functional test on desktop. Check allocation and performance separately on each target device.
 
 ## Offline client check
 
