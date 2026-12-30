@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 pub(super) enum Wall {
     Clear(f32),
-    Tinted(u8),
+    Tinted { alpha: u8, metal: u8 },
 }
 
 struct Vessel {
@@ -568,20 +568,36 @@ pub(super) fn apply(stage: &mut super::Stage, parts: &mut [Part], atlas: &mut [u
         let floor = vessel.floor_depth;
         let throughput = match *wall {
             Wall::Clear(throughput) => throughput,
-            Wall::Tinted(alpha) => {
+            Wall::Tinted { alpha, metal } => {
                 // A deep solid foot would dominate a uniform coverage change.
-                // Leave geometry, normals, UVs and the reflected color intact.
+                // Leave geometry, normals and UVs intact.
                 if floor < 0.75 {
                     continue;
                 }
+                // The two lobes share one tint. Reduce the neutral return
+                // where both lobes contribute, keeping the channel differences
+                // and either pure endpoint intact.
+                let start = (y * size + x) * 10;
+                let decode = super::direct::decode_table();
+                let tint =
+                    Vec3::from_array(std::array::from_fn(|k| decode[atlas[start + k] as usize]));
+                let m = f32::from(metal) / 255.;
+                let neutral = tint.min_element() * m * (1. - m);
+                let rgb = tint
+                    .to_array()
+                    .map(|c| (crate::srgb(c - neutral) * 255.).round() as u8);
                 for j in y - 2..y + h + 2 {
                     for i in x - 2..x + w + 2 {
-                        atlas[(j * size + i) * 10 + 3] = alpha;
+                        let offset = (j * size + i) * 10;
+                        atlas[offset..offset + 3].copy_from_slice(&rgb);
+                        atlas[offset + 3] = alpha;
+                        atlas[offset + 7] = metal;
                     }
                 }
                 stage.issues.push(serde_json::json!({
                     "code":"hollow_glass_proxy","material":tile.name,
-                    "thickness":"uniform","interface_alpha":alpha
+                    "thickness":"uniform","interface_alpha":alpha,
+                    "interface_metalness":metal
                 }));
                 changed = true;
                 continue;
@@ -816,9 +832,12 @@ mod tests {
     }
 
     #[test]
-    fn tinted_wall_changes_only_coverage_of_a_dedicated_deep_cavity() {
+    fn tinted_wall_requires_a_dedicated_deep_cavity_and_preserves_geometry() {
         let mut stage = stage();
-        stage.tiles[0].wall = Some(Wall::Tinted(31));
+        stage.tiles[0].wall = Some(Wall::Tinted {
+            alpha: 31,
+            metal: 77,
+        });
         let mut pixels = vec![17; 128 * 128 * 10];
         let mut try_shape = |inner, floor, open| {
             let (rows, mut indices) = profile(inner, floor, false);
@@ -828,6 +847,7 @@ mod tests {
             let mut part = packed(&rows, indices);
             let original = part.poses.clone();
             let changed = apply(&mut stage, std::slice::from_mut(&mut part), &mut pixels);
+            assert!(!part.double_sided);
             assert_eq!(original, part.poses);
             assert!(part.uv.iter().all(|&uv| uv == [0., 0.]));
             changed
@@ -838,10 +858,13 @@ mod tests {
         assert!(try_shape(Some(0.475), FLOOR, false));
         assert_eq!(stage.issues.len(), 1);
         assert_eq!(stage.issues[0]["interface_alpha"], 31);
+        assert_eq!(stage.issues[0]["interface_metalness"], 77);
         for (i, p) in pixels.chunks_exact(10).enumerate() {
             let mut expected = [17; 10];
             if i % 128 < 64 && i / 128 < 64 {
+                expected[..3].fill(14);
                 expected[3] = 31;
+                expected[7] = 77;
             }
             assert_eq!(p, expected);
         }

@@ -116,10 +116,19 @@ fn uniform_tinted_wall_splits_one_traversal_across_two_interfaces() {
         }
     });
     let layers = material(data.clone()).unwrap().layers;
-    let alpha = layers.tinted_wall_alpha(Vec3::ONE).unwrap();
+    let (alpha, metal) = layers.tinted_wall(Vec3::ONE).unwrap();
     let pair = (1. - f32::from(alpha) / 255.).powi(2);
-    assert!((pair - layers.slab_throughput * 0.6).abs() < 1. / 255.);
-    assert_eq!(layers.tinted_wall_alpha(Vec3::splat(0.5)), None);
+    let mean = layers.slab_throughput.powi(2) * (0.36 + 0.64 + 1.) / 3.;
+    assert!((pair - mean.sqrt()).abs() < 1. / 255.);
+    let reflected = f32::from(alpha) / 255. * (0.04 + 0.96 * f32::from(metal) / 255.);
+    assert!((reflected - 0.04).abs() < 0.001);
+    assert_eq!(layers.tinted_wall(Vec3::splat(0.5)), None);
+    let mut rotated = data.clone();
+    rotated["extensions"]["KHR_materials_volume"]["attenuationColor"] = json!([0.64, 1., 0.36]);
+    assert_eq!(
+        material(rotated).unwrap().layers.tinted_wall(Vec3::ONE),
+        Some((alpha, metal))
+    );
     for (ext, field, value) in [
         ("volume", "thicknessTexture", json!({"index":0})),
         ("volume", "attenuationColor", json!([1., 1., 1.])),
@@ -130,10 +139,7 @@ fn uniform_tinted_wall_splits_one_traversal_across_two_interfaces() {
     ] {
         let mut d = data.clone();
         d["extensions"][format!("KHR_materials_{ext}")][field] = value;
-        assert_eq!(
-            material(d).unwrap().layers.tinted_wall_alpha(Vec3::ONE),
-            None
-        );
+        assert_eq!(material(d).unwrap().layers.tinted_wall(Vec3::ONE), None);
     }
 }
 
@@ -246,6 +252,61 @@ fn independent_glow_uses_the_best_scalar_mask() {
     };
     assert_eq!(paint(true)[0][9], 43);
     assert_eq!(paint(false)[0][9], 128);
+}
+
+#[test]
+fn contrasting_glow_fits_the_encoded_tint_only_on_opaque_adaptive_candidates() {
+    let mut m = material(json!({
+        "pbrMetallicRoughness":{"metallicFactor":0.0, "baseColorFactor":[0.15,0.08,0.04,1.]},
+        "emissiveFactor":[0.02,0.7,0.25]
+    }))
+    .unwrap();
+    let paint = |m: &Material, options, filter| {
+        m.paint(&[], [16, 16], &[], options, filter, (None, None))[0]
+    };
+    let original = paint(&m, ADAPTIVE, false);
+    let candidate = paint(&m, ADAPTIVE, true);
+    assert_eq!(original[9], byte(0.7));
+    assert_eq!(candidate[3..9], original[3..9]);
+    let decoded =
+        |p: [u8; 10]| Vec3::from_array(std::array::from_fn(|i| decode_table()[p[i] as usize]));
+    let emitted = |p: [u8; 10]| decoded(p) * (f32::from(p[9]) / 255.);
+    assert_eq!(
+        candidate[9],
+        byte(emission_mask(decoded(candidate), m.emission))
+    );
+    assert!(emitted(candidate).distance(m.emission) < emitted(original).distance(m.emission));
+    for opts in [
+        PaintOptions {
+            adaptive: false,
+            ..ADAPTIVE
+        },
+        PaintOptions {
+            blender_atlas: true,
+            ..ADAPTIVE
+        },
+        PaintOptions {
+            backlit_atlas: true,
+            ..ADAPTIVE
+        },
+    ] {
+        assert_eq!(paint(&m, opts, true), paint(&m, opts, false));
+    }
+    for mode in ["BLEND", "MASK"] {
+        let alpha = material(json!({
+            "alphaMode":mode, "pbrMetallicRoughness":{"metallicFactor":0.0,
+            "baseColorFactor":[0.15,0.08,0.04,0.6]}, "emissiveFactor":[0.02,0.7,0.25]
+        }))
+        .unwrap();
+        assert_eq!(
+            paint(&alpha, ADAPTIVE, true),
+            paint(&alpha, ADAPTIVE, false)
+        );
+    }
+    for glow in [Vec3::ZERO, m.base * 3., Vec3::Y * 0.1] {
+        m.emission = glow;
+        assert_eq!(paint(&m, ADAPTIVE, true), paint(&m, ADAPTIVE, false));
+    }
 }
 
 #[test]

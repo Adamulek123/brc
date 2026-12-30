@@ -1,5 +1,6 @@
 """Fixture tests only. Use run.py for real BRC and Blender measurements."""
 
+import hashlib
 import json
 import struct
 import tempfile
@@ -8,22 +9,30 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from cases import CASES, fixture, vessel
+from cases import CASES, HOLDOUTS, fixture, vessel
 from metrics import compare, validate
-from run import CONFIG, DENIAL, FORMATS, inspect_fit, optimize
+from run import CONFIG, DENIAL, FORMATS, inspect_fit, optimize, protocol
 from score import check_matrix, compact, evaluate
 
 
 class Fixtures(unittest.TestCase):
-    def test_self_contained_glbs(self):
+    def test_original_inputs_unchanged(self):
+        routes = json.loads(Path(__file__).with_name("corrected.json").read_bytes())["routes"]
+        self.assertEqual(set(CASES), {key.split("/")[0] for key in routes})
         for case in CASES:
+            self.assertEqual(
+                hashlib.sha256(fixture(case)).hexdigest(), routes[case + "/module"]["source_sha256"]
+            )
+
+    def test_self_contained_glbs(self):
+        for case, (shape, _, _) in (CASES | HOLDOUTS).items():
             data = fixture(case)
             self.assertEqual(data, fixture(case))
             magic, version, length, size, kind = struct.unpack_from("<4sIII4s", data)
             self.assertEqual((magic, version, length, kind), (b"glTF", 2, len(data), b"JSON"))
             doc = json.loads(data[20 : 20 + size])
             self.assertNotIn("uri", doc["buffers"][0])
-            self.assertEqual(doc["accessors"][0]["count"], 2016 if case == "tumbler" else 6)
+            self.assertEqual(doc["accessors"][0]["count"], 6 if shape == "card" else 2016)
             self.assertEqual(doc["materials"][0]["name"], case)
 
     def test_closed_vessel(self):
@@ -40,6 +49,12 @@ class Fixtures(unittest.TestCase):
             {"repeat": i, "case": c, "request": f} for i in [1, 2] for c in CASES for f in FORMATS
         ]
         check_matrix(rows, spec)
+        extended = dict(protocol(True)[1], repeats=2)
+        with self.assertRaises(ValueError):
+            check_matrix(rows, extended)
+        check_matrix(rows + [
+            {"repeat": i, "case": c, "request": f} for i in [1, 2] for c in HOLDOUTS for f in FORMATS
+        ], extended)
         for incomplete in (rows[1:], rows[:-1] + [rows[0]]):
             with self.assertRaises(ValueError):
                 check_matrix(incomplete, spec)
@@ -150,6 +165,22 @@ class Metrics(unittest.TestCase):
         out = dict(self.pair, unlit=np.zeros((160, 160, 3)))
         result = compare(self.mask, src, np.roll(self.mask, 20, axis=1), out, self.bg)
         self.assertEqual(result["failed"], ["iou", "unlit"])
+
+    def test_best_scalar_still_loses_chromatic_transmission(self):
+        source = {k: v.copy() for k, v in self.pair.items()}
+        source["light"][self.mask] = source["dark"][self.mask] + 0.8 * np.array([0.3, 0.65, 0.9])
+        result = compare(self.mask, source, self.mask, self.pair, self.bg)
+        self.assertAlmostEqual(result["scalar_response_floor"], 0.2)
+        self.assertAlmostEqual(result["scalar_response_floor_at_min_iou"], 0.19)
+        self.assertAlmostEqual(result["output_response_chroma"], 0)
+        self.assertAlmostEqual(result["response_mae"], result["scalar_response_floor"])
+        self.assertIn("response", result["failed"])
+        larger = self.mask.copy()
+        larger[38:40, 40:120] = True
+        diluted = compare(self.mask, source, larger, self.pair, self.bg)
+        self.assertGreater(diluted["iou"], 0.95)
+        self.assertLess(diluted["scalar_response_floor"], 0.2)
+        self.assertAlmostEqual(diluted["scalar_response_floor_at_min_iou"], 0.19)
 
     def test_extrema_across_repeats(self):
         same = compare(self.mask, self.pair, self.mask, self.pair, self.bg)

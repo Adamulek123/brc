@@ -137,10 +137,30 @@ pub(super) fn assess(
         })
         .count();
     if alpha > 0 || transmission > 0 {
+        let tinted = stage
+            .issues
+            .iter()
+            .any(|issue| issue["code"] == "hollow_glass_proxy" && issue["thickness"] == "uniform");
+        let uncertainty = if tinted {
+            "One alpha per interface cannot filter transmitted RGB independently or model refraction and varying path length."
+        } else {
+            "Tile alpha can include cutouts or unused texels. Optical fidelity is unverified."
+        };
         risks.push(json!({"code":"material_transparency",
             "evidence":{"tiles_with_alpha_below_255":alpha,"transmission_channels":transmission},
-            "uncertainty":"Tile alpha can include cutouts or unused texels. Optical fidelity is unverified.",
+            "uncertainty":uncertainty,
             "check":"Compare overlapping surfaces and edges on light and dark backgrounds in Studio."}));
+    }
+    let emission = stage
+        .issues
+        .iter()
+        .filter(|i| i["channel"] == "Emission Strength")
+        .count();
+    if emission > 0 {
+        risks.push(json!({"code":"shared_emission_tint",
+            "evidence":{"emission_channels":emission},
+            "uncertainty":"The scalar emissive mask shares the surface tint. Different surface and glow hues cannot be reproduced independently.",
+            "check":"Compare the lit surface and the unlit glow against the source in Studio."}));
     }
     if let Some(evidence) = components(stage, scene.map(|s| s.samples.as_ref()), parts) {
         risks.push(json!({"code":"small_components","evidence":evidence,

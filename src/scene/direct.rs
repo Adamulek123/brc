@@ -275,8 +275,37 @@ pub(super) fn decode_table() -> &'static [f32; 256] {
 // brighter component per channel, then solve min ||mask * color - glow||².
 fn emissive_tint(surface: Vec3, glow: Vec3) -> (Vec3, f32) {
     let color = surface.max(glow);
-    let mask = color.dot(glow) / color.length_squared().max(f32::MIN_POSITIVE);
-    (color, mask.clamp(0., 1.))
+    (color, emission_mask(color, glow))
+}
+
+fn emission_mask(color: Vec3, glow: Vec3) -> f32 {
+    (color.dot(glow) / color.length_squared().max(f32::MIN_POSITIVE)).clamp(0., 1.)
+}
+
+// For emission-dominated colors the shared tint will also reflect incident
+// light. Blend toward a Lambertian surface under unit irradiance, weighting
+// the remaining headroom by the ratio of unused to combined energy.
+// Fit the mask to the actual sRGB bytes, not the pre-quantization color.
+fn luminous_surface(surface: Vec3, glow: Vec3, original: ([u8; 3], u8)) -> ([u8; 3], u8) {
+    let headroom = (Vec3::ONE - glow) / (Vec3::ONE + glow);
+    let tint = glow + std::f32::consts::FRAC_1_PI * headroom * (surface - glow);
+    let rgb = tint.to_array().map(|x| byte(srgb(x)));
+    let decode = decode_table();
+    let linear = |rgb: [u8; 3]| Vec3::from_array(rgb.map(|i| decode[i as usize]));
+    let encoded = linear(rgb);
+    let mask = byte(emission_mask(encoded, glow));
+    // At high emission the original tint can already be exact. Compare
+    // both quantized masks and colors against the authored linear glow.
+    let error = |color: Vec3, mask: u8| {
+        (color * (f32::from(mask) / 255.) - glow)
+            .abs()
+            .element_sum()
+    };
+    if error(encoded, mask) < error(linear(original.0), original.1) {
+        (rgb, mask)
+    } else {
+        original
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -546,6 +575,20 @@ impl Material {
             backlit_atlas,
         } = options;
         let glass_reflection = self.glass_reflection(options);
+        // Only change fitted candidates. Leave the automatic control, the
+        // bridge, layered materials and spatially varying tints untouched.
+        let fit_emission = filter
+            && adaptive
+            && !blender_atlas
+            && !backlit_atlas
+            && self.emission != Vec3::ZERO
+            && self.metal == 0.
+            && self.layers.simple()
+            && self.layers.opaque(false)
+            && self.layers.coat == 0.
+            && self.layers.sheen == Vec3::ZERO
+            && self.textures().next().is_none()
+            && colors.is_empty();
         let coated = self.coated_panel(options);
         // Only smooth, untextured, untinted dielectrics have a known
         // white specular response at every texel. Keep mapped glass,
@@ -664,7 +707,19 @@ impl Material {
                         (shaded * (1. - peak) + glow, peak)
                     }
                 };
-                (c.to_array().map(|x| byte(srgb(x))), byte(peak))
+                let original = (c.to_array().map(|x| byte(srgb(x))), byte(peak));
+                if fit_emission
+                    && !backlit
+                    // A single bright channel can still be weaker than the
+                    // surface across linear RGB. Keep its lit tint in that case.
+                    && peak > shaded.max_element()
+                    && glow.element_sum() > shaded.element_sum()
+                    && shaded.cross(glow).length_squared() > f32::EPSILON
+                {
+                    luminous_surface(shaded, glow, original)
+                } else {
+                    original
+                }
             } else {
                 (
                     std::array::from_fn::<_, 3, _>(|k| transfer[k][indices[k]]),
@@ -2092,8 +2147,8 @@ impl Scene {
                     Some(super::hollow::Wall::Clear(m.layers.slab_throughput))
                 } else if m.rough <= 0.2 && m.textures().next().is_none() {
                     m.layers
-                        .tinted_wall_alpha(m.base)
-                        .map(super::hollow::Wall::Tinted)
+                        .tinted_wall(m.base)
+                        .map(|(alpha, metal)| super::hollow::Wall::Tinted { alpha, metal })
                 } else {
                     None
                 }

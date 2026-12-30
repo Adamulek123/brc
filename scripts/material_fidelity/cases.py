@@ -32,6 +32,41 @@ CASES = {
 }
 
 
+# Additional controls stay separate so the original five-case evidence replays.
+HOLDOUTS = {
+    "cyan": ("card", [0.18, 0.06, 0.09, 1], {"emissiveFactor": [0.04, 0.52, 0.78]}),
+    "amber": (
+        "narrow",
+        [1, 0.97, 0.90, 1],
+        {
+            "extensions": {
+                "KHR_materials_transmission": {"transmissionFactor": 1},
+                "KHR_materials_volume": {
+                    "thicknessFactor": 0.2,
+                    "attenuationDistance": 1.0,
+                    "attenuationColor": [0.8, 0.51, 0.4],
+                },
+            }
+        },
+    ),
+    "violet": ("card", [0.06, 0.12, 0.035, 1], {"emissiveFactor": [0.23, 0.025, 0.91]}),
+    "jade": (
+        "vessel",
+        [0.91, 1, 0.95, 1],
+        {
+            "extensions": {
+                "KHR_materials_transmission": {"transmissionFactor": 1},
+                "KHR_materials_volume": {
+                    "thicknessFactor": 0.15,
+                    "attenuationDistance": 0.7,
+                    "attenuationColor": [0.48, 0.93, 0.35],
+                },
+            }
+        },
+    ),
+}
+
+
 def vessel():
     # Closed, outward-wound profile. The inner floor sits above the base.
     profile = [
@@ -68,7 +103,7 @@ def card():
 
 
 def fixture(name):
-    shape, tint, options = CASES[name]
+    shape, tint, options = CASES[name] if name in CASES else HOLDOUTS[name]
     material = {
         "name": name,
         "doubleSided": shape == "card",
@@ -79,7 +114,9 @@ def fixture(name):
         },
         **options,
     }
-    triangles = list(vessel() if shape == "vessel" else card())
+    triangles = list(card() if shape == "card" else vessel())
+    if shape == "narrow":
+        triangles = [[(0.85 * x, y, 0.85 * z) for x, y, z in tri] for tri in triangles]
     # Duplicate corners at hard edges. Normals and UVs are explicit even on
     # constant materials to avoid conflating import defaults with shading.
     positions, normals, coords = [], [], []

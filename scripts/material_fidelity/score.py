@@ -5,10 +5,10 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from cases import CASES, fixture
+from cases import fixture
 from metrics import LIMITS, compare, srgb, validate
 from PIL import Image, ImageDraw
-from run import CONFIG, FORMATS, capture_hashes, digest, expected, inspect_fit, save
+from run import FORMATS, capture_hashes, digest, expected, inspect_fit, protocol, save
 
 
 def read(path):
@@ -51,10 +51,11 @@ def sheet(path, source, output, size):
 
 def check_matrix(records, spec):
     repeats = spec["repeats"]
-    if repeats < 2 or any(spec.get(k) != v for k, v in CONFIG.items()):
+    cases, config = protocol(spec.get("extended", False))
+    if repeats < 2 or any(spec.get(k) != v for k, v in config.items()):
         raise ValueError("Incomplete repeats or changed capture settings")
     keys = [(r["repeat"], r["case"], r["request"]) for r in records]
-    required = [(i, c, f) for i in range(1, repeats + 1) for c in CASES for f in FORMATS]
+    required = [(i, c, f) for i in range(1, repeats + 1) for c in cases for f in FORMATS]
     if sorted(keys) != sorted(required):
         raise ValueError("Missing or duplicate format trial")
 
