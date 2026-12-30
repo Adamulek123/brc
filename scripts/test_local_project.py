@@ -66,6 +66,17 @@ def audit_groups(run, path):
     check(truncated, 2, inventory(pair, other))
     check(inventory(pair, other), 2, truncated)
 
+    huge = str(1 << 64)
+    check(inventory(dict(pair, id=huge)), 0)
+    for ordinal, code in (("1", 0), ("2", 2), (huge, 2)):
+        mesh = dict(inventory(dict(pair, id="object:" + ordinal)), ids=0, objects=1)
+        check(mesh, code)
+        save(path, dict(schema="brc.studio-handoff.v1", reports=[dict(raw, mesh=mesh)], placements=[]))
+        run("audit", path.name, code=code)
+    # Ordinals count all objects before Studio sorts and truncates the inventory.
+    check(dict(inventory(dict(pair, id="object:2"), omitted=1, placements=1, references=1),
+               ids=0, objects=2), 0)
+
 
 def audit(run, work, policy, source):
     path = work / "scan.json"

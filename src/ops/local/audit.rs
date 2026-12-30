@@ -156,6 +156,12 @@ fn groups(v: &Value, mesh: bool) -> Result<&[Value]> {
             decimal(object.unwrap_or(id)) && seen.insert(id),
             "invalid or repeated group ID"
         );
+        if let Some(ordinal) = object {
+            ensure!(
+                ordinal.parse::<u64>().is_ok_and(|n| n <= objects),
+                "object ID exceeds audit object count"
+            );
+        }
         let p = count(&row["placements"])?;
         let r = count(&row["references"])?;
         ensure!(r >= p && p > 0, "invalid placement count");
