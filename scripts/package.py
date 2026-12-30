@@ -82,19 +82,11 @@ def plugin_files(studio):
         name = f"BRC{plugin}"
         paths = {name: "Plugin.server.luau", **{m: f"{m}.luau" for m in modules}}
         project = "default.project.json"
-        entries = [project, *paths.values()]
-        # The 0.2.2 base has only the Audit library. Never accept a partial project.
-        if plugin == "Audit" and VERSION == "0.2.2" and not any(
-            os.path.lexists(folder / p) for p in entries if p != "Audit.luau"
-        ):
-            entries = ["Audit.luau"]
-        for path in entries:
+        for path in (project, *paths.values()):
             file = folder / path
             if file.resolve() != file:
                 raise ValueError(f"Linked Studio source: {file}")
             files[prefix + path] = kit_file(prefix + path, file, {})
-        if project not in entries:
-            continue
         tree = {"$path": paths[name], **{m: {"$path": paths[m]} for m in modules}}
         spec = json.loads(files[prefix + project], object_pairs_hook=unique_keys)
         if spec != {"name": name, "tree": tree}:

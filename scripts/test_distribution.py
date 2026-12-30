@@ -15,10 +15,9 @@ import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath
-from unittest.mock import patch
 
 from audit_snapshot import unexpected_artifact
-from package import ROOT, VERSION, bootstrap, contents, kit_file, plugin_files, windows_contents
+from package import ROOT, bootstrap, contents, kit_file, plugin_files, windows_contents
 from release import ARCHIVE, LINUX_ARCHIVE, TAG, linux_notes, notes, verify, verify_linux
 
 
@@ -79,17 +78,12 @@ def check_plugin_inputs(work):
         raise AssertionError("Accepted invalid Studio project")
 
     audit = studio / "Audit/default.project.json"
-    if audit.exists():
-        spec = audit.read_bytes()
-        audit.unlink()
-        rejected()
-        audit.write_bytes(spec)
-    else:
-        with patch("package.VERSION", "0.3.0"):
-            rejected()
-        audit.write_text("{}")
-        rejected()
-        audit.unlink()
+    spec = audit.read_bytes()
+    audit.unlink()
+    rejected()
+    audit.write_text("{}")
+    rejected()
+    audit.write_bytes(spec)
 
     project = studio / "Sync/default.project.json"
     original = project.read_bytes()
@@ -123,12 +117,13 @@ def check_plugin_inputs(work):
 def check_studio_files(kit):
     # Check the kit independently of the packager's allowlist and of Rojo.
     expected = {
-        "Audit/Audit.luau", "Audit/report.schema.json", "Motion/WindSign.luau",
+        "Audit/report.schema.json", "Motion/WindSign.luau",
         "Sync/prepare.py", "Sync/README.md",
     }
-    plugins = {"Sync": ("Sync",), "Pivots": ("Hierarchy", "Pivots")}
-    if VERSION != "0.2.2" or (ROOT / "studio/Audit/default.project.json").exists():
-        plugins["Audit"] = ("Audit", "Findings", "Shadows")
+    plugins = {
+        "Sync": ("Sync",), "Pivots": ("Hierarchy", "Pivots"),
+        "Audit": ("Audit", "Findings", "Shadows"),
+    }
     assert {p.name for p in (kit / "plugins").iterdir()} == {
         f"BRC{plugin}.rbxmx" for plugin in plugins
     }
@@ -196,18 +191,16 @@ def check_sync_index(kit, work):
     assert {row[0]: row[1] for row in rows} == {key: item["sha256"] for key, item in entries.items()}
     assert all(len(row) == 9 and row[2] == 1 for row in rows)
     caps = json.loads(run(exe, "--capabilities", "--json"))["result"]
-    sync = "sync" in caps["project"].get("local_cli", {})
-    assert sync or VERSION == "0.2.2"
-    if sync:
-        command = (exe, "sync", manifest, "--out", "Native", "--json")
-        run(*command, "--plan")
-        assert not (project / "Native").exists()
-        run(*command)
-        native, *items = json.loads((project / "Native/sync.json").read_bytes())
-        assert native == header and len(items) == len(rows)
-        for item, row in zip(sorted(items), sorted(rows)):
-            assert item[:3] == row[:3]
-            assert struct.pack("<6f", *item[3:]) == struct.pack("<6f", *row[3:])
+    assert "sync" in caps["project"]["local_cli"]
+    command = (exe, "sync", manifest, "--out", "Native", "--json")
+    run(*command, "--plan")
+    assert not (project / "Native").exists()
+    run(*command)
+    native, *items = json.loads((project / "Native/sync.json").read_bytes())
+    assert native == header and len(items) == len(rows)
+    for item, row in zip(sorted(items), sorted(rows)):
+        assert item[:3] == row[:3]
+        assert struct.pack("<6f", *item[3:]) == struct.pack("<6f", *row[3:])
     changed = (project / next(iter(entries.values()))["path"]).resolve()
     assert changed.is_relative_to(project) and changed.suffix == ".glb"
     with changed.open("ab") as file:
@@ -217,12 +210,11 @@ def check_sync_index(kit, work):
     )
     assert failed.returncode == 1 and b"digest mismatch" in failed.stderr, failed
     assert not (project / "Review2").exists()
-    if sync:
-        failed = subprocess.run(
-            [exe, "sync", manifest, "--out", "Bad", "--json"], cwd=project, timeout=90,
-            capture_output=True,
-        )
-        assert failed.returncode and not (project / "Bad").exists()
+    failed = subprocess.run(
+        [exe, "sync", manifest, "--out", "Bad", "--json"], cwd=project, timeout=90,
+        capture_output=True,
+    )
+    assert failed.returncode and not (project / "Bad").exists()
 
 
 def check_link(root, doc, url):
@@ -294,6 +286,8 @@ import production_views
     for guide in (
         "glb-structure.md", "optimize-failures.md", "studio-audit.md", "wind-sign.md",
         "distribution.md#install-a-prebuilt-plugin", "../studio/Sync/README.md",
+        "project.md#deliver-several-budgeted-groups-together", "project.md#rebuild-changed-props",
+        "asset-report.md#compare-two-glb-files", "fit-glb.md#switch-prop-quality-during-play",
         "production-props.md", "studio-residency.md#december-30-studio-results",
     ):
         assert f"]({guide})" in index, guide
@@ -388,6 +382,8 @@ def check_notes(body):
     for required in (
         "unsigned alpha", "brc doctor --json", "result.selected.glb_sha256",
         "brc compare", "brc audit", "examples/showcase/README.md",
+        "docs/project.md#deliver-several-budgeted-groups-together",
+        "brc optimize inputs --groups", "brc explain Import1/report.json --json",
         "BRCAudit.rbxmx", "BRCSync.rbxmx", "BRCPivots.rbxmx", "plugins/",
         "docs/distribution.md#install-a-prebuilt-plugin", "Plugins Folder",
         "restart Studio", "no Python or Rojo", "existing templates", "brc sync",

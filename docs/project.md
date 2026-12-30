@@ -2,6 +2,8 @@
 
 Run BRC in a writable project directory with trusted inputs. Keep the executable in a separate location on PATH. Create the policy once and review it with the game owner before committing it to the asset project.
 
+Save JSON as UTF-8. For the `>` examples use a Linux shell, PowerShell 7.4 or newer, or Command Prompt on Windows. Windows PowerShell 5.1 redirects text as UTF-16, which BRC cannot read as JSON.
+
 ```sh
 brc doctor --json
 brc init --json
@@ -149,6 +151,7 @@ Use `--groups` when each child directory has its own total budget and all the pr
 ```sh
 brc optimize inputs --groups --profile standard --format glb --plan --json
 brc optimize inputs --groups --profile standard --format glb --cache-dir Cache --out Import1 --brief --compact-reply --json
+brc explain Import1/report.json --json
 brc handoff Import1/handoff.json --json
 # Edit the sources, then build to a fresh directory.
 brc optimize inputs --groups --profile standard --format glb --cache-dir Cache --out Import2 --against Import1/handoff.json --brief --compact-reply --json
@@ -161,6 +164,8 @@ In CLI JSON or JSON Lines use `"groups":true` and optionally `"against":"Import1
 Use project-relative paths and 1–8 direct children, each with 1–64 GLBs including nested folders. The whole tree retains the 10,000-entry limit and runs one fit at a time. Use 1–64 ASCII letters, digits, hyphens or underscores for each group name. Match case exactly, avoid case aliases and keep `runs` reserved. Keep the root free of other entries. Groups accept GLBs and local PNG or JPEG images. Links, nested `runs` or `.git` directories, Blender scenes and unrelated files block the build. Normal GLB size and dependency checks still apply.
 
 Read `result.groups[name]` for totals, limits, rounds and diagnostics. The flat `assets` list uses paths relative to `inputs`. For example, `Foundry/item-001.glb` and `Harbor/item-001.glb` keep different IDs, exactly as in a single build rooted at `inputs`. If any group fails, BRC withholds the entire delivery and keeps fit evidence. On success, the files sit beside one verified `handoff.json`. Use `--brief` with `--compact-reply` for large projects. The saved detailed report is limited to 8 MiB and the manifest to 1 MiB.
+
+Run `brc explain` on the detailed JSON at `result.delivery.report`, never the compact receipt. If a grouped build is blocked, there is no delivery folder. Save its full JSON reply as UTF-8 and run `brc explain blocked.json --json`. Check `reported_status`, `shared_measured` and each `shared_failures` entry for the group, check, measured cost and limit. Earlier overruns in `initial_shared_failures` describe the first round. Exit 0 from `explain` means the report was read successfully. Keep the original build verdict.
 
 Optional audit `bindings` can coexist with `groups`. Use the same common-root paths, including the group name. The ordinary Audit and Watch commands still have a 64-model limit. Sync accepts the whole grouped manifest.
 

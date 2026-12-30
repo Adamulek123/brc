@@ -166,6 +166,9 @@ python3 scripts/release.py "$CARGO_TARGET_DIR/dist" --linux --repo Adamulek123/b
 kit="$CARGO_TARGET_DIR/dist/brc-0.3.0-linux-x86_64.tar.gz"
 sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")" brc-kit
 python3 scripts/test_distribution.py brc-kit "$kit"
+python3 scripts/test_quickstart.py brc-kit/brc
+python3 scripts/test_compare_glb.py brc-kit/brc
+python3 scripts/test_project.py brc-kit/brc
 python3 scripts/test_kit.py brc-kit/brc
 ./brc-kit/brc --json --all --brief --scores-only --against baselines/preview.json --name linux-check
 ```
@@ -183,6 +186,9 @@ python scripts/test_bootstrap.py target/dist
 $kit = 'target/dist/brc-0.3.0-windows-x86_64.zip'
 $hash = (Get-Content "$kit.sha256").Split(' ')[0]
 ./scripts/install.ps1 $kit $hash
+python scripts/test_quickstart.py brc-kit/brc.exe
+python scripts/test_compare_glb.py brc-kit/brc.exe
+python scripts/test_project.py brc-kit/brc.exe
 python scripts/test_kit.py brc-kit/brc.exe
 python scripts/test_distribution.py brc-kit $kit
 python scripts/release.py target/dist --repo Adamulek123/brc --setup target/brc-setup.ps1

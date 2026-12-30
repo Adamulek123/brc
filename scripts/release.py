@@ -107,7 +107,12 @@ with `brc verify "PATH" --json`. See the [upgrade notes]({source}/CHANGELOG.md).
 On Windows or Linux, compare two supported static GLBs with
 `brc compare prop.glb "PATH" --out Views1 --json`. Choose a fresh output folder
 and inspect all five CPU views in `Views1/index.html`. Stop on any failed check.
-For a folder of props, start with `brc audit Props --json`. The [Beacon Reach demo]({source}/examples/showcase/README.md)
+For a folder of props, start with `brc audit Props --json`. For [separately budgeted groups]({source}/docs/project.md#deliver-several-budgeted-groups-together),
+configure `brc.json` and run `brc optimize inputs --groups --out Import1 --brief --compact-reply --json`.
+All groups must pass. Run `brc explain Import1/report.json --json` on the saved
+report and `brc handoff Import1/handoff.json --json` to verify the delivery.
+
+The [Beacon Reach demo]({source}/examples/showcase/README.md)
 uses a source checkout, Python and Blender to build a lighthouse and a paint revision.
 
 Both kits include [prebuilt local plugins]({source}/docs/distribution.md#install-a-prebuilt-plugin)

@@ -13,6 +13,7 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
 | Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
+| Deliver folders with separate budgets | [Grouped builds and reports](project.md#deliver-several-budgeted-groups-together) · [Reuse verified fits](project.md#rebuild-changed-props) |
 | Add an Auto / Low / Medium / High menu | [Experimental prop variants](fit-glb.md#switch-prop-quality-during-play) |
 | Keep GLB pivots and hierarchy | [Hinges and mesh links](glb-structure.md) · [Restore imported Studio pivots](glb-structure.md#restore-imported-studio-pivots) |
 | Check a static GLB | [Compare two GLB files](asset-report.md#compare-two-glb-files) · [Five angles during fitting](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |

@@ -59,7 +59,7 @@ Keep the same working directory. Repeated builds get new paths. Never pick the n
 
 **Skip Studio’s 3D Importer for local work.** It can create cloud assets even with **Upload to Roblox** unchecked.
 
-For a supported static GLB in 0.3.0, [compare the two files](asset-report.md#compare-two-glb-files) with `brc compare "My prop.glb" "PATH" --out Review1 --json`. Replace `PATH` with the verified GLB path and choose a fresh folder. Inspect all five CPU views in `Review1/index.html`. Keep the report and stop on a failed check.
+For a supported static GLB in 0.3.0, [compare the two files](asset-report.md#compare-two-glb-files) with `brc compare "My prop.glb" "PATH" --out Views1 --json`. Replace `PATH` with the verified GLB path and choose a fresh folder. Inspect all five CPU views in `Views1/index.html`. If Compare returns exit 1, keep its report and stop.
 
 The 0.3.0 kits include [prebuilt local plugins](distribution.md#install-a-prebuilt-plugin) for reviewing costs, updating placements from existing templates and repairing pivots. For 0.2.2, [build Sync and Pivots from source](distribution.md#build-from-a-source-project).
 
@@ -72,7 +72,7 @@ The default check covers one CPU view. Verification checks the file. For a modul
 
 ## If the build stops
 
-**Exit 1** means no candidate passed. Read `result.diagnosis` when available. For each entry in `result.candidates`, compare `actual` and `violations` with `result.limits`.
+**Exit 1** from a single-prop build means no candidate passed. Read `result.diagnosis` when available. For each entry in `result.candidates`, compare `actual` and `violations` with `result.limits`.
 
 A candidate can meet every resource limit and still fail the visual check. If `visual_passed` is false, compare `metrics.color` with the maximum `result.thresholds.color` and `metrics.iou` with the minimum `result.thresholds.iou`. Keep the limits and checks. A null score is unmeasured.
 
