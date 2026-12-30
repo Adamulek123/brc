@@ -86,6 +86,29 @@ impl Write for ReportBytes {
     }
 }
 
+pub(super) fn verify(dest: &Path, row: &Value, expected: &str, name: &str) -> Result<Value> {
+    let glb = row["glb"].is_string();
+    let request = json!({"op":"verify","input":dest,"sha256":expected});
+    let check = automation::run(&request, None)?;
+    let (triangles, parts) = if glb {
+        (&check["triangles"], &check["mesh_parts"])
+    } else {
+        ensure!(
+            check["packet_bytes"] == row["actual"]["packet_bytes"]
+                && check["texture_rgba_bytes"] == row["actual"]["texture_rgba_bytes"],
+            "module costs changed for {name}"
+        );
+        (&check["triangles"][0], &check["mesh_parts_by_lod"][0])
+    };
+    ensure!(
+        check["gate_passed"] == true
+            && *triangles == row["actual"]["triangles"]
+            && *parts == row["actual"]["mesh_parts"],
+        "verification failed for {name}"
+    );
+    Ok(check)
+}
+
 struct Delivery<'a> {
     out: &'a Path,
     files: Vec<PathBuf>,
@@ -136,26 +159,12 @@ impl Delivery<'_> {
                 .context("missing selected GLB digest")?
                 .to_owned()
         } else {
-            crate::scene::digest_file(&source)?
+            match row["module_sha256"].as_str() {
+                Some(digest) => digest.to_owned(),
+                None => crate::scene::digest_file(&source)?,
+            }
         };
-        let request = json!({"op":"verify","input":dest,"sha256":expected});
-        let check = automation::run(&request, None)?;
-        let (triangles, parts) = if glb {
-            (&check["triangles"], &check["mesh_parts"])
-        } else {
-            ensure!(
-                check["packet_bytes"] == row["actual"]["packet_bytes"]
-                    && check["texture_rgba_bytes"] == row["actual"]["texture_rgba_bytes"],
-                "module costs changed for {name}"
-            );
-            (&check["triangles"][0], &check["mesh_parts_by_lod"][0])
-        };
-        ensure!(
-            check["gate_passed"] == true
-                && *triangles == row["actual"]["triangles"]
-                && *parts == row["actual"]["mesh_parts"],
-            "verification failed for {name}"
-        );
+        let check = verify(&dest, row, &expected, name)?;
         let entry = json!({"path":dest.to_str().context("expected UTF-8 output path")?.replace(std::path::MAIN_SEPARATOR,"/"),"sha256":check[format!("{key}_sha256")]});
         self.copies.insert(source, entry.clone());
         self.manifest.insert(id, entry);
@@ -228,6 +237,9 @@ impl Delivery<'_> {
                 "path":row["path"], "id":id, "file":self.manifest[id]["path"],
                 "format":format, "advisories":row["decision"]["advisories"]
             });
+            if let Some(status) = row.get("cache") {
+                short["cache"] = status.clone();
+            }
             if let Some(reason) = row["fit"].get("format_reason") {
                 short["format_reason"] = reason.clone();
             }

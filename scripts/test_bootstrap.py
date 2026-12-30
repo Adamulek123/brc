@@ -231,6 +231,12 @@ fi
     (prior / ".binary-sha256").write_bytes(old_hash)
     previous = original.replace(digest.encode(), prior.name.encode())
     launcher.write_bytes(previous)
+    plugin = kits / digest / "plugins/BRCSync.rbxmx"
+    payload = plugin.read_bytes()
+    plugin.write_bytes(b"changed")
+    run(error=b"Installed kit changed")
+    assert launcher.read_bytes() == previous
+    plugin.write_bytes(payload)
     if not win:
         installed = kits / digest
         exe = installed / "brc"

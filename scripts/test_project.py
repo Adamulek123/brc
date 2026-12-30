@@ -233,12 +233,15 @@ def check_directory_formats(exe, work):
 
 
 def check_directory(exe, work):
+    from test_folder_cache import check as check_folder_cache
     from test_pack import grid
     from test_source import encode_glb, png, triangle
     from test_worker import ask, text_worker
 
     with tempfile.TemporaryDirectory(dir=work) as fresh:
         check_directory_formats(exe, Path(fresh))
+    with tempfile.TemporaryDirectory(dir=work) as fresh:
+        check_folder_cache(exe, Path(fresh))
 
     run = runner(exe, work)
     args = ("optimize", "./assets", "--target", "roblox-mobile", "--brief")

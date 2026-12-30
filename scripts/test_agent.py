@@ -366,6 +366,7 @@ def exercise(request, embedded):
     for key in ("benchmark_suites", "scores_only", "focus", "keep_blender"):
         assert caps[key] is (not embedded), key
     assert caps["fit"]["keep_blender_jsonl"] is (not embedded)
+    assert ("cache_dir" in caps["optimize"]["directory"]) is (not embedded)
     assert caps["snapshot_preview_only"] and caps["snapshot_reference"]
     assert caps["snapshot_samples"] == {"default": 32, "minimum": 4}
     assert caps["snapshot_sequence"] and caps["snapshot_recovery"]
@@ -373,6 +374,15 @@ def exercise(request, embedded):
         ask({"focus": ["burst/6"]}, 2)
         ask({"scores_only": True, "all": True}, 2)
     assert "object" in caps["batch"]
+    Path("assets").mkdir()
+    triangle(Path("assets/shape.glb"))
+    folder = dict(op="optimize", input="assets", cache_dir="cache", out="delivery")
+    if embedded:
+        for plan in (True, False):
+            assert "cache_dir" in ask(dict(folder, plan=plan), 2)["error"]
+        del folder["cache_dir"]
+    assert ask(dict(folder, plan=True))["status"] == "planned"
+    assert not any(Path(name).exists() for name in ("cache", "delivery", "runs"))
     triangle(Path("shape.glb"))
     fit = dict(input="shape.glb", triangles=3000, texture_bytes=524288, packet_bytes=1600000)
     reply = ask({"fit": fit, "check": True})
