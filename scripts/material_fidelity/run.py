@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from cases import CASES, fixture
+from cases import CASES, HOLDOUTS, fixture
 
 HERE = Path(__file__).resolve().parent
 CONFIG = {
@@ -135,10 +135,19 @@ def inspect_fit(reply, work, fmt, verify):
     )
 
 
-def prepare(root, exe, repo, repeats):
+def protocol(extended):
+    if extended:
+        return CASES | HOLDOUTS, dict(
+            CONFIG, extended=True, unlit_cases=[*CONFIG["unlit_cases"], "cyan", "violet"]
+        )
+    return CASES, CONFIG
+
+
+def prepare(root, exe, repo, repeats, extended=False):
+    cases, config = protocol(extended)
     jobs, records = [], []
     for repeat in range(1, repeats + 1):
-        for case in CASES:
+        for case in cases:
             base = root / str(repeat) / case
             base.mkdir(parents=True)
             source = base / (case + ".glb")
@@ -180,7 +189,7 @@ def prepare(root, exe, repo, repeats):
                 save(root / "records.json", records)
     if not any(r.get("capture") for r in records):
         raise ValueError("No verified outputs. Inspect records.json and fit logs.")
-    return dict(CONFIG, repo=str(repo), jobs=jobs, repeats=repeats, brc_sha256=digest(exe))
+    return dict(config, repo=str(repo), jobs=jobs, repeats=repeats, brc_sha256=digest(exe))
 
 
 def main():
@@ -190,6 +199,7 @@ def main():
     parser.add_argument("--brc", type=Path, required=True)
     parser.add_argument("--blender", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=2)
+    parser.add_argument("--extended", action="store_true", help="also measure four additional tints")
     args = parser.parse_args()
     if args.repeats < 2:
         parser.error("at least two repetitions required")
@@ -208,7 +218,7 @@ def main():
     for tag, args_ in [("capabilities", ["--capabilities"]), ("profiles", ["profiles"])]:
         if invoke(exe, root, tag, args_)["exit"]:
             raise ValueError(f"{tag} failed")
-    spec = prepare(root, exe, repo, args.repeats)
+    spec = prepare(root, exe, repo, args.repeats, args.extended)
     scripts = [repo / "scripts" / (f + ".py") for f in ("gallery_render", "mobile_views")]
     scripts += [
         repo / "blender/cycles_device.py",

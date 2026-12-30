@@ -558,10 +558,10 @@ pub(crate) fn fit_profiles(
         if let Some(risks) = result.get_mut("visual_risks") {
             let decisions = &mut row["decisions"];
             for risk in risks.as_array().context("missing visual risk list")? {
-                let flag = if risk["code"] == "material_transparency" {
-                    "review_transparency"
-                } else {
-                    "review_fine_detail"
+                let flag = match risk["code"].as_str() {
+                    Some("material_transparency") => "review_transparency",
+                    Some("shared_emission_tint") => "review_emission",
+                    _ => "review_fine_detail",
                 };
                 decisions[flag] = true.into();
             }

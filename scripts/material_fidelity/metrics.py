@@ -33,14 +33,19 @@ def validate(case, mask, images, config, *, source):
             raise ValueError(f"Blank {mode} reference")
     if source:
         gain = response(images, config["backgrounds"])[mask].mean()
-        if case in {"opaque", "glow"} and abs(gain) > 0.04:
+        if case in {"opaque", "glow", "cyan", "violet"} and abs(gain) > 0.04:
             raise ValueError("Opaque reference leaks background")
         if case == "alpha" and abs(gain - 0.65) > 0.04:
             raise ValueError("Reference does not reproduce authored opacity")
-        if case in {"pane", "tumbler"} and gain < 0.1:
+        if case in {"pane", "tumbler", "amber", "jade"} and gain < 0.1:
             raise ValueError("No transmitted background in glass reference")
         if "unlit" in images:
-            expected = [0.85, 0.2, 0.03] if case == "glow" else [0, 0, 0]
+            expected = {
+                "opaque": [0, 0, 0],
+                "glow": [0.85, 0.2, 0.03],
+                "cyan": [0.04, 0.52, 0.78],
+                "violet": [0.23, 0.025, 0.91],
+            }[case]
             if np.max(np.abs(images["unlit"][mask].mean(axis=0) - expected)) > 0.04:
                 raise ValueError("Reference emission disagrees with authored factors")
 
@@ -56,12 +61,21 @@ def compare(ref_mask, ref, out_mask, out, backgrounds):
     }
     a, b = [response(images, backgrounds)[union] for images in (ref, out)]
     response_mae = float(np.abs(a - b).mean())
+    # A scalar blend minimizes absolute RGB error at the median channel.
+    # The two remaining residuals sum to the range. Even allowing any
+    # silhouette passing IoU, the union cannot exceed |ref| / min_iou.
+    # Count only unavoidable reference pixels for that second bound.
+    channel_range = np.ptp(a, axis=1)
+    source_floor = float(channel_range[ref_mask[union]].mean() / 3)
     result = {
         "iou": iou,
         "rgb": rgb,
         "response_mae": response_mae,
         "response_source": a.mean(axis=0).tolist(),
         "response_result": b.mean(axis=0).tolist(),
+        "scalar_response_floor": float(channel_range.mean() / 3),
+        "scalar_response_floor_at_min_iou": source_floor * LIMITS["min_iou"],
+        "output_response_chroma": float(np.ptp(b, axis=1).mean() / 3),
     }
     fails = [k for k, v in rgb.items() if v > LIMITS["max_rgb"]]
     if iou < LIMITS["min_iou"]:

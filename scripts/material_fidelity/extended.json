@@ -1,0 +1,427 @@
+{
+  "brc_sha256": "3ff0fb23f1eb0491733d666b2e61232d6d90426635385c55359c5543e1257d33",
+  "repeats": 2,
+  "backend": "Blender Cycles, decoded module or reimported GLB",
+  "studio_verified": false,
+  "passed": false,
+  "limits": {
+    "min_iou": 0.95,
+    "max_rgb": 0.06,
+    "max_response": 0.08,
+    "max_unlit": 0.04
+  },
+  "routes": {
+    "opaque/glb": {
+      "statuses": [
+        "glb"
+      ],
+      "source_sha256": "1e3dd2e5c0648b7a77b72eb36403be726a4109a6606edf8a14357edc6745540d",
+      "outputs": [
+        "a4cf02cbbaac952b647fd0182fb76d956545514180c6af06dc70b506ccfea6c6"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.0006485596532002091,
+        "light": 0.0006432337686419487,
+        "response": 1.9791818886005785e-06,
+        "unlit": 0.0
+      },
+      "max_repeat_spread": 8.374172466574237e-10,
+      "failed_views": []
+    },
+    "opaque/auto": {
+      "statuses": [
+        "glb"
+      ],
+      "source_sha256": "1e3dd2e5c0648b7a77b72eb36403be726a4109a6606edf8a14357edc6745540d",
+      "outputs": [
+        "a4cf02cbbaac952b647fd0182fb76d956545514180c6af06dc70b506ccfea6c6"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.0006485596532002091,
+        "light": 0.0006432337686419487,
+        "response": 1.9791818886005785e-06,
+        "unlit": 0.0
+      },
+      "max_repeat_spread": 8.374172466574237e-10,
+      "failed_views": []
+    },
+    "opaque/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "1e3dd2e5c0648b7a77b72eb36403be726a4109a6606edf8a14357edc6745540d",
+      "outputs": [
+        "c9a96b2f3d8173be62c396658376ff817e4db8a400b5f5724a60ad816ffd4cd8"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.0007299618446268141,
+        "light": 0.0007229320472106338,
+        "response": 1.9785775293712504e-06,
+        "unlit": 0.0
+      },
+      "max_repeat_spread": 6.855724876686509e-10,
+      "failed_views": []
+    },
+    "alpha/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "90ee08338e29602b85e17f892d17f105ff30a09cd55ff57dfc5bc74c9d4879a5",
+      "outputs": []
+    },
+    "alpha/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "90ee08338e29602b85e17f892d17f105ff30a09cd55ff57dfc5bc74c9d4879a5",
+      "outputs": [
+        "6677e46ffed168512681ea4f8443fc874b31130a6c45b28a0d0ff604cbd97608"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.0023481224197894335,
+        "light": 0.0017124300356954336,
+        "response": 0.0033733444288372993
+      },
+      "max_repeat_spread": 6.984919309616089e-10,
+      "failed_views": []
+    },
+    "alpha/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "90ee08338e29602b85e17f892d17f105ff30a09cd55ff57dfc5bc74c9d4879a5",
+      "outputs": [
+        "6677e46ffed168512681ea4f8443fc874b31130a6c45b28a0d0ff604cbd97608"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.0023481224197894335,
+        "light": 0.0017124300356954336,
+        "response": 0.0033733444288372993
+      },
+      "max_repeat_spread": 6.984919309616089e-10,
+      "failed_views": []
+    },
+    "glow/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "aaf130412e52ac43504b852ab215386b1bedcfeeee55f0e682275edafaded872",
+      "outputs": []
+    },
+    "glow/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "aaf130412e52ac43504b852ab215386b1bedcfeeee55f0e682275edafaded872",
+      "outputs": [
+        "4de0fff389b27278565288800f3154a62b467968d46145884e360ad8fe7794d5"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.023527177050709724,
+        "light": 0.02314276620745659,
+        "response": 2.0096827029192355e-06,
+        "unlit": 0.025396177545189857
+      },
+      "max_repeat_spread": 2.0532340272438887e-09,
+      "failed_views": []
+    },
+    "glow/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "aaf130412e52ac43504b852ab215386b1bedcfeeee55f0e682275edafaded872",
+      "outputs": [
+        "4de0fff389b27278565288800f3154a62b467968d46145884e360ad8fe7794d5"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.023527177050709724,
+        "light": 0.02314276620745659,
+        "response": 2.0096827029192355e-06,
+        "unlit": 0.025396177545189857
+      },
+      "max_repeat_spread": 2.0532340272438887e-09,
+      "failed_views": []
+    },
+    "pane/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "688b7b6cdc7fbe0813662f767addfb7e827574c3ac17215eadcc30314ed4b347",
+      "outputs": []
+    },
+    "pane/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "688b7b6cdc7fbe0813662f767addfb7e827574c3ac17215eadcc30314ed4b347",
+      "outputs": [
+        "5796dd85147c65947e70e7fe18ac8b6911fed1051c79759fcee8639ca679515c"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.037272728979587555,
+        "light": 0.017263667657971382,
+        "response": 0.047546081244945526
+      },
+      "max_repeat_spread": 3.725290298461914e-09,
+      "failed_views": []
+    },
+    "pane/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "688b7b6cdc7fbe0813662f767addfb7e827574c3ac17215eadcc30314ed4b347",
+      "outputs": [
+        "5796dd85147c65947e70e7fe18ac8b6911fed1051c79759fcee8639ca679515c"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.037272728979587555,
+        "light": 0.017263667657971382,
+        "response": 0.047546081244945526
+      },
+      "max_repeat_spread": 3.725290298461914e-09,
+      "failed_views": []
+    },
+    "tumbler/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "186aad45110d85434f1f803d57f0332f811c05ebfb665003591794a033c3a7a8",
+      "outputs": []
+    },
+    "tumbler/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "186aad45110d85434f1f803d57f0332f811c05ebfb665003591794a033c3a7a8",
+      "outputs": [
+        "3b14aa082349f2b2dcb4ec09c7209a1d4a631de513f9707d9b746441cf10f1ce"
+      ],
+      "worst": {
+        "iou": 0.999198503873898,
+        "dark": 0.1563945710659027,
+        "light": 0.13046646118164062,
+        "response": 0.22897866368293762
+      },
+      "max_repeat_spread": 2.9802322387695312e-08,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    },
+    "tumbler/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "186aad45110d85434f1f803d57f0332f811c05ebfb665003591794a033c3a7a8",
+      "outputs": [
+        "3b14aa082349f2b2dcb4ec09c7209a1d4a631de513f9707d9b746441cf10f1ce"
+      ],
+      "worst": {
+        "iou": 0.999198503873898,
+        "dark": 0.1563945710659027,
+        "light": 0.13046646118164062,
+        "response": 0.22897866368293762
+      },
+      "max_repeat_spread": 2.9802322387695312e-08,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    },
+    "cyan/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "794baed37c8e68012aa6fe3c978309230a8f9d27b8a3211df6df030cd3d9dcdc",
+      "outputs": []
+    },
+    "cyan/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "794baed37c8e68012aa6fe3c978309230a8f9d27b8a3211df6df030cd3d9dcdc",
+      "outputs": [
+        "e9c02e97c4a58642cb3f408bedd57ca371c6464116f06fa948033084d7c41aaf"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.05245867371559143,
+        "light": 0.052229300141334534,
+        "response": 2.0158934148639673e-06,
+        "unlit": 0.03774033114314079
+      },
+      "max_repeat_spread": 3.2589184684184147e-09,
+      "failed_views": []
+    },
+    "cyan/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "794baed37c8e68012aa6fe3c978309230a8f9d27b8a3211df6df030cd3d9dcdc",
+      "outputs": [
+        "e9c02e97c4a58642cb3f408bedd57ca371c6464116f06fa948033084d7c41aaf"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.05245867371559143,
+        "light": 0.052229300141334534,
+        "response": 2.0158934148639673e-06,
+        "unlit": 0.03774033114314079
+      },
+      "max_repeat_spread": 3.2589184684184147e-09,
+      "failed_views": []
+    },
+    "amber/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "75d5b9b81de0d247f457df702d3c2c11e71a26a452c367c00fc7e2501b950d11",
+      "outputs": []
+    },
+    "amber/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "75d5b9b81de0d247f457df702d3c2c11e71a26a452c367c00fc7e2501b950d11",
+      "outputs": [
+        "6c0ebac99ed9b0f5983931e2feb967c4967d61970cf06eac5688a5e855290921"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.13067544996738434,
+        "light": 0.10150627791881561,
+        "response": 0.19344507157802582
+      },
+      "max_repeat_spread": 1.4901161193847656e-08,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    },
+    "amber/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "75d5b9b81de0d247f457df702d3c2c11e71a26a452c367c00fc7e2501b950d11",
+      "outputs": [
+        "6c0ebac99ed9b0f5983931e2feb967c4967d61970cf06eac5688a5e855290921"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.13067544996738434,
+        "light": 0.10150627791881561,
+        "response": 0.19344507157802582
+      },
+      "max_repeat_spread": 1.4901161193847656e-08,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    },
+    "violet/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "64a70a4f3e4585a53e6c3ae2c89f7532bec83e611cf5988f921792a9723429df",
+      "outputs": []
+    },
+    "violet/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "64a70a4f3e4585a53e6c3ae2c89f7532bec83e611cf5988f921792a9723429df",
+      "outputs": [
+        "ea922a575f5569333db6748029fc4159b0bc6bf00010c82a55d5e1aa0f37fbd8"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.019878659397363663,
+        "light": 0.019458238035440445,
+        "response": 2.012793856920325e-06,
+        "unlit": 0.026075975969433784
+      },
+      "max_repeat_spread": 2.5982771489907464e-09,
+      "failed_views": []
+    },
+    "violet/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "64a70a4f3e4585a53e6c3ae2c89f7532bec83e611cf5988f921792a9723429df",
+      "outputs": [
+        "ea922a575f5569333db6748029fc4159b0bc6bf00010c82a55d5e1aa0f37fbd8"
+      ],
+      "worst": {
+        "iou": 1.0,
+        "dark": 0.019878659397363663,
+        "light": 0.019458238035440445,
+        "response": 2.012793856920325e-06,
+        "unlit": 0.026075975969433784
+      },
+      "max_repeat_spread": 2.5982771489907464e-09,
+      "failed_views": []
+    },
+    "jade/glb": {
+      "statuses": [
+        "unsupported"
+      ],
+      "source_sha256": "e2a2bd58d537b004dbc8024bc8f5e41d0de4dda5276337f54a26f2b0d6fd126a",
+      "outputs": []
+    },
+    "jade/auto": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "e2a2bd58d537b004dbc8024bc8f5e41d0de4dda5276337f54a26f2b0d6fd126a",
+      "outputs": [
+        "4f7954f7f8db94f039e21d4434055888108598f5e2ce84fe9f5782abfec64ae8"
+      ],
+      "worst": {
+        "iou": 0.999198503873898,
+        "dark": 0.1436271220445633,
+        "light": 0.11197041720151901,
+        "response": 0.1913684755563736
+      },
+      "max_repeat_spread": 1.4901161193847656e-08,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    },
+    "jade/module": {
+      "statuses": [
+        "module"
+      ],
+      "source_sha256": "e2a2bd58d537b004dbc8024bc8f5e41d0de4dda5276337f54a26f2b0d6fd126a",
+      "outputs": [
+        "4f7954f7f8db94f039e21d4434055888108598f5e2ce84fe9f5782abfec64ae8"
+      ],
+      "worst": {
+        "iou": 0.999198503873898,
+        "dark": 0.1436271220445633,
+        "light": 0.11197041720151901,
+        "response": 0.1913684755563736
+      },
+      "max_repeat_spread": 1.4901161193847656e-08,
+      "failed_views": [
+        "front",
+        "rear",
+        "rim"
+      ]
+    }
+  }
+}
