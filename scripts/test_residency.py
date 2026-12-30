@@ -54,6 +54,10 @@ def fixture(mode, paired=None, *, base_ms=16):
     if paired:
         phases.append(("adaptive", 962))
         lengths = {"base": 360, "templates": 120, "cleanup": 240}
+        if mode == "Auto":
+            # Sample one four-placement batch per step, then two drained frames.
+            mount_frames = 1 + math.ceil(spec["count"] / 4) + 2
+            lengths.update(first=mount_frames, warm=mount_frames)
     elif mode == "Auto":
         phases.append(("adaptive", 720))
     if mode in triangles:
@@ -74,8 +78,8 @@ def fixture(mode, paired=None, *, base_ms=16):
             if paired and mode == "Optimized":
                 requested, cursor = "-", 0
             if paired and mode == "Auto":
-                if phase in ("first", "warm") and i == 0:
-                    cursor = 1
+                if phase in ("first", "warm"):
+                    cursor = min(spec["count"] + 1, 1 + i * 4)
                 if phase == "adaptive" and i >= 300:
                     requested = "High"
                     cursor = min(1001, 1 + (i - 300) * 4)
@@ -142,6 +146,19 @@ class Tests(unittest.TestCase):
                 pairs.stages(broken, host)
         with self.assertRaises(ValueError):
             summarize(fixture("Auto"), fixture("Auto")["spec"], paired=True)
+
+    def test_paired_sweep_rejects_cursor_reset(self):
+        spec = pairs.plan()[1]
+        for phase in ("first", "adaptive", "warm"):
+            with self.subTest(phase=phase):
+                raw = fixture("Auto", paired=spec)
+                sweep = [
+                    f for f in raw["frames"]
+                    if f[0] == phase and 1 < f[13] <= spec["count"]
+                ]
+                sweep[len(sweep) // 2][13] = 1
+                with self.assertRaisesRegex(ValueError, "incomplete controller sweep"):
+                    pairs.queues(raw)
 
     def test_paired_drift_requires_empty_window(self):
         spec = pairs.plan()[0]
