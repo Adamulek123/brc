@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import queue
 import subprocess
@@ -12,7 +13,7 @@ import threading
 import time
 
 from test_kit import fixture, runner
-from test_source import png, triangle
+from test_source import png, rgb_png, triangle
 
 
 def save(path, data):
@@ -111,6 +112,14 @@ def audit(run, work, policy, source):
     hosts = [dict(id=one["id"], path="World/Seat"), dict(id=one["id"], path="World/Seat[2]"),
              dict(id="Old_123456789abc", path="World/Other")]
     export = dict(schema="brc.studio-handoff.v1", reports=[raw], placements=hosts)
+    for obj in [dict(raw, root="Łódź"), dict(export, placements=[dict(id=one["id"], path="Świat/Łódź")])]:
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8-sig").ljust(2 << 20)
+        path.write_bytes(data)
+        assert run("audit", "scan.json")["reports"] == obj.get("reports", [obj])
+        path.write_bytes(data + b" ")
+        assert "JSON exceeds 2 MiB" in run("audit", "scan.json", code=2)["error"]
+        path.write_bytes(data.rstrip().replace("Łódź".encode(), b"\xff"))
+        run("audit", "scan.json", code=2)
     save(path, export)
     result = run("audit", "scan.json", "--input", "Props")
     assert result["groups"][0]["id"] == one["id"]
@@ -209,13 +218,119 @@ def stream(exe, work, image):
                 time.sleep(0.03)
             event = lines.get(timeout=30)
             assert event["exit"] == 0 and event["result"]["status"] == "ready", event
+            def replace(path, data):
+                old = path.stat()
+                assert old.st_size == len(data) and data != path.read_bytes()
+                temp = work / "incoming"
+                temp.write_bytes(data)
+                os.utime(temp, ns=(old.st_atime_ns, old.st_mtime_ns))
+                temp.replace(path)
+                assert path.stat().st_mtime_ns == old.st_mtime_ns
+                return lines.get(timeout=15)
+
+            source = image.parent / "a.glb"
+            original = source.read_bytes()
+            assert replace(source, b"!" * len(original))["exit"] != 0
+            assert replace(source, original)["result"]["status"] == "unchanged"
+            event = replace(image, png(16, 144, 42))
+            assert len(event["result"]["changes"]["changed"]) == 2, event
+            policy = work / "brc.json"
+            event = replace(policy, policy.read_bytes().replace(b'"parts": 24', b'"parts": 23'))
+            assert event["result"]["changes"]["changed"] == [], event
             (work / "runs" / "ignored.glb").write_bytes(b"unrelated")
-            time.sleep(0.85)
+            time.sleep(3.75)
             assert lines.empty() and proc.poll() is None
         finally:
             proc.terminate()
             proc.wait(timeout=10)
             reader.join(timeout=10)
+
+
+def review_updates(run, work):
+    models = work / "Models"
+    models.mkdir()
+    prop = models / "prop.glb"
+    fixture(prop)
+    fixture(models / "other.glb", black=True)
+    ident = run("audit", "Models")["assets"][1]["id"]
+    hosts = [dict(id=ident, path="World/<script>"), dict(id=ident, path="World/Pier")]
+    handoff = dict(schema="brc.studio-handoff.v1", reports=[studio_report()], placements=hosts)
+    save(work / "hosts.json", handoff)
+    args = ("watch", "Models", "--out", "Updates", "--audit", "hosts.json")
+    for bad in ("Models/cache", "Updates", "Updates/cache", "runs/cache"):
+        run(*args, "--cache-dir", bad, "--plan", code=2)
+    args += ("--cache-dir", "Reuse")
+    assert run(*args, "--plan")["status"] == "planned"
+    assert not (work / "Reuse").exists() and not (work / "Updates").exists()
+    args += ("--once",)
+    baseline = run(*args)
+    assert baseline["review"]["status"] == "baseline" and not baseline["review"]["comparisons"]
+    assert "proposal" not in baseline["review"] and baseline["build"]["cache"]["misses"] == 2
+    assert run(*args)["status"] == "unchanged"
+    assert run("watch", "Models", "--out", "Updates", "--audit", "hosts.json", "--once")["status"] == "unchanged"
+    save(work / "Reuse/nested.json", handoff)
+    run("watch", "Models", "--out", "Updates", "--cache-dir", "Reuse",
+        "--audit", "Reuse/nested.json", "--plan", code=2)
+    save(work / "hosts.json", dict(handoff, placements=hosts + hosts))
+    run(*args, code=2)
+    save(work / "hosts.json", handoff)
+    prop.write_bytes(triangle(embedded=png(120, 100, 66)))
+    result = run(*args)
+    assert result["build"]["cache"]["hits"] == 1 and result["build"]["fit_calls"] == 1
+    review = result["review"]
+    assert review["status"] == "verified" and review["comparisons"] == 1
+    assert "&lt;script&gt;" in (work / review["html"]).read_text(encoding="utf-8")
+    item, = json.loads((work / review["report"]).read_bytes())["items"]
+    assert item["id"] == ident and item["placements"] == [h["path"] for h in hosts]
+    comparison = item["comparison"]
+    views = json.loads((work / comparison["report"]).read_bytes())["views"]
+    assert len(views) == 5 and all(v["passed"] for v in views)
+    index = json.loads((work / review["proposal"]["index"]).read_bytes())
+    full = json.loads((work / result["sync"]["index"]).read_bytes())
+    assert index == ["brc-sync-1", next(row for row in full[1:] if row[0] == ident)]
+    assert run(*args)["status"] == "unchanged"
+    fixture(prop, alpha=True)
+    second = work / result["revision"]
+    missing = work / comparison["html"]
+    page = missing.read_bytes()
+    missing.unlink()
+    run(*args, code=2)
+    missing.write_bytes(page)
+    fit = json.loads((second / "report.json").read_bytes())["assets"][0]["fit"]
+    for path in [second / name for name in ("sync.json", "report.json", "revision.json", "revision.sha256",
+                                              "updates.json", "review.json", "index.html", "complete")] + [
+            work / comparison["report"], work / comparison["html"], work / fit["control"]["reference"]]:
+        data = path.read_bytes()
+        path.write_bytes(data + b" ")
+        run(*args, code=2)
+        path.write_bytes(data)
+    blocked = run(*args, code=1)
+    assert blocked["status"] == "blocked" and "sync" not in blocked
+    failed = work / blocked["revision"]
+    assert all(not (failed / name).exists() for name in ("sync.json", "updates.json", "complete"))
+    assert json.loads((failed / "review.json").read_bytes())["items"][0]["comparison"]["status"] == "unsupported"
+    prop.write_bytes(triangle())
+    (models / "foo.png").write_bytes(png(14, 17, 18))
+    blocked = run(*args, code=1)
+    assert blocked["previous"] == result["revision"] and blocked["review"]["status"] == "blocked"
+    fixture(prop)
+    recovered = run(*args)
+    assert recovered["previous"] == result["revision"] and recovered["build"]["fit_calls"] == 0
+    # A thin stripe passes the folder score but vanishes under the atlas
+    # ceiling. The independent visual gate must retain all five views.
+    policy = json.loads((work / "brc.json").read_bytes())
+    policy["profiles"]["standard"]["texture_bytes"] = 32768
+    save(work / "brc.json", policy)
+    stripe = rgb_png(256, 256, [(b"\x00" if y == 64 else b"\xff") * 768 for y in range(256)])
+    prop.write_bytes(triangle(embedded=stripe))
+    blocked = run(*args, code=1)
+    assert blocked["status"] == "blocked" and "sync" not in blocked
+    failed = work / blocked["revision"]
+    assert all(not (failed / name).exists() for name in ("sync.json", "updates.json", "complete"))
+    verdict = json.loads((failed / "review.json").read_bytes())["items"][0]["comparison"]
+    assert verdict["status"] == "failed" and "lost_base_texture" in verdict["failed_checks"]
+    assert (work / verdict["html"]).is_file()
+    assert len(json.loads((work / verdict["report"]).read_bytes())["views"]) == 5
 
 
 def check(exe, work):
@@ -236,6 +351,8 @@ def check(exe, work):
     image.write_bytes(png(175, 100, 25))
     asset = audit(run, work, policy, source)
     assert run("watch", "--plan")["status"] == "planned"
+    save(work / "limits.json", policy["profiles"]["standard"])
+    assert run("watch", "--combined", "limits.json", "--plan")["status"] == "planned"
     assert not (work / "runs").exists() and not (work / "Revisions").exists()
     run("watch", "--out", "Props/out", "--plan", code=2)
     run("watch", "--out", "../out", "--once", code=2)
@@ -295,6 +412,7 @@ def check(exe, work):
     regenerated = run("sync", first["sync"]["manifest"], "--out", "DoorReview",
                       "--studs-per-meter", scale)
     assert (work / regenerated["index"]).read_bytes() == (work / first["sync"]["index"]).read_bytes()
+    review_updates(run, work)
 
 
 if __name__ == "__main__":

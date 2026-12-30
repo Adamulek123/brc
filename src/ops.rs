@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 
 mod delivery;
-mod local;
+pub(crate) mod local;
 mod project;
 
 // Dynamic tool arguments, unlike a derived named struct, would otherwise

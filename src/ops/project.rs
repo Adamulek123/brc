@@ -1,5 +1,5 @@
 //! Independent assets for a directory, with a shared deployment budget.
-mod cache;
+pub(super) mod cache;
 
 use super::{Budget, Job, parse, read};
 use crate::{

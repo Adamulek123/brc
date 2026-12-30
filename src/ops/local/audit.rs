@@ -361,13 +361,17 @@ fn validate(v: &Value) -> Result<()> {
 
 impl Audit {
     pub(crate) fn run(self) -> Result<Value> {
+        self.checked(None)
+    }
+
+    fn checked(self, expected: Option<&str>) -> Result<Value> {
         local(&self.subject)?;
         project::check_path(&self.subject)?;
         let (input, reports, placements) = if self.subject.is_dir() {
             ensure!(self.input.is_none(), "--input requires a Studio report");
             (Some(self.subject), vec![], vec![])
         } else {
-            let mut raw = read_json(&self.subject)?;
+            let mut raw = checked_json(&self.subject, 2, expected)?;
             if raw["schema"] == "brc.studio-handoff.v1" {
                 fields(&raw, &["schema", "reports", "placements"], &[])?;
                 let reports: Vec<Value> = serde_json::from_value(raw["reports"].take())?;
@@ -438,4 +442,28 @@ impl Audit {
             "reports":reports,"groups":matches,"placements":hosts}),
         )
     }
+}
+
+pub(super) fn placements(path: &Path, expected: &str) -> Result<BTreeMap<String, Vec<String>>> {
+    let result = Audit {
+        subject: path.to_owned(),
+        input: None,
+    }
+    .checked(Some(expected))?;
+    let mut hosts = BTreeMap::<String, Vec<String>>::new();
+    for row in result["placements"]
+        .as_array()
+        .context("missing placements")?
+    {
+        hosts
+            .entry(row["id"].as_str().context("missing placement ID")?.into())
+            .or_default()
+            .push(
+                row["path"]
+                    .as_str()
+                    .context("missing placement path")?
+                    .into(),
+            );
+    }
+    Ok(hosts)
 }
