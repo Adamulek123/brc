@@ -37,6 +37,7 @@ def check(out):
     assert modules.pop("Audit").findtext(code) == (build.ROOT / "studio/Audit/Audit.luau").read_text(encoding="utf-8")
     assert set(modules) == {"Dense", "Mobile", "Revised", "Signal", "Flock"}
     multi_chunk = False
+    decoded = {}
     for key, module in modules.items():
         stats = result["scenes"][key]
         if "report" in stats:
@@ -54,7 +55,13 @@ def check(out):
         data = "".join(node.findtext(value) for node in [block, *rest]).encode()
         assert build.digest(data) == stats["packet_sha256"]
         assert block.findtext(name) == "model/1-" + stats["packet_sha256"]
+        maps = json.loads(data)["maps"]
+        decoded[key] = sum(4 * image["size"] ** 2 for image in maps.values())
+        assert decoded[key] == stats["costs"]["texture_rgba_bytes"]
     assert multi_chunk
+    # Guard the simultaneous footprint, independently of any policy edits.
+    for tower in ("Dense", "Mobile", "Revised"):
+        assert decoded[tower] + decoded["Signal"] + decoded["Flock"] <= 20520
     # The unmodified Audit module recognizes URI strings. Check for fetches and asset bindings.
     assert not any(node.tag in {"Content", "ContentId", "url"} for node in root.iter())
     assert not re.search(r"require\s*\(\s*\d|\b(?:InsertService|LoadAsset\w*|CreateAsset\w*|"

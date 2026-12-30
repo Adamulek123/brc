@@ -117,6 +117,7 @@ assert(#labels == 0)
 env.game.PlaceId = 0
 execute()
 assert(mounted.Dense and mounted.Flock.playing and mounted.Signal.live and mounted.Signal.playing)
+assert(mounted.Signal.freezeStatic and not mounted.Dense.freezeStatic and not mounted.Flock.freezeStatic)
 local function key(name)
     input.InputBegan.fire({KeyCode = rb.Enum.KeyCode[name]}, false)
 end

@@ -110,7 +110,8 @@ def check_motion(name, packet, check):
                 and sum(value == 1 for value in pins.values()) == 9
                 and sum(value == 0 for value in pins.values()) == 144, "Missing mast pins or sheet")
     else:
-        require(check["sample_frames"] == list(range(1, 50, 3)) and check["duration_seconds"] == 2
+        require(check["mesh_parts_by_lod"] == [1] and check["triangles"] == [24]
+                and check["sample_frames"] == list(range(1, 50, 3)) and check["duration_seconds"] == 2
                 and check["sampled_poses"]["changed_intervals"] == 16, "Missing wing animation")
 
 

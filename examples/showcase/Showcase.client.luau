@@ -103,7 +103,11 @@ local function start()
         local data = info[key]
         local pivot = origin * level * at(vec(unpack(data.center)) * data.scale)
         local create = require(storage:WaitForChild(key, 15))
-        local handle = create("new", {parent = world, pivot = pivot, live = live})
+        -- Freeze only the rigid pier pieces. The sheet and the flock must
+        -- remain writable, and the audit reads the tower's EditableMesh.
+        local handle = create("new", {
+            parent = world, pivot = pivot, live = live, freezeStatic = key == "Signal",
+        })
         handles[key] = handle
         handle("model").Name = key
         return handle
@@ -176,10 +180,10 @@ local function start()
     local function frame()
         local focus = if close then vec(-1.25, 1.7, 3.03) else vec(0, 1.45, 0.6)
         local size = camera.ViewportSize
-        local distance = (if close then 4.9 else 10.1) * math.max(1, 1.45 * size.Y / math.max(size.X, 1))
+        local distance = (if close then 4.9 else 11.6) * math.max(1, 1.45 * size.Y / math.max(size.X, 1))
         camera.Focus = at(focus)
         camera.CFrame = camera.Focus * CFrame.Angles(-0.18, 0, 0) * at(0, 0, distance)
-        local scale = math.min(1, size.X / 890, size.Y / 405)
+        local scale = math.min(1, size.X / 990, size.Y / 510)
         for _, label in gui:GetChildren() do
             local scaler = label:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", label)
             scaler.Scale = scale

@@ -168,15 +168,18 @@ def flock(out):
     scene = bpy.context.scene
     scene.render.fps = 24
     scene.frame_end = 49
-    # Wing flex from a shape key. Phase offsets keep the silhouettes distinct.
-    for i, (x, y, z) in enumerate([(-1.3, 0, 0), (0, 0.28, 0.38), (1.08, 0, -0.12)]):
-        verts = [(x + u * 0.48, y + v * (1.3 - abs(u)) - 0.13 * u * u,
-                  z + 0.22 * sin(abs(u) * 2.4))
-                 for u in (-1, -0.45, 0, 0.45, 1) for v in (-0.08, 0.08)]
-        bird = mesh("ivory", verts, [(a, a + 2, a + 3, a + 1) for a in range(0, 8, 2)])
-        bird.shape_key_add(name="Rest")
-        key = bird.shape_key_add(name="Downstroke")
-        for p in key.data:
+    # One writable mesh. Each key affects only its own ten wing vertices.
+    birds = [(-1.3, 0, 0), (0, 0.28, 0.38), (1.08, 0, -0.12)]
+    verts = [(x + u * 0.48, y + v * (1.3 - abs(u)) - 0.13 * u * u,
+              z + 0.22 * sin(abs(u) * 2.4))
+             for x, y, z in birds for u in (-1, -0.45, 0, 0.45, 1) for v in (-0.08, 0.08)]
+    faces = [(a, a + 2, a + 3, a + 1)
+             for start in range(0, len(verts), 10) for a in range(start, start + 8, 2)]
+    flock = mesh("ivory", verts, faces)
+    flock.shape_key_add(name="Rest")
+    for i, (x, _, _) in enumerate(birds):
+        key = flock.shape_key_add(name=f"Downstroke {i}", from_mix=False)
+        for p in key.data[i * 10:i * 10 + 10]:
             p.co.z -= 0.43 * (abs(p.co.x - x) / 0.48) ** 1.5
         for frame in range(1, 50, 3):
             key.value = 0.5 + 0.5 * sin((frame - 1) * tau / 24 + i * 2)
