@@ -14,7 +14,7 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
 | Keep GLB pivots and hierarchy | [Hinges and mesh links](glb-structure.md) · [Restore imported Studio pivots](glb-structure.md#restore-imported-studio-pivots) |
-| Check a static GLB | [Five angles](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |
+| Check a static GLB | [Compare two GLB files](asset-report.md#compare-two-glb-files) · [Five angles during fitting](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |
 | Add motion or lighting | [Scenes](scenes.md) · [Relighting](relighting.md) · [Cloth](fabrics.md) · [Effects](effects.md) · [Rigid wind sign](wind-sign.md) |
 | Understand a failure | [Optimize failures](optimize-failures.md) · [Diagnostics](automation.md) · [Packet limits](project.md#packet-limits) |
 | Check or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) · [Sync existing Studio templates](../studio/Sync/README.md) |

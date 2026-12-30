@@ -208,6 +208,7 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "focus":worker,
         "exits":{"0":"success","1":"failed quality, resource or doctor check","2":"error"}
     });
+    caps["compare_glb"] = crate::scene::compare::capabilities();
     caps["operations"]
         .as_array_mut()
         .expect("operation list")

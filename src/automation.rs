@@ -121,7 +121,7 @@ pub(crate) fn local(root: &Path, input: &Path, ext: &str) -> Result<()> {
     path(Some(root), input, ext, false).map(|_| ())
 }
 
-fn read(p: &Path, max: usize) -> Result<Vec<u8>> {
+pub(crate) fn read(p: &Path, max: usize) -> Result<Vec<u8>> {
     let mut f = fs::File::open(p)?;
     let len = usize::try_from(f.metadata()?.len())?;
     ensure!(len <= max, "input exceeds {max} bytes");
