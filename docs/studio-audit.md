@@ -36,6 +36,8 @@ Choose **Raw JSON** for the unchanged `brc.studio-audit.v1` format or **CLI hand
 brc audit studio.json --input Props --json
 ```
 
+For a [grouped project](project.md#audit-and-watch-a-grouped-project), use the same common root and add `--groups` to both Audit commands. For example, use `brc audit inputs --groups --json` for the inventory and `brc audit studio.json --input inputs --groups --json` for the join. Give Watch the **CLI handoff** with `--audit studio.json` to review affected placements.
+
 Inspect unmatched IDs and review the reported costs. A placement path is a snapshot hint. Never use one to apply edits by name.
 
 ### Preview a shadow change

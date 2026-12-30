@@ -20,6 +20,11 @@ from audit_snapshot import unexpected_artifact
 from package import ROOT, bootstrap, contents, kit_file, plugin_files, windows_contents
 from release import ARCHIVE, LINUX_ARCHIVE, TAG, linux_notes, notes, verify, verify_linux
 
+WATCH_COMMAND = (
+    "brc watch inputs --groups --profile standard --format glb "
+    "--cache-dir Cache --audit studio.json --json"
+)
+
 
 def check_sources(work):
     assert unexpected_artifact(PurePosixPath("app/.ENV.local"))
@@ -245,6 +250,14 @@ def check_studio_evidence(kit):
 def check_kit(kit):
     check_studio_files(kit)
     check_studio_evidence(kit)
+    project = (kit / "docs/project.md").read_text(encoding="utf-8")
+    grouped = project.split("## Deliver several budgeted groups together\n", 1)[1].split("\n## ", 1)[0]
+    for example in (
+        "brc explain Import1/report.json --json", "brc explain blocked.json --json",
+        "brc audit inputs --groups --json", "brc audit studio.json --input inputs --groups --json",
+        WATCH_COMMAND, "brc explain Revisions/r000002/report.json --json",
+    ):
+        assert example in grouped, example
     legal = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
     licenses = [
         p.relative_to(ROOT) for p in (ROOT / "notices").rglob("*") if p.is_file()
@@ -287,6 +300,7 @@ import production_views
         "glb-structure.md", "optimize-failures.md", "studio-audit.md", "wind-sign.md",
         "distribution.md#install-a-prebuilt-plugin", "../studio/Sync/README.md",
         "project.md#deliver-several-budgeted-groups-together", "project.md#rebuild-changed-props",
+        "project.md#audit-and-watch-a-grouped-project", "project.md#review-changed-placements",
         "asset-report.md#compare-two-glb-files", "fit-glb.md#switch-prop-quality-during-play",
         "production-props.md", "studio-residency.md#december-30-studio-results",
     ):
@@ -384,6 +398,10 @@ def check_notes(body):
         "brc compare", "brc audit", "examples/showcase/README.md",
         "docs/project.md#deliver-several-budgeted-groups-together",
         "brc optimize inputs --groups", "brc explain Import1/report.json --json",
+        "docs/project.md#audit-and-watch-a-grouped-project", WATCH_COMMAND,
+        "docs/release-readiness.md#offline-watch-check", "result.review.html", "updates.json",
+        "500 GLBs", "three fits and reused 497", "15 CPU views passed",
+        "three IDs for four recorded placements", "No Studio changes were applied",
         "BRCAudit.rbxmx", "BRCSync.rbxmx", "BRCPivots.rbxmx", "plugins/",
         "docs/distribution.md#install-a-prebuilt-plugin", "Plugins Folder",
         "restart Studio", "no Python or Rojo", "existing templates", "brc sync",

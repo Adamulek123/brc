@@ -10,6 +10,12 @@ Hollow tinted glass remains experimental and outside strict visual acceptance. B
 
 The [uniform transparency fix](scenes.md#uniform-transparency) in #194 makes fractional opacity visible for single-texel Scene and Pack maps. It does not reproduce tinted transmission, refraction or overlapping transparent layers. Inspect those effects against both light and dark backgrounds before accepting a prop.
 
+## Offline Watch check
+
+The [grouped Watch example](project.md#audit-and-watch-a-grouped-project) was tested on Windows at development commit `0c89b558` with 500 Blender-exported GLBs across eight groups and a local Audit handoff. The first revision used 500 fits. After three source edits, Watch ran three fits and reused 497 verified fits. One edit preserved both file size and modification time. All 500 asset IDs stayed stable, both handoffs verified and all eight groups met their budgets.
+
+All 15 CPU views of the three changed GLBs passed. The review matched four recorded placement paths and proposed three IDs in `updates.json` because two placements shared one asset. An unchanged restart produced no new build or proposal. The test did not open Studio, apply updates or measure device performance. Cache reuse depends on the inputs, settings and budgets. A budget change can require new fits for unedited assets.
+
 ## Studio import and local plugins
 
 One native double-door import created four meshes and one image with **Upload to Roblox** unchecked. Both hinges turned about the center. The leaves shared a mesh reference, while the two grips had different references. A verified [structured GLB](glb-structure.md) establishes the hierarchy in the file. Check what survived the import separately.

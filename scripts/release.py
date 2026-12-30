@@ -112,6 +112,16 @@ configure `brc.json` and run `brc optimize inputs --groups --out Import1 --brief
 All groups must pass. Run `brc explain Import1/report.json --json` on the saved
 report and `brc handoff Import1/handoff.json --json` to verify the delivery.
 
+To [watch the same groups]({source}/docs/project.md#audit-and-watch-a-grouped-project),
+save a local Audit handoff as `studio.json` and start with a fresh `Revisions` folder.
+Run `brc watch inputs --groups --profile standard --format glb --cache-dir Cache --audit studio.json --json`.
+The first build sets a baseline. On a new `ready` event, open `result.review.html`.
+Preview any proposed `updates.json` in Sync and approve the intended hosts before applying.
+In an [offline check]({source}/docs/release-readiness.md#offline-watch-check) with
+500 GLBs, three edits required three fits and reused 497. All 15 CPU views passed.
+Watch proposed three IDs for four recorded placements. No Studio changes were applied.
+Different inputs or budgets can require more fits.
+
 The [Beacon Reach demo]({source}/examples/showcase/README.md)
 uses a source checkout, Python and Blender to build a lighthouse and a paint revision.
 
