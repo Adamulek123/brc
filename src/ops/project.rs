@@ -1,4 +1,7 @@
 //! Independent assets for a directory, with a shared deployment budget.
+mod cache;
+mod groups;
+
 use super::{Budget, Job, parse, read};
 use crate::{
     automation::glb,
@@ -17,6 +20,8 @@ use std::{
 
 const MAX_MODELS: usize = 64;
 const MAX_ENTRIES: usize = 10_000;
+pub(super) type Groups = BTreeMap<String, Costs>;
+pub(super) use groups::{grouped_path, scan_groups, validate_groups};
 
 pub(super) fn capabilities() -> Value {
     let mut format = fit::format_schema(super::OPTIMIZE_FORMAT);
@@ -25,6 +30,11 @@ pub(super) fn capabilities() -> Value {
     );
     json!({"models":["glb"],"manual_review":["blend"],"recursive":true,
         "format":format,
+        "groups":{"policy":"brc.json groups keyed by exact child name","max_groups":groups::MAX_GROUPS,
+            "max_models_per_group":MAX_MODELS,"conflicts":["fast","combined"],
+            "against":"previous handoff.json with grouped out"},
+        "cache_dir":{"path":"project-relative directory outside input, runs and out",
+            "requires":"scored optimize DIR","evidence":"retain runs","plan":"no lookups or writes"},
         "max_glb_bytes":256 << 20,"max_json_bytes":8 << 20,"max_external_images":256,"max_external_bytes":256 << 20,
         "max_models":MAX_MODELS,"max_entries":MAX_ENTRIES,"concurrent_fits":1,"max_rounds":2,
         "combined":{"default":"one resolved profile across all paths","file":"JSON",
@@ -67,20 +77,39 @@ pub(super) fn check_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+pub(super) fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    scan(root, |_, _| Ok(()))
+}
+
+pub(super) fn scan(
+    root: &Path,
+    visit: impl FnMut(&Path, &fs::Metadata) -> Result<()>,
+) -> Result<BTreeMap<String, PathBuf>> {
+    scan_counted(root, &mut 0, false, visit)
+}
+
+fn scan_counted(
+    root: &Path,
+    count: &mut usize,
+    grouped: bool,
+    mut visit: impl FnMut(&Path, &fs::Metadata) -> Result<()>,
+) -> Result<BTreeMap<String, PathBuf>> {
     check_path(root)?;
     let mut pending = vec![root.to_owned()];
     let mut models = BTreeMap::new();
-    let mut count = 0;
     while let Some(dir) = pending.pop() {
         for item in fs::read_dir(&dir)? {
-            count += 1;
+            *count += 1;
             ensure!(
-                count <= MAX_ENTRIES,
+                *count <= MAX_ENTRIES,
                 "directory exceeds {MAX_ENTRIES} entries"
             );
             let path = item?.path();
-            if regular(&path)?.is_dir() {
+            let meta = regular(&path)?;
+            if meta.is_file() {
+                visit(&path, &meta)?;
+            }
+            if meta.is_dir() {
                 let name = path.file_name().unwrap();
                 let excluded = [".git", "runs"].iter().any(|&dir| {
                     if cfg!(windows) {
@@ -89,6 +118,11 @@ fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
                         name == dir
                     }
                 });
+                ensure!(
+                    !grouped || !excluded,
+                    "reserved directory in group: {}",
+                    path.display()
+                );
                 if !excluded {
                     pending.push(path);
                 }
@@ -116,6 +150,11 @@ fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
     Ok(models)
 }
 
+pub(super) fn checked_identity(path: &Path, row: &mut Value) -> Result<Option<String>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| identify(path, row)))
+        .map_err(|_| anyhow::anyhow!("invalid GLB structure"))?
+}
+
 fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     if path
         .extension()
@@ -141,8 +180,18 @@ fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     row["source_sha256"] = json!(digest);
     let mut images = BTreeMap::new();
     let mut image_bytes = 0;
-    for image in doc.images() {
-        if let gltf::image::Source::Uri { uri, .. } = image.source() {
+    // Image::source unwraps missing fields even after document validation.
+    for image in &doc.as_json().images {
+        if image.buffer_view.is_some() {
+            ensure!(
+                image.mime_type.is_some(),
+                "invalid GLB structure: missing image MIME type"
+            );
+        } else {
+            let uri = image
+                .uri
+                .as_deref()
+                .context("invalid GLB structure: missing image URI")?;
             ensure!(glb::valid_image_uri(uri), "unsafe external image {uri:?}");
             if !images.contains_key(uri) {
                 let file = path.parent().context("missing GLB directory")?.join(uri);
@@ -261,7 +310,7 @@ fn allocate(
         .collect()
 }
 
-pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value> {
+pub(super) fn run(job: &Job, limits: Budget, mut policy: Value, groups: &Groups) -> Result<Value> {
     let start = Instant::now();
     ensure!(job.reference.is_none(), "reference requires a single model");
     ensure!(
@@ -269,6 +318,9 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
         "triangles must be in 16..16000"
     );
     mcp::outputs(&std::env::current_dir()?.canonicalize()?)?;
+    if job.groups {
+        return groups::run(job, limits, policy, groups);
+    }
     let models = discover(&job.input)?;
     let mut priorities: BTreeMap<String, u64> = BTreeMap::new();
     let combined: Costs = if let Some(path) = &job.combined {
@@ -293,6 +345,24 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
     } else {
         serde_json::from_value(serde_json::to_value(limits)?)?
     };
+    let mut disk = cache::Cache::open(job, &policy, limits)?;
+    let mut report = fit_folder(job, limits, &models, combined, &priorities, &mut disk)?;
+    report["policy"] = policy;
+    if let Some(disk) = disk {
+        report["cache"] = disk.summary();
+    }
+    report["ms"] = json!((!job.plan).then(|| start.elapsed().as_millis()));
+    Ok(report)
+}
+
+fn fit_folder(
+    job: &Job,
+    limits: Budget,
+    models: &BTreeMap<String, PathBuf>,
+    combined: Costs,
+    priorities: &BTreeMap<String, u64>,
+    disk: &mut Option<cache::Cache>,
+) -> Result<Value> {
     let weights: Vec<_> = models
         .keys()
         .map(|name| priorities.get(name).copied().unwrap_or(1))
@@ -313,11 +383,7 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             }
             let mut row = json!({"path":name,"input":path,"weight":weights[i],"limits":budget});
             let mut attempt = || -> Result<&'static str> {
-                let Some(key) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    identify(path, &mut row)
-                }))
-                .map_err(|_| anyhow::anyhow!("invalid GLB structure"))??
-                else {
+                let Some(key) = checked_identity(path, &mut row)? else {
                     return Ok("manual_review");
                 };
                 let first = sources.entry(key.clone()).or_insert_with(|| name.clone());
@@ -325,6 +391,9 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
                     row["duplicate_of"] = json!(first);
                 }
                 if let Some(&j) = cache.get(&(key.clone(), budget)) {
+                    if disk.is_some() {
+                        row["cache"] = json!("reused");
+                    }
                     row["reused_from"] = rows[j]["path"].clone();
                     row["fit"] = rows[j]["fit"].clone();
                     let fit = &mut row["fit"];
@@ -339,8 +408,16 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
                         *ms = Value::Null;
                     }
                 } else {
-                    calls += 1;
-                    row["fit"] = job.fit(path, budget)?;
+                    let mut build = || {
+                        if !job.groups || !job.plan {
+                            calls += 1;
+                        }
+                        job.fit(path, budget)
+                    };
+                    row["fit"] = match disk {
+                        Some(disk) => disk.fit(&key, budget, &mut row, build)?,
+                        None => build()?,
+                    };
                     if job.plan {
                         mcp::summarize_plan(&mut row["fit"], false)?;
                         return Ok("planned");
@@ -366,6 +443,9 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             row["status"] = json!(status);
             if round > 0 {
                 row["initial"] = rows[i]["fit"]["selected"].take();
+                if disk.is_some() {
+                    row["initial_cache"] = rows[i]["cache"].take();
+                }
             }
             rows[i] = row;
         }
@@ -434,12 +514,11 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             .any(|r| r["fit"]["resource_passed"] == false)
             .then_some(false)
     });
-    let mut report = json!({"project":true,"project_exit":exit,"status":status,"input":job.input,"policy":policy,
+    let mut report = json!({"project":true,"project_exit":exit,"status":status,"input":job.input,
         "requested_format":job.format,
         "limits":limits,"combined":combined,"actual":actual,"rounds":rounds,"fit_calls":calls,
         "minimum_parts":models.len(),"part_blocker":combined.parts < models.len() as u64,"plan":job.plan.then(capabilities),"resource_passed":resources,"gate_passed":gate,
-        "summary":{"ready":count("ready"),"draft":count("draft"),"planned":count("planned"),"failed":failed,"manual_review":manual},
-        "ms":(!job.plan).then(|| start.elapsed().as_millis())});
+        "summary":{"ready":count("ready"),"draft":count("draft"),"planned":count("planned"),"failed":failed,"manual_review":manual}});
     if exit != 0 {
         report["diagnosis"] = crate::diagnosis::blocked(&rows, actual, combined);
     }

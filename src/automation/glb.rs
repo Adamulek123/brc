@@ -81,7 +81,7 @@ pub(crate) fn document(bytes: &[u8]) -> Result<Document> {
     Ok(Document::from_json(root)?)
 }
 
-fn validate(doc: &Document, len: usize) -> Result<usize> {
+pub(crate) fn validate(doc: &Document, len: usize) -> Result<usize> {
     let mut buffers = doc.buffers();
     let buffer = buffers.next().context("missing buffer")?;
     ensure!(

@@ -47,7 +47,7 @@ pub(crate) struct Options {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Entry {
+pub(crate) struct Entry {
     path: PathBuf,
     sha256: String,
 }
@@ -307,9 +307,25 @@ pub(crate) fn request(root: Option<&Path>, args: &Value) -> Result<Value> {
     options.run()
 }
 
+pub(crate) fn validate_skus<'a>(skus: impl Iterator<Item = &'a String>) -> Result<()> {
+    let mut names = BTreeSet::new();
+    for sku in skus {
+        ensure!(
+            crate::safe(sku) && names.insert(sku.to_ascii_lowercase()),
+            "unsafe or duplicate SKU: {sku}"
+        );
+    }
+    Ok(())
+}
+
 // Normalize both revisions before comparing them. Old files need not be present.
-fn manifest(path: &Path) -> Result<BTreeMap<String, Entry>> {
-    let raw = crate::ops::parse(&read(path, 1 << 20)?)?;
+pub(crate) fn manifest(path: &Path) -> Result<BTreeMap<String, Entry>> {
+    parse_manifest(&read(path, 1 << 20)?)
+}
+
+pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<BTreeMap<String, Entry>> {
+    ensure!(bytes.len() <= 1 << 20, "handoff manifest exceeds 1 MiB");
+    let raw = crate::ops::parse(bytes)?;
     ensure!(
         raw.as_object()
             .is_some_and(|map| map.values().all(Value::is_object)),
@@ -320,12 +336,8 @@ fn manifest(path: &Path) -> Result<BTreeMap<String, Entry>> {
         (1..=1024).contains(&entries.len()),
         "expected 1..1024 entries"
     );
-    let mut names = BTreeSet::new();
-    for (sku, row) in &mut entries {
-        ensure!(
-            crate::safe(sku) && names.insert(sku.to_ascii_lowercase()),
-            "unsafe or duplicate SKU: {sku}"
-        );
+    validate_skus(entries.keys())?;
+    for row in entries.values_mut() {
         relative(&row.path)?;
         Format::from_path(&row.path).context("expected .rbxmx or .glb")?;
         row.sha256 = normalize(&row.sha256)?;
@@ -339,7 +351,14 @@ impl Entry {
     }
 }
 
-fn compare_manifests(mut old: BTreeMap<String, Entry>, current: &BTreeMap<String, Entry>) -> Value {
+pub(crate) fn changes(old: &Path, current: &Path) -> Result<Value> {
+    Ok(compare_manifests(manifest(old)?, &manifest(current)?))
+}
+
+pub(crate) fn compare_manifests(
+    mut old: BTreeMap<String, Entry>,
+    current: &BTreeMap<String, Entry>,
+) -> Value {
     let (mut added, mut changed, mut unchanged) = (Vec::new(), Vec::new(), Vec::new());
     for (sku, entry) in current {
         match old.remove(sku) {

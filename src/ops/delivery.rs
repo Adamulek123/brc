@@ -1,5 +1,6 @@
 //! Collect only the final, passing fits. A ready report requires a complete handoff manifest.
 use super::{Job, project};
+use crate::automation::handoff;
 use crate::{automation, hash, safe};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -9,6 +10,14 @@ use std::{
     io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
+
+type Previous = BTreeMap<String, handoff::Entry>;
+
+pub(super) fn previous(path: &Path) -> Result<Previous> {
+    project::check_path(path)?;
+    ensure!(path.is_file(), "expected previous manifest");
+    handoff::manifest(path)
+}
 
 pub(super) fn check(job: &Job, out: &Path) -> Result<()> {
     ensure!(
@@ -47,7 +56,7 @@ pub(super) fn check(job: &Job, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sku(name: &str) -> String {
+pub(super) fn sku(name: &str) -> String {
     let stem = Path::new(name)
         .file_stem()
         .unwrap_or_default()
@@ -86,12 +95,36 @@ impl Write for ReportBytes {
     }
 }
 
+pub(super) fn verify(dest: &Path, row: &Value, expected: &str, name: &str) -> Result<Value> {
+    let glb = row["glb"].is_string();
+    let request = json!({"op":"verify","input":dest,"sha256":expected});
+    let check = automation::run(&request, None)?;
+    let (triangles, parts) = if glb {
+        (&check["triangles"], &check["mesh_parts"])
+    } else {
+        ensure!(
+            check["packet_bytes"] == row["actual"]["packet_bytes"]
+                && check["texture_rgba_bytes"] == row["actual"]["texture_rgba_bytes"],
+            "module costs changed for {name}"
+        );
+        (&check["triangles"][0], &check["mesh_parts_by_lod"][0])
+    };
+    ensure!(
+        check["gate_passed"] == true
+            && *triangles == row["actual"]["triangles"]
+            && *parts == row["actual"]["mesh_parts"],
+        "verification failed for {name}"
+    );
+    Ok(check)
+}
+
 struct Delivery<'a> {
     out: &'a Path,
     files: Vec<PathBuf>,
     manifest: BTreeMap<String, Value>,
     sources: BTreeMap<String, String>,
     copies: BTreeMap<PathBuf, Value>,
+    outputs: BTreeMap<(&'static str, String), Value>,
 }
 impl Delivery<'_> {
     fn create(&mut self, path: &Path) -> Result<fs::File> {
@@ -122,46 +155,52 @@ impl Delivery<'_> {
             self.manifest.insert(id, copy.clone());
             return Ok(());
         }
-        let dest = self.out.join(format!("{id}.{ext}"));
-        let mut output = self.create(&dest)?;
         let limit = if glb { 256 << 20 } else { 128 << 20 };
-        let mut input = fs::File::open(&source)?.take(limit + 1);
-        let bytes = std::io::copy(&mut input, &mut output)?;
-        ensure!(bytes <= limit, "artifact exceeds handoff limit");
-        output.flush()?;
-        drop(output);
+        ensure!(
+            source.metadata()?.len() <= limit,
+            "artifact exceeds handoff limit"
+        );
         let expected = if glb {
             row["glb_sha256"]
                 .as_str()
                 .context("missing selected GLB digest")?
                 .to_owned()
         } else {
-            crate::scene::digest_file(&source)?
+            match row["module_sha256"].as_str() {
+                Some(digest) => digest.to_owned(),
+                None => crate::scene::digest_file(&source)?,
+            }
         };
-        let request = json!({"op":"verify","input":dest,"sha256":expected});
-        let check = automation::run(&request, None)?;
-        let (triangles, parts) = if glb {
-            (&check["triangles"], &check["mesh_parts"])
-        } else {
-            ensure!(
-                check["packet_bytes"] == row["actual"]["packet_bytes"]
-                    && check["texture_rgba_bytes"] == row["actual"]["texture_rgba_bytes"],
-                "module costs changed for {name}"
-            );
-            (&check["triangles"][0], &check["mesh_parts_by_lod"][0])
-        };
-        ensure!(
-            check["gate_passed"] == true
-                && *triangles == row["actual"]["triangles"]
-                && *parts == row["actual"]["mesh_parts"],
-            "verification failed for {name}"
-        );
+        // Different fits (including different allocations) may produce the
+        // same bytes. Verify every new source before sharing a physical copy.
+        let identity = (ext, expected.clone());
+        if let Some(copy) = self.outputs.get(&identity) {
+            verify(&source, row, &expected, name)?;
+            self.copies.insert(source, copy.clone());
+            self.manifest.insert(id, copy.clone());
+            return Ok(());
+        }
+        let dest = self.out.join(format!("{id}.{ext}"));
+        let mut output = self.create(&dest)?;
+        let mut input = fs::File::open(&source)?.take(limit + 1);
+        let bytes = std::io::copy(&mut input, &mut output)?;
+        ensure!(bytes <= limit, "artifact exceeds handoff limit");
+        output.flush()?;
+        drop(output);
+        let check = verify(&dest, row, &expected, name)?;
         let entry = json!({"path":dest.to_str().context("expected UTF-8 output path")?.replace(std::path::MAIN_SEPARATOR,"/"),"sha256":check[format!("{key}_sha256")]});
+        self.outputs.insert(identity, entry.clone());
         self.copies.insert(source, entry.clone());
         self.manifest.insert(id, entry);
         Ok(())
     }
-    fn finish(&mut self, input: &Path, report: &mut Value, compact_reply: bool) -> Result<()> {
+    fn finish(
+        &mut self,
+        input: &Path,
+        report: &mut Value,
+        compact_reply: bool,
+        previous: Option<Previous>,
+    ) -> Result<()> {
         if let Some(rows) = report["assets"].as_array() {
             for row in rows {
                 self.collect(
@@ -183,7 +222,32 @@ impl Delivery<'_> {
             self.collect(&name, report)?;
         }
         let manifest = self.out.join("handoff.json");
-        report["delivery"] = json!({"directory":self.out,"manifest":manifest,"files":self.copies.len(),
+        let encoded = serde_json::to_vec_pretty(&self.manifest)?;
+        if report.get("groups").is_some() {
+            let current = handoff::parse_manifest(&encoded)?;
+            if let Some(old) = previous {
+                let changes = handoff::compare_manifests(old, &current);
+                let review = ["added", "changed"]
+                    .into_iter()
+                    .flat_map(|key| changes[key].as_array().into_iter().flatten())
+                    .filter_map(Value::as_str)
+                    .collect::<std::collections::BTreeSet<_>>();
+                let mut visuals = Vec::new();
+                for row in report["assets"].as_array().context("missing assets")? {
+                    let path = row["path"].as_str().context("missing path")?;
+                    let id = &self.sources[path];
+                    if review.contains(id.as_str()) {
+                        let selected = &row["fit"]["selected"];
+                        visuals.push(json!({"path":path,"id":id,"sha256":self.manifest[id]["sha256"],
+                            "metrics":selected["metrics"],"evidence":selected["evidence"],
+                            "advisories":row["decision"]["advisories"],"visual_risks":selected["decisions"]["visual_risks"]}));
+                    }
+                }
+                report["visual_changes"] = Value::Array(visuals);
+                report["manifest_changes"] = changes;
+            }
+        }
+        report["delivery"] = json!({"directory":self.out,"manifest":manifest,"files":self.outputs.len(),
             "items":self.manifest,"sources":self.sources});
         let pending = if compact_reply {
             let path = self.out.join("report.json");
@@ -196,7 +260,7 @@ impl Delivery<'_> {
             None
         };
         let mut file = self.create(&manifest)?;
-        serde_json::to_writer_pretty(&mut file, &self.manifest)?;
+        file.write_all(&encoded)?;
         file.flush()?;
         // A locked file can survive cleanup. Keep it empty until the manifest
         // is complete so a failed handoff cannot leave a valid ready report.
@@ -228,6 +292,9 @@ impl Delivery<'_> {
                 "path":row["path"], "id":id, "file":self.manifest[id]["path"],
                 "format":format, "advisories":row["decision"]["advisories"]
             });
+            if let Some(status) = row.get("cache") {
+                short["cache"] = status.clone();
+            }
             if let Some(reason) = row["fit"].get("format_reason") {
                 short["format_reason"] = reason.clone();
             }
@@ -261,7 +328,7 @@ fn cleanup(out: &Path, files: &[PathBuf], mut failure: anyhow::Error) -> anyhow:
     failure
 }
 
-pub(super) fn publish(job: &Job, report: &mut Value) -> Result<()> {
+pub(super) fn publish(job: &Job, report: &mut Value, previous: Option<Previous>) -> Result<()> {
     let Some(out) = &job.out else { return Ok(()) };
     if job.plan
         || report["gate_passed"] != true
@@ -277,11 +344,35 @@ pub(super) fn publish(job: &Job, report: &mut Value) -> Result<()> {
         manifest: BTreeMap::new(),
         sources: BTreeMap::new(),
         copies: BTreeMap::new(),
+        outputs: BTreeMap::new(),
     };
-    if let Err(e) = delivery.finish(&job.input, report, job.compact_reply) {
+    if let Err(e) = delivery.finish(&job.input, report, job.compact_reply, previous) {
         return Err(cleanup(out, &delivery.files, e))
             .context("export failed, retain the original run evidence");
     }
+    Ok(())
+}
+
+#[test]
+fn matching_claim_does_not_skip_verifying_another_source() -> Result<()> {
+    let dir = crate::reserve_run(&std::env::temp_dir(), line!() as u128)?;
+    let source = dir.join("other.glb");
+    fs::write(&source, b"wrong bytes")?;
+    let digest = hash(b"previous output");
+    let mut delivery = Delivery {
+        out: &dir,
+        files: Vec::new(),
+        manifest: BTreeMap::new(),
+        sources: BTreeMap::new(),
+        copies: BTreeMap::new(),
+        outputs: BTreeMap::from([(("glb", digest.clone()), json!({"sha256":digest}))]),
+    };
+    let fit = json!({"gate_passed":true, "resource_passed":true,
+        "selected":{"glb":source,"glb_sha256":digest}});
+    assert!(delivery.collect("Harbor/item.glb", &fit).is_err());
+    assert!(delivery.manifest.is_empty() && delivery.files.is_empty());
+    fs::remove_file(source)?;
+    fs::remove_dir(dir)?;
     Ok(())
 }
 
@@ -305,11 +396,12 @@ fn manifest_collision_never_exposes_a_ready_report() -> Result<()> {
         manifest: BTreeMap::new(),
         sources: BTreeMap::new(),
         copies: BTreeMap::new(),
+        outputs: BTreeMap::new(),
     };
     let mut report = json!({"status":"ready","assets":[]});
     // Inspect the reserved file before cleanup, even on platforms without locks.
     let err = delivery
-        .finish(Path::new("."), &mut report, true)
+        .finish(Path::new("."), &mut report, true, None)
         .unwrap_err();
     assert_eq!(
         err.downcast_ref::<std::io::Error>().unwrap().kind(),

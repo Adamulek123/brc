@@ -172,6 +172,11 @@ local function apply(plan, service)
 	assert(n == plan.changes)
 end
 
+local function refuseJoint(fn, ...)
+	local ok, err = pcall(fn, ...)
+	assert(not ok and tostring(err):find("Joint connected", 1, true), tostring(err))
+end
+
 local steps = {}
 function steps.before()
 	assert(not storage:FindFirstChild("BRCSyncTemplates") and not workspace:FindFirstChild("Lifecycle"))
@@ -185,6 +190,12 @@ function steps.before()
 	doors[1].model.Parent = templates
 	for i = 1, count + 1 do host(i) end
 	selection:Set(selected)
+	local weld = own(new("Weld", "ExternalTemplateJoint", folder))
+	weld.Enabled = false
+	weld.Part0, weld.Part1 = doors[1].model.Entry.Left.Leaf.Shape, hosts[1].part
+	refuseJoint(preview, 1, "ADD")
+	weld:Destroy()
+	snapshot(0)
 	local add = preview(1, "ADD")
 	snapshot(0)
 	apply(add)
@@ -193,7 +204,9 @@ function steps.before()
 	selection:Set({})
 	camera.CFrame = CFrame.lookAt(Vector3.new(-10, 5, 13), Vector3.new(-10, 3.2, 0))
 	phase = "after"
-	return snapshot(1)
+	local result = snapshot(1)
+	result.templateJointRefused = true
+	return result
 end
 
 function steps.after()
@@ -204,6 +217,17 @@ function steps.after()
 	doors[2].model.Parent = templates
 	history:FinishRecording(setup, Enum.FinishRecordingOperation.Commit)
 	selection:Set(selected)
+	local joint = own(new("WeldConstraint", "ExternalJoint", storage))
+	joint.Part0 = hosts[1].part
+	local pending = preview(2, "REPLACE")
+	joint.Part1 = doors[2].model.Entry.Left.Leaf.Shape
+	refuseJoint(apply, pending, {}) -- Must fail before recording.
+	assert(joint.Part1 == doors[2].model.Entry.Left.Leaf.Shape)
+	joint.Part1 = hosts[count].first.Entry.Left.Leaf.Shape
+	joint.Parent = folder
+	refuseJoint(preview, 2, "REPLACE")
+	joint:Destroy()
+	snapshot(1)
 	local stale = preview(2, "REPLACE")
 	local intruder = new("Folder", "Foreign", hosts[count].first)
 	local ok, err = pcall(apply, stale)
@@ -236,6 +260,7 @@ function steps.after()
 	apply(plan)
 	for _, target in selected do own(target.BRCVisual) end
 	local result = snapshot(2)
+	result.staleJointRefused, result.visualJointRefused = true, true
 	result.refused, result.rollback = "foreign child", "late failure cancelled"
 	phase = "history"
 	return result

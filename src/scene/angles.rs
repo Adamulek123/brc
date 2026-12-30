@@ -4,7 +4,7 @@ use super::{BASE64_STANDARD, Part, Result, Value, decode_vertex, ensure, json, r
 use base64::Engine as _;
 use glam::{Vec2, Vec3};
 
-const W: usize = 512;
+pub(super) const W: usize = 512;
 const VIEWS: [([i32; 3], [i32; 3]); 5] = [
     ([1, 0, 0], [1, -2, 3]),
     ([0, 1, 0], [3, 1, -2]),
@@ -31,10 +31,11 @@ fn pixel(rgb: Vec3) -> Pixel {
 pub(super) struct Target {
     axes: glam::Mat3,
     direction: [i32; 3],
-    depth: Vec<f32>,
-    pixels: Vec<Pixel>,
+    pub(super) depth: Vec<f32>,
+    pub(super) pixels: Vec<Pixel>,
+    pub(super) cull: bool,
     nondegenerate: bool,
-    face_on: bool,
+    pub(super) face_on: bool,
     remaining: usize,
 }
 impl Target {
@@ -46,12 +47,28 @@ impl Target {
         let scale = W as f32 / 7.;
         Self {
             direction,
+            cull: false,
             axes: glam::Mat3::from_cols(right * scale, n.cross(right) * scale, n).transpose(),
             depth: vec![f32::NEG_INFINITY; W * W],
             pixels: vec![[0; 4]; W * W],
             nondegenerate: false,
             face_on: false,
             remaining: 256 * 1024 * 1024,
+        }
+    }
+    // Review uses glTF world axes, Y up, with depth in source diagonals.
+    pub(super) fn review(direction: [i32; 3]) -> Self {
+        let n = Vec3::from_array(direction.map(|x| x as f32)).normalize();
+        let up = if n.y.abs() == 1. {
+            Vec3::NEG_Z
+        } else {
+            Vec3::Y
+        };
+        let right = up.cross(n).normalize();
+        let scale = W as f32 * 0.9;
+        Self {
+            axes: glam::Mat3::from_cols(right * scale, right.cross(n) * scale, n).transpose(),
+            ..Self::new(direction)
         }
     }
     pub(super) fn draw(
@@ -72,12 +89,14 @@ impl Target {
                 let dir = glam::DVec3::from_array(self.direction.map(f64::from));
                 let length = normal.length();
                 self.nondegenerate |= length > 0.;
-                self.face_on = normal.dot(dir).abs() > 1e-6 * dir.length() * length;
+                let facing = normal.dot(dir);
+                self.face_on =
+                    (!self.cull || facing > 0.) && facing.abs() > 1e-6 * dir.length() * length;
             }
             let [a, b, c] = points.map(|p| self.axes * p);
             let (u, v) = ((b - a).truncate(), (c - a).truncate());
             let det = u.perp_dot(v);
-            if det.abs() <= 1e-8 {
+            if det.abs() <= 1e-8 || (self.cull && det > 0.) {
                 continue;
             }
             let center = Vec2::splat((W - 1) as f32 * 0.5);

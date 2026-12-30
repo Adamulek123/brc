@@ -208,11 +208,18 @@ pub(super) fn capabilities(worker: bool) -> Value {
         "focus":worker,
         "exits":{"0":"success","1":"failed quality, resource or doctor check","2":"error"}
     });
+    caps["compare_glb"] = crate::scene::compare::capabilities();
     caps["operations"]
         .as_array_mut()
         .expect("operation list")
         .push(json!("profiles"));
     caps["project"]["list"] = json!({"op":"profiles"});
+    caps["project"]["local_cli"] = json!({
+        "audit":"brc audit DIR|REPORT.json [--input DIR] --json",
+        "sync":"brc sync MANIFEST --out DIR [--plan] [--against MANIFEST] --json",
+        "watch":"brc watch DIR --out HISTORY [--plan | --once] --json",
+        "studio":"manual preview and apply only"
+    });
     caps["doctor"] = json!({"probe_cli":crate::automation::doctor::PROBE_CLI,
         "read_only_default":true,"probe_default":false,"probe_cli_only":true,
         "probe_steps":["generate_glb","optimize_roblox_mobile","verify","cleanup"],
@@ -227,6 +234,13 @@ pub(super) fn capabilities(worker: bool) -> Value {
     caps["pack_preview_cli"] = json!("brc pack SPEC [--plan] [--against PREVIOUS_SPEC] --json");
 
     caps["optimize"] = crate::ops::optimize_capabilities();
+    if !worker {
+        caps["optimize"]["directory"]
+            .as_object_mut()
+            .expect("directory capabilities")
+            .remove("cache_dir");
+    }
+    caps["variants"] = json!({"cli":"brc variants INPUT --json","experimental":true,"format":"glb","tiers":{"Low":"compact","Medium":"tight","High":"standard"},"profiles":"brc.json","folder":"static GLBs, up to 64 models","plan":true});
     caps["visual_risks"] = json!({
         "operations":["fit","optimize"],"path":"selected.decisions.visual_risks",
         "mcp_summary":"decision.visual_risks","advisory_only":true,"includes_fast":true,

@@ -4,7 +4,9 @@ use serde_json::{Value, json};
 use std::io::Read;
 
 mod delivery;
+mod local;
 mod project;
+mod variants;
 
 // Dynamic tool arguments, unlike a derived named struct, would otherwise
 // silently take the last value of a repeated path, policy or budget.
@@ -64,6 +66,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
 #[derive(clap::Subcommand, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Tool {
+    /// Experimental: build static GLB tiers and an opt-in client quality switcher.
+    Variants(variants::Options),
     /// Check the working directory and optional Blender setup. Add --probe to test conversion.
     #[command(
         after_help = "Run brc doctor --probe --json for an offline conversion and verification check. Blender is optional. Exit 1 means a required check failed."
@@ -109,8 +113,18 @@ pub(super) enum Tool {
         after_help = "Audit: brc handoff MANIFEST --verdicts-out REPORT.json --json\nRecover: brc handoff MANIFEST --search DIR --stage DEST --json\nExit 1 includes per-SKU verdicts. Inspect the result before retrying."
     )]
     Handoff(automation::handoff::Options),
-    /// Compare a reference PNG and a candidate PNG.
-    Compare { input: PathBuf, other: PathBuf },
+    /// Compare two PNGs, or two static GLBs in five CPU views with --out DIR.
+    Compare {
+        input: PathBuf,
+        other: PathBuf,
+        /// New directory for GLB report.json and standalone index.html.
+        #[arg(long, value_name = "DIR")]
+        #[serde(skip)]
+        out: Option<PathBuf>,
+        #[command(flatten)]
+        #[serde(skip)]
+        limits: scene::compare::Options,
+    },
     /// Diagnose a receipt, including measured fit failures. Does not retry or verify.
     Explain { input: PathBuf },
     /// Build a packed scene. Use --against OLD.json to check changes in a revision.
@@ -124,7 +138,17 @@ pub(super) enum Tool {
         against: Option<PathBuf>,
     },
     /// Create an editable brc.json policy in this directory.
-    Init,
+    Init {
+        /// Preview the policy without creating brc.json.
+        #[arg(long, alias = "dry-run")]
+        plan: bool,
+    },
+    /// Inventory static GLBs or reconcile a Studio audit JSON with local sources.
+    Audit(local::Audit),
+    /// Verify a local handoff and prepare an index for manual preview in BRC Sync.
+    Sync(local::Sync),
+    /// Build changed props into new local revisions. Never contacts Studio.
+    Watch(local::Watch),
     /// List project budgets or brc init defaults and the available optimize targets.
     Profiles,
     /// Fit a GLB, saved Blender frame or directory of static GLBs. Directories share one profile by default.
@@ -147,6 +171,17 @@ pub(super) enum Tool {
         #[arg(long, value_name = "DIR", conflicts_with = "fast")]
         #[serde(skip_serializing_if = "Option::is_none")]
         out: Option<PathBuf>,
+        /// Reuse verified folder fits in this project. Keep runs/ for evidence.
+        #[arg(long, value_name = "PATH", conflicts_with = "fast")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_dir: Option<PathBuf>,
+        /// Apply brc.json groups to direct child directories under one input root.
+        #[arg(long, conflicts_with_all = ["combined", "fast"])]
+        groups: bool,
+        /// Compare grouped output hashes and list visual checks for new or changed IDs.
+        #[arg(long, value_name = "HANDOFF.json", requires_all = ["groups", "out"])]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        against: Option<PathBuf>,
         /// For a successful folder export, save the detailed result as report.json
         /// in --out and return a compact list of assets and review warnings.
         #[arg(long, requires = "out")]
@@ -224,6 +259,24 @@ impl Tool {
                 freeze_static,
             } => automation::preview(&input, output, freeze_static),
             Self::Handoff(options) => options.run(),
+            Self::Variants(options) => options.run(),
+            Self::Compare {
+                ref input,
+                ref other,
+                ref out,
+                ref limits,
+            } => {
+                if let Some(dir) = out {
+                    return scene::compare::run(input, other, dir, limits);
+                }
+                ensure!(
+                    ![input, other]
+                        .iter()
+                        .any(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("glb"))),
+                    "GLB comparison requires two .glb files and --out DIR"
+                );
+                run(&serde_json::to_value(self)?)
+            }
             Self::Pack {
                 input,
                 plan,
@@ -254,6 +307,13 @@ impl Tool {
                 Ok(result)
             }
             Self::Clean { days, apply } => clean(days, apply),
+            Self::Init { plan: true } => Ok(json!({
+                "status":"planned","config":"brc.json","policy":initial_policy()
+            })),
+            Self::Init { plan: false } => init(),
+            Self::Audit(options) => options.run(),
+            Self::Sync(options) => options.run(),
+            Self::Watch(options) => options.run(),
             _ => run(&serde_json::to_value(self)?),
         }
     }
@@ -346,7 +406,11 @@ fn init() -> Result<Value> {
 #[serde(deny_unknown_fields)]
 struct Policy {
     version: u32,
+    #[serde(default)]
+    groups: project::Groups,
     profiles: BTreeMap<String, Budget>,
+    #[serde(default)]
+    bindings: local::Bindings,
 }
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -365,6 +429,10 @@ struct Job {
     target: Option<String>,
     combined: Option<PathBuf>,
     out: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
+    #[serde(default)]
+    groups: bool,
+    against: Option<PathBuf>,
     #[serde(default)]
     compact_reply: bool,
     format: Option<fit::Format>,
@@ -393,8 +461,16 @@ impl Policy {
                     .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
             "expected named profiles in brc.json"
         );
+        if let Some(groups) = raw.get("groups") {
+            project::validate_groups(groups)?;
+        }
+        ensure!(
+            raw.get("bindings").is_none_or(Value::is_object),
+            "expected bindings object in brc.json"
+        );
         let cfg: Self = serde_json::from_value(raw).context("invalid policy in brc.json")?;
         ensure!(cfg.version == 1, "unsupported brc.json version");
+        cfg.bindings.validate()?;
         for (name, budget) in &cfg.profiles {
             ensure!(
                 (16..=HERO.triangles).contains(&budget.triangles),
@@ -468,7 +544,7 @@ fn read_policy(path: &Path) -> Result<Vec<u8>> {
     read(path).context("read brc.json")
 }
 
-fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
+fn resolve_policy(job: &Job) -> Result<(Budget, Value, project::Groups)> {
     let path = Path::new("brc.json");
     let preset = job.target.as_deref().map(target_policy).transpose()?;
     let profile = preset
@@ -488,7 +564,11 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
         match path.symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 policy["source"] = json!("builtin");
-                return Ok((preset.map_or(STANDARD, |(_, budget)| budget), policy));
+                return Ok((
+                    preset.map_or(STANDARD, |(_, budget)| budget),
+                    policy,
+                    BTreeMap::new(),
+                ));
             }
             Err(e) => return Err(e).context("check brc.json"),
             Ok(_) => policy["source"] = json!("brc.json"),
@@ -501,9 +581,10 @@ fn resolve_policy(job: &Job) -> Result<(Budget, Value)> {
             "Check that brc.json is a readable policy file"
         }
     })?;
-    let limits = Policy::parse(&bytes)?.limits(profile, preset.map(|(_, ceiling)| ceiling))?;
+    let cfg = Policy::parse(&bytes)?;
+    let limits = cfg.limits(profile, preset.map(|(_, ceiling)| ceiling))?;
     policy["sha256"] = json!(hash(&bytes));
-    Ok((limits, policy))
+    Ok((limits, policy, cfg.groups))
 }
 
 impl Job {
@@ -538,10 +619,27 @@ fn policy(request: &Value) -> Result<Value> {
         job.op == "optimize" || request.get("preserve_structure").is_none(),
         "preserve_structure requires optimize"
     );
+    if job.groups {
+        for path in job.out.iter().chain(&job.against) {
+            project::grouped_path(path)?;
+        }
+    }
     if let Some(out) = &job.out {
         delivery::check(&job, out)?;
     }
     let directory = job.op == "optimize" && job.input.is_dir();
+    ensure!(
+        !job.groups || directory && job.combined.is_none() && !job.fast,
+        "groups requires scored optimize DIR without combined"
+    );
+    ensure!(
+        job.against.is_none() || job.groups && job.out.is_some(),
+        "against requires groups and out"
+    );
+    ensure!(
+        job.cache_dir.is_none() || directory && !job.fast,
+        "cache_dir requires scored optimize DIR"
+    );
     ensure!(
         !directory || !job.preserve_structure,
         "preserve_structure requires a single .glb file"
@@ -562,7 +660,7 @@ fn policy(request: &Value) -> Result<Value> {
     if directory && Path::new("brc.json").symlink_metadata().is_ok() {
         project::regular(Path::new("brc.json"))?;
     }
-    let (limits, policy) = resolve_policy(&job)?;
+    let (limits, policy, groups) = resolve_policy(&job)?;
     let estimate = job.op == "estimate";
     ensure!(
         !estimate || !request.as_object().unwrap().contains_key("fast"),
@@ -590,8 +688,9 @@ fn policy(request: &Value) -> Result<Value> {
             !job.fast || !job.multi_angle,
             "fast conflicts with multi_angle"
         );
-        let mut result = project::run(&job, limits, policy)?;
-        delivery::publish(&job, &mut result)?;
+        let previous = job.against.as_deref().map(delivery::previous).transpose()?;
+        let mut result = project::run(&job, limits, policy, &groups)?;
+        delivery::publish(&job, &mut result, previous)?;
         return Ok(result);
     }
     let mut result = job.fit(&job.input, limits)?;
@@ -603,7 +702,7 @@ fn policy(request: &Value) -> Result<Value> {
         }));
     }
     result["policy"] = policy;
-    delivery::publish(&job, &mut result)?;
+    delivery::publish(&job, &mut result, None)?;
     Ok(result)
 }
 pub(super) fn run(request: &Value) -> Result<Value> {

@@ -27,8 +27,14 @@ local function new(class, name, parent)
 	return node
 end
 
+local workspace = new("Folder", "Workspace")
 local scales, pivots, joints = {}, {}, {}
-rb.implementMethod("BasePart", "GetJoints", function(self) return joints[self:GetDebugId()] or {} end)
+local jointCalls = 0
+rb.implementMethod("BasePart", "GetJoints", function(self)
+	assert(self:IsDescendantOf(workspace), "GetJoints outside Workspace: " .. self:GetFullName())
+	jointCalls += 1
+	return joints[self:GetDebugId()] or {}
+end)
 rb.implementMethod("BasePart", "GetPivot", function(self) return self.CFrame * self.PivotOffset end)
 rb.implementMethod("Model", "GetScale", function(self) return scales[self:GetDebugId()] or 1 end)
 rb.implementMethod("Model", "GetPivot", function(self)
@@ -83,7 +89,6 @@ blocked("Conflicting rows", function()
 end)
 
 local storage = new("Folder", "ServerStorage")
-local workspace = new("Folder", "Workspace")
 local folder = new("Folder", "BRCSyncTemplates", storage)
 local function imported(hash)
 	local model = new("Model", "BRC_" .. hash, folder)
@@ -125,6 +130,41 @@ end
 
 blocked("Missing GLB", function() preview() end)
 local function first() return preview(nil, a, oak) end
+do
+	local holder = new("Folder", "Gameplay", storage)
+	local ref = new("ObjectValue", "Template", holder)
+	ref.Value = mesh
+	for _, class in {"Weld", "Motor6D", "WeldConstraint", "NoCollisionConstraint"} do
+		local joint = new(class, "External", holder)
+		joint.Part0 = mesh
+		blocked("Joint connected", first)
+		joint.Parent = workspace
+		joint.Part0 = tree
+		local pending = first()
+		joint.Part1 = mesh
+		blocked("Joint connected", function() apply(pending) end)
+		assert(history.began == 0 and not tree:FindFirstChild("BRCVisual") and joint.Part1 == mesh)
+		joint:Destroy()
+	end
+	holder:Destroy()
+end
+do
+	local fault = {}
+	function fault:TryBeginRecording()
+		self.joint = new("Weld", "DuringAdd", storage)
+		self.joint.Part1 = mesh
+		return "fixture"
+	end
+	function fault:FinishRecording(_, operation)
+		self.cancelled = operation == rb.Enum.FinishRecordingOperation.Cancel
+	end
+	blocked("Joint connected", function()
+		Sync.apply(first(), storage, workspace, {tree}, fault)
+	end)
+	assert(fault.cancelled and fault.joint.Part1 == mesh)
+	assert(not tree:FindFirstChild("BRCVisual") and not tree:GetAttribute("BRCAsset"))
+	fault.joint:Destroy()
+end
 do
 	local other = new("Part", "Other", workspace)
 	other.Anchored = true
@@ -186,9 +226,12 @@ history.fail = true
 blocked("commit fault", function() apply(first()) end)
 assert(tree:GetAttribute("BRCAsset") == nil and not tree:FindFirstChild("BRCVisual") and history.cancelled == 1)
 history.fail = false
+local gameplay = new("WeldConstraint", "Gameplay", tree)
+gameplay.Part0, gameplay.Part1 = tree, new("Part", "Handle", tree)
 local plan = first()
 assert(plan.changes == 1 and plan.rows[1].action == "ADD" and tree:GetAttribute("BRCAsset") == nil)
 assert(apply(plan) == 1)
+assert(jointCalls == 0, "ADD queried stored or detached parts")
 blocked("Preview again", function() apply(plan) end)
 assert(tree:GetAttribute("BRCAsset") == oak and tree.BRCVisual:GetScale() == 1.5)
 assert(tree.BRCVisual:GetPivot() == tree:GetPivot())
@@ -197,6 +240,14 @@ local visualMesh = tree.BRCVisual.Geometry.Trunk
 assert(visualMesh.Anchored and not visualMesh.CanQuery and not visualMesh.CanCollide and not visualMesh.CanTouch)
 assert((visualMesh.Size - Vector3.new(3, 9, 6)).Magnitude < 0.001)
 assert(apply(preview()) == 0 and history.committed == 1)
+assert(jointCalls == 2, "KEEP must query the live part on preview and apply")
+do
+	local joint = new("NoCollisionConstraint", "Disabled", storage)
+	joint.Enabled = false
+	joint.Part1 = visualMesh
+	blocked("Joint connected", function() preview() end)
+	joint:Destroy()
+end
 blocked("Cannot rebind", function() preview(nil, a, ash) end)
 local function unsafe(class)
 	local child = new(class, "Game", tree.BRCVisual)
@@ -320,7 +371,24 @@ for i = 1, 400 do
 	forest[i] = target
 	saved[i] = {pivot = target:GetPivot(), scale = target:GetScale(), collider = collider, script = scriptNode, game = trigger}
 end
-assert(apply(preview(forest), forest) == 400)
+-- Count service traversals separately from bounded subtree inspections.
+local scans = 0
+local counted = {
+	GetChildren = function() return storage:GetChildren() end,
+	GetDescendants = function()
+		scans += 1
+		return storage:GetDescendants()
+	end,
+}
+local function batch(hash, changes)
+	scans, jointCalls = 0, 0
+	local pending = Sync.preview(index(hash), counted, workspace, forest, "")
+	assert(scans == 1)
+	assert(Sync.apply(pending, counted, workspace, forest, history) == changes)
+	assert(scans == (if changes == 0 then 2 else 3))
+end
+batch(a, 400)
+assert(jointCalls == 0)
 for i, target in forest do saved[i].old = target.BRCVisual end
 local nextModel = imported(b)
 -- Recording startup can move a later replacement under a KEEP host or an unselected visual.
@@ -384,6 +452,15 @@ blocked("Gameplay reference", function() apply(preview(forest, b), forest) end)
 assert(history.cancelled == 4 and inserted.Value == forest[201].BRCVisual)
 for i, target in forest do assert(target.BRCVisual == saved[i].old) end
 inserted:Destroy()
+function history:TryBeginRecording()
+	inserted = new("WeldConstraint", "FreshJoint", storage)
+	inserted.Part0 = saved[201].old.Geometry.Trunk
+	return "fixture"
+end
+blocked("Joint connected", function() apply(preview(forest, b), forest) end)
+assert(history.cancelled == 5 and inserted.Part0 == forest[201].BRCVisual.Geometry.Trunk)
+for i, target in forest do assert(target.BRCVisual == saved[i].old) end
+inserted:Destroy()
 history.TryBeginRecording = begin
 history.fail = true
 -- Studio Cancel can detach originals that were reattached while the
@@ -399,8 +476,10 @@ blocked("commit fault", function() apply(preview(forest, b), forest) end)
 for i, target in forest do assert(target.BRCVisual == saved[i].old) end
 history.FinishRecording = finish
 history.fail = false
-assert(apply(preview(forest, b), forest) == 400)
-assert(apply(preview(forest, b), forest) == 0)
+batch(b, 400)
+assert(jointCalls == 1200, "REPLACE must also recheck each live mesh before removal")
+batch(b, 0)
+assert(jointCalls == 800)
 for i, target in forest do
 	local original = saved[i]
 	assert(target.PrimaryPart == original.collider and target.Collider.CanCollide == (i % 2 == 0))
@@ -488,8 +567,15 @@ click("3", "Stop the playtest")
 assert(tree.BRCVisual:GetAttribute("BRCSyncDigest") == a)
 editing = true
 click("2", "REPLACE")
+local external = new("Motor6D", "LateEdit", storage)
+external.Part0 = nextModel.Geometry.Trunk
+click("3", "Joint connected")
+assert(not buttons["3"].Active and tree.BRCVisual:GetAttribute("BRCSyncDigest") == a)
+external:Destroy()
+click("2", "REPLACE")
 click("3", "Placements updated locally · 1")
 click("2", "0 changes")
 assert(not buttons["3"].Active and tree.BRCVisual:GetAttribute("BRCSyncDigest") == b)
+assert(gameplay.Parent == tree and gameplay.Part0 == tree and gameplay.Part1 == tree.Handle)
 plugin.Unloading:fire()
 print("Offline plugin fixture passed: file, paging, invalidation, Edit guard, apply, repeat")
