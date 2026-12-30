@@ -189,6 +189,16 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid controller cursor"):
                 summarize(raw, raw["spec"])
 
+    def test_route_stability_includes_settling_frames(self):
+        raw = fixture("Auto")
+        route = [f for f in raw["frames"] if f[0] == "route"]
+        self.assertEqual(summarize(raw, raw["spec"])["route_stable_medium"], 1)
+        route[0][13] = 1
+        route[0][2] = 300
+        summary = summarize(raw, raw["spec"])
+        self.assertEqual(summary["route_stable_medium"], 0)
+        self.assertEqual(summary["route_p100_ms"], 70)
+
     def test_auto_drain(self):
         raw = fixture("Auto")
         raw["adaptiveTier"] = "High"

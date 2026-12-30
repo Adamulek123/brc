@@ -310,7 +310,8 @@ def summarize(raw, spec, graphics="Level10"):
     if "swap" in events:
         result["swap_ms"] = 1000 * (events["after"] - events["swap"])
     if "adaptive" in events:
-        route = groups["route"]
+        # Stability covers the full route, including the five frames omitted from timings.
+        route = (f for f in raw["frames"] if f[0] == "route")
         result["route_stable_medium"] = int(
             all(f[12] == "Medium" and f[13] > spec["count"] for f in route)
         )
