@@ -1,12 +1,12 @@
 # Install BRC
 
-Choose **v0.2.1-alpha** from [GitHub Releases](https://github.com/Adamulek123/brc/releases). If a download is unavailable, [build from source](#install-from-source).
+Download [BRC v0.2.2-alpha](https://github.com/Adamulek123/brc/releases/tag/v0.2.2-alpha). If a download is unavailable, [build from source](#install-from-source).
 
 The kits are unsigned. Run only installers you trust, as a regular user. Static GLBs need only the kit. For trusted `.blend` files, install Blender 4.5 too. Review the [known limitations](release-readiness.md).
 
 ## Windows x64
 
-Download **brc-setup.ps1** from the prerelease. It includes the entire kit and works offline. Run it from its folder in Windows PowerShell 5.1 or PowerShell 7. If scripts are blocked, use the [portable ZIP](#portable-install-on-restricted-windows-machines).
+Download [brc-setup.ps1](https://github.com/Adamulek123/brc/releases/download/v0.2.2-alpha/brc-setup.ps1). It includes the entire kit and works offline. Run it from its folder in Windows PowerShell 5.1 or PowerShell 7. If scripts are blocked, use the [portable ZIP](#portable-install-on-restricted-windows-machines).
 
 ```powershell
 .\brc-setup.ps1
@@ -15,7 +15,7 @@ Download **brc-setup.ps1** from the prerelease. It includes the entire kit and w
 Alternatively, this command downloads and runs the installer immediately.
 
 ```powershell
-irm https://github.com/Adamulek123/brc/releases/download/v0.2.1-alpha/get.ps1 | iex
+irm https://github.com/Adamulek123/brc/releases/download/v0.2.2-alpha/get.ps1 | iex
 ```
 
 Both installers add `brc` to your user PATH and the current PowerShell session.
@@ -25,7 +25,7 @@ Both installers add `brc` to your user PATH and the current PowerShell session.
 Use `curl` and standard Ubuntu tools including GNU tar, gzip, diff and sha256sum. The first line downloads and runs the installer. Add the second line to your shell profile for future sessions.
 
 ```sh
-curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.2.1-alpha/get.sh | sh
+curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.2.2-alpha/get.sh | sh
 export PATH="$HOME/.brc/bin:$PATH"
 ```
 
@@ -33,7 +33,7 @@ For portable use, verify the archive with `sha256sum`, extract it into a new fol
 
 ## Check the installation
 
-Run `brc doctor --json` from your asset project. Expect `result.version` to match the installed kit (`0.2.1` for the published download above) and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
+Run `brc doctor --json` from your asset project. Expect `result.version` to be `0.2.2` for this release and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
 
 For an [MCP host](agents.md), use the absolute native executable path the installer prints. That path stays on the same version across upgrades.
 
@@ -41,12 +41,12 @@ For an [MCP host](agents.md), use the absolute native executable path the instal
 
 Before updating a script, check the [changelog](../CHANGELOG.md). After installation, update any [MCP host](agents.md) that should use the new native executable and restart its BRC process.
 
-For an offline install with the smaller scripts, keep both files from the same kit together.
+For an offline install with the smaller scripts, keep both files from the same kit together. Compare their SHA-256 hashes with a trusted copy of [SHA256SUMS](https://github.com/Adamulek123/brc/releases/download/v0.2.2-alpha/SHA256SUMS).
 
 | Platform | Files | Run in that folder |
 | --- | --- | --- |
-| Windows x64 | `get.ps1` and `brc-0.2.1-windows-x86_64.zip` | `.\get.ps1` in Windows PowerShell 5.1 or PowerShell 7 |
-| Linux x64 | `get.sh` and `brc-0.2.1-linux-x86_64.tar.gz` | `sh get.sh` |
+| Windows x64 | `get.ps1` and `brc-0.2.2-windows-x86_64.zip` | `.\get.ps1` in Windows PowerShell 5.1 or PowerShell 7 |
+| Linux x64 | `get.sh` and `brc-0.2.2-linux-x86_64.tar.gz` | `sh get.sh` |
 
 Each installer checks the archive against its built-in SHA-256, tests the executable and activates it under `~/.brc/bin`. The checksum detects a mismatched archive. It cannot authenticate the installer itself.
 
@@ -93,7 +93,7 @@ Use the same executable for [verification and preview](quickstart.md). Neither n
 
 ## Build local Studio plugins
 
-The **0.2.2** Windows and Linux kits include two optional Rojo projects, [Pivots](../studio/Pivots/default.project.json) and [Sync](../studio/Sync/default.project.json). The published 0.2.1 download predates these tools. BRC never installs a plugin or opens Studio during setup. Have Rojo 7.6.1 on PATH before going offline. Sync also needs Python 3.11+ with its standard library for [index preparation](../studio/Sync/prepare.py). Neither project needs a running Rojo server.
+The **0.2.2** Windows and Linux kits include two optional Rojo projects, [Pivots](../studio/Pivots/default.project.json) and [Sync](../studio/Sync/default.project.json). BRC never installs a plugin or opens Studio during setup. Have Rojo 7.6.1 on PATH before going offline. Sync also needs Python 3.11+ with its standard library for [index preparation](../studio/Sync/prepare.py). Neither project needs a running Rojo server.
 
 Work in a writable folder outside the kit. Replace the placeholder with the folder containing the **native executable** and `studio`. For a managed installation, use the parent of the executable path printed during installation. The launcher in `bin` is separate. Pick a fresh output folder to keep the installed files intact.
 
