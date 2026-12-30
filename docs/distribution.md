@@ -86,7 +86,7 @@ $brc = (Get-Item -LiteralPath .\brc-portable\brc.exe).FullName
 In the same PowerShell window, use `Set-Location` to switch to your **asset project** so BRC reads its `brc.json`. Replace `prop.glb` with your model. Quote the model path if it contains spaces.
 
 ```powershell
-& $brc optimize prop.glb --target roblox-mobile --json
+& $brc optimize prop.glb --target roblox-mobile --format auto --json
 ```
 
 Use the same executable for [verification and preview](quickstart.md). Neither needs a PowerShell script or a PATH change.
