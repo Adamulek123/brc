@@ -236,8 +236,23 @@ def check_link(root, doc, url):
         }, (doc, url)
 
 
+def check_studio_evidence(kit):
+    limits = (kit / "docs/release-readiness.md").read_text(encoding="utf-8")
+    studio = limits.split("## Studio import and local plugins\n", 1)[1].split("## Candidate checks", 1)[0]
+    for evidence in (
+        "9,701 placements", "4,100 findings", "no partial list",
+        "32 selected door placements", "Native Undo restored", "Redo reapplied",
+        "clipboard transfer remain unverified",
+        "Native import of quality tiers remains experimental and unverified",
+        "14 swaps", "EditableMesh", "EditableImage", "zero measured pivot drift",
+        "unlit source base color", "fully opaque alpha", "device performance",
+    ):
+        assert evidence in studio, evidence
+
+
 def check_kit(kit):
     check_studio_files(kit)
+    check_studio_evidence(kit)
     legal = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
     licenses = [
         p.relative_to(ROOT) for p in (ROOT / "notices").rglob("*") if p.is_file()
@@ -369,6 +384,7 @@ def check_notes(body):
             continue
         assert url.startswith(prefix), url
         check_link(ROOT, ROOT / "README.md", url.removeprefix(prefix))
+    body = " ".join(body.split())
     for required in (
         "unsigned alpha", "brc doctor --json", "result.selected.glb_sha256",
         "brc compare", "brc audit", "examples/showcase/README.md",
@@ -376,6 +392,11 @@ def check_notes(body):
         "docs/distribution.md#install-a-prebuilt-plugin", "Plugins Folder",
         "restart Studio", "no Python or Rojo", "existing templates", "brc sync",
         "Upload to Roblox", "all three hollow vessels", "all six amber and jade",
+        "docs/release-readiness.md#studio-import-and-local-plugins",
+        "installed toolbar, file picker and clipboard transfer",
+        "docs/release-readiness.md#local-quality-tier-checks",
+        "Native import of quality tiers remains experimental and unverified",
+        "clock dials stayed black", "faceting, a seam and color bleed",
         "did not establish an adaptive memory or FPS advantage",
     ):
         assert required in body, required

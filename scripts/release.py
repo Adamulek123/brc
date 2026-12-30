@@ -120,7 +120,10 @@ restart Studio. Installation is manual and needs no Python or Rojo.
   `brc sync Import1/handoff.json --out Review1 --json` after verifying the delivery.
 - `BRCPivots.rbxmx` restores pivots on compatible existing imports. It cannot merge split mesh references.
 
-Work in a disposable local copy. Studio's 3D Importer can create cloud assets
+The [Studio Edit tests]({source}/docs/release-readiness.md#studio-import-and-local-plugins)
+covered Audit cancellation and Sync Undo and Redo through modules. Check the
+installed toolbar, file picker and clipboard transfer in a disposable copy.
+Studio's 3D Importer can create cloud assets
 even with **Upload to Roblox** unchecked. In one door import, Studio centered
 both hinge pivots and assigned distinct mesh IDs to linked handles.
 
@@ -132,7 +135,11 @@ failed all six amber and jade view checks and lost the transparent backing.
 BRC does not automatically substitute native Glass.
 
 For repeated props, start with optimized native meshes and Automatic render
-fidelity. The [Studio benchmark]({source}/docs/studio-residency.md#december-30-studio-results)
+fidelity. Native import of quality tiers remains experimental and unverified.
+The [local textured Play test]({source}/docs/release-readiness.md#local-quality-tier-checks)
+checked UVs and base color. The clock dials stayed black and Low showed faceting,
+a seam and color bleed. Check pivots and materials at every tier under your own lighting.
+The [Studio benchmark]({source}/docs/studio-residency.md#december-30-studio-results)
 did not establish an adaptive memory or FPS advantage. Phone performance remains unverified."""
 
 
