@@ -117,6 +117,25 @@ fn bucket(v: &Value) -> Result<u64> {
     Ok(n)
 }
 
+// Count decimal labels after this ordinal in Studio's string order, one digit
+// length at a time. For "12", the ranges start at 2, 13, 120, 1200, ...
+fn later_objects(ordinal: &str, objects: u64) -> u64 {
+    let mut digits = ordinal.bytes();
+    let (mut prefix, mut end, mut later) = (0, 1, 0);
+    while end <= objects {
+        end *= 10;
+        prefix *= 10;
+        let first = if let Some(digit) = digits.next() {
+            prefix += u64::from(digit - b'0');
+            prefix + 1
+        } else {
+            prefix
+        };
+        later += end.min(objects + 1).saturating_sub(first);
+    }
+    later
+}
+
 fn groups(v: &Value, mesh: bool) -> Result<&[Value]> {
     fields(
         v,
@@ -206,20 +225,40 @@ fn groups(v: &Value, mesh: bool) -> Result<&[Value]> {
         "inconsistent audit totals"
     );
     if omitted != 0 {
-        let (p, r, _) = last.context("missing visible audit groups")?;
+        let (p, r, std::cmp::Reverse(id)) = last.context("missing visible audit groups")?;
         let hidden = total - placed;
         let repeats = repeats - repeated;
+        let repeated_placements = hidden - (omitted - repeats);
         // Studio keeps the highest-ranked groups. Each omitted singleton contributes
         // one placement, and no omitted repeat can exceed the last visible group.
         ensure!(
-            hidden - (omitted - repeats) <= repeats.saturating_mul(p),
+            repeated_placements <= repeats.saturating_mul(p),
             "omitted audit groups exceed placement limit"
         );
-        // The last visible reference count bounds the total only if all placements tie.
-        ensure!(
-            hidden < omitted.saturating_mul(p) || refs - referenced <= omitted.saturating_mul(r),
-            "omitted audit groups exceed reference limit"
-        );
+        // Count unavoidable ties on both fields. If all placement counts tie,
+        // each reference above the (r - 1) ceiling forces another tie.
+        let ties = if hidden == omitted.saturating_mul(p) {
+            let hidden_refs = refs - referenced;
+            ensure!(
+                hidden_refs <= omitted.saturating_mul(r),
+                "omitted audit groups exceed reference limit"
+            );
+            hidden_refs.saturating_sub(omitted.saturating_mul(r - 1))
+        } else if p == r {
+            // A repeat reaching p placements cannot use fewer than p references.
+            repeated_placements.saturating_sub(repeats.saturating_mul(p - 1))
+        } else {
+            // A lower-placement group can absorb any surplus references.
+            0
+        };
+        if let Some(ordinal) = id.strip_prefix("object:") {
+            // Numeric asset IDs sort before every object. Visible IDs cannot be reused.
+            let used = seen.iter().filter(|&&other| other > id).count() as u64;
+            ensure!(
+                ties + used <= later_objects(ordinal, objects),
+                "omitted audit groups exceed available object IDs"
+            );
+        }
     }
     Ok(rows)
 }

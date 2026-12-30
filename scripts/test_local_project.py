@@ -41,14 +41,15 @@ def audit_groups(run, path):
     triple = dict(other, placements=3, references=3)
     extra = dict(other, references=3)
 
-    def inventory(*rows, omitted=0, placements=0, references=0, repeated=0):
-        return dict(raw["mesh"], groups=rows, ids=len(rows) + omitted, omitted=omitted,
+    def inventory(*rows, objects=0, omitted=0, placements=0, references=0, repeated=0):
+        return dict(raw["mesh"], groups=rows, ids=len(rows) + omitted - objects,
+                    objects=objects, omitted=omitted,
                     placements=placements + sum(r["placements"] for r in rows),
                     references=references + sum(r["references"] for r in rows),
                     repeated=repeated + len(rows))
 
     def check(mesh, code, texture=None):
-        save(path, dict(raw, visited=12, parts=8, mesh=mesh, texture=texture or raw["texture"]))
+        save(path, dict(raw, visited=30, parts=14, mesh=mesh, texture=texture or raw["texture"]))
         run("audit", path.name, code=code)
 
     for first, second in ((triple, pair), (extra, pair), (pair, other)):
@@ -69,13 +70,28 @@ def audit_groups(run, path):
     huge = str(1 << 64)
     check(inventory(dict(pair, id=huge)), 0)
     for ordinal, code in (("1", 0), ("2", 2), (huge, 2)):
-        mesh = dict(inventory(dict(pair, id="object:" + ordinal)), ids=0, objects=1)
+        mesh = inventory(dict(pair, id="object:" + ordinal), objects=1)
         check(mesh, code)
         save(path, dict(schema="brc.studio-handoff.v1", reports=[dict(raw, mesh=mesh)], placements=[]))
         run("audit", path.name, code=code)
     # Ordinals count all objects before Studio sorts and truncates the inventory.
-    check(dict(inventory(dict(pair, id="object:2"), omitted=1, placements=1, references=1),
-               ids=0, objects=2), 0)
+    last = dict(pair, id="object:2")
+    check(inventory(last, objects=2, omitted=1, placements=1, references=1), 0)
+
+    # A hidden pair tied on both counts needs an unused ID after the visible row.
+    first = dict(pair, id="object:1")
+    tied = dict(omitted=1, placements=2, references=2, repeated=1)
+    check(inventory(first, objects=1, **tied), 2)  # numeric IDs sort first
+    check(raw["mesh"], 2, inventory(first, objects=1, **tied))
+    check(inventory(first, objects=2, **tied), 0)
+    check(inventory(last, objects=2, **tied), 2)
+    check(inventory(dict(first, references=3), objects=1, **tied), 0)
+    check(inventory(dict(triple, id="object:2"), first, objects=2, **tied), 2)
+    check(inventory(last, objects=2, omitted=2, placements=3, references=3, repeated=1), 2)
+    # Of nine omitted objects, eight are singletons. "10" sorts before "9".
+    for ordinal, code in (("9", 2), ("10", 0)):
+        row = dict(pair, id="object:" + ordinal)
+        check(inventory(row, objects=10, omitted=9, placements=10, references=10, repeated=1), code)
 
 
 def audit(run, work, policy, source):
