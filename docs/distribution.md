@@ -93,7 +93,24 @@ Use the same executable for [verification and preview](quickstart.md). Neither n
 
 ## Build local Studio plugins
 
-The **0.2.2** Windows and Linux kits include two optional Rojo projects, [Pivots](../studio/Pivots/default.project.json) and [Sync](../studio/Sync/default.project.json). BRC never installs a plugin or opens Studio during setup. Have Rojo 7.6.1 on PATH before going offline. Sync also needs Python 3.11+ with its standard library for [index preparation](../studio/Sync/prepare.py). Neither project needs a running Rojo server.
+### Install a prebuilt plugin
+
+New Windows and Linux kits carry local Studio plugins in `plugins/` beside the native executable. For a managed install, open the executable's folder printed by setup. The launcher lives separately in `bin/`. The published 0.2.2 archives have [source projects only](#build-from-a-source-project).
+
+1. Check the [archive digest](#offline-installs-and-updates) and use a fresh extraction. Plugins run code in the editor. Only use files from a trusted kit.
+2. Pick the `.rbxmx` files you need below. From Linux, transfer those files to the Studio machine. You can compare SHA-256 before and after transfer with `sha256sum` and PowerShell's `Get-FileHash`.
+3. Open Studio's **Plugins Folder**, close Studio, copy the files there and restart Studio. Check the toolbar in Edit mode in a disposable local place copy. Keep plugins outside the place. No Python, Rojo, server or upload is needed to install them.
+4. To update, close Studio and replace the old copies. To uninstall, remove them while Studio is closed. BRC setup, updates and rollback leave Studio and its plugins alone.
+
+- **BRCAudit.rbxmx** is included in builds with the Audit project. Start with **BRC Audit → Audit** for a [local asset review](studio-audit.md).
+- **BRCPivots.rbxmx** needs an existing compatible import and the original [structured GLB](glb-structure.md#restore-imported-studio-pivots). Verify the file and digest first. Select the outer Model, choose **Preview pivots** and pick that file. Match the printed SHA-256, inspect Output, then choose **Apply pivots**. Preview again and check Undo. This changes nested Model pivots only. It cannot merge split mesh references.
+- **BRCSync.rbxmx** needs existing templates and a [verified delivery](project.md#deliver-a-folder-for-studio). With native Sync support, run `brc sync Import1/handoff.json --out Review1 --json` in the asset project, then use `Review1/sync.json`. Follow the [index and placement checks](../studio/Sync/README.md#prepare-a-local-index). Missing templates block the operation.
+
+Skip Studio's 3D Importer for these workflows. It can create cloud assets even with **Upload to Roblox** unchecked. The kit also includes the [wind sign example](wind-sign.md) and standalone client profilers under `review/`. Managed capture scripts and developer test fixtures require the source checkout.
+
+### Build from a source project
+
+For the published 0.2.2 kits or to rebuild [Pivots](../studio/Pivots/default.project.json) and [Sync](../studio/Sync/default.project.json), have Rojo 7.6.1 on PATH before going offline. Older kits without `brc sync` use Python 3.11+ for [index preparation](../studio/Sync/prepare.py).
 
 Work in a writable folder outside the kit. Replace the placeholder with the folder containing the **native executable** and `studio`. For a managed installation, use the parent of the executable path printed during installation. The launcher in `bin` is separate. Pick a fresh output folder to keep the installed files intact.
 
@@ -115,12 +132,9 @@ mkdir BRCPlugins &&
   rojo build "$kit/studio/Sync" -o BRCPlugins/BRCSync.rbxmx
 ```
 
-Check each build's exit status. Transfer only the desired successful `.rbxmx` files to the Studio machine. Open Studio's **Plugins Folder**, close Studio, copy the files there and restart Studio. Use Edit mode in a disposable local copy. To uninstall, close Studio and remove those files. Keep plugins outside the place.
+If `studio/Audit/default.project.json` is present, use the same command with `studio/Audit` and `BRCAudit.rbxmx`. Check each build's exit status. [Install](#install-a-prebuilt-plugin) only successful builds.
 
-- **BRC Pivots** needs an existing compatible import and the original [structured GLB](glb-structure.md#restore-imported-studio-pivots). Verify the file and digest first. Select the outer Model, choose **Preview pivots** and pick that file. Match the printed SHA-256, inspect Output, then choose **Apply pivots**. Preview again and check Undo. This changes nested Model pivots only. It cannot merge split mesh references.
-- **BRC Sync** needs existing templates and a [verified delivery](project.md#deliver-a-folder-for-studio). Follow [index preparation and placement checks](../studio/Sync/README.md#prepare-a-local-index). Missing templates block the operation. Neither plugin needs Studio's 3D Importer, which can create cloud assets even with **Upload to Roblox** unchecked.
-
-The kit also includes the [read-only asset audit](studio-audit.md), [wind sign example](wind-sign.md) and standalone client profilers under `review/`. Managed capture scripts and developer test fixtures require the source checkout.
+For a release check, compare each rebuilt file with the same name under `plugins/` using SHA-256. The packager reads the exact flat script layout from the allowlisted sources and emits Rojo 7.6.1 XML using the Python standard library. The [candidate checks](#verify-a-local-candidate) inspect the installed script tree and compare every embedded source with the checkout.
 
 ## Install from source
 

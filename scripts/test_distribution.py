@@ -5,16 +5,20 @@ import io
 import json
 import os
 import re
+import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import tomllib
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath
+from unittest.mock import patch
 
 from audit_snapshot import unexpected_artifact
-from package import ROOT, bootstrap, contents, kit_file, windows_contents
+from package import ROOT, VERSION, bootstrap, contents, kit_file, plugin_files, windows_contents
 from release import ARCHIVE, LINUX_ARCHIVE, TAG, linux_notes, notes, verify, verify_linux
 
 
@@ -39,13 +43,96 @@ def check_sources(work):
         rejected()
 
 
+def check_plugin(model, sources):
+    root = ET.fromstring(model)
+    assert root.tag == "roblox" and root.attrib == {"version": "4"}
+    script, = root
+    assert len(script) == len(sources)
+    items = [script, *script[1:]]
+    for i, (key, source) in enumerate(sources.items()):
+        item = items[i]
+        assert item.tag == "Item" and (not i or len(item) == 1)
+        assert item.attrib == {"class": "ModuleScript" if i else "Script", "referent": str(i)}
+        props = item[0]
+        assert props.tag == "Properties" and all(not len(p) for p in props)
+        expected = [("string", "Name", key)]
+        if not i:
+            expected.append(("token", "RunContext", "0"))
+        expected.append(("string", "Source", source))
+        assert [(p.tag, p.get("name"), p.text) for p in props] == expected, key
+
+
+def check_plugin_inputs(work):
+    studio = work / "studio"
+    for plugin in ("Pivots", "Sync", "Audit"):
+        folder = studio / plugin
+        folder.mkdir(parents=True)
+        for path in (ROOT / "studio" / plugin).glob("*"):
+            if path.suffix in (".luau", ".json"):
+                shutil.copyfile(path, folder / path.name)
+
+    def rejected():
+        try:
+            plugin_files(studio)
+        except ValueError:
+            return
+        raise AssertionError("Accepted invalid Studio project")
+
+    audit = studio / "Audit/default.project.json"
+    if audit.exists():
+        spec = audit.read_bytes()
+        audit.unlink()
+        rejected()
+        audit.write_bytes(spec)
+    else:
+        with patch("package.VERSION", "0.3.0"):
+            rejected()
+        audit.write_text("{}")
+        rejected()
+        audit.unlink()
+
+    project = studio / "Sync/default.project.json"
+    original = project.read_bytes()
+    for bad in (
+        original.replace(b"Sync.luau", b"../Audit/Audit.luau"),
+        original.replace(b"BRCSync", b"../BRCSync"),
+        original.replace(b"{", b'{"name":"BRCSync",', 1),
+        original.replace(b'"Sync":', b'"Other":{"$path":"Sync.luau"},"Sync":'),
+    ):
+        project.write_bytes(bad)
+        rejected()
+    project.write_bytes(original)
+    module = studio / "Sync/Sync.luau"
+    for bad in (b"", b"  ", b"--\0", b"\xff"):
+        module.write_bytes(bad)
+        rejected()
+    text = '-- <&> ]]> "π"\nreturn {}\n'
+    module.write_bytes(text.replace("\n", "\r\n").encode())
+    plugins = plugin_files(studio)
+    assert plugins == plugin_files(studio)
+    check_plugin(plugins["plugins/BRCSync.rbxmx"], {
+        "BRCSync": (studio / "Sync/Plugin.server.luau").read_text(encoding="utf-8"),
+        "Sync": text,
+    })
+    if os.name != "nt":
+        (studio / "Sync").rename(work / "linked")
+        (studio / "Sync").symlink_to(work / "linked", target_is_directory=True)
+        rejected()
+
+
 def check_studio_files(kit):
     # Check the kit independently of the packager's allowlist and of Rojo.
     expected = {
         "Audit/Audit.luau", "Audit/report.schema.json", "Motion/WindSign.luau",
         "Sync/prepare.py", "Sync/README.md",
     }
-    for plugin, modules in (("Sync", ("Sync",)), ("Pivots", ("Hierarchy", "Pivots"))):
+    plugins = {"Sync": ("Sync",), "Pivots": ("Hierarchy", "Pivots")}
+    if VERSION != "0.2.2" or (ROOT / "studio/Audit/default.project.json").exists():
+        plugins["Audit"] = ("Audit", "Findings", "Shadows")
+    assert {p.name for p in (kit / "plugins").iterdir()} == {
+        f"BRC{plugin}.rbxmx" for plugin in plugins
+    }
+    for plugin, modules in plugins.items():
         project = f"{plugin}/default.project.json"
         tree = {"$path": "Plugin.server.luau"}
         for module in modules:
@@ -55,6 +142,14 @@ def check_studio_files(kit):
         assert json.loads((kit / "studio" / project).read_bytes()) == {
             "name": f"BRC{plugin}", "tree": tree,
         }
+        name = f"BRC{plugin}"
+        folder = kit / "studio" / plugin
+        sources = {name: (folder / "Plugin.server.luau").read_text(encoding="utf-8")}
+        for module in modules:
+            sources[module] = (folder / f"{module}.luau").read_text(encoding="utf-8")
+        path = kit / "plugins" / f"{name}.rbxmx"
+        assert path.resolve() == path and path.is_file()
+        check_plugin(path.read_bytes(), sources)
     studio = kit / "studio"
     actual = {p.relative_to(studio).as_posix() for p in studio.rglob("*") if p.is_file()}
     assert actual == expected, actual ^ expected
@@ -100,6 +195,19 @@ def check_sync_index(kit, work):
     assert header == "brc-sync-1" and len(rows) == len(entries) == 2
     assert {row[0]: row[1] for row in rows} == {key: item["sha256"] for key, item in entries.items()}
     assert all(len(row) == 9 and row[2] == 1 for row in rows)
+    caps = json.loads(run(exe, "--capabilities", "--json"))["result"]
+    sync = "sync" in caps["project"].get("local_cli", {})
+    assert sync or VERSION == "0.2.2"
+    if sync:
+        command = (exe, "sync", manifest, "--out", "Native", "--json")
+        run(*command, "--plan")
+        assert not (project / "Native").exists()
+        run(*command)
+        native, *items = json.loads((project / "Native/sync.json").read_bytes())
+        assert native == header and len(items) == len(rows)
+        for item, row in zip(sorted(items), sorted(rows)):
+            assert item[:3] == row[:3]
+            assert struct.pack("<6f", *item[3:]) == struct.pack("<6f", *row[3:])
     changed = (project / next(iter(entries.values()))["path"]).resolve()
     assert changed.is_relative_to(project) and changed.suffix == ".glb"
     with changed.open("ab") as file:
@@ -109,6 +217,12 @@ def check_sync_index(kit, work):
     )
     assert failed.returncode == 1 and b"digest mismatch" in failed.stderr, failed
     assert not (project / "Review2").exists()
+    if sync:
+        failed = subprocess.run(
+            [exe, "sync", manifest, "--out", "Bad", "--json"], cwd=project, timeout=90,
+            capture_output=True,
+        )
+        assert failed.returncode and not (project / "Bad").exists()
 
 
 def check_kit(kit):
@@ -235,17 +349,30 @@ def check_installer(work):
             install(accepted=True, path=Path(parent) / "new kit")
 
 
+def damaged_plugins(files):
+    # Pin a fresh digest and installer for each case to reach the member checks.
+    path = "plugins/BRCSync.rbxmx"
+    other = [(name, data) for name, data in files.items() if name != path]
+    data = files[path]
+    yield other
+    yield [*other, ("plugins/../BRCSync.rbxmx", data)]
+    yield [*other, (path, data.replace(b"BRCSync", b"BRCFake"))]
+    yield [*files.items(), ("plugins/brcsync.rbxmx", data)]
+
+
 def check_release(directory):
     kit = directory / ARCHIVE
     checksum = directory / (kit.name + ".sha256")
 
-    def build(machine=0x8664, extra=None):
+    files = windows_contents()
+
+    def build(machine=0x8664, extra=None, entries=None):
         # A non-executable PE header isolates the release architecture check.
         exe = b"MZ" + bytes(58) + (64).to_bytes(4, "little")
         exe += b"PE\0\0" + machine.to_bytes(2, "little")
         with zipfile.ZipFile(kit, "w") as archive:
             archive.writestr("brc.exe", exe)
-            for name, data in windows_contents().items():
+            for name, data in files.items() if entries is None else entries:
                 archive.writestr(name, data)
             if extra:
                 archive.writestr(extra, b"private")
@@ -294,6 +421,14 @@ def check_release(directory):
     rejected()
     build(extra="runs/private.png")
     rejected()
+    for entries in damaged_plugins(files):
+        build(entries=entries)
+        rejected()
+    link = zipfile.ZipInfo("plugins/BRCPivots.rbxmx")
+    link.create_system = 3
+    link.external_attr = 0o120777 << 16
+    build(entries=[(link if name == link.filename else name, data) for name, data in files.items()])
+    rejected()
     kit.unlink()
     checksum.unlink()
     rejected()
@@ -341,6 +476,9 @@ def check_linux_release(directory, exe):
     rejected()
     exe.write_bytes(binary)
     for entries in (files[1:], [*files, files[0]], [*files, ("private", b"x")]):
+        build(entries)
+        rejected()
+    for entries in damaged_plugins(dict(files)):
         build(entries)
         rejected()
     build(files, mode=0o644)
@@ -401,6 +539,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         check_sync_index(installed, Path(temp))
         check_sources(Path(temp))
+        check_plugin_inputs(Path(temp))
         check_installer(Path(temp))
         if len(sys.argv) > 2:
             check_updates(Path(temp), Path(sys.argv[2]).resolve(strict=True), installed)

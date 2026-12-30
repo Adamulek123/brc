@@ -6,11 +6,25 @@ Refresh repeated static props in a **local place copy** using existing Studio Mo
 
 ## Install locally
 
-Follow the [offline build and installation steps](../../docs/distribution.md#build-local-studio-plugins) for `BRCSync.rbxmx`. From a checkout, run `rojo build studio/Sync -o BRCSync.rbxmx` at the repository root. Use **BRC Sync → Sync** in Edit mode. Removing the plugin leaves existing visuals in the place.
+Follow the [offline installation steps](../../docs/distribution.md#build-local-studio-plugins) for `plugins/BRCSync.rbxmx`. From a checkout, you can also run `rojo build studio/Sync -o BRCSync.rbxmx` at the repository root. Use **BRC Sync → Sync** in Edit mode. Removing the plugin leaves existing visuals in the place.
 
 ## Prepare a local index
 
-Use Python 3.11+ and the native executable from the same 0.2.2 kit. In the asset project, put trusted static GLBs in `Props`. Keep your project limits. Use fresh output names and run one command at a time. Stop on any nonzero exit. Require `result.status` of `ready` from the folder build and review its advisories before continuing.
+In the asset project, put trusted static GLBs in `Props`. Keep your project limits. Use fresh output names and run one command at a time. Stop on any nonzero exit. Require `result.status` of `ready` from the folder build and review its advisories before continuing.
+
+Use the native command when `brc --capabilities --json` lists `result.project.local_cli.sync`. This workflow needs neither Python nor Rojo.
+
+```sh
+brc optimize Props --format auto --out Import1 --json
+brc handoff Import1/handoff.json --json
+brc sync Import1/handoff.json --out Review1 --json
+```
+
+Keep the same working directory throughout. Use project-relative paths and a new output directory outside `runs` and `.git`. Add `--plan` to the Sync command to check without writing. Take `Review1/sync.json` to the Studio machine. Each row after the `brc-sync-1` header starts with the asset ID and the template digest.
+
+### Older kits
+
+For kits without `brc sync`, including the published 0.2.2 archives, use Python 3.11+ and the native executable from the same kit.
 
 In PowerShell, set `$kit` to the absolute folder containing `brc.exe` and `studio`.
 
@@ -32,11 +46,13 @@ Keep the same working directory throughout. Use `handoff.json` even with compact
 
 The helper checks the exact ID-to-`{path, sha256}` map, rejects duplicate keys, checks GLB hashes and calls BRC for mesh counts and bounds. It writes only **Review1/sync.json** in a new directory. Paths in the handoff must be project-relative files beside the manifest. Each ID comes from the source path. Keep the same input root across builds. Multiple IDs can reference one GLB. Module rows are reported and skipped. No module is loaded or executed.
 
-By default one GLB meter corresponds to one stud. If the existing templates use another known conversion, set `--studs-per-meter FACTOR` consistently across revisions. Check the original units before choosing a factor. Never tune it to bypass a rejection.
+### Template units
+
+For both commands, one GLB meter corresponds to one stud by default. If the existing templates use another known conversion, set `--studs-per-meter FACTOR` consistently across revisions. Check the original units before choosing a factor. Never tune it to bypass a rejection.
 
 ## Associate templates and placements
 
-1. In **ServerStorage**, create a single Folder named `BRCSyncTemplates`. Use a clean copy of each already present, trusted Model that corresponds to a verified GLB. Name it exactly `BRC_` followed by the full lowercase SHA-256 printed by preparation. Include one Model per unique GLB and nothing else. The helper verifies disk bytes. You must establish which existing Model came from those bytes. Never rename an old mesh to claim a new revision.
+1. In **ServerStorage**, create a single Folder named `BRCSyncTemplates`. Use a clean copy of each already present, trusted Model that corresponds to a verified GLB. Name it exactly `BRC_` followed by the full lowercase SHA-256 from the index. Include one Model per unique GLB and nothing else. Preparation verifies disk bytes. You must establish which existing Model came from those bytes. Never rename an old mesh to claim a new revision.
 2. Templates must have native Model scale 1, the GLB scene origin as pivot, matching axes, no PrimaryPart and the verified number of MeshParts. Only Models, Folders, MeshParts and SurfaceAppearances under MeshParts are supported. Keep the template tree archivable, free of tags, attributes, joints and executable content. Sync compares each end of the pivot-relative part bounds within 1% of the axis span or 0.02 studs, whichever is larger. Rotated or padded part boxes can fail conservatively. Symmetry and equal bounds can hide orientation or material errors. Inspect the result visually.
 3. Select static **Workspace** placements. Use anchored Parts with optional numeric `BRCScale` (default 1), or Models with an anchored gameplay PrimaryPart and native Model scale. Each pivot determines position and rotation. Use scales from 0.01 to 100. Keep collision shapes, tags, gameplay scripts and attributes on the host or its ordinary children. Avoid linked packages and the runtime quality controller's `BRCProp` tag.
 4. Open **sync.json** in the panel. For new placements enter one printed asset ID, such as `Oak_aabbccddeeff`, in the binding field. Apply will set the string attribute `BRCAsset` on each unbound host. For mixed selections set each host's `BRCAsset` first and leave the field blank. Repeated IDs on distinct placements are expected. Sync refuses to reassign an existing binding.

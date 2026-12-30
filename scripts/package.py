@@ -13,6 +13,7 @@ import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
+from xml.dom.minidom import Document
 
 from kit import BRIDGE_FILES, REPO
 
@@ -22,22 +23,85 @@ VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["pack
 ]
 TAG = f"v{VERSION}-alpha"
 
-# Both platforms ship source projects. Keep fixtures, captures and test places out.
+# Only flat Script projects with these exact ModuleScript children are supported.
+PLUGINS = {
+    "Pivots": ("Hierarchy", "Pivots"),
+    "Sync": ("Sync",),
+    "Audit": ("Audit", "Findings", "Shadows"),
+}
 STUDIO_FILES = (
-    "studio/Pivots/default.project.json",
-    "studio/Pivots/Plugin.server.luau",
-    "studio/Pivots/Hierarchy.luau",
-    "studio/Pivots/Pivots.luau",
-    "studio/Sync/default.project.json",
-    "studio/Sync/Plugin.server.luau",
-    "studio/Sync/Sync.luau",
     "studio/Sync/prepare.py",
     "studio/Sync/README.md",
-    "studio/Audit/Audit.luau",
     "studio/Audit/report.schema.json",
     "studio/Motion/WindSign.luau",
     "examples/wind-sign/generate.py",
 )
+
+
+def plugin_model(name, sources):
+    """Match Rojo 7.6.1's XML layout, including Legacy RunContext on the root."""
+    def element(parent, tag, attributes):
+        child = parent.appendChild(doc.createElement(tag))
+        for key, value in attributes.items():
+            child.setAttribute(key, value)
+        return child
+
+    with Document() as doc:
+        model = element(doc, "roblox", {"version": "4"})
+        root = element(model, "Item", {"class": "Script", "referent": "0"})
+        for index, (script, data) in enumerate(sources.items()):
+            source = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            if not source.strip() or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", source):
+                raise ValueError(f"Invalid XML source: {name}/{script}")
+            item = root
+            if index:
+                item = element(root, "Item", {"class": "ModuleScript", "referent": str(index)})
+            props = item.appendChild(doc.createElement("Properties"))
+            element(props, "string", {"name": "Name"}).appendChild(doc.createTextNode(script))
+            if not index:
+                element(props, "token", {"name": "RunContext"}).appendChild(doc.createTextNode("0"))
+            code = element(props, "string", {"name": "Source"})
+            node = doc.createTextNode if "]]>" in source else doc.createCDATASection
+            code.appendChild(node(source))
+        return model.toprettyxml(indent="  ", encoding="utf-8").rstrip()
+
+
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate key in Studio project")
+    return result
+
+
+def plugin_files(studio):
+    """Bundle the reviewed projects and build each plugin from those same bytes."""
+    files = {}
+    for plugin, modules in PLUGINS.items():
+        folder = studio / plugin
+        prefix = f"studio/{plugin}/"
+        name = f"BRC{plugin}"
+        paths = {name: "Plugin.server.luau", **{m: f"{m}.luau" for m in modules}}
+        project = "default.project.json"
+        entries = [project, *paths.values()]
+        # The 0.2.2 base has only the Audit library. Never accept a partial project.
+        if plugin == "Audit" and VERSION == "0.2.2" and not any(
+            os.path.lexists(folder / p) for p in entries if p != "Audit.luau"
+        ):
+            entries = ["Audit.luau"]
+        for path in entries:
+            file = folder / path
+            if file.resolve() != file:
+                raise ValueError(f"Linked Studio source: {file}")
+            files[prefix + path] = kit_file(prefix + path, file, {})
+        if project not in entries:
+            continue
+        tree = {"$path": paths[name], **{m: {"$path": paths[m]} for m in modules}}
+        spec = json.loads(files[prefix + project], object_pairs_hook=unique_keys)
+        if spec != {"name": name, "tree": tree}:
+            raise ValueError(f"Unexpected Studio project: {folder / project}")
+        sources = {key: files[prefix + path] for key, path in paths.items()}
+        files[f"plugins/{name}.rbxmx"] = plugin_model(name, sources)
+    return files
 
 
 def release_base(repo, tag):
@@ -167,7 +231,9 @@ def contents():
     for stem in ("pack-windows", "mobile-windows"):
         name = f"docs/measurements/{stem}.json"
         files[name] = ROOT / name
-    return {name: kit_file(name, path, files) for name, path in files.items()}
+    plugins = plugin_files(ROOT / "studio")
+    bundled = files | plugins
+    return {name: kit_file(name, path, bundled) for name, path in files.items()} | plugins
 
 
 def kit_file(name, path, files):
