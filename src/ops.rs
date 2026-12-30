@@ -109,8 +109,18 @@ pub(super) enum Tool {
         after_help = "Audit: brc handoff MANIFEST --verdicts-out REPORT.json --json\nRecover: brc handoff MANIFEST --search DIR --stage DEST --json\nExit 1 includes per-SKU verdicts. Inspect the result before retrying."
     )]
     Handoff(automation::handoff::Options),
-    /// Compare a reference PNG and a candidate PNG.
-    Compare { input: PathBuf, other: PathBuf },
+    /// Compare two PNGs, or two static GLBs in five CPU views with --out DIR.
+    Compare {
+        input: PathBuf,
+        other: PathBuf,
+        /// New directory for GLB report.json and standalone index.html.
+        #[arg(long, value_name = "DIR")]
+        #[serde(skip)]
+        out: Option<PathBuf>,
+        #[command(flatten)]
+        #[serde(skip)]
+        limits: scene::compare::Options,
+    },
     /// Diagnose a receipt, including measured fit failures. Does not retry or verify.
     Explain { input: PathBuf },
     /// Build a packed scene. Use --against OLD.json to check changes in a revision.
@@ -224,6 +234,23 @@ impl Tool {
                 freeze_static,
             } => automation::preview(&input, output, freeze_static),
             Self::Handoff(options) => options.run(),
+            Self::Compare {
+                ref input,
+                ref other,
+                ref out,
+                ref limits,
+            } => {
+                if let Some(dir) = out {
+                    return scene::compare::run(input, other, dir, limits);
+                }
+                ensure!(
+                    ![input, other]
+                        .iter()
+                        .any(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("glb"))),
+                    "GLB comparison requires two .glb files and --out DIR"
+                );
+                run(&serde_json::to_value(self)?)
+            }
             Self::Pack {
                 input,
                 plan,
