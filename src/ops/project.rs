@@ -1,4 +1,6 @@
 //! Independent assets for a directory, with a shared deployment budget.
+mod cache;
+
 use super::{Budget, Job, parse, read};
 use crate::{
     automation::glb,
@@ -25,6 +27,8 @@ pub(super) fn capabilities() -> Value {
     );
     json!({"models":["glb"],"manual_review":["blend"],"recursive":true,
         "format":format,
+        "cache_dir":{"path":"project-relative directory outside input, runs and out",
+            "requires":"scored optimize DIR","evidence":"retain runs","plan":"no lookups or writes"},
         "max_glb_bytes":256 << 20,"max_json_bytes":8 << 20,"max_external_images":256,"max_external_bytes":256 << 20,
         "max_models":MAX_MODELS,"max_entries":MAX_ENTRIES,"concurrent_fits":1,"max_rounds":2,
         "combined":{"default":"one resolved profile across all paths","file":"JSON",
@@ -304,6 +308,7 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
     let mut actual = None;
     let mut passed = None;
     let mut calls = 0;
+    let mut disk = cache::Cache::open(job, &policy, limits)?;
     for round in 0..2 {
         let mut cache: BTreeMap<(String, Budget), usize> = BTreeMap::new();
         for (i, (name, path)) in models.iter().enumerate() {
@@ -325,6 +330,9 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
                     row["duplicate_of"] = json!(first);
                 }
                 if let Some(&j) = cache.get(&(key.clone(), budget)) {
+                    if disk.is_some() {
+                        row["cache"] = json!("reused");
+                    }
                     row["reused_from"] = rows[j]["path"].clone();
                     row["fit"] = rows[j]["fit"].clone();
                     let fit = &mut row["fit"];
@@ -339,8 +347,14 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
                         *ms = Value::Null;
                     }
                 } else {
-                    calls += 1;
-                    row["fit"] = job.fit(path, budget)?;
+                    let mut build = || {
+                        calls += 1;
+                        job.fit(path, budget)
+                    };
+                    row["fit"] = match &mut disk {
+                        Some(disk) => disk.fit(&key, budget, &mut row, build)?,
+                        None => build()?,
+                    };
                     if job.plan {
                         mcp::summarize_plan(&mut row["fit"], false)?;
                         return Ok("planned");
@@ -366,6 +380,9 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             row["status"] = json!(status);
             if round > 0 {
                 row["initial"] = rows[i]["fit"]["selected"].take();
+                if disk.is_some() {
+                    row["initial_cache"] = rows[i]["cache"].take();
+                }
             }
             rows[i] = row;
         }
@@ -442,6 +459,9 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
         "ms":(!job.plan).then(|| start.elapsed().as_millis())});
     if exit != 0 {
         report["diagnosis"] = crate::diagnosis::blocked(&rows, actual, combined);
+    }
+    if let Some(disk) = disk {
+        report["cache"] = disk.summary();
     }
     report["assets"] = Value::Array(rows);
     Ok(report)

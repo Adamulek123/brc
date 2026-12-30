@@ -147,6 +147,10 @@ pub(super) enum Tool {
         #[arg(long, value_name = "DIR", conflicts_with = "fast")]
         #[serde(skip_serializing_if = "Option::is_none")]
         out: Option<PathBuf>,
+        /// Reuse verified folder fits in this project. Keep runs/ for evidence.
+        #[arg(long, value_name = "PATH", conflicts_with = "fast")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_dir: Option<PathBuf>,
         /// For a successful folder export, save the detailed result as report.json
         /// in --out and return a compact list of assets and review warnings.
         #[arg(long, requires = "out")]
@@ -365,6 +369,7 @@ struct Job {
     target: Option<String>,
     combined: Option<PathBuf>,
     out: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
     #[serde(default)]
     compact_reply: bool,
     format: Option<fit::Format>,
@@ -542,6 +547,10 @@ fn policy(request: &Value) -> Result<Value> {
         delivery::check(&job, out)?;
     }
     let directory = job.op == "optimize" && job.input.is_dir();
+    ensure!(
+        job.cache_dir.is_none() || directory && !job.fast,
+        "cache_dir requires scored optimize DIR"
+    );
     ensure!(
         !directory || !job.preserve_structure,
         "preserve_structure requires a single .glb file"
