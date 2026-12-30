@@ -114,6 +114,11 @@ impl History {
         let Some(dir) = &self.last else {
             return Ok(None);
         };
+        let marker = project::regular(&dir.join("complete"))?;
+        ensure!(
+            marker.is_file() && marker.len() == 0,
+            "invalid comparison base marker"
+        );
         let path = dir.join("revision.json");
         let receipt = read_json(&path)?;
         let manifest = dir.join("handoff.json");
@@ -140,7 +145,8 @@ impl History {
         let seal = dir.join("revision.sha256");
         // Pre-review v1 histories do not have a seal. They still need to pass
         // delivery, fit and index verification before the next build.
-        if receipt.get("proof_sha256").is_some()
+        if report.get("groups").is_some()
+            || receipt.get("proof_sha256").is_some()
             || receipt.get("review").is_some()
             || seal.try_exists()?
         {

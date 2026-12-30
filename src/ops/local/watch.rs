@@ -40,6 +40,9 @@ pub(crate) struct Watch {
     target: Option<String>,
     #[arg(long)]
     combined: Option<PathBuf>,
+    /// Apply independent brc.json limits for each child directory.
+    #[arg(long, conflicts_with = "combined")]
+    groups: bool,
     #[arg(long)]
     multi_angle: bool,
     /// Require one format for the entire folder (default auto).
@@ -150,11 +153,17 @@ impl Watch {
     // The full content check below decides whether an edit actually needs a build.
     fn stamp(&self) -> Result<Stamp> {
         let mut files = Stamp::new();
-        project::scan(&self.input, |path, meta| {
+        let visit = |path: &Path, meta: &fs::Metadata| {
             files.insert(path.to_owned(), (meta.len(), meta.modified()?));
             Ok(())
-        })?;
+        };
         let policy = Path::new("brc.json");
+        if self.groups {
+            let config = ops::Policy::parse(&ops::read_policy(policy)?)?;
+            project::scan_groups(&self.input, &config.groups, visit)?;
+        } else {
+            project::scan(&self.input, visit)?;
+        }
         for path in self.settings() {
             if path == policy
                 && path
@@ -181,6 +190,9 @@ impl Watch {
         }
         if let Some(path) = &self.combined {
             job["combined"] = json!(path);
+        }
+        if self.groups {
+            job["groups"] = json!(true);
         }
         if let Some(format) = self.format {
             job["format"] = json!(format);
@@ -254,7 +266,7 @@ impl Watch {
             hash(&serde_json::to_vec(&semantic)?)
         };
         let prior = history.previous(self.studs_per_meter)?;
-        let History { next, last, .. } = history;
+        let History { next, last, .. } = &history;
         if let Some((receipt, _)) = &prior
             && receipt["fingerprint"] == key
         {
@@ -290,6 +302,11 @@ impl Watch {
         job["plan"] = json!(false);
         job["out"] = json!(next);
         job["compact_reply"] = json!(true);
+        if self.groups
+            && let Some(previous) = last
+        {
+            job["against"] = json!(previous.join("handoff.json"));
+        }
         let build = ops::run(&job)?;
         if crate::quality_exit(&build) != 0 {
             return Ok(build);
@@ -311,16 +328,33 @@ impl Watch {
             .as_ref()
             .map(|p| sync::changes(&p.join("handoff.json"), &manifest))
             .transpose()?;
+        if self.groups {
+            ensure!(
+                report.get("manifest_changes") == changes.as_ref(),
+                "grouped delivery delta changed"
+            );
+        }
         let sync::Index { data, mut summary } = sync::prepare(&manifest, self.studs_per_meter)?;
         let mut review = None;
         if self.compare || self.audit.is_some() {
-            let result = review::run(&next, &report, prior.as_ref().map(|(_, r)| r), &data, hosts)?;
+            let result = review::run(next, &report, prior.as_ref().map(|(_, r)| r), &data, hosts)?;
             if result.exit != 0 {
                 return Ok(
                     json!({"status":"blocked","project_exit":result.exit,"revision":next,
                     "previous":last,"changes":changes,"review":result.summary,"report":path}),
                 );
             }
+            review = Some(result);
+        }
+        // A fit or comparison can take long enough for the previous evidence
+        // to be replaced. Confirm the same verified base before publishing.
+        if let Some((receipt, _)) = &prior {
+            let (verified, _) = history
+                .previous(self.studs_per_meter)?
+                .context("missing comparison base")?;
+            ensure!(*receipt == verified, "comparison base changed");
+        }
+        if let Some(result) = &review {
             if result.summary["comparisons"] != 0 {
                 ensure!(
                     data == sync::prepare(&manifest, self.studs_per_meter)?.data
@@ -328,8 +362,7 @@ impl Watch {
                     "delivery changed during review"
                 );
             }
-            review::verify_files(&next, &result.summary)?;
-            review = Some(result);
+            review::verify_files(next, &result.summary)?;
         }
         ensure!(
             report_sha == history::digest(&path, 8)?
@@ -382,6 +415,9 @@ impl Watch {
 
     pub(crate) fn run(self) -> Result<Value> {
         local(&self.input)?;
+        if self.groups {
+            project::grouped_path(&self.out)?;
+        }
         project::check_path(&self.input)?;
         ensure!(self.input.is_dir(), "watch requires a directory");
         let dest = destination(&self.out)?;
