@@ -62,6 +62,11 @@ def audit(run, work, policy, source):
     assert run("audit", "scan.json", "--input", "Props")["groups"][0]["id"] is None
     save(path, dict(export, placements=hosts + hosts))
     run("audit", "scan.json", code=2)
+    omitted = dict(raw["mesh"], ids=2, omitted=1)
+    for placements, repeated, code in ((3, 1, 0), (4, 2, 0), (4, 1, 2)):
+        mesh = dict(omitted, placements=placements, references=placements, repeated=repeated)
+        save(path, dict(raw, visited=5, parts=4, mesh=mesh))
+        run("audit", "scan.json", code=code)
     for change in ({"schema": "unknown"}, {"viewport": dict(status="skipped", triangles=0)},
                    {"mesh": dict(raw["mesh"], omitted=1)}, {"visited": 0}):
         save(path, dict(raw, **change))

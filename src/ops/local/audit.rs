@@ -191,8 +191,9 @@ fn groups(v: &Value, mesh: bool) -> Result<&[Value]> {
             && rows.len() as u64 - bound <= ids
             && (repeated..=repeated + omitted).contains(&repeats)
             && total >= placed + omitted + (repeats - repeated)
+            && (repeats > repeated || total == placed + omitted)
             && refs >= referenced + (total - placed)
-            && (omitted != 0 || (total == placed && refs == referenced)),
+            && (omitted != 0 || refs == referenced),
         "inconsistent audit totals"
     );
     Ok(rows)
