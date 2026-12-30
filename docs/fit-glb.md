@@ -27,17 +27,22 @@ For GLBs, `verify` reports the minimum, maximum and dimensions in meters along X
 
 ## Switch prop quality during play
 
-For ordinary props, keep the single GLB workflow above. For an in-game quality menu, run `brc variants Props --json` on a folder of up to 64 static GLBs, or pass one GLB or trusted saved `.blend`. Folder builds flag Blender files for individual review. Use `--plan` to check paths and budgets without building. It cannot certify material support.
+**Experimental, opt-in.** Keep the single native GLB workflow above for ordinary props. For an in-game quality menu, run `brc variants Props --json` on a folder of up to 64 static GLBs, or pass one GLB or trusted saved `.blend`. Folder builds flag Blender files for individual review. Use `--plan` to check paths and budgets without building. A valid plan has a null gate and cannot certify material support.
 
 Low, Medium and High default to `compact`, `tight` and `standard` (1,500, 3,000 and 6,000 triangles, 96, 512 and 1,280 KiB of decoded maps). If you have `brc.json`, its profiles govern all four limits per prop. Select alternatives with `--low NAME --medium NAME --high NAME`. Every cap must stay level or increase. BRC shares identical sources and reuses a verified model whenever it fits the next smaller budget.
 
-1. Open `result.directory`. Check `variants.json` for asset IDs, costs, visual warnings and missing tiers. Exit 1 means partial results. A failed tier can use a lower approved tier. Without one, the visual is absent. Check Low before shipping.
-2. Insert `BRCQuality.rbxmx` into ReplicatedStorage. Import the files in `Import/` as separate Models at the same scale with **Set Pivot to Scene Origin** enabled. Keep the filenames without `.glb` as Model names. Move the Models together under the BRCQuality ModuleScript. Keep only the templates there.
+1. Open `result.directory`. Check `variants.json` for asset IDs, costs, visual warnings and missing tiers. Exit 1 means partial results. Inspect each rejected tier's `diagnosis` and candidates or the asset's `error`. Only rows with a `model` enter the catalog. A failed tier can use a lower approved tier. Without one, the visual is absent. Check Low before shipping.
+2. Verify each distinct `Import/<model>.glb` with `brc verify PATH --sha256 DIGEST --json` using the tier's `sha256`. Insert `BRCQuality.rbxmx` into ReplicatedStorage. **Only with permission to create cloud assets**, import these GLBs as separate Models at the same scale with **Set Pivot to Scene Origin** enabled. Keep the filenames without `.glb` as Model names. Move the Models together under the BRCQuality ModuleScript. Keep only trusted, cloneable static templates there.
 3. Tag each anchored gameplay Part `BRCProp`, set a string attribute `BRCAsset` to its ID from the manifest, and optionally set `BRCGroup`, e.g. `Market`. Use a transparent Part with your own collision settings at the intended pivot. Duplicate this anchor to place copies. Only the client visuals change.
 4. Paste `QualityMenu.client.luau` into a LocalScript in StarterPlayerScripts for a working menu, or connect one controller to your own UI.
 
 ```luau
-local quality = require(game.ReplicatedStorage:WaitForChild("BRCQuality")).start()
+local Quality = require(game.ReplicatedStorage:WaitForChild("BRCQuality"))
+local quality = Quality.start("Auto", {
+    maxSwaps = 2,
+    maxCachedTemplates = 4,
+    distance = {medium = 80, low = 160, hysteresis = 8}, -- studs, optional
+})
 quality:SetQuality("Medium")                       -- scene
 quality:SetQuality("Low", "Market")               -- group
 quality:SetQuality("High", workspace.Counter)     -- tagged Part
@@ -47,11 +52,20 @@ quality:SetQuality("Auto")                        -- resume scene adaptation
 -- Call quality:Destroy() when removing this system.
 ```
 
-Prop overrides take precedence over group and scene settings. Explicit Auto follows the performance estimate even under a manual parent. `GetQuality()` returns the scene target. `Changed` signals scene target changes. A prop can report nil while queued or unavailable. Auto starts at Medium, ignores the first three seconds and isolated frames over half a second, then requires two slow two-second windows below 27 FPS or four above 48 FPS. Each step has a six-second cooldown. Distance LOD stays with Roblox.
+Prop overrides take precedence over group and scene settings. Explicit Auto follows the performance estimate even under a manual parent. `GetQuality()` returns the scene target. `Changed` signals scene target changes. For an anchor, the first return is the mounted tier (possibly nil), the second is the requested tier after the last distance scan, before fallback. Overrides and template changes take effect over multiple heartbeats.
+
+Auto starts at Medium, ignores the first three seconds and isolated frames over half a second, then requires two slow two-second windows below 27 FPS or four above 48 FPS. Each change has a six-second cooldown. The sample menu calls `Quality.start()` with distance selection off. To enable it use the options above in that call. Only Auto props use distance as a ceiling. At 80 studs this example caps detail at Medium, at 160 at Low. Moving back in, cross below 152 and 72 studs to restore detail. Use a positive hysteresis smaller than both the medium distance and the gap between distances. The controller samples camera position every 0.2 seconds. Without a camera, only the frame estimate applies.
 
 On re-export keep paths relative to the same input folder. For single-file builds the filename alone determines the ID. Replace the module and reuse imported Models with matching names. Changed bytes get new names. Remove obsolete templates. Replace a whole Model when changing meshes or materials in place. In Play, check each tier at the same camera angle, then remove High and confirm the prop falls back to Medium or Low. The menu shows the scene target. Use `quality:GetQuality(anchor)` for the actual tier.
 
-The client mounts one noncolliding visual per active anchor and schedules up to four swaps per heartbeat with a soft 1 ms work limit. One clone can take longer. [ReplicatedStorage](https://create.roblox.com/docs/reference/engine/classes/ReplicatedStorage) replicates the templates. BRC never preloads every tier, but Roblox controls downloads, caching and eviction. Use single imports when the whole template library would be too costly.
+### Work and memory limits
+
+- Each client keeps one noncolliding visual per active anchor. A circular scan visits up to 64 anchors and switches up to `maxSwaps` (1–4, default 4) per heartbeat. The 1 ms time limit is soft. One clone or fallback can take longer. Initial tag and name indexing, movement, removals and teardown run outside this budget.
+- Model preparation starts on demand. Anchors using the same imported Model share a sanitized clone source. A tier change that resolves to the same unchanged Model keeps the mounted instance. Missing, duplicate or empty templates fall back downward. Use a whole Model replacement to refresh property-only edits.
+- The controller retains at most `maxCachedTemplates` detached Models (0–16, default 4) and 256 descendants in total, evicting least recently used copies first. Oversized copies mount directly. Set the limit to zero to disable caching. `quality:TrimCache()` frees cached copies while preserving mounted visuals. `quality:GetStats()` reports pending visits, switches, preparations, hits, evictions and retained counts. `quality:Destroy()` disconnects listeners and destroys owned copies.
+- These are instance counts. [ReplicatedStorage](https://create.roblox.com/docs/reference/engine/classes/ReplicatedStorage) replicates **all** imported templates. Roblox controls downloads and content residency. Use single imports when the whole library would be too costly.
+
+For offline regression checks run `lune run tests/test_quality.luau --bench` from the checkout. This uses simulated signals. For a separate Studio check, an operator can insert just the generated module in ReplicatedStorage in an empty unsaved place, keep the camera still and run [the Edit fixture](../scripts/test_quality.luau) from the command bar. It creates temporary synthetic MeshParts and 100 anchors, drives fixed frame intervals and cleans up. No GLB import or Play session is needed. A separate authorized client check is still needed for actual menu interaction, replication timing, imported scale, pivots, appearance and device performance.
 
 ## Review a module
 

@@ -65,7 +65,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Value> {
 #[derive(clap::Subcommand, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Tool {
-    /// Build a Studio import folder and optional client quality switcher for static props.
+    /// Experimental: build static GLB tiers and an opt-in client quality switcher.
     Variants(variants::Options),
     /// Check the working directory and optional Blender setup. Add --probe to test conversion.
     #[command(
@@ -276,12 +276,6 @@ const COMPACT: Budget = Budget {
     parts: 12,
     packet_bytes: 800000,
 };
-const TIGHT: Budget = Budget {
-    triangles: 3000,
-    texture_bytes: 524288,
-    parts: 12,
-    packet_bytes: 1600000,
-};
 const DETAILED: Budget = Budget {
     triangles: 10000,
     packet_bytes: 4800000,
@@ -336,7 +330,7 @@ pub(super) fn optimize_capabilities() -> Value {
 fn initial_policy() -> Value {
     json!({"version":1,"profiles":{
         "compact":COMPACT,"detailed":DETAILED,"hero":HERO,
-        "tight":TIGHT,
+        "tight":{"triangles":3000,"texture_bytes":524288,"parts":12,"packet_bytes":1600000},
         "standard":STANDARD
     }})
 }

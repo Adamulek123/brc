@@ -1,5 +1,5 @@
 //! A single import set for an optional client-side quality menu.
-use super::{Budget, COMPACT, Policy, STANDARD, TIGHT, project, read_policy};
+use super::{Budget, Policy, initial_policy, project, read_policy};
 use crate::{automation, fit, hash, output_dir, scene};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -70,13 +70,9 @@ impl Options {
     fn limits(&self) -> Result<[Budget; 3]> {
         let path = Path::new("brc.json");
         let profiles = match path.symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::from([
-                ("compact".to_owned(), COMPACT),
-                ("tight".to_owned(), TIGHT),
-                ("standard".to_owned(), STANDARD),
-                ("detailed".to_owned(), super::DETAILED),
-                ("hero".to_owned(), super::HERO),
-            ]),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                serde_json::from_value::<Policy>(initial_policy())?.profiles
+            }
             _ => Policy::parse(&read_policy(path)?)?.profiles,
         };
         let get = |name: &str| -> Result<Budget> {
@@ -102,6 +98,7 @@ impl Options {
 
     pub(super) fn run(self) -> Result<Value> {
         let limits = self.limits()?;
+        crate::mcp::outputs(&std::env::current_dir()?.canonicalize()?)?;
         project::check_path(&self.input)?;
         let folder = self.input.is_dir();
         let models = if folder {
@@ -152,7 +149,7 @@ impl Options {
                     row["source_sha256"] = json!(scene::digest_file(&path)?);
                     id.clone()
                 } else {
-                    let Some(key) = project::identify(&path, &mut row)? else {
+                    let Some(key) = project::checked_identity(&path, &mut row)? else {
                         anyhow::bail!("{}", row["next"].as_str().unwrap_or("unsupported input"))
                     };
                     key
@@ -175,7 +172,7 @@ impl Options {
             }
             report["assets"][id] = row;
         }
-        report["gate_passed"] = json!(ok);
+        report["gate_passed"] = json!((!self.plan || !ok).then_some(ok));
         if !self.plan {
             report["fits"] = json!(builds.fits);
             report["unique_models"] = json!(builds.names.len());
@@ -217,7 +214,8 @@ impl Builds {
             let mut trial = fit.execute(true, None, &mut group)?;
             let selected = &trial["selected"];
             let row = if selected.is_null() {
-                json!({"rejected":trial["candidates"].take(),"next":"Inspect the failed checks. Reduce source complexity or choose another approved profile."})
+                let diagnosis = crate::diagnosis::rejected(&trial);
+                json!({"rejected":trial["candidates"].take(),"next":diagnosis["action"],"diagnosis":diagnosis})
             } else {
                 ensure!(
                     trial["gate_passed"] == true && budget.fits(&selected["actual"]),
@@ -250,7 +248,8 @@ impl Builds {
                 json!({
                     "model":model, "sha256":digest, "actual":selected["actual"],
                     "metrics":selected["metrics"], "decisions":selected["decisions"],
-                    "evidence":selected["evidence"]
+                    "evidence":selected["evidence"], "issue_counts":selected["issue_counts"],
+                    "material_blocker_count":selected["material_blocker_count"]
                 })
             };
             previous = Some((budget, row.clone()));

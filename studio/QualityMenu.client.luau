@@ -1,7 +1,9 @@
 -- Example LocalScript for StarterPlayerScripts. Replace the buttons with your own settings UI.
 local storage = game:GetService("ReplicatedStorage")
 local player = game:GetService("Players").LocalPlayer
-local Quality = require(storage:WaitForChild("BRCQuality"))
+local playerGui = player:WaitForChild("PlayerGui")
+local module = storage:WaitForChild("BRCQuality")
+local Quality = require(module)
 local controller = Quality.start()
 
 local gui = Instance.new("ScreenGui")
@@ -12,6 +14,7 @@ local buttons = {}
 
 local function refresh()
 	local effective = controller:GetQuality()
+	if not effective then return end
 	for name, button in buttons do
 		button.BackgroundColor3 = if name == selected then Color3.fromRGB(38, 101, 140) else Color3.fromRGB(37, 39, 43)
 		button.Text = if name == "Auto" and selected == name then "Auto · " .. effective else name
@@ -35,8 +38,17 @@ for index, name in {"Auto", "Low", "Medium", "High"} do
 end
 controller.Changed:Connect(refresh)
 refresh()
-gui.Parent = player:WaitForChild("PlayerGui")
-script.Destroying:Connect(function()
-	gui:Destroy()
+local teardown = {}
+local function stop()
+	for _, connection in teardown do connection:Disconnect() end
+	table.clear(teardown)
 	controller:Destroy()
-end)
+end
+local function close()
+	stop()
+	gui:Destroy()
+end
+table.insert(teardown, script.Destroying:Connect(close))
+table.insert(teardown, module.Destroying:Connect(close))
+table.insert(teardown, gui.Destroying:Connect(stop))
+gui.Parent = playerGui

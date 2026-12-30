@@ -10,7 +10,7 @@ test.Name = "BRC test anchors"
 test.Parent = workspace
 local m = Instance.new("ModuleScript")
 m.Name = "QualityTest"
-m.Source = 'local catalog = {prop = {Low = "L", Medium = "M", High = "H"}}\n' .. runtime:sub(first)
+m.Source = 'local catalog = {prop = {Low = "L", Medium = "M", High = "H"}, shared = {Low = "M", Medium = "M", High = "M"}}\n' .. runtime:sub(first)
 m.Parent = RS
 local set
 local ok, result = pcall(function()
@@ -39,12 +39,17 @@ local ok, result = pcall(function()
 	set = Q.start()
 	local function drain()
 		local ticks, maxTime, total = 0, 0, 0
-		while set.dirty or set.cursor <= #set.items do
+		while set.pending > 0 do
+			local previous = {}
+			for i, item in set.items do previous[i] = item.visual end
 			local before = os.clock()
-			local n = #set.visuals:GetChildren()
 			set:_step(0)
 			local d = (os.clock() - before) * 1000
-			assert(#set.visuals:GetChildren() <= n + 4)
+			local swaps = 0
+			for i, item in set.items do
+				if previous[i] ~= item.visual then swaps += 1 end
+			end
+			assert(swaps <= set.swapLimit, "too many switches in one frame")
 			ticks += 1
 			assert(ticks < 200)
 			maxTime = math.max(maxTime, d)
@@ -53,6 +58,7 @@ local ok, result = pcall(function()
 		return {ticks = ticks, totalMs = total, maxMs = maxTime, models = #set.visuals:GetChildren()}
 	end
 	local out = {first = drain()}
+	assert(set.preparations == 1 and set.hits == 99 and #set.cache == 1, "lazy preparation")
 	local a = anchors[1]
 	assert(set:GetQuality(a) == "Medium")
 	assert(not pcall(Q.start))
@@ -89,6 +95,19 @@ local ok, result = pcall(function()
 		drain()
 		assert(#set.visuals:GetDescendants() == 200)
 	end
+	out.afterSwitches = set:GetStats()
+	assert(out.afterSwitches.preparations == 3, "repeated template preparation")
+	set:SetQuality("Medium", a)
+	drain()
+	a:SetAttribute("BRCAsset", "shared")
+	task.wait()
+	drain()
+	local shared = set.byAnchor[a].visual
+	set:SetQuality("Low", a)
+	drain()
+	assert(set.byAnchor[a].visual == shared and set:GetQuality(a) == "Low", "shared tier")
+	a:SetAttribute("BRCAsset", "prop")
+	task.wait()
 	set:SetQuality("Medium", a)
 	drain()
 	local incomplete = set.byAnchor[a].visual
@@ -114,8 +133,53 @@ local ok, result = pcall(function()
 	task.wait()
 	drain()
 	assert(set:GetQuality(a) == "Medium", "restored name")
+	local duplicate = medium:Clone()
+	duplicate.Parent = m
+	task.wait()
+	drain()
+	assert(set:GetQuality(a) == "Low", "duplicate name")
+	duplicate:Destroy()
+	task.wait()
+	drain()
+	assert(set:GetQuality(a) == "Medium", "duplicate removed")
+	local part = medium:FindFirstChildWhichIsA("BasePart")
+	part.Archivable = false
+	medium.Parent = nil
+	medium.Parent = m
+	task.wait()
+	drain()
+	assert(set:GetQuality(a) == "Low", "empty clone")
+	part.Archivable = true
+	medium.Parent = nil
+	medium.Parent = m
+	task.wait()
+	drain()
+	assert(set:GetQuality(a) == "Medium", "restored clone")
 	set:SetQuality(nil, a)
 	drain()
+	set:Destroy()
+	assert(#set.cache == 0 and not next(set.entries) and medium.Parent == m)
+	set = Q.start("Auto", {maxSwaps = 2, maxCachedTemplates = 1,
+		distance = {medium = 20, low = 40, hysteresis = 4}})
+	sample(1200, 1/60)
+	local origin = workspace.CurrentCamera.CFrame.Position
+	local function checkDistance(z, tier)
+		a.CFrame = CFrame.new(origin + Vector3.new(0, 0, z))
+		task.wait()
+		drain()
+		assert(set:GetQuality(a) == tier, "distance " .. z)
+	end
+	checkDistance(10, "High")
+	checkDistance(21, "Medium")
+	checkDistance(18, "Medium")
+	checkDistance(15, "High")
+	checkDistance(50, "Low")
+	checkDistance(38, "Low")
+	checkDistance(35, "Medium")
+	out.distance = set:GetStats()
+	assert(out.distance.evictions > 0 and out.distance.cachedTemplates == 1)
+	set:TrimCache()
+	assert(#set.cache == 0 and #set.visuals:GetChildren() == 100)
 	local hi = m:FindFirstChild(names[3])
 	hi.Parent = nil
 	task.wait()

@@ -116,7 +116,12 @@ pub(super) fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
     Ok(models)
 }
 
-pub(super) fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
+pub(super) fn checked_identity(path: &Path, row: &mut Value) -> Result<Option<String>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| identify(path, row)))
+        .map_err(|_| anyhow::anyhow!("invalid GLB structure"))?
+}
+
+fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     if path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("blend"))
@@ -313,11 +318,7 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value) -> Result<Value>
             }
             let mut row = json!({"path":name,"input":path,"weight":weights[i],"limits":budget});
             let mut attempt = || -> Result<&'static str> {
-                let Some(key) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    identify(path, &mut row)
-                }))
-                .map_err(|_| anyhow::anyhow!("invalid GLB structure"))??
-                else {
+                let Some(key) = checked_identity(path, &mut row)? else {
                     return Ok("manual_review");
                 };
                 let first = sources.entry(key.clone()).or_insert_with(|| name.clone());
