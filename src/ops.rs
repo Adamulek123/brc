@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 
 mod delivery;
+mod local;
 mod project;
 
 // Dynamic tool arguments, unlike a derived named struct, would otherwise
@@ -134,7 +135,17 @@ pub(super) enum Tool {
         against: Option<PathBuf>,
     },
     /// Create an editable brc.json policy in this directory.
-    Init,
+    Init {
+        /// Preview the policy without creating brc.json.
+        #[arg(long, alias = "dry-run")]
+        plan: bool,
+    },
+    /// Inventory static GLBs or reconcile a Studio audit JSON with local sources.
+    Audit(local::Audit),
+    /// Verify a local handoff and prepare an index for manual preview in BRC Sync.
+    Sync(local::Sync),
+    /// Build changed props into new local revisions. Never contacts Studio.
+    Watch(local::Watch),
     /// List project budgets or brc init defaults and the available optimize targets.
     Profiles,
     /// Fit a GLB, saved Blender frame or directory of static GLBs. Directories share one profile by default.
@@ -285,6 +296,13 @@ impl Tool {
                 Ok(result)
             }
             Self::Clean { days, apply } => clean(days, apply),
+            Self::Init { plan: true } => Ok(json!({
+                "status":"planned","config":"brc.json","policy":initial_policy()
+            })),
+            Self::Init { plan: false } => init(),
+            Self::Audit(options) => options.run(),
+            Self::Sync(options) => options.run(),
+            Self::Watch(options) => options.run(),
             _ => run(&serde_json::to_value(self)?),
         }
     }
@@ -378,6 +396,8 @@ fn init() -> Result<Value> {
 struct Policy {
     version: u32,
     profiles: BTreeMap<String, Budget>,
+    #[serde(default)]
+    bindings: local::Bindings,
 }
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -425,8 +445,13 @@ impl Policy {
                     .all(|(name, v)| !name.trim().is_empty() && v.is_object())),
             "expected named profiles in brc.json"
         );
+        ensure!(
+            raw.get("bindings").is_none_or(Value::is_object),
+            "expected bindings object in brc.json"
+        );
         let cfg: Self = serde_json::from_value(raw).context("invalid policy in brc.json")?;
         ensure!(cfg.version == 1, "unsupported brc.json version");
+        cfg.bindings.validate()?;
         for (name, budget) in &cfg.profiles {
             ensure!(
                 (16..=HERO.triangles).contains(&budget.triangles),
