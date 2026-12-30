@@ -72,7 +72,9 @@ The 10,438 host samples spanned 2,474–3,009 MiB private and 2,180–2,626 MiB 
 
 The measured checkout was `71f2571906fdfe8a2266f2e3e15c8a7c6e4dfc92` including [#194](https://github.com/Adamulek123/brc/pull/194). The nine GLBs, original inputs and three runtime packet hashes matched the earlier builds. Each runtime loader grew by 826 bytes. Module SHA-256 prefixes for vase, stove and cat were `6510b78b`, `e4b258fe` and `f4ed6864`. The binary SHA-256 was `f4f4df47f6951875f7c1065b2e31600532440fb4745fa451186c3e32f02fcf02` and the place SHA-256 was `e28ce23fc7965a7de70c2b701a2cb3f870a4b51c2e9010335ab7d3f4696b8586`. The local evidence bundle `runs/resFinal01` retains all rows, checkpoints, receipts, hashes, host traces and the report. Earlier attempts below are excluded.
 
-## Compare memory in fresh processes
+## Fresh-process memory protocol for future use
+
+**Verified offline with synthetic tests only.** The eight-session study has not run. There are no paired memory measurements and no evidence from this protocol that either mode saves memory. The [December 30 results](#december-30-studio-results) from [#196](https://github.com/Adamulek123/brc/pull/196) cover 81 trials in a single Studio process.
 
 Use the [preparation steps below](#prepare-offline) with a new run name such as `memory01`. Use `python -B scripts/residency_pairs.py runs/memory01 --plan` in place of the 81-trial plan. The four pairs run in order **AB BA BA AB**. A uses optimized Automatic, B uses the Auto controller. Each process loads the same full place and mounts 1,000 cyclic mixed placements in one mode only. Keep the machine, Studio build, Automatic editor profile and viewport fixed.
 
