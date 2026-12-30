@@ -4,6 +4,7 @@ import argparse
 import base64
 import hashlib
 import os
+import stat
 import tarfile
 import zipfile
 from pathlib import Path
@@ -47,6 +48,11 @@ def verify(tag, directory, executable=None, repo=REPO):
     kit, digest = check_files(tag, directory, repo, ARCHIVE, "get.ps1")
     expected = windows_contents()
     with zipfile.ZipFile(kit) as archive:
+        for entry in archive.infolist():
+            if entry.orig_filename != entry.filename or stat.S_IFMT(entry.external_attr >> 16) not in (
+                0, stat.S_IFREG
+            ):
+                raise ValueError(f"Invalid ZIP entry: {entry.orig_filename!r}")
         if sorted(archive.namelist()) != sorted([*expected, "brc.exe"]):
             raise ValueError("Unexpected, missing or duplicate ZIP entry")
         for name, data in expected.items():
