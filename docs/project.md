@@ -184,9 +184,24 @@ Use project-relative paths and 1–8 direct children, each with 1–64 GLBs incl
 
 Read `result.groups[name]` for totals, limits, rounds and diagnostics. The flat `assets` list uses paths relative to `inputs`. For example, `Foundry/item-001.glb` and `Harbor/item-001.glb` keep different IDs, exactly as in a single build rooted at `inputs`. If any group fails, BRC withholds the entire delivery and keeps fit evidence. On success, the files sit beside one verified `handoff.json`. Use `--brief` with `--compact-reply` for large projects. The saved detailed report is limited to 8 MiB and the manifest to 1 MiB.
 
-Optional audit `bindings` can coexist with `groups`. Use the same common-root paths, including the group name. The ordinary Audit and Watch commands still have a 64-model limit. Sync accepts the whole grouped manifest.
-
 Use `fit_calls` and `cache.hits` to distinguish searches from revalidation. A policy edit can cause new searches even if output bytes stay identical. With `--against`, `manifest_changes` compares the previous manifest's IDs, formats and digests, and `visual_changes` lists the new and changed outputs with their existing fit metrics, advisories and evidence paths. This comparison reads the earlier manifest only. Run `brc handoff` separately to recheck the earlier files.
+
+### Audit and watch a grouped project
+
+Use the same input root and `--groups` for Audit, Watch and folder optimization. Without that flag each command keeps the ordinary 64-model limit. Optional `bindings` can coexist with `groups` in `brc.json`. Use common-root paths such as `Harbor/item-001.glb`. The two inventory commands below use the same IDs. The second joins an exported Studio handoff to the inventory. Its `result.groups` still describes Studio mesh and texture matches.
+
+```sh
+brc audit inputs --groups --json
+brc audit studio.json --input inputs --groups --json
+brc watch inputs --groups --profile standard --format glb --cache-dir Cache --audit studio.json --plan --json
+brc watch inputs --groups --profile standard --format glb --cache-dir Cache --audit studio.json --once --json
+# Continue watching the same history while editing props
+brc watch inputs --groups --profile standard --format glb --cache-dir Cache --audit studio.json --json
+```
+
+Watch uses the same bounded scanner, per-model profile and independent group budgets as `optimize --groups`. Omit `--combined`. Keep the cache, handoff and revision history outside `inputs`. A malformed policy or unexpected directory entry blocks the scan. A failed group withholds the entire update. Preserve `runs`, the cache and the complete revision folders. Cache reuse is opt-in. An unchanged restart verifies the previous evidence with zero fits. On a source edit, inspect `result.build.cache`, `result.build.fit_calls` and `result.build.groups[name]` to see which groups needed work. A policy change can invalidate all cached fits.
+
+On the next successful build, use `brc explain Revisions/r000002/report.json --json` with the actual `result.report` path to inspect costs. The saved report includes `manifest_changes` and `visual_changes` against the previous complete delivery. For [visual and placement review](#review-changed-placements), open `result.review.html`. Only exact changed IDs with matching hosts and passing comparisons enter `updates.json`. Repeated hosts share one Sync row. The full `sync.json` can cover all 512 IDs. Neither index applies changes automatically.
 
 ## Choose detail
 
