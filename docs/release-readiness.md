@@ -2,6 +2,12 @@
 
 The Windows x64 alpha targets trusted static props. Adaptive glass and high-to-low normal transfer remain experimental. The archived screen **failed strict validation** on Car Concept, Glass Vase Flowers and Stained Glass Lamp. The [separate 30-prop screen](production-props.md) has different failures. Neither measures physical phone performance.
 
+## Hollow tinted glass
+
+Hollow tinted glass remains experimental and outside strict visual acceptance. BRC does not automatically substitute Roblox's native Glass material. After calibration on blue in Studio 0.751.0.7511608, the native Glass experiment failed all six response checks on the amber and jade holdouts. The front, rear and rim views each failed on both repeats. In the separate overlap test, changing the transparent backing produced zero measured response behind native Glass on all 12 trials.
+
+The [uniform transparency fix](scenes.md#uniform-transparency) in #194 makes fractional opacity visible for single-texel Scene and Pack maps. It does not reproduce tinted transmission, refraction or overlapping transparent layers. Inspect those effects against both light and dark backgrounds before accepting a prop.
+
 ## Studio import and local plugins
 
 One native double-door import created four meshes and one image with **Upload to Roblox** unchecked. Both hinges turned about the center. The leaves shared a mesh reference, while the two grips had different references. A verified [structured GLB](glb-structure.md) establishes the hierarchy in the file. Check what survived the import separately.

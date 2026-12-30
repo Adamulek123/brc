@@ -18,6 +18,8 @@
 
 ### Studio import limits
 
+[Hollow tinted glass](docs/release-readiness.md#hollow-tinted-glass) remains experimental and outside strict visual acceptance. The native Glass experiment failed all six amber and jade view checks and lost the transparent backing. BRC does not automatically substitute native Glass. The uniform-opacity fix applies to single-texel Scene and Pack maps.
+
 In one native door import, Studio created four meshes and one image with **Upload to Roblox** unchecked. Both hinges had centered pivots instead of the intended axes, and the linked handles received distinct mesh IDs. Check the imported scale, rotate each hinge and inspect mesh sharing before relying on the result. A successful GLB verification covers the exported file only.
 
 Both kits include [buildable local plugins](docs/distribution.md#build-local-studio-plugins). Use Pivots for compatible existing imports and [Sync](studio/Sync/README.md) for revisions using existing templates. Installation is manual. Check the [Studio replay results and limits](docs/release-readiness.md#studio-import-and-local-plugins) before use.

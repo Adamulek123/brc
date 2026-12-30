@@ -125,6 +125,10 @@ before switching a script or MCP host to this kit.
 For trusted static props. Review transparency, fine lettering and engraving in
 [known limitations](https://github.com/{repo}/blob/{tag}/docs/release-readiness.md).
 The stained-glass lamp still loses fine metalwork. Clock glass can appear opaque in Studio.
+Hollow tinted glass is experimental and outside strict visual acceptance.
+The native Glass experiment failed all six amber and jade view checks and lost
+the transparent backing. BRC does not automatically substitute native Glass.
+Rebuild Scene and Pack modules for the separate single-texel opacity fix.
 Studio simulations do not establish physical phone performance.
 
 From PowerShell on Windows x64, run the [installer]({base}/get.ps1)
