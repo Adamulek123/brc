@@ -24,7 +24,15 @@ local function trial(spec)
 	local controller, root, sample
 	local handles, templates, anchors = {}, {}, {}
 	local profile = {frames={}, events={}, spec=spec, version=version(), viewport=tostring(camera.ViewportSize),
-		startMs=DateTime.now().UnixTimestampMillis, graphics="Level10"}
+		startMs=DateTime.now().UnixTimestampMillis, graphics=old.Name, memory={}}
+	-- Edit can charge allocations to CoreMemory while the place tags read zero.
+	-- Keep the component readings separate. They include editor allocations.
+	local core = Stats.PerformanceStats.Memory.CoreMemory
+	local function memory()
+		return {core["dynamic/mesh"]:GetValue(), core["dynamic/texture"]:GetValue(),
+			core["render/texture/local"]:GetValue(), core["render/instanceglob"]:GetValue(),
+			Stats.InstanceCount, Stats.FrameRateManager.AverageQualityLevel:GetValue()}
+	end
 	local rows = profile.frames
 	local width = math.ceil(math.sqrt(n))
 	local function pose(i)
@@ -126,16 +134,19 @@ local function trial(spec)
 		assert(Run:IsEdit() and game.PlaceId==0 and Stats.MemoryTrackingEnabled)
 		assert(#Tags:GetTagged("BRCProp")==0 and #quality:GetChildren()==0)
 		assert(not workspace:FindFirstChild("Residency") and not workspace:FindFirstChild("BRCVisuals"))
-		Render.EditQualityLevel=Enum.QualityLevel.Level10
+		assert(old==Enum.QualityLevel.Level10 or old==Enum.QualityLevel.Automatic,"unexpected Edit graphics")
 		camera.CameraType=Enum.CameraType.Scriptable
 		camera.FieldOfView=55
 		route(0)
 		waitFrames(15)
 		started=os.clock()
+		profile.sampleMs=DateTime.now().UnixTimestampMillis
 		previous=started
 		mark("base")
 		sample=Run.PreRender:Connect(function(dt)
 			local now=os.clock()
+			if camera.ViewportSize.X<100 or camera.ViewportSize.Y<100 or Render.EditQualityLevel~=old
+				or tostring(camera.ViewportSize)~=profile.viewport then profile.changed=true end
 			local tag=Enum.DeveloperMemoryTag
 			table.insert(rows,{phase,now-started,dt*1000,(now-previous)*1000,
 				Stats:GetTotalMemoryUsageMb(),Stats:GetMemoryUsageMbForTag(tag.GraphicsMeshParts),
@@ -143,6 +154,7 @@ local function trial(spec)
 				Stats.SceneTriangleCount,Stats.SceneDrawcallCount,Stats.RenderCPUFrameTime*1000,
 				Stats.RenderGPUFrameTime*1000,controller and controller:GetQuality() or "-",controller and controller.cursor or 0})
 			previous=now
+			table.insert(profile.memory,memory())
 		end)
 		waitFrames(20,true)
 		assert(Stats.SceneTriangleCount<256,"stale empty baseline")
@@ -200,13 +212,13 @@ local function trial(spec)
 		assert(Stats.SceneTriangleCount<256,"stale cleanup")
 		assert(not workspace:FindFirstChild("Residency") and not workspace:FindFirstChild("BRCVisuals"))
 		assert(#Tags:GetTagged("BRCProp")==0 and #quality:GetChildren()==0)
-		assert(profile.viewport==tostring(camera.ViewportSize) and Render.EditQualityLevel==Enum.QualityLevel.Level10)
+		assert(not profile.changed and profile.viewport==tostring(camera.ViewportSize) and Render.EditQualityLevel==old)
+		assert(#profile.memory==#rows,"missing memory samples")
 		profile.complete=true
 	end
 	local ok,err=xpcall(run,debug.traceback)
 	if sample then sample:Disconnect() end
 	profile.endMs=DateTime.now().UnixTimestampMillis
-	Render.EditQualityLevel=old
 	if not ok then
 		profile.failure=tostring(err)
 		clear()
