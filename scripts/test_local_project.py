@@ -34,8 +34,42 @@ def studio_report():
                 operations=dict(placements=0, measured=0, knownTriangles=0))
 
 
+def audit_groups(run, path):
+    raw = studio_report()
+    pair = dict(raw["mesh"]["groups"][0], id="10")
+    other = dict(pair, id="2")
+    triple = dict(other, placements=3, references=3)
+    extra = dict(other, references=3)
+
+    def inventory(*rows, omitted=0, placements=0, references=0, repeated=0):
+        return dict(raw["mesh"], groups=rows, ids=len(rows) + omitted, omitted=omitted,
+                    placements=placements + sum(r["placements"] for r in rows),
+                    references=references + sum(r["references"] for r in rows),
+                    repeated=repeated + len(rows))
+
+    def check(mesh, code, texture=None):
+        save(path, dict(raw, visited=12, parts=8, mesh=mesh, texture=texture or raw["texture"]))
+        run("audit", path.name, code=code)
+
+    for first, second in ((triple, pair), (extra, pair), (pair, other)):
+        check(inventory(first, second), 0)
+        check(inventory(second, first), 2)
+
+    check(inventory(omitted=1, placements=1, references=1), 2)
+    check(inventory(pair, omitted=1, placements=3, references=3, repeated=1), 2)
+    check(inventory(pair, omitted=2, placements=4, references=4, repeated=1), 2)
+    check(inventory(pair, omitted=1, placements=2, references=3, repeated=1), 2)
+    check(inventory(pair, omitted=2, placements=3, references=5, repeated=1), 0)
+    check(inventory(triple, omitted=1, placements=2, references=4, repeated=1), 0)
+    truncated = inventory(pair, omitted=1, placements=2, references=2, repeated=1)
+    check(truncated, 0, truncated)
+    check(truncated, 2, inventory(pair, other))
+    check(inventory(pair, other), 2, truncated)
+
+
 def audit(run, work, policy, source):
     path = work / "scan.json"
+    audit_groups(run, path)
     raw = studio_report()
     save(path, raw)
     assert run("audit", "scan.json")["groups"][0]["id"] is None

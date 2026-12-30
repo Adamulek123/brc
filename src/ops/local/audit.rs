@@ -143,6 +143,7 @@ fn groups(v: &Value, mesh: bool) -> Result<&[Value]> {
     );
     let mut seen = BTreeSet::new();
     let (mut referenced, mut placed, mut repeated, mut bound) = (0, 0, 0, 0);
+    let mut last = None;
     for row in rows {
         fields(
             row,
@@ -158,6 +159,9 @@ fn groups(v: &Value, mesh: bool) -> Result<&[Value]> {
         let p = count(&row["placements"])?;
         let r = count(&row["references"])?;
         ensure!(r >= p && p > 0, "invalid placement count");
+        let rank = (p, r, std::cmp::Reverse(id));
+        ensure!(last.is_none_or(|prev| prev > rank), "unsorted audit groups");
+        last = Some(rank);
         paths(&row["paths"], p)?;
         if let Some(n) = row.get("collisionCandidates") {
             ensure!(
@@ -191,11 +195,26 @@ fn groups(v: &Value, mesh: bool) -> Result<&[Value]> {
             && rows.len() as u64 - bound <= ids
             && (repeated..=repeated + omitted).contains(&repeats)
             && total >= placed + omitted + (repeats - repeated)
-            && (repeats > repeated || total == placed + omitted)
             && refs >= referenced + (total - placed)
-            && (omitted != 0 || refs == referenced),
+            && (omitted != 0 || (total == placed && refs == referenced)),
         "inconsistent audit totals"
     );
+    if omitted != 0 {
+        let (p, r, _) = last.context("missing visible audit groups")?;
+        let hidden = total - placed;
+        let repeats = repeats - repeated;
+        // Studio keeps the highest-ranked groups. Each omitted singleton contributes
+        // one placement, and no omitted repeat can exceed the last visible group.
+        ensure!(
+            hidden - (omitted - repeats) <= repeats.saturating_mul(p),
+            "omitted audit groups exceed placement limit"
+        );
+        // The last visible reference count bounds the total only if all placements tie.
+        ensure!(
+            hidden < omitted.saturating_mul(p) || refs - referenced <= omitted.saturating_mul(r),
+            "omitted audit groups exceed reference limit"
+        );
+    }
     Ok(rows)
 }
 
@@ -333,8 +352,18 @@ impl Audit {
         let mut matches = vec![];
         for (i, report) in reports.iter().enumerate() {
             validate(report)?;
-            for (kind, map) in [("mesh", &bindings.mesh), ("texture", &bindings.texture)] {
-                for row in groups(&report[kind], kind == "mesh")? {
+            let mesh = groups(&report["mesh"], true)?;
+            let texture = groups(&report["texture"], false)?;
+            let limit = mesh.len().max(texture.len());
+            for (kind, map, rows) in [
+                ("mesh", &bindings.mesh, mesh),
+                ("texture", &bindings.texture, texture),
+            ] {
+                ensure!(
+                    rows.len() == limit || report[kind]["omitted"] == 0,
+                    "inconsistent Studio audit group limits"
+                );
+                for row in rows {
                     let id = row["id"].as_str().unwrap();
                     let name = map.get(id);
                     let source = name.and_then(|n| assets.get(n));
