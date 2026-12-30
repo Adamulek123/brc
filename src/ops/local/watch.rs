@@ -355,15 +355,15 @@ impl Watch {
             ensure!(*receipt == verified, "comparison base changed");
         }
         if let Some(result) = &review {
-            if result.summary["comparisons"] != 0 {
-                ensure!(
-                    data == sync::prepare(&manifest, self.studs_per_meter)?.data
-                        && proof == history::proof(&report, &manifest)?,
-                    "delivery changed during review"
-                );
-            }
             review::verify_files(next, &result.summary)?;
         }
+        // Even without comparisons, checking the base can outlast a change
+        // to the new delivery. The manifest alone cannot verify those bytes.
+        ensure!(
+            data == sync::prepare(&manifest, self.studs_per_meter)?.data
+                && proof == history::proof(&report, &manifest)?,
+            "delivery changed during verification"
+        );
         ensure!(
             report_sha == history::digest(&path, 8)?
                 && manifest_sha == history::digest(&manifest, 1)?,
