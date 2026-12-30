@@ -1,6 +1,6 @@
 """Offline release CLI checks. All sources, edits and deliveries live in a temporary project."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import copy
 import hashlib
 import json
@@ -313,6 +313,23 @@ def review_updates(exe, run, work):
     baseline = run(*args)
     assert baseline["review"]["status"] == "baseline" and not baseline["review"]["comparisons"]
     assert "proposal" not in baseline["review"] and baseline["build"]["cache"]["misses"] == 4
+    if os.name == "nt":
+        # Metadata remains readable during a sharing violation. Unlocking
+        # changes no timestamps, so only an idle retry can recover.
+        import _winapi
+
+        with ExitStack() as running:
+            handle = _winapi.CreateFile(str(work / "hosts.json"), _winapi.GENERIC_READ, 0,
+                                        0, _winapi.OPEN_EXISTING, 0, 0)
+            try:
+                proc, lines = running.enter_context(watch_events(exe, work, *continuous))
+                error = json.loads(lines.get(timeout=30))
+                assert error["exit"] == 2 and "os error 32" in error["error"], error
+                time.sleep(3.75)
+                assert proc.poll() is None and lines.empty()
+            finally:
+                _winapi.CloseHandle(handle)
+            assert json.loads(lines.get(timeout=30))["result"]["status"] == "unchanged"
     assert run(*args)["status"] == "unchanged"
     assert run("watch", "Models", "--out", "Updates", "--audit", "hosts.json", "--once")["status"] == "unchanged"
     save(work / "Reuse/nested.json", handoff)

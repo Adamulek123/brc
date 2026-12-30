@@ -203,8 +203,16 @@ impl Watch {
         job
     }
 
-    fn update(&self, before: &Stamp, compiler: &str, tracked: &mut Digests) -> Result<Value> {
-        tracked.clear();
+    fn update(
+        &self,
+        before: &Stamp,
+        compiler: &str,
+        snapshot: &mut Option<Digests>,
+    ) -> Result<Value> {
+        // A failed read can leave metadata unchanged. Retry on the next idle
+        // pass instead of comparing against a partial set of digests.
+        *snapshot = None;
+        let mut tracked = Digests::new();
         for path in self.settings().filter(|p| before.contains_key(*p)) {
             let limit = if self.audit.as_deref() == Some(path) {
                 2 << 20
@@ -236,6 +244,7 @@ impl Watch {
                 }
             }
         }
+        let tracked = snapshot.insert(tracked);
         if crate::quality_exit(&plan) != 0 {
             return Ok(plan);
         }
@@ -453,7 +462,7 @@ impl Watch {
                 );
             }
         }
-        let mut tracked = Digests::new();
+        let mut tracked = None;
         let compiler = scene::digest_file(&std::env::current_exe()?)?;
         if self.once || self.plan {
             return self.update(&self.stamp()?, &compiler, &mut tracked);
@@ -464,9 +473,11 @@ impl Watch {
         let mut observed = None;
         let mut reconciled = Instant::now();
         let mut quiet = false;
+        let mut last_scan_error = None;
         loop {
             let current = self.stamp().map_err(|e| format!("{e:#}"));
             if observed.as_ref() != Some(&current) {
+                last_scan_error = None;
                 pending = Some(Instant::now());
                 observed = Some(current);
             } else if pending.is_some_and(|t| t.elapsed() >= delay) {
@@ -474,7 +485,14 @@ impl Watch {
                     Ok(stamp) => self.update(stamp, &compiler, &mut tracked),
                     Err(message) => Err(anyhow::anyhow!("{message}")),
                 };
-                if !quiet || !matches!(&result,Ok(v) if v["status"]=="unchanged") {
+                // A persistent lock should not emit the same error on every retry.
+                let scan_error = match &result {
+                    Err(e) if tracked.is_none() => Some(format!("{e:#}")),
+                    _ => None,
+                };
+                let repeated = scan_error.is_some() && scan_error == last_scan_error;
+                last_scan_error = scan_error;
+                if !repeated && (!quiet || !matches!(&result,Ok(v) if v["status"]=="unchanged")) {
                     quiet = matches!(&result,Ok(v) if crate::quality_exit(v)==0);
                     let mut out = std::io::stdout().lock();
                     serde_json::to_writer(&mut out, &crate::envelope(result))?;
@@ -487,7 +505,10 @@ impl Watch {
                 && current.is_ok()
                 && reconciled.elapsed() >= Duration::from_secs(RECONCILE_SECONDS)
             {
-                if changed(&tracked).unwrap_or(true) {
+                if tracked
+                    .as_ref()
+                    .is_none_or(|files| changed(files).unwrap_or(true))
+                {
                     pending = Some(Instant::now());
                 }
                 reconciled = Instant::now();
