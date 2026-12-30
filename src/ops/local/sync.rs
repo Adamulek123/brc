@@ -66,6 +66,7 @@ pub(super) fn prepare(manifest: &Path, scale: f64) -> Result<Index> {
     let rows = read_json(manifest)?;
     let rows = rows.as_object().context("expected a handoff manifest")?;
     ensure!((1..=512).contains(&rows.len()), "expected 1..512 entries");
+    automation::handoff::validate_skus(rows.keys())?;
     let dir = manifest
         .canonicalize()?
         .parent()

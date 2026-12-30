@@ -107,6 +107,11 @@ def sync(run, work, asset):
     other = directory / "other.glb"
     other.write_bytes(b"not a GLB")
     invalid = ("sync", "Import1/bad.json", "--out", "NoWrite")
+    for alias, code in (("oak_0123456789ac", 0), ("oak_0123456789ab", 2)):
+        save(bad, {"Oak_0123456789ab": output, alias: output})
+        run(*invalid, "--plan", code=code)
+        run(*invalid, "--plan", "--against", "Import1/handoff.json", code=code)
+    run(*invalid, code=2)
     for entry in (dict(output, sha256="0"*64), dict(output, unknown=0),
                   dict(output, path="Props/a.glb"), dict(output, path="../a.glb"),
                   dict(output, path="Import1/other.glb"),
