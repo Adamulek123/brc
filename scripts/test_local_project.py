@@ -377,6 +377,21 @@ def review_updates(exe, run, work):
     failed = work / blocked["revision"]
     assert all(not (failed / name).exists() for name in ("sync.json", "updates.json", "complete"))
     assert json.loads((failed / "review.json").read_bytes())["items"][0]["comparison"]["status"] == "unsupported"
+    # A mapped, passing edit sorts before the unsupported prop. The later
+    # failure must withhold even the already collected Sync row.
+    barrel = models / "barrel.glb"
+    saved_barrel = barrel.read_bytes()
+    barrel.write_bytes(triangle(embedded=png(200, 100, 66)))
+    mixed = run(*args, code=1)
+    assert mixed["status"] == "blocked" and mixed["previous"] == result["revision"]
+    assert "proposal" not in mixed["review"] and "sync" not in mixed
+    failed = work / mixed["revision"]
+    assert all(not (failed / name).exists() for name in ("sync.json", "updates.json", "complete"))
+    items = json.loads((failed / "review.json").read_bytes())["items"]
+    assert [(row["path"], row["comparison"]["status"]) for row in items] == [
+        ("barrel.glb", "verified"), ("prop.glb", "unsupported")]
+    assert items[0]["output_changed"] and items[0]["placements"] == expected[ids["barrel.glb"]]
+    barrel.write_bytes(saved_barrel)
     prop.write_bytes(triangle())
     (models / "foo.png").write_bytes(png(14, 17, 18))
     blocked = run(*args, code=1)
