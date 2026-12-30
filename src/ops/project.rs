@@ -77,8 +77,15 @@ pub(super) fn check_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
-    scan_counted(root, &mut 0, |_, _| Ok(()))
+pub(super) fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    scan(root, |_, _| Ok(()))
+}
+
+pub(super) fn scan(
+    root: &Path,
+    visit: impl FnMut(&Path, &fs::Metadata) -> Result<()>,
+) -> Result<BTreeMap<String, PathBuf>> {
+    scan_counted(root, &mut 0, visit)
 }
 
 fn scan_counted(
@@ -137,7 +144,7 @@ fn scan_counted(
     Ok(models)
 }
 
-fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
+pub(super) fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     if path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("blend"))

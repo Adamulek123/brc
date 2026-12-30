@@ -12,6 +12,27 @@ impl Budget {
         bytes: &[u8],
         compact: &[u32],
     ) -> Result<(Vec4, Vec<Vec3>)> {
+        let (factor, colors) = self.read_indexed(primitive, bytes, compact)?;
+        // Only fitting generates UV islands and expands indexed corners.
+        if !colors.is_empty() && primitive.get(&gltf::Semantic::TexCoords(0)).is_none() {
+            let count = compact.len();
+            let corners = primitive.indices().map_or(count, |idx| idx.count());
+            let extra = corners.saturating_sub(count);
+            ensure!(
+                extra <= 1_000_000 - self.0,
+                "COLOR_0 unwrap budget exceeded"
+            );
+            self.0 += extra;
+        }
+        Ok((factor, colors))
+    }
+
+    pub(super) fn read_indexed(
+        &mut self,
+        primitive: &gltf::Primitive<'_>,
+        bytes: &[u8],
+        compact: &[u32],
+    ) -> Result<(Vec4, Vec<Vec3>)> {
         use gltf::accessor::{DataType as T, Dimensions as D};
         let Some(a) = primitive.get(&gltf::Semantic::Colors(0)) else {
             return Ok((Vec4::ONE, vec![]));
@@ -61,17 +82,6 @@ impl Budget {
         if !varying {
             Ok((base.extend(alpha), vec![]))
         } else {
-            if primitive.get(&gltf::Semantic::TexCoords(0)).is_none() {
-                // The generated unwrap expands indexed corners. Charge
-                // that geometry across instances, not just per primitive.
-                let corners = primitive.indices().map_or(count, |idx| idx.count());
-                let extra = corners.saturating_sub(count);
-                ensure!(
-                    extra <= 1_000_000 - self.0,
-                    "COLOR_0 unwrap budget exceeded"
-                );
-                self.0 += extra;
-            }
             Ok((Vec3::ONE.extend(alpha), values))
         }
     }

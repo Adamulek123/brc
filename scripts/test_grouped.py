@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from test_kit import runner
+from test_local_project import studio_report
 from test_source import encode_glb, png, rgb_png, triangle
 
 
@@ -15,7 +16,8 @@ def check(exe, work):
     config = work / "brc.json"
     cap = dict(triangles=192, parts=2, texture_bytes=524288, packet_bytes=800000)
     groups = dict(Foundry=cap, Harbor=cap)
-    policy = dict(version=1, profiles=dict(standard=cap))
+    paths = ["Foundry/item-001.glb", "Harbor/item-001.glb"]
+    policy = dict(version=1, profiles=dict(standard=cap), bindings={"mesh": {"9007199254740993": paths[1]}})
     spec = dict(op="optimize", input="inputs", groups=True, plan=True)
     args = ("optimize", "inputs", "--groups", "--cache-dir", "Cache", "--format", "glb",
             "--brief", "--compact-reply", "--out")
@@ -29,6 +31,9 @@ def check(exe, work):
         config.write_text(json.dumps(dict(policy, groups=limits)))
 
     run("-", request=spec, code=2)
+    for bad in [[], None, {"mesh": {"1": "../escape.glb"}}, {"mesh": {"object:1": paths[1]}}]:
+        config.write_text(json.dumps(dict(policy, groups=groups, bindings=bad)))
+        run("-", request=spec, code=2)
     for bad in [{}, [], None, {"../escape": cap}, {"Foundry": cap, "Foundry/sub": cap},
                 {"Foundry": cap, "foundry": cap}, {"FOUNDRY": cap, "Harbor": cap},
                 {"Foundry": cap}, dict(groups, Missing=cap), dict(groups, Foundry=list(cap.values())),
@@ -63,17 +68,24 @@ def check(exe, work):
     plan = run(*args, "One", "--plan")
     assert plan["status"] == "planned" and plan["gate_passed"] is None and not plan["fit_calls"]
     assert plan["policy"]["sha256"] == hashlib.sha256(config.read_bytes()).hexdigest()
-    paths = ["Foundry/item-001.glb", "Harbor/item-001.glb"]
     assert [r["path"] for r in plan["assets"]] == paths
     assert not any((work / p).exists() for p in ("Cache", "runs", "One"))
     ordinary = run("optimize", "inputs", "--out", "Control")
     ids = dict(zip(paths, ["item-001_700efc6c8f92", "item-001_50285a5c98fc"]))
     assert ordinary["delivery"]["sources"] == ids and "groups" not in ordinary
+    (work / "scan.json").write_text(json.dumps(studio_report()))
+    audit = run("audit", "scan.json", "--input", "inputs")
+    assert {a["path"]: a["id"] for a in audit["assets"]} == ids
+    assert audit["groups"][0]["id"] == ids[paths[1]]
     first = run(*args, "One")
     assert first["fit_calls"] == 2 and [r["id"] for r in first["assets"]] == list(ids.values())
     old = first["delivery"]["manifest"]
     assert run("handoff", old)["gate_passed"]
     assert all(Path(r["file"]).parent == Path("One") for r in first["assets"])
+    entry = json.loads((work / old).read_bytes())[ids[paths[0]]]
+    (work / "aliases.json").write_text(json.dumps({"Oak_0123456789ab": entry, "oak_0123456789ab": entry}))
+    run(*args, "Unsafe", "--against", "aliases.json", code=2)
+    assert not (work / "Unsafe").exists()
     second = run(*args, "Two", "--against", old)
     assert second["cache"]["hits"] == 2 and second["fit_calls"] == 0
     assert second["visual_changes"] == []
@@ -88,6 +100,9 @@ def check(exe, work):
     assert edited["groups"]["Foundry"]["fit_calls"] == 0
     changes = run("handoff", edited["delivery"]["manifest"], "--against", old)["manifest_changes"]
     assert changes == edited["manifest_changes"] and changes["changed"] == [ids[paths[1]]]
+    sync = run("sync", edited["delivery"]["manifest"], "--against", old, "--out", "Index")
+    assert sync["changes"] == changes and sync["glbs"] == 2
+    assert json.loads((work / sync["index"]).read_bytes()) == sync["rows"]
     changed, = edited["visual_changes"]
     assert changed["id"] == ids[paths[1]] and changed["metrics"]["iou"] >= .95
     detail = json.loads((work / edited["delivery"]["report"]).read_bytes())
@@ -158,5 +173,9 @@ def check(exe, work):
     maximum = run(*args, "Max")
     assert maximum["summary"]["ready"] == 512 and maximum["fit_calls"] == 1
     assert len(run("handoff", maximum["delivery"]["manifest"])["items"]) == 512
+    aliases = run("sync", maximum["delivery"]["manifest"], "--against", old)
+    assert maximum["delivery"]["files"] == len(aliases["templates"]) == 1
+    assert aliases["glbs"] == 512 and len(aliases["changes"]["added"]) == 510
+    assert {row[0] for row in aliases["rows"][1:]} == {row["id"] for row in maximum["assets"]}
     (root / "Harbor/item-065.glb").touch()
     assert "64 models" in run("-", request=spec, code=2)["error"]

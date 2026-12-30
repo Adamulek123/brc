@@ -98,7 +98,7 @@ local function checkBounds(root, parts, scale, file)
 	end
 end
 
-local function inspect(root, file, scale, managed, watched)
+local function inspect(root, file, scale, managed, watched, workspace)
 	assert(root.ClassName == "Model" and not root.PrimaryPart, "Use a Model with a scene pivot and no PrimaryPart")
 	assert(math.abs(root:GetScale() - scale) < 0.00001 * scale, "Model scale mismatch on " .. root.Name)
 	local nodes = root:GetDescendants()
@@ -116,7 +116,12 @@ local function inspect(root, file, scale, managed, watched)
 			assert(node:GetAttribute(OWNER) == 1, "Unmanaged child in " .. root:GetFullName())
 		end
 		if node.ClassName == "MeshPart" then
-			assert(#node:GetJoints() == 0, "Joint connected to visual " .. node:GetFullName())
+			-- Only existing placements are in the physics world. Templates and
+			-- detached clones still get the structural checks and endpoint scan.
+			if workspace then
+				assert(node:IsDescendantOf(workspace), "Visual left Workspace")
+				assert(#node:GetJoints() == 0, "Joint connected to visual " .. node:GetFullName())
+			end
 			if managed then
 				assert(node.Anchored and not node.CanCollide and not node.CanQuery and not node.CanTouch,
 					"Gameplay physics found inside " .. root:GetFullName())
@@ -227,7 +232,7 @@ local function matchesBound(stored, expected, legacy)
 	return stored == Vector3.new(rounded(expected.X), rounded(expected.Y), rounded(expected.Z))
 end
 
-local function previous(old, id, pivot, scale, watched)
+local function previous(old, id, pivot, scale, watched, workspace)
 	local lo, hi = old:GetAttribute("BRCSyncMin"), old:GetAttribute("BRCSyncMax")
 	assert(typeof(lo) == typeof(hi), "Inconsistent stored bounds")
 	local info = {
@@ -236,14 +241,23 @@ local function previous(old, id, pivot, scale, watched)
 	}
 	assert(id == old:GetAttribute("BRCSyncId") and digest(info.sha) and boundsValid(info.lo, info.hi),
 		"Invalid managed visual or reassigned ID")
-	info.cost = inspect(old, info, scale, true, watched)
+	info.cost = inspect(old, info, scale, true, watched, workspace)
 	assert(aligned(old:GetPivot(), pivot), "Managed visual has moved from its anchor")
 	return info
 end
 
-local function checkReferences(container, removed)
-	if not next(removed) then return end
+local function checkReferences(container, removed, watched)
+	local replacing = next(removed) ~= nil
 	for _, node in container:GetDescendants() do
+		-- An externally parented joint need not be active or fully connected.
+		-- Check both endpoints even for ADD and KEEP batches.
+		if node:IsA("JointInstance") or node:IsA("WeldConstraint") or node:IsA("NoCollisionConstraint") then
+			local a, b = node.Part0, node.Part1
+			if (a and watched[Sync.key(a)]) or (b and watched[Sync.key(b)]) then
+				error("Joint connected to visual at " .. node:GetFullName())
+			end
+		end
+		if not replacing then continue end
 		local ref
 		if node:IsA("ObjectValue") then
 			ref = node.Value
@@ -276,7 +290,7 @@ function Sync.preview(index, storage, workspace, selection, bind)
 		local file = index.ids[id]
 		assert(file, "Missing GLB asset ID for " .. target:GetFullName() .. " (" .. tostring(id) .. ")")
 		local model = models[file.name]
-		local before = old and previous(old, id, pivot, scale, plan.watched)
+		local before = old and previous(old, id, pivot, scale, plan.watched, workspace)
 		existing += if before then before.cost else 0
 		assert(existing <= 20000, "Over 20,000 existing visual instances. Select a smaller batch.")
 		local action = if not old then "ADD" elseif before.sha == file.sha then "KEEP" else "REPLACE"
@@ -302,12 +316,12 @@ function Sync.preview(index, storage, workspace, selection, bind)
 			action = action, pivot = pivot, scale = scale, before = before,
 		})
 	end
-	checkReferences(workspace, removed)
-	checkReferences(storage, removed)
+	checkReferences(workspace, removed, plan.watched)
+	checkReferences(storage, removed, plan.watched)
 	return plan
 end
 
-local function build(row)
+local function build(row, watched)
 	local copy = assert(row.template:Clone(), "Cannot clone template")
 	copy.Name = SLOT
 	local file = row.file
@@ -328,7 +342,7 @@ local function build(row)
 	end
 	copy:ScaleTo(row.scale)
 	copy:PivotTo(row.pivot)
-	local saved = previous(copy, row.id, row.pivot, row.scale)
+	local saved = previous(copy, row.id, row.pivot, row.scale, watched)
 	assert(saved.lo == file.lo and saved.hi == file.hi and saved.sha == file.sha and saved.count == file.count,
 		"Visual metadata changed during storage")
 	return copy
@@ -350,7 +364,7 @@ function Sync.apply(plan, storage, workspace, selection, history)
 			assert(row[key] == plan.rows[i][key], stale)
 		end
 		if row.action ~= "KEEP" then
-			row.copy = build(row)
+			row.copy = build(row, now.watched)
 			table.insert(changes, row)
 		end
 	end
@@ -368,7 +382,7 @@ function Sync.apply(plan, storage, workspace, selection, history)
 			assert(row.target:GetAttribute("BRCAsset") == row.current, stale)
 			if old then
 				local nodes = {}
-				local live = previous(old, row.id, pivot, scale, nodes)
+				local live = previous(old, row.id, pivot, scale, nodes, workspace)
 				local saved = row.before
 				assert(live.sha == saved.sha and live.count == saved.count and live.cost == saved.cost
 					and live.lo == saved.lo and live.hi == saved.hi and live.legacy == saved.legacy, stale)
@@ -388,10 +402,8 @@ function Sync.apply(plan, storage, workspace, selection, history)
 				and aligned(row.target:GetPivot(), row.pivot),
 				"Placement changed during apply")
 		end
-		if next(removed) then
-			checkReferences(workspace, removed)
-			checkReferences(storage, removed)
-		end
+		checkReferences(workspace, removed, now.watched)
+		checkReferences(storage, removed, now.watched)
 		history:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end)
 	if not ok then

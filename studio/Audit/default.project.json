@@ -1,0 +1,9 @@
+{
+  "name": "BRCAudit",
+  "tree": {
+    "$path": "Plugin.server.luau",
+    "Audit": { "$path": "Audit.luau" },
+    "Findings": { "$path": "Findings.luau" },
+    "Shadows": { "$path": "Shadows.luau" }
+  }
+}
