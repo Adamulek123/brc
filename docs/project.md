@@ -65,6 +65,24 @@ Verify each final `fit.selected.module` with `brc verify PATH --json`. For `fit.
 
 For JSON requests use the same `optimize` operation with a directory `input`, optional `format` and optional `combined` file path.
 
+## Rebuild changed props
+
+Run scored folder builds from the same trusted project. Keep `runs/` and the cache between builds. Edit a model or its local images, then choose a fresh destination.
+
+```sh
+brc optimize assets --cache-dir .brc-cache --out Import1 --compact-reply --json
+brc optimize assets --cache-dir .brc-cache --out Import2 --compact-reply --json
+brc handoff Import2/handoff.json --against Import1/handoff.json --json
+```
+
+In CLI JSON or JSON Lines use `{"op":"optimize","input":"assets","cache_dir":".brc-cache","out":"Import2","compact_reply":true}`. The cache also works without `out`. Choose a project-relative cache directory separate from the input, `runs` and delivery. A plan checks the path without creating or consulting entries. Single files and `--fast` cannot use the cache. Omit `--cache-dir` to skip it entirely.
+
+Read `result.cache.hits`, `misses` and `invalid` (a subset of misses), plus `result.fit_calls` for actual searches. Counts cover both allocation rounds. Each final asset reports `cache` as `hit`, `miss` or `reused` for a duplicate in the same round. The detailed report includes `initial_cache` for retried assets. Compact rows map source `path` to `id` and `file` even on hits. Reuse preserves warnings and sets the original fit time to null.
+
+The local index references passing fits in `runs/`. BRC hashes the complete GLB and every declared local image, checks the compiler build, profile, combined limits and weights, effective per-round caps, format, scoring, recovery and brief settings, then verifies evidence and the selected artifact before reuse. Missing or damaged entries rebuild. Invalid inputs and unsafe paths still block delivery. Every build recalculates totals and verifies fresh copies. A passing fit from a blocked folder can be reused individually. The full folder must still pass.
+
+Keep inputs stable during each build. Only share a cache with trusted local processes. Concurrent writers publish complete entries by rename. Remove the index when idle to reclaim its space or force fresh searches. This leaves run evidence and deliveries intact. For a reproducible 500-prop timing test, run `python scripts/bench_folder_cache.py target/release/brc` from the checkout. It uses eight separately budgeted folders to respect the 64-model limit.
+
 ## Choose detail
 
 Run `brc profiles --json` in the asset directory to see the available targets and their actual limits. The same read-only request works through the worker (`{"op":"profiles"}`) and MCP (`brc_profiles`). Without `brc.json`, you can use the built-in targets immediately. Run `brc init` before choosing a named profile with `--profile NAME`.
