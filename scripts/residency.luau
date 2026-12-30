@@ -16,7 +16,12 @@ local function normalize(model)
 	model.WorldPivot = CFrame.new(model:GetBoundingBox().Position)
 end
 
-local function trial(spec)
+local function trial(spec, goal)
+	if goal then
+		local delay=goal-DateTime.now().UnixTimestampMillis
+		assert(delay>0 and delay<45000,"missed idle control")
+		task.wait(delay/1000)
+	end
 	local n, distinct, mode = spec.count, spec.distinct, spec.mode
 	local quality = Storage.Quality
 	local build = require(Storage.BuildMesh)
@@ -156,7 +161,7 @@ local function trial(spec)
 			previous=now
 			table.insert(profile.memory,memory())
 		end)
-		waitFrames(20,true)
+		waitFrames(if goal then 360 else 20,true)
 		assert(Stats.SceneTriangleCount<256,"stale empty baseline")
 		mark("build")
 		for i=1,distinct do
@@ -172,7 +177,7 @@ local function trial(spec)
 			end
 		end
 		mark("templates")
-		waitFrames(24)
+		waitFrames(if goal then 120 else 24)
 		mark("first")
 		mount()
 		mark("settle")
@@ -181,9 +186,9 @@ local function trial(spec)
 		mark("route")
 		waitFrames(90,true)
 		assert(Stats.SceneTriangleCount>256,"missing render")
-		if mode=="Auto" then
+		if mode=="Auto" or goal then
 			mark("adaptive")
-			waitFrames(720,true)
+			waitFrames(if goal then 960 else 720,true)
 			drain()
 			check()
 		elseif tierModes[mode] then
@@ -208,7 +213,7 @@ local function trial(spec)
 		for _,resource in resources do resource:Destroy() end
 		table.clear(resources)
 		table.clear(templates)
-		waitFrames(30,true)
+		waitFrames(if goal then 240 else 30,true)
 		assert(Stats.SceneTriangleCount<256,"stale cleanup")
 		assert(not workspace:FindFirstChild("Residency") and not workspace:FindFirstChild("BRCVisuals"))
 		assert(#Tags:GetTagged("BRCProp")==0 and #quality:GetChildren()==0)

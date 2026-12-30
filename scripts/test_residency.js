@@ -16,13 +16,15 @@ async function test() {
     let output = ""
     let truncated = false
     let pauseError = false
+    let launch = 1700000000000
     const tools = {
         exec_command:async ({cmd})=>{
             commands.push(cmd)
             if (pauseError && cmd.endsWith("-Completed 1")) {
                 return {exit_code:1,output:"No completed autosave in gap"}
             }
-            const value = cmd.includes(" Status ") ? state :
+            const value = cmd.endsWith("/launch.txt") ? launch :
+                cmd.includes(" Status ") ? state :
                 cmd.includes("inputs.json") ? {token:place,place} :
                 cmd.includes("plan.json") ? [{index:0}] : ""
             return {exit_code:0,output:JSON.stringify(value)}
@@ -70,5 +72,21 @@ async function test() {
     studio.persistedToCloud = true
     await assert.rejects(run(measure),/wrong Studio/)
     assert.equal(stops(),4)
+    studio.persistedToCloud = false
+    commands.length = 0
+    rows.length = 0
+    const paired = index=>batch({...options,index,measure:async args=>{
+        assert.deepEqual([args.start,args.end,args.goal],[3,4,launch+40000])
+        assert.equal(rows.length,0)
+        return 1
+    }})
+    await assert.rejects(paired(-1),/invalid pair index/)
+    await paired(3)
+    assert.equal(rows.length,2)
+    assert.ok(rows.every(p=>p.includes("trial3/checkpoint")))
+    assert.equal(stops(),1)
+    assert.ok(commands.at(-1).endsWith("-Closed "+session))
+    await assert.rejects(measure({...options,goal:"invalid"}),/invalid start time/)
+    await assert.rejects(measure({...options,goal:launch+40000,start:0,end:1}),/wrong paired plan/)
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

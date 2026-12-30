@@ -1,7 +1,8 @@
 # Align each block with the disposable editor's recovery cycle. Never change settings.
 param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$RunId,
-    [Parameter(Mandatory)][ValidateRange(1,4)][int]$Completed
+    [Parameter(Mandatory,ParameterSetName='Full')][ValidateRange(1,4)][int]$Completed,
+    [Parameter(Mandatory,ParameterSetName='Pair')][ValidateRange(0,7)][int]$TrialIndex
 )
 $ErrorActionPreference = 'Stop'
 $state = & "$PSScriptRoot/studio-session.ps1" Status -RunId $RunId
@@ -17,6 +18,13 @@ $logs = @(Get-ChildItem "$env:LOCALAPPDATA/Roblox/logs" -Filter '*_Studio_*.log'
         $_.CreationTimeUtc -le $launched.AddSeconds(30) -and
         (Select-String -Quiet -LiteralPath $_.FullName -SimpleMatch $state.Place) })
 if ($logs.Count -ne 1) { throw 'Expected one log for the disposable place' }
+if ($PSCmdlet.ParameterSetName -eq 'Pair') {
+    if (Select-String -Quiet -LiteralPath $logs[0].FullName -Pattern '\[FLog::DataModelAutoSaver\] (Start auto-save|Auto-saving finished)') {
+        throw 'Unexpected autosave during paired trial'
+    }
+    0 | Out-File "$dir/trial$TrialIndex/saves.txt" -NoClobber
+    return
+}
 
 # The first three calls wait for a completed save. The final call only checks
 # that a fourth save hasn't started. Store just the event times for the report.
