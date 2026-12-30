@@ -246,34 +246,75 @@ impl Summary {
     }
 
     fn project(&mut self, result: &Value, out: &mut Value) -> Result<()> {
+        let groups = result
+            .get("groups")
+            .map(|value| {
+                value
+                    .as_object()
+                    .filter(|groups| (1..=8).contains(&groups.len()))
+                    .context("expected 1..8 directory groups")
+            })
+            .transpose()?;
+        let maximum = groups.map_or(1, |g| g.len()) * 64;
         let rows = result["assets"]
             .as_array()
-            .filter(|rows| (1..=64).contains(&rows.len()))
-            .context("expected 1..64 directory assets")?;
+            .filter(|rows| (1..=maximum).contains(&rows.len()))
+            .with_context(|| format!("expected 1..{maximum} directory assets"))?;
+        // Grouped reports keep flat asset rows but have no pooled budget.
+        let mut shared = vec![];
+        let mut initial = vec![];
+        let mut measured = true;
+        if let Some(groups) = groups {
+            let mut counts = BTreeMap::new();
+            for row in rows {
+                let (name, _) = row["path"]
+                    .as_str()
+                    .and_then(|p| p.split_once('/'))
+                    .context("missing group prefix")?;
+                ensure!(groups.contains_key(name), "unknown directory group");
+                *counts.entry(name).or_insert(0usize) += 1;
+            }
+            for (name, group) in groups {
+                ensure!(
+                    name.len() <= 64 && crate::safe(name),
+                    "invalid directory group"
+                );
+                let count = counts.get(name.as_str()).copied().unwrap_or_default();
+                ensure!((1..=64).contains(&count), "expected 1..64 assets per group");
+                if result["status"] != "blocked" {
+                    ensure!(
+                        group["status"] == result["status"] && group["project_exit"] == 0,
+                        "inconsistent group status"
+                    );
+                    if result["status"] == "ready" {
+                        ensure!(
+                            group["resource_passed"] == true && group["gate_passed"] == true,
+                            "inconsistent group checks"
+                        );
+                    }
+                }
+                let (mut failures, mut earlier) = shared_failures(group, count)?;
+                for failure in failures.iter_mut().chain(&mut earlier) {
+                    failure["group"] = json!(name);
+                }
+                shared.extend(failures);
+                initial.extend(earlier);
+                measured &= group["actual"].is_object();
+            }
+        } else {
+            (shared, initial) = shared_failures(result, rows.len())?;
+            measured = result["actual"].is_object();
+        }
+        if !initial.is_empty()
+            || (groups.is_none() && !measured && !result["rounds"][0]["actual"].is_null())
+        {
+            out["initial_shared_failures"] = Value::Array(initial);
+        }
         let assets = rows
             .iter()
             .enumerate()
             .map(|(i, row)| self.asset(row).with_context(|| format!("assets[{i}]")))
             .collect::<Result<Vec<_>>>()?;
-        let limits = &result["combined"];
-        let actual = &result["actual"];
-        let mut shared = vec![];
-        if actual.is_null() {
-            // A rejected second fit leaves the first sum in rounds, with no
-            // final measurement. It explains the refit, not a second overrun.
-            let initial = &result["rounds"][0]["actual"];
-            if !initial.is_null() {
-                out["initial_shared_failures"] = Value::Array(overruns(initial, limits)?);
-            }
-            if let Some(limit) = limits["parts"].as_u64()
-                && limit < rows.len() as u64
-            {
-                shared.push(json!({"check":"parts","minimum":rows.len(),"limit":limit,
-                    "over_by_at_least":rows.len() as u64 - limit}));
-            }
-        } else {
-            shared = overruns(actual, limits)?;
-        }
         for failure in &mut shared {
             let check = failure["check"].as_str().context("missing shared check")?;
             failure["action"] = self.note(&format!("combined_{check}")).into();
@@ -285,11 +326,11 @@ impl Summary {
                 "inconsistent directory status"
             );
         }
-        let measured = actual.is_object() && shared.is_empty() && result["resource_passed"] == true;
+        let passed = measured && shared.is_empty() && result["resource_passed"] == true;
         out["next"] = json!(match status.as_str() {
-            Some("ready") if measured && result["gate_passed"] == true =>
+            Some("ready") if passed && result["gate_passed"] == true =>
                 self.note("verify_directory"),
-            Some("draft") if measured => self.note("unscored"),
+            Some("draft") if passed => self.note("unscored"),
             Some("planned") if shared.is_empty() => self.note("planned"),
             Some("blocked" | "planned") =>
                 "Withhold the directory. Resolve flagged assets and shared overruns, then rerun with the same caps and scoring.",
@@ -297,11 +338,34 @@ impl Summary {
         });
         out["reported_status"] = status.clone();
         out["reported_exit"] = json!(result["project_exit"].as_u64());
-        out["shared_measured"] = actual.is_object().into();
+        out["shared_measured"] = measured.into();
         out["assets"] = Value::Array(assets);
         out["shared_failures"] = Value::Array(shared);
         Ok(())
     }
+}
+
+fn shared_failures(report: &Value, paths: usize) -> Result<(Vec<Value>, Vec<Value>)> {
+    let limits = &report["combined"];
+    let actual = &report["actual"];
+    if !actual.is_null() {
+        return Ok((overruns(actual, limits)?, vec![]));
+    }
+    // A rejected second fit leaves the first sum in rounds, with no
+    // final measurement. It explains the refit, not a second overrun.
+    let mut earlier = vec![];
+    let initial = &report["rounds"][0]["actual"];
+    if !initial.is_null() {
+        earlier = overruns(initial, limits)?;
+    }
+    let mut shared = vec![];
+    if let Some(limit) = limits["parts"].as_u64()
+        && limit < paths as u64
+    {
+        shared.push(json!({"check":"parts","minimum":paths,"limit":limit,
+            "over_by_at_least":paths as u64 - limit}));
+    }
+    Ok((shared, earlier))
 }
 
 fn overruns(actual: &Value, limits: &Value) -> Result<Vec<Value>> {

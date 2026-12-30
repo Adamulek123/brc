@@ -90,6 +90,9 @@ def check(exe, work):
     assert audit["groups"][0]["id"] == ids[paths[1]]
     first = run(*args, "One")
     assert first["fit_calls"] == 2 and [r["id"] for r in first["assets"]] == list(ids.values())
+    ready = run("explain", first["delivery"]["report"])
+    assert ready["reported_status"] == "ready" and ready["shared_measured"]
+    assert not ready["shared_failures"] and [r["path"] for r in ready["assets"]] == paths
     old = first["delivery"]["manifest"]
     assert run("handoff", old)["gate_passed"]
     assert all(Path(r["file"]).parent == Path("One") for r in first["assets"])
@@ -130,6 +133,11 @@ def check(exe, work):
     assert blocked["resource_passed"] is False and blocked["groups"]["Foundry"]["status"] == "ready"
     assert blocked["groups"]["Harbor"]["actual"]["parts"] == 2
     assert blocked["diagnosis"]["group"] == "Harbor" and not (work / "Denied").exists()
+    (work / "blocked.json").write_text(json.dumps(blocked))
+    explained = run("explain", "blocked.json")
+    assert explained["reported_status"] == "blocked" and explained["shared_measured"]
+    failure, = explained["shared_failures"]
+    assert (failure["group"], failure["check"], failure["actual"], failure["limit"]) == ("Harbor", "parts", 2, 1)
     copy.write_bytes(b"invalid")
     failed = run(*args, "Denied", code=2)
     assert failed["diagnosis"]["asset"] == 2 and not (work / "Denied").exists()
@@ -183,6 +191,13 @@ def check(exe, work):
     run("optimize", "inputs", "--plan", code=2)
     maximum = run(*args, "Max")
     assert maximum["summary"]["ready"] == 512 and maximum["fit_calls"] == 1
+    report = maximum["delivery"]["report"]
+    assert len(run("explain", report)["assets"]) == 512
+    # Keep the per-group bound even when the total still fits the project.
+    invalid = json.loads((work / report).read_bytes())
+    invalid["assets"][0]["path"] = "Harbor/extra.glb"
+    (work / "invalid.json").write_text(json.dumps(invalid))
+    assert "1..64 assets per group" in run("explain", "invalid.json", code=2)["error"]
     assert len(run("handoff", maximum["delivery"]["manifest"])["items"]) == 512
     aliases = run("sync", maximum["delivery"]["manifest"], "--against", old)
     assert maximum["delivery"]["files"] == len(aliases["templates"]) == 1
