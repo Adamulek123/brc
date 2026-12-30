@@ -22,6 +22,23 @@ VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["pack
 ]
 TAG = f"v{VERSION}-alpha"
 
+# Both platforms ship source projects. Keep fixtures, captures and test places out.
+STUDIO_FILES = (
+    "studio/Pivots/default.project.json",
+    "studio/Pivots/Plugin.server.luau",
+    "studio/Pivots/Hierarchy.luau",
+    "studio/Pivots/Pivots.luau",
+    "studio/Sync/default.project.json",
+    "studio/Sync/Plugin.server.luau",
+    "studio/Sync/Sync.luau",
+    "studio/Sync/prepare.py",
+    "studio/Sync/README.md",
+    "studio/Audit/Audit.luau",
+    "studio/Audit/report.schema.json",
+    "studio/Motion/WindSign.luau",
+    "examples/wind-sign/generate.py",
+)
+
 
 def release_base(repo, tag):
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
@@ -60,6 +77,11 @@ def guide(name, path, files):
             return match.group()
         target, separator, anchor = url.partition("#")
         key = posixpath.normpath(posixpath.join(posixpath.dirname(source), target))
+        # Standalone review tools live under review/ in the kit.
+        if key.startswith("scripts/"):
+            review = "review/" + key.removeprefix("scripts/")
+            if review in files:
+                key = review
         if key in files:
             relative = posixpath.relpath(key, posixpath.dirname(name) or ".")
             return f"[{label}]({relative}{separator}{anchor})"
@@ -100,18 +122,27 @@ def contents():
 
     for tool in ("kit.py", "install.ps1", "install.sh"):
         files[f"update/{tool}"] = ROOT / "scripts" / tool
-    for name in BRIDGE_FILES:
+    for name in (*BRIDGE_FILES, *STUDIO_FILES):
         files[name] = ROOT / name
     for tool in ("compare_glb", "mobile_views", "production_views", "production_colors",
                  "mobile_suite", "bench_mobile", "mobile_assets", "pinned_download"):
         files[f"review/{tool}.py"] = ROOT / "scripts" / f"{tool}.py"
+    for tool in ("client_profile.luau", "relight_profile.luau"):
+        files[f"review/{tool}"] = ROOT / "scripts" / tool
     for doc in (
         "README",
         "distribution",
+        "release-readiness",
+        "production-props",
+        "studio-residency",
         "quickstart",
         "local-preview",
+        "studio-audit",
+        "wind-sign",
         "asset-report",
         "fit-glb",
+        "glb-structure",
+        "optimize-failures",
         "quality-search",
         "agents",
         "runtime",
@@ -132,6 +163,7 @@ def contents():
         name = f"docs/{doc}.md"
         files[name] = ROOT / name
     files["START.md"] = ROOT / "docs/quickstart.md"
+    files["CHANGELOG.md"] = ROOT / "CHANGELOG.md"
     for stem in ("pack-windows", "mobile-windows"):
         name = f"docs/measurements/{stem}.json"
         files[name] = ROOT / name
@@ -141,7 +173,9 @@ def contents():
 def kit_file(name, path, files):
     if not path.is_file() or path.is_symlink() or not path.stat().st_size:
         raise ValueError(f"Missing or invalid kit file: {path}")
-    if name == "START.md" or (name.startswith("docs/") and name.endswith(".md")):
+    if name in ("START.md", "CHANGELOG.md", "studio/Sync/README.md") or (
+        name.startswith("docs/") and name.endswith(".md")
+    ):
         return guide(name, path, files)
     return path.read_bytes()
 

@@ -6,27 +6,29 @@ Refresh repeated static props in a **local place copy** using existing Studio Mo
 
 ## Install locally
 
-With Rojo 7.6.1 on PATH, run from the BRC root on Windows in PowerShell.
-
-```powershell
-New-Item -ItemType Directory -Force runs | Out-Null
-rojo build studio/Sync -o "runs/BRCSync.rbxmx"
-```
-
-Open Studio's **Plugins Folder** from the Plugins tools. Put the generated file there as a [local plugin](https://create.roblox.com/docs/studio/plugins) and restart Studio. Use **BRC Sync → Sync** in Edit mode. Keep the plugin outside the place. To uninstall, remove that file with Studio closed. Existing visuals remain in the place.
+Follow the [offline build and installation steps](../../docs/distribution.md#build-local-studio-plugins) for `BRCSync.rbxmx`. From a checkout, run `rojo build studio/Sync -o BRCSync.rbxmx` at the repository root. Use **BRC Sync → Sync** in Edit mode. Removing the plugin leaves existing visuals in the place.
 
 ## Prepare a local index
 
-Use Python 3.11+ and a trusted BRC executable. There are two required capabilities.
+Use Python 3.11+ and the native executable from the same 0.2.2 kit. In the asset project, put trusted static GLBs in `Props`. Keep your project limits. Use fresh output names and run one command at a time. Stop on any nonzero exit. Require `result.status` of `ready` from the folder build and review its advisories before continuing.
 
-- **Export** comes from #176 or #177. From the asset project, use a scored delivery such as `brc optimize Props --format auto --out Import1 --json` followed by `brc handoff Import1/handoff.json --json`. Continue only after both pass. Keep the original limits and review advisories. With compact replies use the same `handoff.json`. The console reply and `report.json` have different schemas.
-- **Verification** must return `result.bounds` with GLB-space `min` and `max` from `brc verify FILE.glb --sha256 DIGEST --json`. This landed in #178. Standalone #176/#177 builds lack it. Point `--brc` at a verifier with that feature, tested on main at `15f5616`. A single integrated build can do both jobs. Sync refuses missing bounds even when the digest matches.
-
-Run from the same asset project root as the export. Substitute your checkout and executable paths.
+In PowerShell, set `$kit` to the absolute folder containing `brc.exe` and `studio`.
 
 ```powershell
-python C:/path/to/brc/studio/Sync/prepare.py Import1/handoff.json Review1 --brc C:/path/to/brc.exe
+& "$kit/brc.exe" optimize Props --format auto --out Import1 --json
+& "$kit/brc.exe" handoff Import1/handoff.json --json
+python -B "$kit/studio/Sync/prepare.py" Import1/handoff.json Review1 --brc "$kit/brc.exe"
 ```
+
+On Linux, set `kit` to the absolute folder containing `brc` and `studio`.
+
+```sh
+"$kit/brc" optimize Props --format auto --out Import1 --json
+"$kit/brc" handoff Import1/handoff.json --json
+python3 -B "$kit/studio/Sync/prepare.py" Import1/handoff.json Review1 --brc "$kit/brc"
+```
+
+Keep the same working directory throughout. Use `handoff.json` even with compact replies. The helper requires at least one GLB and a verifier that returns GLB-space bounds. Take the resulting `sync.json` to the Studio machine.
 
 The helper checks the exact ID-to-`{path, sha256}` map, rejects duplicate keys, checks GLB hashes and calls BRC for mesh counts and bounds. It writes only **Review1/sync.json** in a new directory. Paths in the handoff must be project-relative files beside the manifest. Each ID comes from the source path. Keep the same input root across builds. Multiple IDs can reference one GLB. Module rows are reported and skipped. No module is loaded or executed.
 
@@ -47,7 +49,7 @@ The limits are 512 IDs, 1,000 selected hosts, 512 mesh parts and 1,024 descendan
 
 Local success says nothing about published asset permissions, availability, rendering or performance. Check materials, pivots, collision, undo and redo in a disposable local copy. Publishing and any asset uploads need separate authorization.
 
-## Offline checks
+## Offline checks in a source checkout
 
 Run from the BRC root with Lune 0.10.4 and Rojo 7.6.1. The native test uses the repository's Python GLB test dependencies and a release verifier with bounds.
 

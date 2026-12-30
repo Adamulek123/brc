@@ -484,7 +484,7 @@ class Tests(unittest.TestCase):
                 (driver / name).write_bytes(data)
                 entries.append(
                     {
-                        "Path": "C:\\scripts\\" + name,
+                        "Path": "scripts\\" + name,
                         "Hash": hashlib.sha256(data).hexdigest(),
                     }
                 )

@@ -2,6 +2,22 @@
 
 The Windows x64 alpha targets trusted static props. Adaptive glass and high-to-low normal transfer remain experimental. The archived screen **failed strict validation** on Car Concept, Glass Vase Flowers and Stained Glass Lamp. The [separate 30-prop screen](production-props.md) has different failures. Neither measures physical phone performance.
 
+## Hollow tinted glass
+
+The [offline material comparison](../scripts/material_fidelity/README.md#extended-comparison-after-189) found lower response errors for the tumbler, amber and jade vessels. All three still failed on dark and light backgrounds and on the change between backgrounds. Jade's dark rim got worse. All emission views passed, though the cyan card became brighter and less accurate under lighting. Review the [shared tint advisory](agents.md#review-visual-risks) with lights on and off.
+
+Hollow tinted glass remains experimental and outside strict visual acceptance. BRC does not automatically substitute Roblox's native Glass material. After calibration on blue in Studio 0.751.0.7511608, the native Glass experiment failed all six response checks on the amber and jade holdouts. The front, rear and rim views each failed on both repeats. In the separate overlap test, changing the transparent backing produced zero measured response behind native Glass on all 12 trials.
+
+The [uniform transparency fix](scenes.md#uniform-transparency) in #194 makes fractional opacity visible for single-texel Scene and Pack maps. It does not reproduce tinted transmission, refraction or overlapping transparent layers. Inspect those effects against both light and dark backgrounds before accepting a prop.
+
+## Studio import and local plugins
+
+One native double-door import created four meshes and one image with **Upload to Roblox** unchecked. Both hinges turned about the center. The leaves shared a mesh reference, while the two grips had different references. A verified [structured GLB](glb-structure.md) establishes the hierarchy in the file. Check what survived the import separately.
+
+The [local Pivots plugin](distribution.md#build-local-studio-plugins) changes nested Model pivots on [compatible existing imports](glb-structure.md#restore-imported-studio-pivots). The Studio Edit replay for #195 at `98ef379` reconstructed session-only geometry with the real captured poses. Seven pivots changed, all five parts kept their transforms and each 70° swing had zero measured hinge drift. Undo failed when fixture setup was unrecorded. Recording setup separately and allowing it to settle produced a passing native Undo and Redo check. The replay did not repeat the cloud import. Pivots leaves split mesh references as they are.
+
+[Sync](../studio/Sync/README.md) requires matching templates that already exist in the local place. The helper checks file hashes and bounds. It cannot prove the identity of an existing Studio mesh. Check template provenance, materials and placement before applying a revision. The module checks do not establish toolbar behavior, file picking, persistence after reopening a place or published asset permissions.
+
 ## Candidate checks
 
 1. Run `python scripts/audit_snapshot.py HEAD` on the committed candidate. Review the [license](../LICENSE), [notices](../THIRD_PARTY_NOTICES.md), [security contact](../SECURITY.md) and rights to redistribute each asset. Exclude private inputs, logs, ignored builds and Studio captures.
@@ -9,6 +25,10 @@ The Windows x64 alpha targets trusted static props. Adaptive glass and high-to-l
 3. Reproduce the [visual checks below](#mobile-visual-reliability-on-windows). Match module hashes before reusing any lighting or [detail](detail-scoring.md) result. Record rejections as unmeasured for downstream visual checks. Link all failures in the release notes. A passing fit cannot certify lettering, refraction or allocation on a particular phone.
 
 ## Before claiming mobile performance
+
+Start with one optimized native mesh per prop and Automatic render fidelity. In the [81-trial Studio benchmark](studio-residency.md#december-30-studio-results), 1,000 mixed placements took a median 340 ms to build and mount with optimized Automatic. The experimental Auto controller took 4,852 ms and stayed at Medium on the common route. Median GPU time on that route fell from 1.77 to 1.42 ms, with lower detail. This is separate from the compiler's `roblox-auto` budget selection.
+
+The report replay at `9110029` matched all 81 rows. The measurements came from one desktop Edit session with other workloads. Memory reclamation between trials prevents ranking memory savings. The run did not establish an FPS improvement or phone performance.
 
 See the [desktop startup measurements](phone-probe.md#investigate-the-first-mount-on-windows) for the first-mount investigation. Use an approved private experience with the required Roblox mesh and image permissions. Run the [phone probe](phone-probe.md) on a low-memory Android phone and an iPhone, with repeated cold and warmed sessions. Keep device, OS, graphics and thermal conditions with each result. Investigate allocation failures and frame spikes separately. Test the intended scene density and gameplay alongside the individual prop probe. Desktop Studio presets and Android emulators are useful rehearsals. Neither establishes a physical device's memory limit or sustained frame rate.
 

@@ -42,6 +42,6 @@ To reuse the audit, click **Save** in the Command Bar and reopen the command fro
 3. In a disposable local copy, change only the suspected factor for that group. For example, test opaque surfaces at fixed geometry, or simpler collision with visuals unchanged. The audit makes no edits. Repeat the same captures and restore the baseline for another run.
 4. Save both sets of traces, the changed paths and comparable frame times in milliseconds, including slow frames. Check whether the relevant task time changes consistently beyond run-to-run variation and returns on restoration. Verify appearance, contacts, touch and raycast behavior. If evidence disagrees, leave the cause unresolved. Report Studio, emulator and physical client results separately.
 
-## Offline checks
+## Offline checks in a source checkout
 
 With Lune on PATH, run `lune run tests/test_studio_audit.luau` to print fixture reports. With Python 3.11+ and `jsonschema` 4.x, `python tests/check_studio_audit.py` runs the fixtures and validates both accepted and rejected examples. These tests use synthetic instances and service responses. They provide no live Studio or device measurements.
