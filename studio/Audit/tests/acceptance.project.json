@@ -1,0 +1,32 @@
+{
+  "name": "BRCAuditCheck",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "AuditTest": {
+        "$path": "acceptance.luau",
+        "Audit": { "$path": "../Audit.luau" },
+        "Shadows": { "$path": "../Shadows.luau" },
+        "Findings": { "$path": "../Findings.luau" }
+      }
+    },
+    "Workspace": {
+      "$className": "Workspace",
+      "AuditFixture": {
+        "$className": "Model",
+        "Trim": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true, "CanCollide": false, "CanQuery": false,
+            "CanTouch": false, "CastShadow": true
+          }
+        },
+        "Control": {
+          "$className": "Part",
+          "$properties": { "Anchored": true, "CanCollide": true, "CastShadow": true }
+        }
+      }
+    }
+  }
+}
