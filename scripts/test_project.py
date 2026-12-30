@@ -252,12 +252,29 @@ def check_directory(exe, work):
     # Manual-only directories never reach the individual fit option checks.
     placeholder = assets / "placeholder.blend"
     placeholder.touch()
+    assert "manual review required for placeholder.blend" in run("audit", "assets", code=2)["error"]
     directory = dict(op="optimize", input="assets", target="roblox-mobile")
     conflict = dict(directory, fast=True, multi_angle=True)
     for plan_only in (False, True):
         error = run("-", request=dict(conflict, plan=plan_only), code=2)["error"]
         assert "fast" in error and "multi_angle" in error
     placeholder.unlink()
+    # These images pass glTF document validation but Image::source would panic.
+    bad = assets / "broken.glb"
+    for image, missing in (({}, "URI"), ({"bufferView": 0}, "MIME type")):
+        bad.write_bytes(encode_glb({
+            "asset": {"version": "2.0"}, "images": [image], "buffers": [{"byteLength": 4}],
+            "bufferViews": [{"buffer": 0, "byteLength": 4}],
+        }, bytes(4)))
+        reason = f"invalid GLB structure: missing image {missing}"
+        error = run("audit", "assets", code=2)["error"]
+        assert bad.name in error and reason in error
+        (failed,) = run("variants", "assets", "--plan", code=1)["assets"].values()
+        assert failed["source"] == bad.name and reason in failed["error"] and "tiers" not in failed
+        for command in ("optimize", "watch"):
+            (row,) = run(command, "assets", "--plan", code=2)["assets"]
+            assert row["path"] == bad.name and reason in row["error"]
+    bad.unlink()
     for name, color in [("c", 210), ("b", 50), ("a", 210)]:
         folder = assets / name
         folder.mkdir()
@@ -307,6 +324,10 @@ def check_directory(exe, work):
     variants = run("variants", "assets")
     assert variants["fits"] == variants["unique_models"] == 2
     assert len({asset["tiers"]["Low"]["model"] for asset in variants["assets"].values()}) == 2
+    inventory = run("audit", "assets")["assets"]
+    assert len({row["content_sha256"] for row in inventory}) == 2
+    ids = {row["path"]: row["id"] for row in inventory}
+    assert ids == {row["source"]: key for key, row in variants["assets"].items()}
     result = run(*args, "--format", "module")
     assert result["requested_format"] == "module"
     assert result["fit_calls"] == 2 and result["summary"]["ready"] == 3
@@ -322,6 +343,7 @@ def check_directory(exe, work):
         assert costs[name] == sum(s["actual"][key] for s in selected)
     exported = run(*args, "--format", "glb", "--out", "Import")
     delivery = exported["delivery"]
+    assert delivery["sources"] == ids
     assert delivery["files"] == 2 and len(delivery["sources"]) == 3
     assert len(list((work / "Import").glob("*.glb"))) == 2
     for row in exported["assets"]:
@@ -806,12 +828,14 @@ def check(exe, work):
 
 
 if __name__ == "__main__":
+    from test_local_project import check as check_local_project
     from test_optimize_diagnosis import check as check_optimize_diagnosis
 
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
     for test in (check, check_mobile_target, check_blender_errors, check_detail_targets, check_directory,
-                 check_refusal_reuse, check_mixed_texture_budget, check_optimize_diagnosis, check_variants):
+                 check_refusal_reuse, check_mixed_texture_budget, check_optimize_diagnosis,
+                 check_local_project, check_variants):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
             test(Path(sys.argv[1]).resolve(), Path(temp))
     print("project policy and cleanup checks passed")

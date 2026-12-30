@@ -72,6 +72,13 @@ pub(super) fn check_path(path: &Path) -> Result<()> {
 }
 
 pub(super) fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    scan(root, |_, _| Ok(()))
+}
+
+pub(super) fn scan(
+    root: &Path,
+    mut visit: impl FnMut(&Path, &fs::Metadata) -> Result<()>,
+) -> Result<BTreeMap<String, PathBuf>> {
     check_path(root)?;
     let mut pending = vec![root.to_owned()];
     let mut models = BTreeMap::new();
@@ -84,7 +91,11 @@ pub(super) fn discover(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
                 "directory exceeds {MAX_ENTRIES} entries"
             );
             let path = item?.path();
-            if regular(&path)?.is_dir() {
+            let meta = regular(&path)?;
+            if meta.is_file() {
+                visit(&path, &meta)?;
+            }
+            if meta.is_dir() {
                 let name = path.file_name().unwrap();
                 let excluded = [".git", "runs"].iter().any(|&dir| {
                     if cfg!(windows) {
@@ -150,8 +161,18 @@ fn identify(path: &Path, row: &mut Value) -> Result<Option<String>> {
     row["source_sha256"] = json!(digest);
     let mut images = BTreeMap::new();
     let mut image_bytes = 0;
-    for image in doc.images() {
-        if let gltf::image::Source::Uri { uri, .. } = image.source() {
+    // Image::source unwraps missing fields even after document validation.
+    for image in &doc.as_json().images {
+        if image.buffer_view.is_some() {
+            ensure!(
+                image.mime_type.is_some(),
+                "invalid GLB structure: missing image MIME type"
+            );
+        } else {
+            let uri = image
+                .uri
+                .as_deref()
+                .context("invalid GLB structure: missing image URI")?;
             ensure!(glb::valid_image_uri(uri), "unsafe external image {uri:?}");
             if !images.contains_key(uri) {
                 let file = path.parent().context("missing GLB directory")?.join(uri);
