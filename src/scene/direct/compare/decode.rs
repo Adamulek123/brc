@@ -135,7 +135,7 @@ impl Model {
                         }
                     }
                     triangles += indices.len() / 3;
-                    let (factor, colors) = budget.read(&p, bin, &referenced)?;
+                    let (factor, colors) = budget.read_indexed(&p, bin, &referenced)?;
                     let mat = p.material();
                     ensure!(
                         mat.alpha_mode() == gltf::material::AlphaMode::Opaque

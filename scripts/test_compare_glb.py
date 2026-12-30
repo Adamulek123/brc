@@ -32,6 +32,33 @@ def marking(ink):
     return triangle(rgb_png(32, 32, rows))
 
 
+def colored_grid():
+    # More than a million indexed corners, well below the vertex and triangle caps.
+    n = 410
+    side = n + 1
+    count = side * side
+    vertices = b"".join(struct.pack("<6f4B", x / n, y / n, 0, 0, 0, 1, x % 256, y % 256, 0, 255)
+                        for y in range(side) for x in range(side))
+    indices = b"".join(struct.pack("<6I", i, i + 1, i + side, i + side, i + 1, i + side + 1)
+                       for y in range(n) for i in range(y * side, y * side + n))
+    binary = vertices + indices
+    return encode_glb({
+        "asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "COLOR_0": 2}, "indices": 3}]}],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [
+            dict(buffer=0, byteLength=len(vertices), byteStride=28),
+            dict(buffer=0, byteOffset=len(vertices), byteLength=len(indices)),
+        ],
+        "accessors": [
+            dict(bufferView=0, componentType=5126, count=count, type="VEC3", min=[0, 0, 0], max=[1, 1, 0]),
+            dict(bufferView=0, byteOffset=12, componentType=5126, count=count, type="VEC3"),
+            dict(bufferView=0, byteOffset=24, componentType=5121, count=count, type="VEC4", normalized=True),
+            dict(bufferView=1, componentType=5125, count=6 * n * n, type="SCALAR"),
+        ],
+    }, binary)
+
+
 def page(work, result):
     assert json.loads((work / result["report"]).read_bytes()) == result
     text = (work / result["html"]).read_text(encoding="utf-8")
@@ -152,6 +179,13 @@ def check(exe, work):
         message = compare("bad", code=2)["error"]
         assert "output" in message and error in message, message
         assert not (work / "bad").exists()
+
+    source.write_bytes(colored_grid())
+    other.write_bytes(source.read_bytes())
+    grid = compare("indexed-colors", "--min-iou", "1", "--max-detail", "0")
+    assert grid["source"]["triangles"] == 336200
+    fit = run("optimize", source.name, "--format", "glb", code=2)
+    assert "COLOR_0 unwrap budget exceeded" in fit["error"]
 
     fixture(source)
     chosen = run("optimize", source.name, "--format", "glb")["selected"]
