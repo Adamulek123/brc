@@ -1,0 +1,232 @@
+"""Offline release CLI checks. All sources, edits and deliveries live in a temporary project."""
+
+import copy
+import hashlib
+import json
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from test_kit import fixture, runner
+from test_source import png, triangle
+
+
+def save(path, data):
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def studio_report():
+    bucket = {"count": 0, "paths": []}
+    empty = dict(ids=0, objects=0, placements=0, references=0, repeated=0,
+                 omitted=0, groups=[], unresolved=bucket)
+    review = dict.fromkeys(("defaultCollision", "preciseCollision", "unknownCollision",
+                            "partialTransparency", "alphaMode"), bucket)
+    group = dict(id="9007199254740993", placements=2, references=2,
+                 paths=["World/Seat#MeshId", "World/Seat[2]#MeshId"])
+    mesh = dict(empty, ids=1, placements=2, references=2, repeated=1, groups=[group])
+    return dict(schema="brc.studio-audit.v1", root="World", visited=3, parts=2,
+                mesh=mesh, texture=empty, review=review, fullyTransparent=0,
+                collidableCandidates=0, viewport=dict(status="unavailable"),
+                operations=dict(placements=0, measured=0, knownTriangles=0))
+
+
+def audit(run, work, policy, source):
+    path = work / "scan.json"
+    raw = studio_report()
+    save(path, raw)
+    assert run("audit", "scan.json")["groups"][0]["id"] is None
+    scan = run("audit", "Props")
+    assert scan["schema"] == "brc.project-audit.v1"
+    one, two = scan["assets"]
+    assert one["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert one["triangles"] == 1 and one["texture_bytes"] == 4
+    assert one["id"] != two["id"] and one["content_sha256"] == two["content_sha256"]
+    policy["bindings"] = {"mesh": {"9007199254740993": one["path"]}}
+    save(work / "brc.json", policy)
+    hosts = [dict(id=one["id"], path="World/Seat"), dict(id=one["id"], path="World/Seat[2]"),
+             dict(id="Old_123456789abc", path="World/Other")]
+    export = dict(schema="brc.studio-handoff.v1", reports=[raw], placements=hosts)
+    save(path, export)
+    result = run("audit", "scan.json", "--input", "Props")
+    assert result["groups"][0]["id"] == one["id"]
+    assert [r["source"] for r in result["placements"]] == [one["path"], one["path"], None]
+    assert result["reports"] == [raw]
+    bound = copy.deepcopy(raw)
+    bound["mesh"].update(ids=0, objects=1)
+    bound["mesh"]["groups"][0].update(id="object:1", faces=12)
+    save(path, bound)
+    assert run("audit", "scan.json", "--input", "Props")["groups"][0]["id"] is None
+    save(path, dict(export, placements=hosts + hosts))
+    run("audit", "scan.json", code=2)
+    for change in ({"schema": "unknown"}, {"viewport": dict(status="skipped", triangles=0)},
+                   {"mesh": dict(raw["mesh"], omitted=1)}, {"visited": 0}):
+        save(path, dict(raw, **change))
+        run("audit", "scan.json", code=2)
+    for change in ({"id": 123}, {"faces": 0}, {"placements": 0}, {"references": 1}):
+        bad = copy.deepcopy(raw)
+        bad["mesh"]["groups"][0].update(change)
+        save(path, bad)
+        run("audit", "scan.json", code=2)
+    save(work / "brc.json", dict(policy, bindings={"mesh": {"object:1": "a.glb"}}))
+    run("profiles", code=2)
+    save(work / "brc.json", policy)
+    return one["id"]
+
+
+def sync(run, work, asset):
+    build = run("optimize", "Props", "--out", "Import1", "--brief")
+    assert build["delivery"]["sources"]["a.glb"] == asset
+    args = ("sync", "Import1/handoff.json", "--out", "Review1", "--studs-per-meter", "2")
+    plan = run(*args, "--plan")
+    assert plan["status"] == "planned" and not (work / "Review1").exists()
+    ready = run(*args)
+    assert ready["rows"] == plan["rows"] == json.loads((work / ready["index"]).read_bytes())
+    version, row, alias = ready["rows"]
+    assert version == "brc-sync-1" and row[1:] == alias[1:] and len(row) == 9
+    assert ready["templates"] == ["BRC_" + row[1]]
+    run(*args, code=2)
+    directory = work / "Import1"
+    entries = json.loads((directory / "handoff.json").read_bytes())
+    output = entries[asset]
+    check = run("verify", output["path"], "--sha256", output["sha256"])
+    assert row[2:] == [check["mesh_parts"]] + [
+        2 * n for key in ("min", "max") for n in check["bounds"][key]
+    ]
+    for scale in ("0", "nan", "1e90", "1e-80"):
+        run("sync", "Import1/handoff.json", "--studs-per-meter", scale, code=2)
+    bad = directory / "bad.json"
+    other = directory / "other.glb"
+    other.write_bytes(b"not a GLB")
+    invalid = ("sync", "Import1/bad.json", "--out", "NoWrite")
+    for entry in (dict(output, sha256="0"*64), dict(output, unknown=0),
+                  dict(output, path="Props/a.glb"), dict(output, path="../a.glb"),
+                  dict(output, path="Import1/other.glb"),
+                  dict(path="Import1/other.glb", sha256=hashlib.sha256(other.read_bytes()).hexdigest())):
+        save(bad, {**entries, "other_0123456789ab": entry})
+        run(*invalid, code=2)
+    bad.write_text('{"%s":{},"%s":%s}' % (asset, asset, json.dumps(output)))
+    run(*invalid, code=2)
+    bad.write_bytes(b" " * (1 << 20) + b"{}")
+    run(*invalid, code=2)
+    save(bad, {f"part_{n:012x}": output for n in range(513)})
+    run(*invalid, code=2)
+    assert not (work / "NoWrite").exists()
+    return entries
+
+
+def stream(exe, work, image):
+    # Watch a real process across a failed change, a burst of writes and recovery.
+    lines = queue.Queue()
+    with subprocess.Popen([exe, "watch", "--debounce-ms", "250", "--json"], cwd=work,
+                          stdout=subprocess.PIPE) as proc:
+        def collect():
+            for line in proc.stdout:
+                lines.put(json.loads(line))
+
+        reader = threading.Thread(target=collect, daemon=True)
+        reader.start()
+        try:
+            assert lines.get(timeout=30)["result"]["status"] == "unchanged"
+            image.write_bytes(b"invalid")
+            assert lines.get(timeout=30)["exit"] != 0
+            for n in range(3):
+                image.write_bytes(png(12, 144, n+40))
+                time.sleep(0.03)
+            event = lines.get(timeout=30)
+            assert event["exit"] == 0 and event["result"]["status"] == "ready", event
+            (work / "runs" / "ignored.glb").write_bytes(b"unrelated")
+            time.sleep(0.85)
+            assert lines.empty() and proc.poll() is None
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+            reader.join(timeout=10)
+
+
+def check(exe, work):
+    from test_glb_structure import doors, encode_glb
+
+    run = runner(exe, work)
+    planned = run("init", "--plan")
+    assert not (work / "brc.json").exists()
+    policy = run("init")["policy"]
+    assert policy == planned["policy"]
+    props = work / "Props"
+    props.mkdir()
+    source = props / "a.glb"
+    source.write_bytes(triangle())
+    twin = props / "b.glb"
+    twin.write_bytes(source.read_bytes())
+    image = props / "foo.png"
+    image.write_bytes(png(175, 100, 25))
+    asset = audit(run, work, policy, source)
+    assert run("watch", "--plan")["status"] == "planned"
+    assert not (work / "runs").exists() and not (work / "Revisions").exists()
+    run("watch", "--out", "Props/out", "--plan", code=2)
+    run("watch", "--out", "../out", "--once", code=2)
+    entries = sync(run, work, asset)
+    first = run("watch", "--once")
+    assert first["status"] == "ready" and first["previous"] is None
+    root = work / "Revisions"
+    assert (root / "r000001" / "complete").is_file()
+    assert run("watch", "--once")["status"] == "unchanged"
+    index = work / first["sync"]["index"]
+    original = index.read_bytes()
+    index.write_bytes(b'["brc-sync-1"]')
+    run("watch", "--once", code=2)
+    index.write_bytes(original)
+    run("watch", "--once", "--studs-per-meter", "2", code=2)
+    (root / "r000002").mkdir()  # Interrupted revisions are preserved and skipped.
+    image.write_bytes(png(135, 80, 120))
+    second = run("watch", "--once")
+    assert second["previous"] == first["revision"] and Path(second["revision"]).name == "r000003"
+    assert second["changes"]["changed"] == sorted(entries)
+    first_path = work / first["sync"]["manifest"]
+    assert json.loads(first_path.read_bytes()).keys() == entries.keys()
+    check_sync = run("sync", second["sync"]["manifest"], "--against", "Import1/handoff.json")
+    assert second["changes"] == check_sync["changes"]
+    stream(exe, work, image)
+    policy["profiles"]["standard"]["parts"] = 0
+    save(work / "brc.json", policy)
+    blocked = run("watch", "--once", code=1)
+    assert blocked["status"] == "blocked" and "sync" not in blocked
+    policy["profiles"]["standard"]["parts"] = 24
+    save(work / "brc.json", policy)
+    twin.unlink()
+    fixture(props / "glass.glb", alpha=True)
+    mixed = run("watch", "--once")
+    assert len(mixed["sync"]["skipped_modules"]) == 1
+    assert mixed["changes"]["removed"] == sorted(set(entries) - {asset})
+    assert mixed["changes"]["unchanged"] == [asset]
+    source.unlink()
+    modules = run("watch", "--once")
+    assert modules["sync"]["glbs"] == 0 and "index" not in modules["sync"]
+    run("sync", modules["sync"]["manifest"], code=2)
+    manifest = work / modules["sync"]["manifest"]
+    artifact = work / next(iter(json.loads(manifest.read_bytes()).values()))["path"]
+    artifact.write_bytes(b"corrupt")
+    run("watch", "--once", code=2)
+
+    # This door at 0.28 m/stud produced identical index bytes but a different
+    # f64 after parsing. An unchanged restart must accept the original bytes.
+    doors_dir = work / "Doors"
+    doors_dir.mkdir()
+    (doors_dir / "door.glb").write_bytes(encode_glb(*doors()))
+    scale = "3.5714285714285716"
+    args = ("watch", "Doors", "--out", "DoorHistory", "--once", "--studs-per-meter", scale)
+    first = run(*args)
+    repeat = run(*args)
+    assert repeat["status"] == "unchanged" and repeat["revision"] == first["revision"]
+    regenerated = run("sync", first["sync"]["manifest"], "--out", "DoorReview",
+                      "--studs-per-meter", scale)
+    assert (work / regenerated["index"]).read_bytes() == (work / first["sync"]["index"]).read_bytes()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+        check(Path(sys.argv[1]).resolve(), Path(temp))
+    print("Local project checks passed")

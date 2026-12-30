@@ -339,6 +339,10 @@ impl Entry {
     }
 }
 
+pub(crate) fn changes(old: &Path, current: &Path) -> Result<Value> {
+    Ok(compare_manifests(manifest(old)?, &manifest(current)?))
+}
+
 fn compare_manifests(mut old: BTreeMap<String, Entry>, current: &BTreeMap<String, Entry>) -> Value {
     let (mut added, mut changed, mut unchanged) = (Vec::new(), Vec::new(), Vec::new());
     for (sku, entry) in current {

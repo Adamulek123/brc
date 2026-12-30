@@ -213,6 +213,12 @@ pub(super) fn capabilities(worker: bool) -> Value {
         .expect("operation list")
         .push(json!("profiles"));
     caps["project"]["list"] = json!({"op":"profiles"});
+    caps["project"]["local_cli"] = json!({
+        "audit":"brc audit DIR|REPORT.json [--input DIR] --json",
+        "sync":"brc sync MANIFEST --out DIR [--plan] [--against MANIFEST] --json",
+        "watch":"brc watch DIR --out HISTORY [--plan | --once] --json",
+        "studio":"manual preview and apply only"
+    });
     caps["doctor"] = json!({"probe_cli":crate::automation::doctor::PROBE_CLI,
         "read_only_default":true,"probe_default":false,"probe_cli_only":true,
         "probe_steps":["generate_glb","optimize_roblox_mobile","verify","cleanup"],

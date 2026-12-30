@@ -47,7 +47,7 @@ pub(super) fn check(job: &Job, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sku(name: &str) -> String {
+pub(super) fn sku(name: &str) -> String {
     let stem = Path::new(name)
         .file_stem()
         .unwrap_or_default()

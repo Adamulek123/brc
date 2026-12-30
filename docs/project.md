@@ -14,6 +14,50 @@ brc explain fit.json --json
 
 After a successful build, verify the [selected GLB or module](fit-glb.md#export-a-static-glb) with `brc verify PATH --json` and validate it in an isolated client. A plan selects no file. Read the exit code before using redirected output. If a repair is indicated, use [repair on a separate copy](automation.md) and rerun inspection on the new GLB.
 
+## Run a local project
+
+Put trusted static GLBs and their local images under `Props`. From the parent directory, preview the defaults with `brc init --plan --json`. Run `brc init --json` once if you need a policy. Review the limits, then run each command separately and stop on a nonzero exit.
+
+```sh
+brc optimize Props --out Import1 --plan --json
+brc optimize Props --out Import1 --json
+brc audit Props --json > sources.json
+brc sync Import1/handoff.json --out Review1 --plan --json
+brc sync Import1/handoff.json --out Review1 --json
+brc watch Props --out Revisions --plan --json
+brc watch Props --out Revisions --once --json
+```
+
+Check the folder's `result.status` is `ready` and review each asset's advisories. The audit, Sync preparation and watcher are local CLI commands. They need no Python, Studio, network, uploads or credentials. Keep project files private. Use paths relative to this working directory without parent traversal or links. A plan writes nothing. Watch starts its own history with a scored build. To compare it to the earlier manual delivery, run `brc sync Revisions/r000001/handoff.json --against Import1/handoff.json --plan --json`.
+
+### Map Studio observations to sources
+
+`brc audit Props --json` inventories the folder without building. In `result.schema = "brc.project-audit.v1"`, each `assets` row has the relative `path`, the same stable `id` used for delivery and BRCAsset, the source GLB `sha256` and a `content_sha256` including local image dependencies. Use the latter to spot duplicate inputs. `triangles` counts source scene instances. `texture_bytes` estimates RGBA bytes from all declared image headers, or is null if unreadable. These are source costs. Use the optimized report for delivery costs and measure device overhead separately.
+
+Save a complete [Studio inventory](studio-audit.md) locally as `scan.json`. Run `brc audit scan.json --json` to validate it, or `brc audit scan.json --input Props --json` to join sources. Input is a single `brc.studio-audit.v1` report or a `brc.studio-handoff.v1` object containing `reports` (an array of such reports) and `placements` (an array of `{"id":"Oak_aabbccddeeff","path":"Workspace/Grove/Oak[2]"}` records). The latter matches exact BRCAsset IDs to source paths. Repeated IDs are allowed on distinct hosts. Unmatched placements have null `source`.
+
+For ordinary numeric asset IDs, add an optional top-level `bindings` object beside `profiles` in version 1 `brc.json`. Use only mappings you have confirmed from project records.
+
+```json
+{"mesh":{"9007199254740993":"trees/Oak.glb"},"texture":{"1234":"trees/Oak.glb"}}
+```
+
+Keys are decimal strings, scoped by kind. Values are exact slash-separated paths relative to the source root. Scan-local `object:N` groups cannot be bound. Read `result.groups` for the report index, kind, group, declared binding, matched source ID or null, placement count and sample paths. The original reports retain omissions, unresolved references and viewport evidence. Never infer identity from sample paths or assign viewport totals to an individual prop. The audit JSON limit is 1 MiB. Narrow the scan if necessary.
+
+### Preview a verified update
+
+`brc sync` checks the manifest, verifies every distinct listed file against its SHA-256 and checks scaled GLB bounds and part counts. Without `--out` or with `--plan` it returns the proposed rows only. Otherwise it creates a fresh directory with one `sync.json` in the existing `brc-sync-1` format. Module rows are verified and listed under `skipped_modules`. A standalone Sync request needs at least one GLB. Use the same `--studs-per-meter` value on every revision (default 1). The manifest limit is 512 IDs and 1 MiB. Keep delivered files beside the manifest.
+
+Follow [BRC Sync placement checks](../studio/Sync/README.md#associate-templates-and-placements) in an authorized local copy. Match each `result.templates` name to a trusted Model already there. A verified file cannot prove the identity of a Studio template. Stop if a template is missing. Open `result.index`, select the intended hosts, preview the changes and **apply only after approval**. No CLI command in this workflow edits the place or removes orphaned placements.
+
+### Watch revisions
+
+Run `brc watch Props --out Revisions --json` to continue until Ctrl+C. Each settled change produces one JSON line with its own `exit` and `result` or `error`. Use `--once` for one check with the usual process exit code. The watcher polls file sizes and modification times and waits for 500 ms of quiet by default (`--debounce-ms 50` to `60000`). It skips `.git` and `runs`. Keep all outputs outside the source tree. Use `--once` after tools that preserve size and timestamps.
+
+The watcher compares source and image hashes, names, compiler, settings and policy. Pass the same `--profile` or `--target`, `--combined`, `--format` and `--multi-angle` choices as the folder build. Each change runs scored folder optimization with all shared limits. An unchanged restart verifies the previous delivery and returns `unchanged`. A blocked build keeps its diagnostics and cannot advance the comparison base.
+
+Use one writer and a dedicated directory. Each completed revision has `complete`, `revision.json`, `report.json`, `handoff.json`, delivered files and, if there are GLBs, `sync.json`. Only use a completed revision after a successful response. `result.changes` compares added, removed, changed and unchanged IDs by output format and digest with the previous complete revision. A null comparison means the first build. Inspect `result.build.assets` and the saved report before opening `result.sync.index` in Sync. Start a new history at 10,000 revisions. Interrupted directories remain available for diagnosis.
+
 ## Deliver a folder for Studio
 
 Run these commands from the same project directory. Use a fresh destination each time.
@@ -99,7 +143,7 @@ The 6,000-triangle cap applies to a whole BRC mobile fit. A simple prop can use 
 
 For a one-off GLB or Blender scene, use `brc optimize prop.glb --target roblox-mobile --plan --json`. Remove `--plan` to build. This target reads the local `standard` profile when a project file exists. With no file it uses the standard limits shown below. An invalid policy or a missing standard profile in an existing file stops the build. Do not mix `--profile` with `--target`.
 
-`brc init` creates `brc.json` in the current directory and refuses to replace it. The version 1 defaults are examples. The compact, tight and standard profiles match the three mobile benchmark budgets. Set project-specific limits by replacing numbers or adding a named object to `profiles`. All four fields are required for each profile. The default name is `standard`. There is no parent-directory lookup. Only `estimate` and `optimize` use this policy.
+`brc init` creates `brc.json` in the current directory and refuses to replace it. The version 1 defaults are examples. The compact, tight and standard profiles match the three mobile benchmark budgets. Set project-specific limits by replacing numbers or adding a named object to `profiles`. All four fields are required for each profile. The default name is `standard`. There is no parent-directory lookup. `estimate`, `optimize` and `watch` use these limits. Optional audit bindings leave the limits unchanged.
 
 ```json
 {
