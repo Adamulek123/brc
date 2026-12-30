@@ -710,7 +710,10 @@ impl Material {
                 let original = (c.to_array().map(|x| byte(srgb(x))), byte(peak));
                 if fit_emission
                     && !backlit
+                    // A single bright channel can still be weaker than the
+                    // surface across linear RGB. Keep its lit tint in that case.
                     && peak > shaded.max_element()
+                    && glow.element_sum() > shaded.element_sum()
                     && shaded.cross(glow).length_squared() > f32::EPSILON
                 {
                     luminous_surface(shaded, glow, original)

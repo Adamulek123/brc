@@ -9,7 +9,7 @@ python -B scripts/material_fidelity/run.py runs/material-01 --brc target/release
 python -B scripts/material_fidelity/score.py runs/material-01
 ```
 
-On Windows include `.exe` on both executable paths. The first command tests the fixtures and scoring. The second uses only Python's standard library and BRC. It verifies seven modules, including two cards with saturated or nearly saturated red emission, and reads their actual color, alpha, metalness and emission bytes. The third runs the benchmark and scores it. The fourth rechecks evidence in place without rendering. The manifest uses absolute paths, so keep the directory in place for replay. Use `--repo PATH` if running the scripts outside the checkout. The default `--repeats 2` is the minimum.
+On Windows include `.exe` on both executable paths. The first command tests the fixtures and scoring. The second uses only Python's standard library and BRC. It verifies eight modules and reads their color, alpha, metalness and emission bytes. These include two cards with saturated or nearly saturated red emission and one with a stronger cyan surface. The third runs the benchmark and scores it. The fourth rechecks evidence in place without rendering. The manifest uses absolute paths, so keep the directory in place for replay. Use `--repo PATH` if running the scripts outside the checkout. The default `--repeats 2` is the minimum.
 
 Add `--extended` to the third command for nine cases. The additional MIT fixtures include cyan and violet emission over contrasting bases, a jade vessel and an amber vessel with both horizontal axes scaled by 0.85. The last follows the earlier held-out recipe below with a new material name. Replay reads the recorded suite and requires every route and view in it.
 
@@ -96,7 +96,7 @@ The table shows worst errors across views and repeats. Cyan and amber informed d
 | Amber | 0.15963 → 0.13068 | 0.12005 → 0.10151 | 0.28526 → 0.19345 | — |
 | Jade | 0.16385 → 0.14363 | 0.11547 → 0.11197 | 0.26614 → 0.19137 | — |
 
-Strong constant glow on a plain opaque dielectric shares a tint with the reflective surface. The fit blends toward the surface in channels with more emission headroom, then projects the desired glow onto the quantized tint in linear RGB. The fit keeps the original bytes unless the new color and mask reduce the mean absolute error in linear emission. All emission views pass. Cyan is brighter under lighting and has higher lit error in each view.
+Strong constant glow on a plain opaque dielectric shares a tint with the reflective surface. The fit requires the glow to exceed the surface in both the peak and the sum of the linear RGB channels. It blends toward the surface in channels with more emission headroom, then projects the desired glow onto the quantized tint in linear RGB. The fit keeps the original bytes unless the new color and mask reduce the mean absolute error in linear emission. All emission views pass. Cyan is brighter under lighting and has higher lit error in each view.
 
 For glass, the fit reduces the neutral portion of the tint where the diffuse and metallic proxies overlap. The tumbler's interface alpha went from 76 to 34 and metalness from 255 to 69. The active CPU check passed with IoU 1 and color error 0.04993. Its secondary brightness IoU decreased from 0.90676 to 0.90296. Amber and jade now pass the secondary check. Jade's dark rim error rose from 0.13585 to 0.14363.
 

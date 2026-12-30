@@ -81,3 +81,9 @@ if __name__ == "__main__":
         card = ("card", [0, 0.25, 0.25, 1], {"emissiveFactor": [strength, 0, 0]})
         with patch.dict(CASES, {name: card}):
             check_emission(binary, name, limit)
+    # Red wins the peak, but the cyan surface contributes more across RGB.
+    card = ("card", [0, 0.29, 0.29, 1], {"emissiveFactor": [0.3, 0, 0]})
+    with patch.dict(CASES, {"contrast": card}):
+        _, _, maps = compile_packet(binary, "contrast")
+        assert maps["ColorMap"] == bytes([149, 124, 124, 255])
+        assert maps["EmissiveMask"] == bytes([77, 77, 77, 255])
