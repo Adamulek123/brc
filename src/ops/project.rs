@@ -85,12 +85,13 @@ pub(super) fn scan(
     root: &Path,
     visit: impl FnMut(&Path, &fs::Metadata) -> Result<()>,
 ) -> Result<BTreeMap<String, PathBuf>> {
-    scan_counted(root, &mut 0, visit)
+    scan_counted(root, &mut 0, false, visit)
 }
 
 fn scan_counted(
     root: &Path,
     count: &mut usize,
+    grouped: bool,
     mut visit: impl FnMut(&Path, &fs::Metadata) -> Result<()>,
 ) -> Result<BTreeMap<String, PathBuf>> {
     check_path(root)?;
@@ -117,6 +118,11 @@ fn scan_counted(
                         name == dir
                     }
                 });
+                ensure!(
+                    !grouped || !excluded,
+                    "reserved directory in group: {}",
+                    path.display()
+                );
                 if !excluded {
                     pending.push(path);
                 }

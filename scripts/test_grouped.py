@@ -53,6 +53,17 @@ def check(exe, work):
         extra.touch()
         run("-", request=spec, code=2)
         extra.unlink()
+    # Ordinary scans ignore compiler and VCS directories. A grouped build
+    # must reject them instead of silently publishing an incomplete group.
+    for reserved in ("runs", ".git"):
+        hidden = root / "Harbor" / reserved / "hidden.glb"
+        hidden.parent.mkdir()
+        hidden.write_bytes(triangle())
+        run(*args, "Incomplete", code=2)
+        assert not (work / "Incomplete").exists()
+        assert len(run("optimize", "inputs", "--plan")["assets"]) == 2
+        hidden.unlink()
+        hidden.parent.rmdir()
     link = root / "Harbor" / "redirect"
     if os.name == "nt":
         import _winapi

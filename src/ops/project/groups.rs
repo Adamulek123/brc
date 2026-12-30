@@ -82,7 +82,7 @@ pub(in crate::ops) fn scan_groups(
     let mut count = children.len();
     let mut all = BTreeMap::new();
     for (name, dir) in children {
-        let models = scan_counted(&dir, &mut count, |path, meta| {
+        let models = scan_counted(&dir, &mut count, true, |path, meta| {
             ensure!(
                 path.extension()
                     .is_some_and(|ext| ["glb", "png", "jpg", "jpeg"]

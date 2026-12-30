@@ -119,7 +119,6 @@ Run scored folder builds from the same trusted project. Keep `runs/` and the cac
 brc optimize assets --cache-dir .brc-cache --out Import1 --compact-reply --json
 brc optimize assets --cache-dir .brc-cache --out Import2 --compact-reply --json
 brc handoff Import2/handoff.json --against Import1/handoff.json --json
-brc sync Import2/handoff.json --against Import1/handoff.json --out Review2 --json
 ```
 
 In CLI JSON or JSON Lines use `{"op":"optimize","input":"assets","cache_dir":".brc-cache","out":"Import2","compact_reply":true}`. The embedded host rejects `cache_dir` because its executable hash cannot identify the loaded compiler library. The cache also works without `out`. Choose a project-relative cache directory separate from the input, `runs` and delivery. A plan checks the path without creating or consulting entries. Single files and `--fast` cannot use the cache. Omit `--cache-dir` to skip it entirely.
@@ -154,6 +153,7 @@ brc handoff Import1/handoff.json --json
 # Edit the sources, then build to a fresh directory.
 brc optimize inputs --groups --profile standard --format glb --cache-dir Cache --out Import2 --against Import1/handoff.json --brief --compact-reply --json
 brc handoff Import2/handoff.json --against Import1/handoff.json --json
+brc sync Import2/handoff.json --against Import1/handoff.json --out Review2 --json
 ```
 
 In CLI JSON or JSON Lines use `"groups":true` and optionally `"against":"Import1/handoff.json"` with `out`. Omitting `--groups` keeps ordinary single-folder discovery and budgets. Grouped builds require scored fits and conflict with `--fast` and `--combined`. The chosen profile or target still limits every asset. Each group independently pays for all paths, including duplicates, and can retry affected fits once. Spare capacity stays in that group.
