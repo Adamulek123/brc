@@ -2,6 +2,8 @@
 
 Download [BRC v0.2.2-alpha](https://github.com/Adamulek123/brc/releases/tag/v0.2.2-alpha). If a download is unavailable, [build from source](#install-from-source).
 
+The download commands below install 0.2.2. For the 0.3.0-alpha preview, [build from source](#install-from-source). Choose Windows x64 for a local Studio workflow. The Linux x64 test kit can prepare and verify files offline for transfer to a Studio machine.
+
 The kits are unsigned. Run only installers you trust, as a regular user. Static GLBs need only the kit. For trusted `.blend` files, install Blender 4.5 too. Review the [known limitations](release-readiness.md).
 
 ## Windows x64
@@ -33,7 +35,7 @@ For portable use, verify the archive with `sha256sum`, extract it into a new fol
 
 ## Check the installation
 
-Run `brc doctor --json` from your asset project. Expect `result.version` to be `0.2.2` for this release and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
+Run `brc doctor --json` from your asset project. Expect `result.version` to be `0.2.2` for the published kit or `0.3.0` for the preview, and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
 
 For an [MCP host](agents.md), use the absolute native executable path the installer prints. That path stays on the same version across upgrades.
 
@@ -95,14 +97,14 @@ Use the same executable for [verification and preview](quickstart.md). Neither n
 
 ### Install a prebuilt plugin
 
-New Windows and Linux kits carry local Studio plugins in `plugins/` beside the native executable. For a managed install, open the executable's folder printed by setup. The launcher lives separately in `bin/`. The published 0.2.2 archives have [source projects only](#build-from-a-source-project).
+Both 0.3.0 kits carry local Studio plugins in `plugins/` beside the native executable. For a managed install, open the executable's folder printed by setup. The launcher lives separately in `bin/`. The published 0.2.2 archives have [source projects only](#build-from-a-source-project).
 
 1. Check the [archive digest](#offline-installs-and-updates) and use a fresh extraction. Plugins run code in the editor. Only use files from a trusted kit.
 2. Pick the `.rbxmx` files you need below. From Linux, transfer those files to the Studio machine. You can compare SHA-256 before and after transfer with `sha256sum` and PowerShell's `Get-FileHash`.
 3. Open Studio's **Plugins Folder**, close Studio, copy the files there and restart Studio. Check the toolbar in Edit mode in a disposable local place copy. Keep plugins outside the place. No Python, Rojo, server or upload is needed to install them.
 4. To update, close Studio and replace the old copies. To uninstall, remove them while Studio is closed. BRC setup, updates and rollback leave Studio and its plugins alone.
 
-- **BRCAudit.rbxmx** is included in builds with the Audit project. Start with **BRC Audit → Audit** for a [local asset review](studio-audit.md).
+- **BRCAudit.rbxmx** opens a [local asset review](studio-audit.md) from **BRC Audit → Audit**. Check unknown costs and inspect the selection before applying any shadow change.
 - **BRCPivots.rbxmx** needs an existing compatible import and the original [structured GLB](glb-structure.md#restore-imported-studio-pivots). Verify the file and digest first. Select the outer Model, choose **Preview pivots** and pick that file. Match the printed SHA-256, inspect Output, then choose **Apply pivots**. Preview again and check Undo. This changes nested Model pivots only. It cannot merge split mesh references.
 - **BRCSync.rbxmx** needs existing templates and a [verified delivery](project.md#deliver-a-folder-for-studio). With native Sync support, run `brc sync Import1/handoff.json --out Review1 --json` in the asset project, then use `Review1/sync.json`. Follow the [index and placement checks](../studio/Sync/README.md#prepare-a-local-index). Missing templates block the operation.
 
@@ -152,7 +154,7 @@ The optional developer helper also supports `python scripts/kit.py --list` and `
 
 ## Test a local Linux build
 
-Tested on Ubuntu 24.04 x86-64 under WSL2. Use a Linux checkout with LF line endings, Rust 1.97.1, a C++ toolchain (`build-essential` on Ubuntu), Python 3.11+, `tar` and `sha256sum`. Run as a regular user in a writable checkout. The separate target folder keeps Linux archives out of the Windows release directory. Choose a new install directory and run name for each check.
+Tested on Ubuntu 24.04 x86-64 under WSL2. Use a Linux checkout with LF line endings, Rust 1.97.1, a C++ toolchain (`build-essential` on Ubuntu), Python 3.11+, `tar` and `sha256sum`. Run as a regular user in a writable checkout on a filesystem that honors Unix execute bits. Under WSL, prefer the Linux filesystem because a Windows mount can ignore `chmod` during the installer tests. The separate target folder keeps Linux archives out of the Windows release directory. Choose a new install directory and run name for each check.
 
 ```sh
 set -eu
@@ -161,7 +163,7 @@ cargo build --locked --release --bin brc
 python3 scripts/package.py
 python3 scripts/test_bootstrap.py "$CARGO_TARGET_DIR/dist"
 python3 scripts/release.py "$CARGO_TARGET_DIR/dist" --linux --repo Adamulek123/brc
-kit="$CARGO_TARGET_DIR/dist/brc-0.2.2-linux-x86_64.tar.gz"
+kit="$CARGO_TARGET_DIR/dist/brc-0.3.0-linux-x86_64.tar.gz"
 sh scripts/install.sh "$kit" "$(cut -d' ' -f1 "$kit.sha256")" brc-kit
 python3 scripts/test_distribution.py brc-kit "$kit"
 python3 scripts/test_kit.py brc-kit/brc
@@ -178,7 +180,7 @@ Use a Windows x64 machine with stable Rust, Cargo, MSVC C++ build tools, Python 
 cargo build --release --locked --bin brc
 python scripts/package.py
 python scripts/test_bootstrap.py target/dist
-$kit = 'target/dist/brc-0.2.2-windows-x86_64.zip'
+$kit = 'target/dist/brc-0.3.0-windows-x86_64.zip'
 $hash = (Get-Content "$kit.sha256").Split(' ')[0]
 ./scripts/install.ps1 $kit $hash
 python scripts/test_kit.py brc-kit/brc.exe
@@ -232,7 +234,7 @@ The workflow audits the tracked tree and runs `scripts/release.py` on each platf
 
 Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Check each inner archive's SHA-256 against its sidecar. Retest clean installs on both platforms using the tag artifacts. Combine the two generated drafts (`release-notes.md` and `release-notes-linux.md`) with upgrade guidance and known failures. Keep Linux labeled as a test kit.
 
-Prepare the same eleven attachments as the [previous alpha](https://github.com/Adamulek123/brc/releases/tag/v0.2.1-alpha).
+Prepare the same eleven attachments as the [previous alpha](https://github.com/Adamulek123/brc/releases/tag/v0.2.2-alpha). Include the common plugin instructions and safety limits once when combining the two drafts.
 
 - Take the ZIP, tarball, both `.sha256` files, `get.ps1`, `get.sh`, `brc-setup.ps1`, `install.ps1` and `install.sh` from the successful tag run.
 - Create `validation.json` from that run. Include the tag, commit, workflow URL, archive and binary hashes, report hashes, measured results, failures and scope of local checks. Exclude private paths and raw captures.

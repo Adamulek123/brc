@@ -97,6 +97,45 @@ def verify_linux(tag, directory, executable, repo=REPO):
     return digest
 
 
+def workflow_notes(repo, tag):
+    source = f"https://github.com/{repo}/blob/{tag}"
+    return f"""For a first prop, run `brc optimize prop.glb --json` in your asset folder.
+On success verify `result.selected.glb` with `brc verify "PATH" --sha256 "DIGEST" --json`
+using `result.selected.glb_sha256`. For a module, verify `result.selected.module`
+with `brc verify "PATH" --json`. See the [upgrade notes]({source}/CHANGELOG.md).
+
+On Windows or Linux, compare two supported static GLBs with
+`brc compare prop.glb "PATH" --out Views1 --json`. Choose a fresh output folder
+and inspect all five CPU views in `Views1/index.html`. Stop on any failed check.
+For a folder of props, start with `brc audit Props --json`. The [Beacon Reach demo]({source}/examples/showcase/README.md)
+uses a source checkout, Python and Blender to build a lighthouse and a paint revision.
+
+Both kits include [prebuilt local plugins]({source}/docs/distribution.md#install-a-prebuilt-plugin)
+in `plugins/` beside the native executable. Transfer the desired files to the
+Studio machine, open **Plugins Folder**, close Studio, copy them there and
+restart Studio. Installation is manual and needs no Python or Rojo.
+
+- `BRCAudit.rbxmx` reviews costs and previews shadow changes.
+- `BRCSync.rbxmx` updates placements from existing templates. Prepare the index with
+  `brc sync Import1/handoff.json --out Review1 --json` after verifying the delivery.
+- `BRCPivots.rbxmx` restores pivots on compatible existing imports. It cannot merge split mesh references.
+
+Work in a disposable local copy. Studio's 3D Importer can create cloud assets
+even with **Upload to Roblox** unchecked. In one door import, Studio centered
+both hinge pivots and assigned distinct mesh IDs to linked handles.
+
+Review the [known limitations]({source}/docs/release-readiness.md).
+Hollow tinted glass remains experimental and outside strict visual acceptance.
+The [offline material comparison]({source}/scripts/material_fidelity/README.md#extended-comparison-after-189)
+still shows failures on all three hollow vessels. The native Glass experiment
+failed all six amber and jade view checks and lost the transparent backing.
+BRC does not automatically substitute native Glass.
+
+For repeated props, start with optimized native meshes and Automatic render
+fidelity. The [Studio benchmark]({source}/docs/studio-residency.md#december-30-studio-results)
+did not establish an adaptive memory or FPS advantage. Phone performance remains unverified."""
+
+
 def linux_notes(repo, tag, digest):
     base = release_base(repo, tag)
     return f"""**Linux x64 test kit · unsigned alpha**
@@ -109,8 +148,11 @@ printf '%s  %s\\n' '{digest}' '{LINUX_ARCHIVE}' | sha256sum -c - &&
   sh get.sh
 ```
 
-After installation run `"$HOME/.brc/bin/brc" doctor --json`.
-For portable use, extract the verified archive into a fresh folder and run `./brc` there."""
+After installation run `export PATH="${{BRC_HOME:-$HOME/.brc}}/bin:$PATH"` in this shell,
+then `brc doctor --json`. For portable use, extract the verified archive into
+a fresh folder and use the absolute path to its `brc` from your asset folder.
+
+{workflow_notes(repo, tag)}"""
 
 
 def windows_setup(directory, digest, repo):
@@ -125,28 +167,6 @@ def notes(repo, tag, kits):
     digest = kits[ARCHIVE]
     return f"""**Windows x64 · unsigned alpha**
 
-Read the [upgrade notes](https://github.com/{repo}/blob/{tag}/CHANGELOG.md)
-before switching a script or MCP host to this kit. `optimize` now prefers GLB
-across explicit targets, profiles, folders, JSON and MCP. If your integration
-reads `selected.module`, request `--format module` or `"format":"module"`.
-
-For trusted static props. Review transparency, fine lettering and engraving in
-[known limitations](https://github.com/{repo}/blob/{tag}/docs/release-readiness.md).
-The stained-glass lamp still loses fine metalwork. Clock glass can appear opaque in Studio.
-Hollow tinted glass is experimental and outside strict visual acceptance.
-The native Glass experiment failed all six amber and jade view checks and lost
-the transparent backing. BRC does not automatically substitute native Glass.
-Rebuild Scene and Pack modules for the separate single-texel opacity fix.
-Check [shared emission tint](https://github.com/{repo}/blob/{tag}/docs/agents.md#review-visual-risks)
-in lit and unlit views. The [offline material comparison](https://github.com/{repo}/blob/{tag}/scripts/material_fidelity/README.md#extended-comparison-after-189)
-still shows failures on all three hollow vessels.
-
-For repeated props, start with optimized native meshes and Automatic render
-fidelity. The [Studio benchmark](https://github.com/{repo}/blob/{tag}/docs/studio-residency.md#december-30-studio-results)
-did not establish an adaptive memory or FPS advantage. Phone performance remains
-unverified. See the [separate prop screen](https://github.com/{repo}/blob/{tag}/docs/production-props.md)
-and [validation report]({base}/validation.json) for measured failures.
-
 From PowerShell on Windows x64, run the [installer]({base}/get.ps1)
 if you trust this public release. No Python, Rust or administrator rights required.
 
@@ -154,15 +174,20 @@ if you trust this public release. No Python, Rust or administrator rights requir
 irm {base}/get.ps1 | iex
 ```
 
-Build with `brc optimize prop.glb --json`. For a GLB, run
-`brc verify "PATH" --sha256 "DIGEST" --json` with `result.selected.glb` and
-`result.selected.glb_sha256`. Importing in Studio can create cloud assets
-even with **Upload to Roblox** unchecked. In one door import, Studio centered
-both hinge pivots and assigned distinct mesh IDs to linked handles.
-Check pivot axes and mesh sharing after import. Both kits include
-[optional local plugin sources](https://github.com/{repo}/blob/{tag}/docs/distribution.md#build-local-studio-plugins)
-for repairing supported pivots and updating existing templates. Build with
-Rojo 7.6.1 and install manually. Neither plugin merges split mesh references.
+Run `brc doctor --json`. As in 0.2.2, `optimize` prefers GLB across explicit
+targets, profiles, folders, JSON and MCP. If your integration reads
+`selected.module`, request `--format module` or `"format":"module"`.
+
+{workflow_notes(repo, tag)}
+
+Inspect transparency, fine lettering and engraving on trusted static props.
+The stained-glass lamp still loses fine metalwork. Clock glass can appear opaque in Studio.
+Check [shared emission tint](https://github.com/{repo}/blob/{tag}/docs/agents.md#review-visual-risks)
+in lit and unlit views. For builds older than 0.2.2, rebuild Scene and Pack
+modules for the single-texel opacity fix.
+
+See the [separate prop screen](https://github.com/{repo}/blob/{tag}/docs/production-props.md)
+and [validation report]({base}/validation.json) for measured failures.
 
 For a [local preview](https://github.com/{repo}/blob/{tag}/docs/local-preview.md),
 run `brc optimize prop.glb --format module --json`. Use `result.selected.module`

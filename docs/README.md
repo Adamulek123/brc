@@ -9,7 +9,7 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Goal | Guide |
 | --- | --- |
 | Preview without uploading | [Offline image or local play preview](local-preview.md) |
-| Build optional plugins from the installed kit | [BRC Pivots and BRC Sync](distribution.md#build-local-studio-plugins) |
+| Install optional plugins from the kit | [BRC Audit, BRC Sync and BRC Pivots](distribution.md#install-a-prebuilt-plugin) |
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
 | Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
@@ -19,6 +19,7 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Understand a failure | [Optimize failures](optimize-failures.md) · [Diagnostics](automation.md) · [Packet limits](project.md#packet-limits) |
 | Check or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) · [Sync existing Studio templates](../studio/Sync/README.md) |
 | Check animation timing or compare placements | [Timeline](scenes.md) · [Pack revisions](pack.md#preview-a-revision) |
+| Try a lighthouse revision, cloth and animated gulls | [Beacon Reach](../examples/showcase/README.md) (requires Python and Blender) |
 
 ## When a model looks wrong
 

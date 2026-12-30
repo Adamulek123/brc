@@ -225,6 +225,17 @@ def check_sync_index(kit, work):
         assert failed.returncode and not (project / "Bad").exists()
 
 
+def check_link(root, doc, url):
+    path, _, anchor = url.partition("#")
+    target = (doc.parent / path).resolve() if path else doc
+    assert target.is_relative_to(root) and target.is_file(), (doc, url)
+    if anchor:
+        headings = re.findall(r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.MULTILINE)
+        assert anchor in {
+            re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings
+        }, (doc, url)
+
+
 def check_kit(kit):
     check_studio_files(kit)
     legal = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
@@ -267,7 +278,7 @@ import production_views
     index = (kit / "docs/README.md").read_text(encoding="utf-8")
     for guide in (
         "glb-structure.md", "optimize-failures.md", "studio-audit.md", "wind-sign.md",
-        "distribution.md#build-local-studio-plugins", "../studio/Sync/README.md",
+        "distribution.md#install-a-prebuilt-plugin", "../studio/Sync/README.md",
         "production-props.md", "studio-residency.md#december-30-studio-results",
     ):
         assert f"]({guide})" in index, guide
@@ -276,7 +287,7 @@ import production_views
         assert "unsigned alpha" in start.read_text(encoding="utf-8")
     assert "](docs/project.md)" in start.read_text(encoding="utf-8")
     assert "](docs/asset-report.md)" in start.read_text(encoding="utf-8")
-    assert "](docs/distribution.md#build-local-studio-plugins)" in start.read_text(encoding="utf-8")
+    assert "](docs/distribution.md#install-a-prebuilt-plugin)" in start.read_text(encoding="utf-8")
     assert "result.asset_report" in (kit / "docs/asset-report.md").read_text(encoding="utf-8")
     for doc in (
         start,
@@ -289,17 +300,7 @@ import production_views
         for url in re.findall(r"\]\(([^)\n]+)\)", doc.read_text(encoding="utf-8")):
             if url.startswith(("https://", "http:", "mailto:")):
                 continue
-            path, _, anchor = url.partition("#")
-            target = (doc.parent / path).resolve() if path else doc
-            assert target.is_relative_to(kit) and target.is_file(), (doc, url)
-            if anchor:
-                headings = re.findall(
-                    r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.MULTILINE
-                )
-                assert anchor in {
-                    re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-")
-                    for h in headings
-                }, (doc, url)
+            check_link(kit, doc, url)
 
 
 def check_installer(work):
@@ -360,6 +361,27 @@ def damaged_plugins(files):
     yield [*files.items(), ("plugins/brcsync.rbxmx", data)]
 
 
+def check_notes(body):
+    # Check each platform's draft independently, including links outside the kit.
+    prefix = f"https://github.com/owner/project/blob/{TAG}/"
+    for url in re.findall(r"\]\(([^)\n]+)\)", body):
+        if url.startswith(f"https://github.com/owner/project/releases/download/{TAG}/"):
+            continue
+        assert url.startswith(prefix), url
+        check_link(ROOT, ROOT / "README.md", url.removeprefix(prefix))
+    for required in (
+        "unsigned alpha", "brc doctor --json", "result.selected.glb_sha256",
+        "brc compare", "brc audit", "examples/showcase/README.md",
+        "BRCAudit.rbxmx", "BRCSync.rbxmx", "BRCPivots.rbxmx", "plugins/",
+        "docs/distribution.md#install-a-prebuilt-plugin", "Plugins Folder",
+        "restart Studio", "no Python or Rojo", "existing templates", "brc sync",
+        "Upload to Roblox", "all three hollow vessels", "all six amber and jade",
+        "did not establish an adaptive memory or FPS advantage",
+    ):
+        assert required in body, required
+    assert "Rojo 7.6.1" not in body
+
+
 def check_release(directory):
     kit = directory / ARCHIVE
     checksum = directory / (kit.name + ".sha256")
@@ -390,6 +412,7 @@ def check_release(directory):
     build()
     kits = verify(TAG, directory)
     body = notes("owner/project", TAG, kits)
+    check_notes(body)
     assert list(kits) == [ARCHIVE]
     assert (
         f"/owner/project/releases/download/{TAG}/{ARCHIVE}' '{kits[ARCHIVE]}'" in body
@@ -464,6 +487,9 @@ def check_linux_release(directory, exe):
     digest = build(files)
     assert verify_linux(TAG, directory, exe) == digest
     body = linux_notes("owner/project", TAG, digest)
+    check_notes(body)
+    assert "Linux x64 test kit" in body and "sha256sum -c -" in body
+    assert 'export PATH="${BRC_HOME:-$HOME/.brc}/bin:$PATH"' in body
     assert digest in body and f"/{TAG}/{kit.name}" in body and f"/{TAG}/get.sh" in body
     exe.write_bytes(binary + b"changed")
     rejected()
