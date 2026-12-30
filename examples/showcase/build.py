@@ -12,7 +12,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-MOTION_LIMITS = dict(triangles=1200, mesh_parts=8, texture_rgba_bytes=65536, packet_bytes=200000)
+# These materials are solid swatches. Leave room for one 64px atlas, a
+# 32px pier atlas and the constant maps while all three modules are live.
+TOWER_MAP_BYTES = 64 * 64 * 4 + 12
+MOTION_LIMITS = dict(triangles=1200, mesh_parts=8, texture_rgba_bytes=32 * 32 * 4 + 12, packet_bytes=200000)
 
 
 def require(condition, message):
@@ -119,7 +122,7 @@ def build_motion(exe, directory, name):
             "Unexpected animation timing")
     frames = f"1:{end}:{1 if name == 'Signal' else 3}"
     result = command(directory, name, exe, "--input", source.name, "--name", name,
-                     "--frames", frames, "--budget", "1200", "--atlas-size", "64", "--lods", "1",
+                     "--frames", frames, "--budget", "1200", "--atlas-size", "32", "--lods", "1",
                      "--json")
     check = command(directory, name + "-verify", exe, "verify", result["game_module"], "--json")
     item, packet, costs = verified_module((directory / result["game_module"]).read_bytes(),
@@ -175,7 +178,11 @@ def build(exe, blender, out, paint):
                         "--python-exit-code", "1", "--python", HERE / "author.py", "--", out, paint],
                        cwd=out, check=True, stdout=log, stderr=subprocess.STDOUT)
     original, update = out / "original", out / "update"
-    command(original, "init", exe, "init", "--json")
+    policy = command(original, "init", exe, "init", "--json")["policy"]
+    for profile in ("hero", "standard"):
+        limits = policy["profiles"][profile]
+        limits["texture_bytes"] = min(limits["texture_bytes"], TOWER_MAP_BYTES)
+    (original / "brc.json").write_text(json.dumps(policy, indent=2), encoding="utf-8")
     shutil.copyfile(original / "brc.json", update / "brc.json")
     scenes = {
         "Dense": build_static(exe, original, "Dense", "roblox-hero"),

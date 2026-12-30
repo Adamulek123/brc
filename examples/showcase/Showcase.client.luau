@@ -149,10 +149,15 @@ local function start()
         busy = true
         caption.Text = "BEACON REACH    /    Loading " .. key
         findings.Visible = false
-        if selected then
-            handles[selected]("clear")
-            handles[selected] = nil
+        local previous = selected
+        if previous then
+            handles[previous]("clear")
+            handles[previous] = nil
             selected = nil
+            -- Destruction is synchronous in the player, but the renderer may
+            -- still reference the old maps until it presents another frame.
+            Run.RenderStepped:Wait()
+            Run.RenderStepped:Wait()
         end
         local ok, err = pcall(mount, key, hero, false)
         if ok then
@@ -160,9 +165,10 @@ local function start()
             local costs = info[key].costs
             caption.Text = string.format("BEACON REACH    /    %s\nTower   %d triangles   ·   %.0f KiB packet",
                 key, costs.triangles, costs.packet_bytes / 1024)
+            print("Beacon Reach mounted", key, costs.triangles, costs.texture_rgba_bytes)
         else
             caption.Text = "Tower unavailable   /   See Output\nChoose a different build"
-            warn(err)
+            warn("Beacon Reach mount failed", key, err)
         end
         frames, elapsed, busy = 0, 0, false
     end

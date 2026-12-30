@@ -70,10 +70,20 @@ local services = {
 }
 local camera = {ViewportSize = rb.Vector2.new(1280,720), GetPropertyChangedSignal = event}
 local mounted, fail, warnings = {}, nil, 0
+local draining, clears = 0, 0
+function run.RenderStepped:Wait()
+    assert(draining > 0)
+    draining -= 1
+    -- Input can arrive while a swap yields. It must not mount a second tower.
+    input.InputBegan.fire({KeyCode = rb.Enum.KeyCode.One}, false)
+end
 local function load(module)
     local key = module.Name
     if key == "Audit" then return luau.load(module.Source)() end
     return function(_, options)
+        if key ~= "Signal" and key ~= "Flock" then
+            assert(draining == 0 and not mounted.Dense and not mounted.Mobile and not mounted.Revised)
+        end
         if key == fail then error("simulated allocation failure") end
         assert(not mounted[key])
         mounted[key] = options
@@ -82,7 +92,12 @@ local function load(module)
             if command == "wind" then sim.wind = value end
             if command == "obstacles" then set(sim, options.pivot, value) end
             if command == "stats" then return stats(sim) end
-            if command == "clear" then mounted[key] = nil end
+            if command == "clear" then
+                assert(mounted[key])
+                mounted[key] = nil
+                draining = 2
+                clears += 1
+            end
             if command == "play" then options.playing = true end
         end
     end
@@ -114,7 +129,11 @@ local function advance()
 end
 advance()
 assert(stats(sim).displacement > 0.1 and stats(sim).contacts == 0)
+local wide = camera.CFrame
+labels[10].Activated.fire()
+assert(camera.CFrame ~= wide)
 key("C")
+assert(camera.CFrame == wide)
 key("P")
 advance()
 local result = stats(sim)
@@ -137,4 +156,11 @@ fail = nil
 key("Three")
 assert(mounted.Revised.pivot == pivot and labels[1].Text:find("Revised"))
 assert(labels[2].Text:find("FPS"))
+for _ = 1, 4 do
+    for i, name in {"Dense", "Mobile", "Revised"} do
+        labels[i+3].Activated.fire()
+        assert(mounted[name].pivot == pivot and labels[1].Text:find(name))
+    end
+end
+assert(clears == 14 and draining == 0 and warnings == 1)
 print("Offline fixture passed")

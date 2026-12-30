@@ -42,10 +42,12 @@ A Blender 4.5.17 run on the original red GLB (`47c6a95246a6838a78b41304902534ff4
 
 | Tower and island | Triangles / cap | Mesh parts / cap | RGBA bytes / cap | Packet bytes / cap |
 | --- | ---: | ---: | ---: | ---: |
-| Dense, compiled at source count | 13,298 / 16,000 | 1 / 24 | 262,156 / 1,310,720 | 1,121,374 / 6,400,000 |
-| Mobile | 5,922 / 6,000 | 1 / 24 | 262,156 / 1,310,720 | 745,348 / 3,200,000 |
+| Dense, compiled at source count | 13,298 / 16,000 | 1 / 24 | 16,396 / 16,396 | 749,413 / 6,400,000 |
+| Mobile | 5,922 / 6,000 | 1 / 24 | 16,396 / 16,396 | 392,502 / 3,200,000 |
 
-The two motion modules each have separate limits of 1,200 triangles, eight parts, 65,536 decoded map bytes and 200,000 packet bytes. They get structural, timing and content checks only. The tower budgets exclude those effects and the client's scenery. Decoded map and packet bytes do not measure graphics memory.
+The builder tightens the generated hero and standard texture budgets because these materials use solid swatches. The tower uses a 64×64 color atlas and three constant maps. The pier uses a 32×32 atlas, and the gulls use constant maps. Together the three mounted modules used 20,520 decoded map bytes. Swaps clear the old tower and wait two render steps before allocating its replacement.
+
+The two motion modules each have separate limits of 1,200 triangles, eight parts, 4,108 decoded map bytes and 200,000 packet bytes. They get structural, timing and content checks only. The tower budgets exclude those effects and the client's scenery. Decoded map and packet bytes do not measure graphics memory.
 
 ## Capture a 54-second walkthrough
 
