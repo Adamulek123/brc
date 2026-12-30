@@ -140,6 +140,20 @@ def check(exe, work):
     compare("invalid", "--region", "front:flat:155,300,48,48", "--min-edge-f1", ".5", code=2)
     source.write_bytes(triangle(png(0, 0, 0)))
     assert compare("constant")["missing_maps"] == ["base_color"]
+
+    def unbind_part(doc):
+        attributes = doc["meshes"][0]["primitives"][0]["attributes"]
+        doc["meshes"].append({"primitives": [{"attributes": attributes}]})
+        doc["nodes"][1]["mesh"] = 1
+
+    source.write_bytes(modify(triangle(png(255, 255, 255)), add_part))
+    other.write_bytes(modify(source.read_bytes(), unbind_part))
+    partial = compare("partial")
+    assert partial["source"]["textures"]["base_color"] == 2
+    assert partial["output"]["textures"]["base_color"] == 1
+    assert partial["missing_maps"] == []
+
+    other.write_bytes(black)
     source.write_bytes(marking(0))
     assert "lost_base_texture" in compare("unbound", code=1)["failed_checks"]
     other.write_bytes(marking(255))

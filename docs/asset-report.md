@@ -33,7 +33,9 @@ brc compare prop.glb runs/fit-example/Scene.glb --out review-01 --json
 
 Choose a new directory each time. Open `review-01/index.html` directly, even offline. The HTML embeds all 15 images, paths, hashes and measurements. Choose a view, drag the wipe or focus it and use the arrow keys. Switch to **Heatmap** for missing pixels in red, additions in cyan and color or depth changes in gold. Double-click to zoom, or select a ranked difference or named region to zoom both images together. Check the rear and underside even when the front passes.
 
-The CLI returns `exit` and `result` with `--json`. The directory's `report.json` contains that same result object. Check `source.sha256`, `output.sha256`, `gate_passed` and `failed_checks`. A view name in the failure list points to its `views[]` entry. Read `failed_checks`, `missing_pixels`, `added_pixels`, `depth_changed_pixels`, `hotspots` and `regions` there. A missing binding appears in `missing_maps` even when a constant factor could replace it.
+The CLI returns `exit` and `result` with `--json`. The directory's `report.json` contains that same result object. Check `source.sha256`, `output.sha256`, `gate_passed` and `failed_checks`. A view name in the failure list points to its `views[]` entry. Read `failed_checks`, `missing_pixels`, `added_pixels`, `depth_changed_pixels`, `hotspots` and `regions` there.
+
+`missing_maps` lists a map type only when all its bindings disappear from the output, even if a constant factor replaces the texture. To spot a drop from two bindings to one, compare the counts in `source.textures` and `output.textures`.
 
 - **Exit 0** means all five views, requested regions and file-level checks passed.
 - **Exit 1** preserves both reports and all five views. No overlap, loss of all varying base-color textures or output extending over 5% of the source diagonal beyond its bounds always fails. The extent check catches additions outside the cameras.
