@@ -39,7 +39,80 @@ def check_sources(work):
         rejected()
 
 
+def check_studio_files(kit):
+    # Check the kit independently of the packager's allowlist and of Rojo.
+    expected = {
+        "Audit/Audit.luau", "Audit/report.schema.json", "Motion/WindSign.luau",
+        "Sync/prepare.py", "Sync/README.md",
+    }
+    for plugin, modules in (("Sync", ("Sync",)), ("Pivots", ("Hierarchy", "Pivots"))):
+        project = f"{plugin}/default.project.json"
+        tree = {"$path": "Plugin.server.luau"}
+        for module in modules:
+            tree[module] = {"$path": f"{module}.luau"}
+            expected.add(f"{plugin}/{module}.luau")
+        expected.update((project, f"{plugin}/Plugin.server.luau"))
+        assert json.loads((kit / "studio" / project).read_bytes()) == {
+            "name": f"BRC{plugin}", "tree": tree,
+        }
+    studio = kit / "studio"
+    actual = {p.relative_to(studio).as_posix() for p in studio.rglob("*") if p.is_file()}
+    assert actual == expected, actual ^ expected
+    for path in expected - {"Sync/README.md"}:
+        assert (studio / path).read_bytes() == (ROOT / "studio" / path).read_bytes(), path
+    generator = "examples/wind-sign/generate.py"
+    assert (kit / generator).read_bytes() == (ROOT / generator).read_bytes()
+    for tool in ("client_profile.luau", "relight_profile.luau"):
+        assert (kit / "review" / tool).read_bytes() == (ROOT / "scripts" / tool).read_bytes()
+    for page, target in (
+        ("distribution", "studio/Pivots/default.project.json"),
+        ("distribution", "studio/Sync/default.project.json"),
+        ("distribution", "studio/Sync/prepare.py"),
+        ("studio-audit", "studio/Audit/Audit.luau"),
+        ("studio-audit", "studio/Audit/report.schema.json"),
+        ("wind-sign", "studio/Motion/WindSign.luau"),
+        ("wind-sign", generator),
+        ("advanced", "review/client_profile.luau"),
+        ("relighting", "review/relight_profile.luau"),
+    ):
+        assert f"](../{target})" in (kit / "docs" / f"{page}.md").read_text(encoding="utf-8")
+
+
+def check_sync_index(kit, work):
+    # Simulate a first delivery from an unrelated asset directory without Studio.
+    project = work / "asset project"
+    project.mkdir()
+    exe = kit / ("brc.exe" if os.name == "nt" else "brc")
+
+    def run(*args):
+        return subprocess.check_output(args, cwd=project, timeout=90)
+
+    python = [sys.executable, "-I", "-B"]
+    run(*python, kit / "examples/wind-sign/generate.py", "Props")
+    build = json.loads(run(exe, "optimize", "Props", "--format", "auto", "--out", "Import1", "--json"))
+    assert build["result"]["status"] == "ready"
+    manifest = "Import1/handoff.json"
+    assert json.loads(run(exe, "handoff", manifest, "--json"))["result"]["gate_passed"]
+    prepare = [*python, kit / "studio/Sync/prepare.py", manifest]
+    run(*prepare, "Review1", "--brc", exe)
+    entries = json.loads((project / manifest).read_bytes())
+    header, *rows = json.loads((project / "Review1/sync.json").read_bytes())
+    assert header == "brc-sync-1" and len(rows) == len(entries) == 2
+    assert {row[0]: row[1] for row in rows} == {key: item["sha256"] for key, item in entries.items()}
+    assert all(len(row) == 9 and row[2] == 1 for row in rows)
+    changed = (project / next(iter(entries.values()))["path"]).resolve()
+    assert changed.is_relative_to(project) and changed.suffix == ".glb"
+    with changed.open("ab") as file:
+        file.write(b"changed")
+    failed = subprocess.run(
+        [*prepare, "Review2", "--brc", exe], cwd=project, capture_output=True, timeout=90
+    )
+    assert failed.returncode == 1 and b"digest mismatch" in failed.stderr, failed
+    assert not (project / "Review2").exists()
+
+
 def check_kit(kit):
+    check_studio_files(kit)
     legal = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
     licenses = [
         p.relative_to(ROOT) for p in (ROOT / "notices").rglob("*") if p.is_file()
@@ -78,26 +151,31 @@ import production_views
     )
     assert not (kit / "scripts").exists()
     index = (kit / "docs/README.md").read_text(encoding="utf-8")
-    for guide in ("glb-structure.md", "optimize-failures.md"):
+    for guide in (
+        "glb-structure.md", "optimize-failures.md", "studio-audit.md", "wind-sign.md",
+        "distribution.md#build-local-studio-plugins", "../studio/Sync/README.md",
+    ):
         assert f"]({guide})" in index, guide
     start = kit / "START.md"
     if os.name == "nt":
         assert "unsigned alpha" in start.read_text(encoding="utf-8")
     assert "](docs/project.md)" in start.read_text(encoding="utf-8")
     assert "](docs/asset-report.md)" in start.read_text(encoding="utf-8")
+    assert "](docs/distribution.md#build-local-studio-plugins)" in start.read_text(encoding="utf-8")
     assert "result.asset_report" in (kit / "docs/asset-report.md").read_text(encoding="utf-8")
     for doc in (
         start,
         kit / "CHANGELOG.md",
         kit / "THIRD_PARTY_NOTICES.md",
         kit / "skills/brc/SKILL.md",
+        kit / "studio/Sync/README.md",
         *kit.glob("docs/*.md"),
     ):
         for url in re.findall(r"\]\(([^)\n]+)\)", doc.read_text(encoding="utf-8")):
-            if url.startswith(("#", "https://", "http:", "mailto:")):
+            if url.startswith(("https://", "http:", "mailto:")):
                 continue
             path, _, anchor = url.partition("#")
-            target = (doc.parent / path).resolve()
+            target = (doc.parent / path).resolve() if path else doc
             assert target.is_relative_to(kit) and target.is_file(), (doc, url)
             if anchor:
                 headings = re.findall(
@@ -314,6 +392,7 @@ if __name__ == "__main__":
     installed = Path(sys.argv[1]).resolve(strict=True)
     check_kit(installed)
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+        check_sync_index(installed, Path(temp))
         check_sources(Path(temp))
         check_installer(Path(temp))
         if len(sys.argv) > 2:

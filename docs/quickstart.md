@@ -15,7 +15,7 @@ $asset = 'My prop.glb'
 & $brc inspect $asset --json
 ```
 
-For v0.2.1-alpha, look for `result.version` of `0.2.1` and `native_glb` of `true`. Missing Blender is fine. Check inspection issues even on exit 0. If either command fails, correct the diagnostic before continuing.
+Check that `result.version` matches your kit (`0.2.2` for this candidate or `0.2.1` for v0.2.1-alpha) and `native_glb` is `true`. Missing Blender is fine. Check inspection issues even on exit 0. If either command fails, correct the diagnostic before continuing.
 
 Run this block in the same window. After verification, it prints limits, actual costs, advisories and the full path.
 
@@ -51,13 +51,15 @@ Run this block in the same window. After verification, it prints limits, actual 
 
 Follow each true review flag even if `risks` is empty. Check other angles, zoom in on fine details and inspect transparency against light and dark backgrounds as indicated.
 
-When `result.asset_report` is present, open the [local comparison report](asset-report.md) in a browser to see costs, warnings and measured views. Current source writes it for single-file CLI builds, including refusals. The published v0.2.1-alpha kit and JSON requests on stdin omit it.
+When `result.asset_report` is present, open the [local comparison report](asset-report.md) in a browser to see costs, warnings and measured views. BRC 0.2.2 writes it for single-file CLI builds, including refusals. The published v0.2.1-alpha kit and JSON requests on stdin omit it.
 
 Keep the same working directory. Repeated builds get new paths. Never pick the newest file in `runs/`.
 
 ## Use the verified file
 
 **Skip Studio’s 3D Importer for local work.** It can create cloud assets even with **Upload to Roblox** unchecked.
+
+For existing imports or templates, the 0.2.2 kit includes [optional local plugins](distribution.md#build-local-studio-plugins) for pivot repair and prop updates.
 
 - **Static GLB** · With permission to create cloud assets, [import Scene.glb once in Studio](fit-glb.md#export-a-static-glb), check scale, pivot and shading, then duplicate it. No BRC script is required. For optional behavior such as turning a prop, add your own Luau controller to the imported model.
 - **Runtime mesh** · Features such as transparency can select `Scene.rbxmx`. Read `result.format_reason`. The module creates meshes when mounted.
@@ -83,7 +85,7 @@ The single-file CLI prefers GLB. Require `--format glb` for a native file or `--
 Use `--fast` only for an unchecked draft. It keeps all resource limits and skips visual checks. A draft's null `gate_passed` prevents the verification block above from treating it as a scored build.
 
 - **Published v0.2.1-alpha** · Adding a target or profile changes the default to a module. Add `--format auto` to keep the GLB preference. Outside a project, single-file JSON optimize accepts `"format":"auto"` without a target. Omitting both fields gives exit 2.
-- **Current source** · Optimize prefers GLB across targets, profiles, [JSON and MCP](agents.md). Without a project or target, JSON uses the same built-in limits as the CLI. Check `result.optimize.format.default` in `brc --capabilities --json` to distinguish builds that report the same version.
+- **BRC 0.2.2** · Optimize prefers GLB across targets, profiles, [JSON and MCP](agents.md). Without a project or target, JSON uses the same built-in limits as the CLI. Check `result.optimize.format.default` in `brc --capabilities --json` to distinguish builds that report the same version.
 
 `--json` requests JSON output. For JSON input, send this mobile request to `brc --json -` on stdin. The explicit target and format work on both builds.
 

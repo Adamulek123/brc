@@ -9,6 +9,7 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Goal | Guide |
 | --- | --- |
 | Preview without uploading | [Offline image or local play preview](local-preview.md) |
+| Build optional plugins from the installed kit | [BRC Pivots and BRC Sync](distribution.md#build-local-studio-plugins) |
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
 | Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |

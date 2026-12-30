@@ -2,6 +2,14 @@
 
 The Windows x64 alpha targets trusted static props. Adaptive glass and high-to-low normal transfer remain experimental. The archived screen **failed strict validation** on Car Concept, Glass Vase Flowers and Stained Glass Lamp. The [separate 30-prop screen](production-props.md) has different failures. Neither measures physical phone performance.
 
+## Studio import and local plugins
+
+One native double-door import created four meshes and one image with **Upload to Roblox** unchecked. Both hinges turned about the center. The leaves shared a mesh reference, while the two grips had different references. A verified [structured GLB](glb-structure.md) establishes the hierarchy in the file. Check what survived the import separately.
+
+The [local Pivots plugin](distribution.md#build-local-studio-plugins) changes nested Model pivots on [compatible existing imports](glb-structure.md#restore-imported-studio-pivots). The Studio Edit replay for #195 at `98ef379` reconstructed session-only geometry with the real captured poses. Seven pivots changed, all five parts kept their transforms and each 70° swing had zero measured hinge drift. Undo failed when fixture setup was unrecorded. Recording setup separately and allowing it to settle produced a passing native Undo and Redo check. The replay did not repeat the cloud import. Pivots leaves split mesh references as they are.
+
+[Sync](../studio/Sync/README.md) requires matching templates that already exist in the local place. The helper checks file hashes and bounds. It cannot prove the identity of an existing Studio mesh. Check template provenance, materials and placement before applying a revision. The module checks do not establish toolbar behavior, file picking, persistence after reopening a place or published asset permissions.
+
 ## Candidate checks
 
 1. Run `python scripts/audit_snapshot.py HEAD` on the committed candidate. Review the [license](../LICENSE), [notices](../THIRD_PARTY_NOTICES.md), [security contact](../SECURITY.md) and rights to redistribute each asset. Exclude private inputs, logs, ignored builds and Studio captures.
@@ -9,6 +17,8 @@ The Windows x64 alpha targets trusted static props. Adaptive glass and high-to-l
 3. Reproduce the [visual checks below](#mobile-visual-reliability-on-windows). Match module hashes before reusing any lighting or [detail](detail-scoring.md) result. Record rejections as unmeasured for downstream visual checks. Link all failures in the release notes. A passing fit cannot certify lettering, refraction or allocation on a particular phone.
 
 ## Before claiming mobile performance
+
+The first accepted 81-row Studio matrix including #194 showed no evidence that adaptive detail reduced memory use or improved frame rate over optimized native Automatic. The editor ran a mixed workload. Keep Automatic as the default. These measurements cannot establish performance on phones.
 
 See the [desktop startup measurements](phone-probe.md#investigate-the-first-mount-on-windows) for the first-mount investigation. Use an approved private experience with the required Roblox mesh and image permissions. Run the [phone probe](phone-probe.md) on a low-memory Android phone and an iPhone, with repeated cold and warmed sessions. Keep device, OS, graphics and thermal conditions with each result. Investigate allocation failures and frame spikes separately. Test the intended scene density and gameplay alongside the individual prop probe. Desktop Studio presets and Android emulators are useful rehearsals. Neither establishes a physical device's memory limit or sustained frame rate.
 

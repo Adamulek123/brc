@@ -91,6 +91,37 @@ In the same PowerShell window, use `Set-Location` to switch to your **asset proj
 
 Use the same executable for [verification and preview](quickstart.md). Neither needs a PowerShell script or a PATH change.
 
+## Build local Studio plugins
+
+The **0.2.2** Windows and Linux kits include two optional Rojo projects, [Pivots](../studio/Pivots/default.project.json) and [Sync](../studio/Sync/default.project.json). The published 0.2.1 download predates these tools. BRC never installs a plugin or opens Studio during setup. Have Rojo 7.6.1 on PATH before going offline. Sync also needs Python 3.11+ with its standard library for [index preparation](../studio/Sync/prepare.py). Neither project needs a running Rojo server.
+
+Work in a writable folder outside the kit. Replace the placeholder with the folder containing the **native executable** and `studio`. For a managed installation, use the parent of the executable path printed during installation. The launcher in `bin` is separate. Pick a fresh output folder to keep the installed files intact.
+
+**Windows PowerShell**
+
+```powershell
+$kit = (Resolve-Path -LiteralPath '<kit folder>').Path
+New-Item -ItemType Directory -Path .\BRCPlugins -ErrorAction Stop | Out-Null
+rojo build "$kit/studio/Pivots" -o .\BRCPlugins\BRCPivots.rbxmx
+rojo build "$kit/studio/Sync" -o .\BRCPlugins\BRCSync.rbxmx
+```
+
+**Linux shell**
+
+```sh
+kit='/absolute/path/to/kit'
+mkdir BRCPlugins &&
+  rojo build "$kit/studio/Pivots" -o BRCPlugins/BRCPivots.rbxmx &&
+  rojo build "$kit/studio/Sync" -o BRCPlugins/BRCSync.rbxmx
+```
+
+Check each build's exit status. Transfer only the desired successful `.rbxmx` files to the Studio machine. Open Studio's **Plugins Folder**, close Studio, copy the files there and restart Studio. Use Edit mode in a disposable local copy. To uninstall, close Studio and remove those files. Keep plugins outside the place.
+
+- **BRC Pivots** needs an existing compatible import and the original [structured GLB](glb-structure.md#restore-imported-studio-pivots). Verify the file and digest first. Select the outer Model, choose **Preview pivots** and pick that file. Match the printed SHA-256, inspect Output, then choose **Apply pivots**. Preview again and check Undo. This changes nested Model pivots only. It cannot merge split mesh references.
+- **BRC Sync** needs existing templates and a [verified delivery](project.md#deliver-a-folder-for-studio). Follow [index preparation and placement checks](../studio/Sync/README.md#prepare-a-local-index). Missing templates block the operation. Neither plugin needs Studio's 3D Importer, which can create cloud assets even with **Upload to Roblox** unchecked.
+
+The kit also includes the [read-only asset audit](studio-audit.md), [wind sign example](wind-sign.md) and standalone client profilers under `review/`. Managed capture scripts and developer test fixtures require the source checkout.
+
 ## Install from source
 
 Start in a trusted checkout with Python 3.11+, stable Rust and a C++ toolchain. Windows x64 also needs PowerShell 7. Linux x64 needs `sh`, `tar` and `sha256sum`. Use `python3` on Linux if needed.
