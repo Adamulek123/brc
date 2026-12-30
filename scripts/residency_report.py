@@ -191,6 +191,11 @@ def validate(raw, spec, graphics="Level10"):
         if fixed and phase in ("settle", "route", "swap", "after", "repeatRoute"):
             expected = swap_target if phase in ("swap", "after") else mode
             require(row[12] == expected, "wrong fixed tier in " + phase)
+        if (fixed or mode == "Auto") and row[12] != "-":
+            require(
+                type(row[13]) is int and 1 <= row[13] <= count + 1,
+                "invalid controller cursor",
+            )
         require(
             index >= order
             and row[1] > last
@@ -237,6 +242,15 @@ def validate(raw, spec, graphics="Level10"):
         **({"adaptive": 720} if mode == "Auto" else {}),
     }.items():
         require(len(groups[phase]) >= minimum, "missing frames in " + phase)
+    if fixed or mode == "Auto":
+        # Match check() in the driver before trimming pipeline settling frames.
+        checkpoints = [("settle", 0), ("repeatRoute", -1)]
+        checkpoints.append(("after", 0) if fixed else ("adaptive", -1))
+        for phase, index in checkpoints:
+            require(
+                groups[phase][index][13] == count + 1,
+                "unfinished controller switch in " + phase,
+            )
     for phase in ("base", "templates", "unmount", "cleanup"):
         samples = groups[phase] if phase == "base" else groups[phase][-10:]
         require(max(r[8] for r in samples) < 256, "stale geometry in " + phase)
@@ -319,10 +333,6 @@ def summarize(raw, spec, graphics="Level10"):
                     if previous != frame[12]:
                         changes += 1
                         requested_at = frame[1]
-                    require(
-                        type(frame[13]) is int and 1 <= frame[13] <= spec["count"] + 1,
-                        "invalid controller cursor",
-                    )
                     if requested_at is not None and frame[13] > spec["count"]:
                         completed += 1
                         latencies.append(1000 * (frame[1] - requested_at))

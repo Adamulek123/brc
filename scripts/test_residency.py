@@ -163,6 +163,32 @@ class Tests(unittest.TestCase):
                 row[12] = "-"
         self.assertEqual(summarize(raw, raw["spec"])["remount_final"], 2)
 
+    def test_controller_completion(self):
+        for mode, phase, index in [
+            ("Auto", "settle", 0),
+            ("Auto", "adaptive", -1),
+            ("Auto", "repeatRoute", -1),
+            ("Low", "settle", 0),
+            ("Low", "after", 0),
+            ("Low", "repeatRoute", -1),
+        ]:
+            with self.subTest(mode=mode, phase=phase):
+                raw = fixture(mode)
+                frames = [f for f in raw["frames"] if f[0] == phase]
+                frames[index][13] = raw["spec"]["count"]
+                with self.assertRaisesRegex(ValueError, "unfinished controller"):
+                    summarize(raw, raw["spec"])
+
+        raw = fixture("Low")
+        swap = [f for f in raw["frames"] if f[0] == "swap"]
+        for frame in swap[:-1]:
+            frame[13] = 1
+        self.assertAlmostEqual(summarize(raw, raw["spec"])["swap_ms"], 400)
+        for cursor in (0, 1.5, raw["spec"]["count"] + 2):
+            swap[0][13] = cursor
+            with self.assertRaisesRegex(ValueError, "invalid controller cursor"):
+                summarize(raw, raw["spec"])
+
     def test_auto_drain(self):
         raw = fixture("Auto")
         raw["adaptiveTier"] = "High"
