@@ -16,6 +16,7 @@ mod watch;
 
 pub(super) use audit::{Audit, Bindings};
 pub(super) use sync::Sync;
+pub(crate) use watch::RECONCILE_SECONDS;
 pub(super) use watch::Watch;
 
 fn local(path: &Path) -> Result<()> {
@@ -60,6 +61,10 @@ fn read_json(path: &Path) -> Result<Value> {
 }
 
 fn read_json_mib(path: &Path, mib: usize) -> Result<Value> {
+    checked_json(path, mib, None)
+}
+
+fn checked_json(path: &Path, mib: usize, expected: Option<&str>) -> Result<Value> {
     local(path)?;
     project::check_path(path)?;
     ensure!(path.is_file(), "expected file: {}", path.display());
@@ -68,6 +73,11 @@ fn read_json_mib(path: &Path, mib: usize) -> Result<Value> {
         .take((mib << 20) as u64 + 1)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= mib << 20, "JSON exceeds {mib} MiB");
+    ensure!(
+        expected.is_none_or(|sha| sha == crate::hash(&bytes)),
+        "input changed while reading {}",
+        path.display()
+    );
     parse(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
         .with_context(|| format!("parse {}", path.display()))
 }

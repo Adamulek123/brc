@@ -12,6 +12,9 @@ pub(crate) struct Audit {
     /// Reconcile the report with this folder using delivery IDs and brc.json bindings.
     #[arg(long, value_name = "DIR")]
     input: Option<PathBuf>,
+    /// Inventory the exact budgeted child directories in brc.json.
+    #[arg(long)]
+    groups: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -44,12 +47,16 @@ impl Bindings {
     }
 }
 
-fn inventory(input: &Path) -> Result<BTreeMap<String, Value>> {
+fn inventory(input: &Path, groups: Option<&project::Groups>) -> Result<BTreeMap<String, Value>> {
     local(input)?;
+    let models = match groups {
+        Some(groups) => project::scan_groups(input, groups, |_, _| Ok(()))?,
+        None => project::discover(input)?,
+    };
     let mut assets = BTreeMap::new();
     let mut scans = BTreeMap::new();
     let mut ids = BTreeSet::new();
-    for (name, path) in project::discover(input)? {
+    for (name, path) in models {
         let id = delivery::sku(&name);
         ensure!(ids.insert(id.clone()), "ambiguous delivery ID {id}");
         let mut info = Value::Null;
@@ -358,13 +365,17 @@ fn validate(v: &Value) -> Result<()> {
 
 impl Audit {
     pub(crate) fn run(self) -> Result<Value> {
+        self.checked(None)
+    }
+
+    fn checked(self, expected: Option<&str>) -> Result<Value> {
         local(&self.subject)?;
         project::check_path(&self.subject)?;
         let (input, reports, placements) = if self.subject.is_dir() {
             ensure!(self.input.is_none(), "--input requires a Studio report");
             (Some(self.subject), vec![], vec![])
         } else {
-            let mut raw = read_json(&self.subject)?;
+            let mut raw = checked_json(&self.subject, 2, expected)?;
             if raw["schema"] == "brc.studio-handoff.v1" {
                 fields(&raw, &["schema", "reports", "placements"], &[])?;
                 let reports: Vec<Value> = serde_json::from_value(raw["reports"].take())?;
@@ -378,19 +389,24 @@ impl Audit {
                 (self.input, vec![raw], vec![])
             }
         };
-        let assets = input
-            .as_deref()
-            .map(inventory)
-            .transpose()?
-            .unwrap_or_default();
-        let bindings = if Path::new("brc.json")
+        ensure!(
+            !self.groups || input.is_some(),
+            "--groups requires an inventory folder or --input DIR"
+        );
+        let (bindings, limits) = if Path::new("brc.json")
             .symlink_metadata()
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
-            Bindings::default()
+            (Bindings::default(), project::Groups::new())
         } else {
-            Policy::parse(&read_policy(Path::new("brc.json"))?)?.bindings
+            let policy = Policy::parse(&read_policy(Path::new("brc.json"))?)?;
+            (policy.bindings, policy.groups)
         };
+        let assets = input
+            .as_deref()
+            .map(|dir| inventory(dir, self.groups.then_some(&limits)))
+            .transpose()?
+            .unwrap_or_default();
         let mut matches = vec![];
         for (i, report) in reports.iter().enumerate() {
             validate(report)?;
@@ -435,4 +451,29 @@ impl Audit {
             "reports":reports,"groups":matches,"placements":hosts}),
         )
     }
+}
+
+pub(super) fn placements(path: &Path, expected: &str) -> Result<BTreeMap<String, Vec<String>>> {
+    let result = Audit {
+        subject: path.to_owned(),
+        input: None,
+        groups: false,
+    }
+    .checked(Some(expected))?;
+    let mut hosts = BTreeMap::<String, Vec<String>>::new();
+    for row in result["placements"]
+        .as_array()
+        .context("missing placements")?
+    {
+        hosts
+            .entry(row["id"].as_str().context("missing placement ID")?.into())
+            .or_default()
+            .push(
+                row["path"]
+                    .as_str()
+                    .context("missing placement path")?
+                    .into(),
+            );
+    }
+    Ok(hosts)
 }
