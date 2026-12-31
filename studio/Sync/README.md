@@ -6,7 +6,7 @@ Refresh repeated static props in a **local place copy** using existing Studio Mo
 
 ## Install locally
 
-Follow the [offline installation steps](../../docs/distribution.md#build-local-studio-plugins) for `plugins/BRCSync.rbxmx`. From a checkout, you can also run `rojo build studio/Sync -o BRCSync.rbxmx` at the repository root. Use **BRC Sync → Sync** in Edit mode. Removing the plugin leaves existing visuals in the place.
+With Studio closed, [install the prebuilt plugin](../../docs/distribution.md#install-a-prebuilt-plugin) from `plugins/BRCSync.rbxmx` in either v0.3.0-alpha kit. From a checkout, you can also run `rojo build studio/Sync -o BRCSync.rbxmx` at the repository root. Use **BRC Sync → Sync** in Edit mode. Removing the plugin leaves existing visuals in the place.
 
 ## Prepare a local index
 
@@ -24,7 +24,7 @@ Keep the same working directory throughout. Use project-relative paths and a new
 
 ### Older kits
 
-For kits without `brc sync`, including the published 0.2.2 archives, use Python 3.11+ and the native executable from the same kit.
+For kits without `brc sync`, including v0.2.2-alpha, use Python 3.11+ and the native executable from the same kit.
 
 In PowerShell, set `$kit` to the absolute folder containing `brc.exe` and `studio`.
 

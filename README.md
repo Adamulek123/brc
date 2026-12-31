@@ -10,7 +10,7 @@ Fit a trusted GLB or saved Blender frame to a Roblox project's triangle, mesh pa
 
 ## Get started
 
-On Windows x64, download the unsigned [v0.2.2-alpha kit](https://github.com/Adamulek123/brc/releases/tag/v0.2.2-alpha). Run `.\brc-setup.ps1` in PowerShell if you trust the installer, or [unpack the portable ZIP](docs/distribution.md#portable-install-on-restricted-windows-machines). Static GLBs need only the kit. See also the [Linux test kit](docs/distribution.md#linux-x64-test-kit) and [source builds](docs/distribution.md#install-from-source).
+On Windows x64, download [`brc-setup.ps1`](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/brc-setup.ps1) from the unsigned [v0.3.0-alpha release](https://github.com/Adamulek123/brc/releases/tag/v0.3.0-alpha). Run `.\brc-setup.ps1` in PowerShell if you trust the installer, or [unpack the portable ZIP](docs/distribution.md#portable-install-on-restricted-windows-machines). Static GLBs need only the kit. See also the [Linux test kit](docs/distribution.md#linux-x64-test-kit) and [source builds](docs/distribution.md#install-from-source).
 
 In your asset folder, replace `prop.glb` with your filename. For the portable kit in PowerShell, use `& $brc` in place of `brc` after saving the executable path.
 
@@ -31,15 +31,15 @@ On exit 0, use the path in **this reply's** `result.selected`. The [quick start]
 
 For a saved frame, use a trusted `.blend` with Blender 4.5. For motion, use a [frame range](docs/scenes.md). Check other angles, glass and fine detail in Studio before shipping.
 
-## Try the 0.3.0-alpha preview from source
+## What’s new in v0.3.0-alpha
 
-The published download above is 0.2.2. For the [new workflows](CHANGELOG.md), use a [source build](docs/distribution.md#install-from-source) and check that `brc doctor --json` reports `0.3.0`.
+Check that `brc doctor --json` reports `0.3.0`. If you’re upgrading, review the [changes since 0.2.2](CHANGELOG.md#upgrading-from-022) and replace older BRC plugins manually with Studio closed.
 
 - **Review one prop.** After verifying a supported static GLB, [compare it with the original](docs/asset-report.md#compare-two-glb-files) in five CPU views. Open the local report to inspect the underside or zoom in on a label.
 - **Update a folder.** [Audit the sources and prepare a verified Sync index](docs/project.md#run-a-local-project). Both kits include [Audit, Sync and Pivots](docs/distribution.md#install-a-prebuilt-plugin) for manual installation in Studio.
 - **Keep separate budgets.** [Configure groups](docs/project.md#deliver-several-budgeted-groups-together) and run `brc optimize inputs --groups --out Import1 --brief --compact-reply --json`. Run `brc explain` on the detailed report to see which group exceeded a limit.
 - **Review edits.** [Watch a grouped project](docs/project.md#audit-and-watch-a-grouped-project) to compare changed GLBs in five CPU views and find affected placements from a saved Audit handoff. Preview and approve changes separately in Sync.
-- **Try an original example.** [Beacon Reach](examples/showcase/README.md) takes a lighthouse through a mobile build and a paint revision, with a wind-driven pennant and animated gulls. Building this example requires Python and Blender.
+- **Try an original example.** [Beacon Reach](examples/showcase/README.md) takes a lighthouse through a mobile build and a paint revision, with a wind-driven pennant and animated gulls. Building this example requires the source checkout, Python and Blender.
 
 For repeated props, start with optimized native meshes and Automatic render fidelity. The [quality menu](docs/fit-glb.md#switch-prop-quality-during-play) was tested with [local textured meshes](docs/release-readiness.md#local-quality-tier-checks). Native import of quality tiers remains experimental and unverified. The [desktop measurements](docs/studio-residency.md#december-30-studio-results) do not establish phone performance or an adaptive memory or FPS gain.
 
