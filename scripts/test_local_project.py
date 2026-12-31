@@ -1,8 +1,10 @@
 """Offline release CLI checks. All sources, edits and deliveries live in a temporary project."""
 
+from contextlib import ExitStack, contextmanager
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import queue
 import subprocess
@@ -12,7 +14,7 @@ import threading
 import time
 
 from test_kit import fixture, runner
-from test_source import png, triangle
+from test_source import png, rgb_png, triangle
 
 
 def save(path, data):
@@ -111,6 +113,14 @@ def audit(run, work, policy, source):
     hosts = [dict(id=one["id"], path="World/Seat"), dict(id=one["id"], path="World/Seat[2]"),
              dict(id="Old_123456789abc", path="World/Other")]
     export = dict(schema="brc.studio-handoff.v1", reports=[raw], placements=hosts)
+    for obj in [dict(raw, root="Łódź"), dict(export, placements=[dict(id=one["id"], path="Świat/Łódź")])]:
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8-sig").ljust(2 << 20)
+        path.write_bytes(data)
+        assert run("audit", "scan.json")["reports"] == obj.get("reports", [obj])
+        path.write_bytes(data + b" ")
+        assert "JSON exceeds 2 MiB" in run("audit", "scan.json", code=2)["error"]
+        path.write_bytes(data.rstrip().replace("Łódź".encode(), b"\xff"))
+        run("audit", "scan.json", code=2)
     save(path, export)
     result = run("audit", "scan.json", "--input", "Props")
     assert result["groups"][0]["id"] == one["id"]
@@ -189,33 +199,243 @@ def sync(run, work, asset):
     return entries
 
 
-def stream(exe, work, image):
-    # Watch a real process across a failed change, a burst of writes and recovery.
+@contextmanager
+def watch_events(exe, work, *args):
     lines = queue.Queue()
-    with subprocess.Popen([exe, "watch", "--debounce-ms", "250", "--json"], cwd=work,
+    with subprocess.Popen([exe, *args, "--debounce-ms", "250", "--json"], cwd=work,
                           stdout=subprocess.PIPE) as proc:
         def collect():
             for line in proc.stdout:
-                lines.put(json.loads(line))
+                lines.put(line)
 
         reader = threading.Thread(target=collect, daemon=True)
         reader.start()
         try:
-            assert lines.get(timeout=30)["result"]["status"] == "unchanged"
-            image.write_bytes(b"invalid")
-            assert lines.get(timeout=30)["exit"] != 0
-            for n in range(3):
-                image.write_bytes(png(12, 144, n+40))
-                time.sleep(0.03)
-            event = lines.get(timeout=30)
-            assert event["exit"] == 0 and event["result"]["status"] == "ready", event
-            (work / "runs" / "ignored.glb").write_bytes(b"unrelated")
-            time.sleep(0.85)
-            assert lines.empty() and proc.poll() is None
+            yield proc, lines
         finally:
             proc.terminate()
             proc.wait(timeout=10)
             reader.join(timeout=10)
+
+
+@contextmanager
+def watch_after_lock(exe, work, path, *args):
+    # Metadata remains readable during a Windows sharing violation.
+    # Unlocking changes no timestamps, so only an idle retry can recover.
+    import _winapi
+
+    with ExitStack() as running:
+        handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+        try:
+            proc, lines = running.enter_context(watch_events(exe, work, *args))
+            error = json.loads(lines.get(timeout=30))
+            assert error["exit"] == 2, error
+            time.sleep(3.75)
+            assert proc.poll() is None and lines.empty()
+        finally:
+            _winapi.CloseHandle(handle)
+        yield error, lines
+
+
+def stream(exe, work, image):
+    if os.name == "nt":
+        with watch_after_lock(exe, work, image, "watch") as (error, lines):
+            row = error["result"]["assets"][0]
+            assert row["status"] == "failed" and "os error 32" in row["error"], error
+            assert row["source_sha256"] and "external_images" not in row
+            old = image.stat()
+            temp = work / "incoming"
+            temp.write_bytes(png(16, 144, 42))
+            assert temp.stat().st_size == old.st_size and temp.read_bytes() != image.read_bytes()
+            os.utime(temp, ns=(old.st_atime_ns, old.st_mtime_ns))
+            temp.replace(image)
+            assert image.stat().st_mtime_ns == old.st_mtime_ns
+            ready = json.loads(lines.get(timeout=30))
+            assert ready["exit"] == 0 and ready["result"]["status"] == "ready", ready
+            assert len(ready["result"]["changes"]["changed"]) == 2, ready
+
+    # Watch a real process across a failed change, a burst of writes and recovery.
+    with watch_events(exe, work, "watch") as (proc, lines):
+        def event():
+            return json.loads(lines.get(timeout=30))
+
+        assert event()["result"]["status"] == "unchanged"
+        image.write_bytes(b"invalid")
+        assert event()["exit"] != 0
+        for n in range(3):
+            image.write_bytes(png(12, 144, n+40))
+            time.sleep(0.03)
+        ready = event()
+        assert ready["exit"] == 0 and ready["result"]["status"] == "ready", ready
+
+        def replace(path, data):
+            old = path.stat()
+            assert old.st_size == len(data) and data != path.read_bytes()
+            temp = work / "incoming"
+            temp.write_bytes(data)
+            os.utime(temp, ns=(old.st_atime_ns, old.st_mtime_ns))
+            temp.replace(path)
+            assert path.stat().st_mtime_ns == old.st_mtime_ns
+            return event()
+
+        source = image.parent / "a.glb"
+        original = source.read_bytes()
+        assert replace(source, b"!" * len(original))["exit"] != 0
+        assert replace(source, original)["result"]["status"] == "unchanged"
+        ready = replace(image, png(16, 144, 42))
+        assert len(ready["result"]["changes"]["changed"]) == 2, ready
+        policy = work / "brc.json"
+        ready = replace(policy, policy.read_bytes().replace(b'"parts": 24', b'"parts": 23'))
+        assert ready["result"]["changes"]["changed"] == [], ready
+        (work / "runs" / "ignored.glb").write_bytes(b"unrelated")
+        time.sleep(3.75)
+        assert lines.empty() and proc.poll() is None
+
+
+def review_restart(exe, run, work, args, ready):
+    def snapshot():
+        return {p: (p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None)
+                for p in (work / ready["revision"]).parent.rglob("*")}
+
+    def check(reply):
+        assert reply["status"] == "unchanged"
+        for key in ("revision", "fingerprint", "report"):
+            assert reply[key] == ready[key]
+        assert reply["manifest"] == ready["sync"]["manifest"]
+        assert reply["sync"]["index"] == ready["sync"]["index"]
+        for key in ("html", "report", "html_sha256", "report_sha256"):
+            assert reply["review"][key] == ready["review"][key]
+        assert "changes" not in reply and "build" not in reply
+        assert "comparisons" not in reply["review"]
+        assert all(key not in json.dumps(reply) for key in ('"proposal"', '"updates"', 'updates.json'))
+
+    before = snapshot()
+    for mode in ("--once", "--plan"):
+        check(run(*args, mode))
+        assert snapshot() == before
+    with watch_events(exe, work, *args) as (proc, lines):
+        first = json.loads(lines.get(timeout=30))
+        assert first["exit"] == 0
+        check(first["result"])
+        time.sleep(3.75)
+        assert proc.poll() is None and lines.empty()
+    assert snapshot() == before
+
+
+def review_updates(exe, run, work):
+    models = work / "Models"
+    models.mkdir()
+    prop = models / "prop.glb"
+    fixture(prop)
+    fixture(models / "other.glb", black=True)
+    for i, name in enumerate(("pier.glb", "barrel.glb")):
+        (models / name).write_bytes(triangle(embedded=png(10+i, 100, 66)))
+    ids = {row["path"]: row["id"] for row in run("audit", "Models")["assets"]}
+    expected = {ids["prop.glb"]: ["World/<script>", "World/Pier"],
+                ids["pier.glb"]: ["World/Barrel"], ids["barrel.glb"]: ["World/Łódź & East"]}
+    hosts = [dict(id=key, path=path) for key, paths in expected.items() for path in paths]
+    hosts.append(dict(id=ids["other.glb"], path="World/prop.glb"))
+    handoff = dict(schema="brc.studio-handoff.v1", reports=[studio_report()], placements=hosts)
+    save(work / "hosts.json", handoff)
+    args = ("watch", "Models", "--out", "Updates", "--audit", "hosts.json")
+    for bad in ("Models/cache", "Updates", "Updates/cache", "runs/cache"):
+        run(*args, "--cache-dir", bad, "--plan", code=2)
+    args += ("--cache-dir", "Reuse")
+    assert run(*args, "--plan")["status"] == "planned"
+    assert not (work / "Reuse").exists() and not (work / "Updates").exists()
+    continuous = args
+    args += ("--once",)
+    baseline = run(*args)
+    assert baseline["review"]["status"] == "baseline" and not baseline["review"]["comparisons"]
+    assert "proposal" not in baseline["review"] and baseline["build"]["cache"]["misses"] == 4
+    if os.name == "nt":
+        with watch_after_lock(exe, work, work / "hosts.json", *continuous) as (error, lines):
+            assert "os error 32" in error["error"], error
+            assert json.loads(lines.get(timeout=30))["result"]["status"] == "unchanged"
+    assert run(*args)["status"] == "unchanged"
+    assert run("watch", "Models", "--out", "Updates", "--audit", "hosts.json", "--once")["status"] == "unchanged"
+    save(work / "Reuse/nested.json", handoff)
+    run("watch", "Models", "--out", "Updates", "--cache-dir", "Reuse",
+        "--audit", "Reuse/nested.json", "--plan", code=2)
+    save(work / "hosts.json", dict(handoff, placements=hosts + hosts))
+    run(*args, code=2)
+    save(work / "hosts.json", handoff)
+    for i, name in enumerate(("prop.glb", "pier.glb", "barrel.glb")):
+        (models / name).write_bytes(triangle(embedded=png(120+i, 100, 66)))
+    result = run(*args)
+    assert result["build"]["cache"]["hits"] == 1 and result["build"]["fit_calls"] == 3
+    assert sorted(result["changes"]["changed"]) == sorted(expected)
+    review = result["review"]
+    assert review["status"] == "verified" and review["comparisons"] == 3
+    assert "&lt;script&gt;" in (work / review["html"]).read_text(encoding="utf-8")
+    items = json.loads((work / review["report"]).read_bytes())["items"]
+    assert len(items) == 3 and {item["id"]: item["placements"] for item in items} == expected
+    for item in items:
+        comparison = item["comparison"]
+        views = json.loads((work / comparison["report"]).read_bytes())["views"]
+        assert len(views) == 5 and all(v["passed"] for v in views)
+    index = json.loads((work / review["proposal"]["index"]).read_bytes())
+    full = json.loads((work / result["sync"]["index"]).read_bytes())
+    assert index[0] == "brc-sync-1" and len(index) == 4
+    assert {row[0] for row in index[1:]} == set(expected) and all(row in full for row in index)
+    review_restart(exe, run, work, continuous, result)
+    fixture(prop, alpha=True)
+    second = work / result["revision"]
+    missing = work / comparison["html"]
+    page = missing.read_bytes()
+    missing.unlink()
+    run(*args, code=2)
+    missing.write_bytes(page)
+    fit = json.loads((second / "report.json").read_bytes())["assets"][0]["fit"]
+    for path in [second / name for name in ("sync.json", "report.json", "revision.json", "revision.sha256",
+                                              "updates.json", "review.json", "index.html", "complete")] + [
+            work / comparison["report"], work / comparison["html"], work / fit["control"]["reference"]]:
+        data = path.read_bytes()
+        path.write_bytes(data + b" ")
+        run(*args, code=2)
+        path.write_bytes(data)
+    blocked = run(*args, code=1)
+    assert blocked["status"] == "blocked" and "sync" not in blocked
+    failed = work / blocked["revision"]
+    assert all(not (failed / name).exists() for name in ("sync.json", "updates.json", "complete"))
+    assert json.loads((failed / "review.json").read_bytes())["items"][0]["comparison"]["status"] == "unsupported"
+    # A mapped, passing edit sorts before the unsupported prop. The later
+    # failure must withhold even the already collected Sync row.
+    barrel = models / "barrel.glb"
+    saved_barrel = barrel.read_bytes()
+    barrel.write_bytes(triangle(embedded=png(200, 100, 66)))
+    mixed = run(*args, code=1)
+    assert mixed["status"] == "blocked" and mixed["previous"] == result["revision"]
+    assert "proposal" not in mixed["review"] and "sync" not in mixed
+    failed = work / mixed["revision"]
+    assert all(not (failed / name).exists() for name in ("sync.json", "updates.json", "complete"))
+    items = json.loads((failed / "review.json").read_bytes())["items"]
+    assert [(row["path"], row["comparison"]["status"]) for row in items] == [
+        ("barrel.glb", "verified"), ("prop.glb", "unsupported")]
+    assert items[0]["output_changed"] and items[0]["placements"] == expected[ids["barrel.glb"]]
+    barrel.write_bytes(saved_barrel)
+    prop.write_bytes(triangle())
+    (models / "foo.png").write_bytes(png(14, 17, 18))
+    blocked = run(*args, code=1)
+    assert blocked["previous"] == result["revision"] and blocked["review"]["status"] == "blocked"
+    fixture(prop)
+    recovered = run(*args)
+    assert recovered["previous"] == result["revision"] and recovered["build"]["fit_calls"] == 0
+    # A thin stripe passes the folder score but vanishes under the atlas
+    # ceiling. The independent visual gate must retain all five views.
+    policy = json.loads((work / "brc.json").read_bytes())
+    policy["profiles"]["standard"]["texture_bytes"] = 32768
+    save(work / "brc.json", policy)
+    stripe = rgb_png(256, 256, [(b"\x00" if y == 64 else b"\xff") * 768 for y in range(256)])
+    prop.write_bytes(triangle(embedded=stripe))
+    blocked = run(*args, code=1)
+    assert blocked["status"] == "blocked" and "sync" not in blocked
+    failed = work / blocked["revision"]
+    assert all(not (failed / name).exists() for name in ("sync.json", "updates.json", "complete"))
+    verdict = json.loads((failed / "review.json").read_bytes())["items"][0]["comparison"]
+    assert verdict["status"] == "failed" and "lost_base_texture" in verdict["failed_checks"]
+    assert (work / verdict["html"]).is_file()
+    assert len(json.loads((work / verdict["report"]).read_bytes())["views"]) == 5
 
 
 def check(exe, work):
@@ -236,6 +456,8 @@ def check(exe, work):
     image.write_bytes(png(175, 100, 25))
     asset = audit(run, work, policy, source)
     assert run("watch", "--plan")["status"] == "planned"
+    save(work / "limits.json", policy["profiles"]["standard"])
+    assert run("watch", "--combined", "limits.json", "--plan")["status"] == "planned"
     assert not (work / "runs").exists() and not (work / "Revisions").exists()
     run("watch", "--out", "Props/out", "--plan", code=2)
     run("watch", "--out", "../out", "--once", code=2)
@@ -295,6 +517,7 @@ def check(exe, work):
     regenerated = run("sync", first["sync"]["manifest"], "--out", "DoorReview",
                       "--studs-per-meter", scale)
     assert (work / regenerated["index"]).read_bytes() == (work / first["sync"]["index"]).read_bytes()
+    review_updates(exe, run, work)
 
 
 if __name__ == "__main__":

@@ -23,9 +23,9 @@ pub(super) struct Cache {
 
 // Resolve existing prefixes before creating anything. In particular a cache
 // must never create the requested delivery directory or enter the source tree.
-fn directory(dir: &Path, job: &Job) -> Result<PathBuf> {
+pub(in crate::ops) fn directory(dir: &Path, input: &Path, out: Option<&Path>) -> Result<PathBuf> {
     let root = std::env::current_dir()?.canonicalize()?;
-    let input = job.input.canonicalize()?;
+    let input = input.canonicalize()?;
     let mut path = root.clone();
     for part in dir.components() {
         if part == Component::CurDir {
@@ -59,7 +59,7 @@ fn directory(dir: &Path, job: &Job) -> Result<PathBuf> {
         path != root && !path.starts_with(&input) && !input.starts_with(&path),
         "choose cache_dir separate from input"
     );
-    if let Some(out) = &job.out {
+    if let Some(out) = out {
         let parent = root
             .join(out.parent().context("missing output parent")?)
             .canonicalize()?;
@@ -85,7 +85,7 @@ impl Cache {
         let Some(dir) = &job.cache_dir else {
             return Ok(None);
         };
-        let dir = directory(dir, job)?;
+        let dir = directory(dir, &job.input, job.out.as_deref())?;
         if job.plan {
             return Ok(None);
         }
@@ -227,7 +227,7 @@ fn evidence_dir(value: &Value) -> Result<PathBuf> {
     Ok(dir.to_owned())
 }
 
-fn verify(fit: &Value, row: &Value, budget: Budget) -> Result<Vec<String>> {
+pub(in crate::ops) fn verify(fit: &Value, row: &Value, budget: Budget) -> Result<Vec<String>> {
     let selected = &fit["selected"];
     ensure!(
         fit["gate_passed"] == true

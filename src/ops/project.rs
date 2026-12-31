@@ -1,5 +1,5 @@
 //! Independent assets for a directory, with a shared deployment budget.
-mod cache;
+pub(super) mod cache;
 mod groups;
 
 use super::{Budget, Job, parse, read};

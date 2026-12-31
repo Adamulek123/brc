@@ -4,10 +4,97 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 
 from test_kit import runner
-from test_local_project import studio_report
+from test_local_project import studio_report, watch_events
 from test_source import encode_glb, png, rgb_png, triangle
+
+
+def check_local_groups(exe, work, paths, ids):
+    run = runner(exe, work)
+    config = work / "brc.json"
+    original = config.read_bytes()
+    policy = json.loads(original)
+    policy["bindings"]["texture"] = {"9007199254740993": paths[0]}
+    config.write_text(json.dumps(policy))
+    raw = studio_report()
+    raw["texture"] = raw["mesh"]
+    hosts = [dict(id=ids[paths[1]], path="World/Foundry"), dict(id=ids[paths[0]], path="World/Harbor")]
+    handoff = dict(schema="brc.studio-handoff.v1", reports=[raw], placements=hosts)
+    (work / "hosts.json").write_text(json.dumps(handoff))
+    run("audit", "hosts.json", "--groups", code=2)
+    audit = run("audit", "hosts.json", "--input", "inputs", "--groups")
+    assert {r["path"]: r["id"] for r in audit["assets"]} == ids
+    assert {r["kind"]: r["id"] for r in audit["groups"]} == {"mesh": ids[paths[1]], "texture": ids[paths[0]]}
+    assert [r["source"] for r in audit["placements"]] == paths[::-1]
+    watch = ("watch", "inputs", "--groups", "--profile", "standard", "--format", "glb")
+    bad = subprocess.run([exe, *watch, "--combined", "brc.json", "--plan"], cwd=work, capture_output=True)
+    assert bad.returncode == 2 and b"--combined" in bad.stderr
+    for extra in [("--out", "inputs/Foundry/export"), ("--cache-dir", "inputs/Cache"),
+                  ("--cache-dir", "Revisions/Cache"), ("--out", "One", "--cache-dir", "One")]:
+        run(*watch, *extra, "--plan", code=2)
+    cached = (*watch, "--cache-dir", "Reuse")
+    plan = run(*cached, "--plan")
+    assert plan["build"]["fit_calls"] == 0 and plan["build"]["policy"]["groups"] == policy["groups"]
+    assert not (work / "Reuse").exists() and not (work / "Revisions").exists()
+    first = run(*cached, "--once")
+    assert first["build"]["cache"]["misses"] == 2
+    assert run(*watch, "--once")["status"] == "unchanged"
+    base = work / first["revision"]
+    # Grouped revisions always have sealed evidence. They cannot be treated
+    # as a legacy receipt by removing both the seal and proof field.
+    receipt, seal = base / "revision.json", base / "revision.sha256"
+    saved = receipt.read_bytes(), seal.read_bytes()
+    altered = json.loads(saved[0])
+    del altered["proof_sha256"]
+    receipt.write_text(json.dumps(altered))
+    seal.unlink()
+    run(*cached, "--once", code=2)
+    receipt.write_bytes(saved[0])
+    seal.write_bytes(saved[1])
+
+    def replace(path, data):
+        before = path.stat()
+        assert before.st_size == len(data)
+        tmp = work / "replacement"
+        tmp.write_bytes(data)
+        os.utime(tmp, ns=(before.st_atime_ns, before.st_mtime_ns))
+        tmp.replace(path)
+
+    image = work / "inputs/Harbor/foo.png"
+    saved_image = image.read_bytes()
+    with watch_events(exe, work, *cached) as (proc, lines):
+        def event():
+            return json.loads(lines.get(timeout=30))
+
+        assert event()["result"]["status"] == "unchanged"
+        valid = config.read_bytes()
+        replace(config, valid.replace(b'"Foundry":', b'"Missing":'))
+        assert event()["exit"] == 2
+        replace(config, valid)
+        assert event()["result"]["status"] == "unchanged"
+        replace(image, png(190, 100, 50))
+        edited = event()["result"]
+        assert proc.poll() is None
+    assert edited["build"]["fit_calls"] == edited["build"]["cache"]["hits"] == 1
+    assert edited["build"]["groups"]["Foundry"]["fit_calls"] == 0
+    assert edited["changes"]["changed"] == [ids[paths[1]]]
+    detail = json.loads((work / edited["report"]).read_bytes())
+    assert detail["manifest_changes"] == edited["changes"]
+    assert [row["id"] for row in detail["visual_changes"]] == [ids[paths[1]]]
+    explained = run("explain", edited["report"])
+    assert explained["shared_measured"] and not explained["shared_failures"]
+    assert [a["path"] for a in explained["assets"]] == paths
+    replace(image, saved_image)
+    control = work / detail["assets"][0]["fit"]["control"]["reference"]
+    saved_control = control.read_bytes()
+    control.write_bytes(b"corrupt")
+    run(*cached, "--once", code=2)
+    control.write_bytes(saved_control)
+    assert not (work / "Revisions/r000003").exists()
+    assert run(*watch, "--once")["build"]["fit_calls"] == 2
+    config.write_bytes(original)
 
 
 def check(exe, work):
@@ -30,6 +117,11 @@ def check(exe, work):
     def configure(limits):
         config.write_text(json.dumps(dict(policy, groups=limits)))
 
+    def reject_local():
+        run("audit", "inputs", "--groups", code=2)
+        run("watch", "inputs", "--groups", "--plan", code=2)
+
+    reject_local()
     run("-", request=spec, code=2)
     for bad in [[], None, {"mesh": {"1": "../escape.glb"}}, {"mesh": {"object:1": paths[1]}}]:
         config.write_text(json.dumps(dict(policy, groups=groups, bindings=bad)))
@@ -40,6 +132,7 @@ def check(exe, work):
                 dict(groups, Harbor=dict(cap, unknown=0)), dict(groups, Harbor=dict(cap, parts=-1)),
                 dict(groups, Harbor=dict(cap, triangles=2**64)), {str(i): cap for i in range(9)}]:
         configure(bad)
+        reject_local()
         run("-", request=spec, code=2)
     configure(groups)
     config.write_text(config.read_text().replace('"groups":', '"groups": {}, "groups":'))
@@ -51,6 +144,7 @@ def check(exe, work):
         run("-", request=dict(spec, **bad), code=2)
     for extra in [root / "unclaimed.glb", root / "Harbor" / "scene.blend"]:
         extra.touch()
+        reject_local()
         run("-", request=spec, code=2)
         extra.unlink()
     # Ordinary scans ignore compiler and VCS directories. A grouped build
@@ -59,6 +153,7 @@ def check(exe, work):
         hidden = root / "Harbor" / reserved / "hidden.glb"
         hidden.parent.mkdir()
         hidden.write_bytes(triangle())
+        reject_local()
         run(*args, "Incomplete", code=2)
         assert not (work / "Incomplete").exists()
         assert len(run("optimize", "inputs", "--plan")["assets"]) == 2
@@ -71,6 +166,7 @@ def check(exe, work):
         _winapi.CreateJunction(str(root / "Foundry"), str(link))
     else:
         link.symlink_to(root / "Foundry", target_is_directory=True)
+    reject_local()
     run("-", request=spec, code=2)
     if os.name == "nt":
         link.rmdir()
@@ -88,6 +184,7 @@ def check(exe, work):
     audit = run("audit", "scan.json", "--input", "inputs")
     assert {a["path"]: a["id"] for a in audit["assets"]} == ids
     assert audit["groups"][0]["id"] == ids[paths[1]]
+    check_local_groups(exe, work, paths, ids)
     first = run(*args, "One")
     assert first["fit_calls"] == 2 and [r["id"] for r in first["assets"]] == list(ids.values())
     ready = run("explain", first["delivery"]["report"])
@@ -133,6 +230,9 @@ def check(exe, work):
     assert blocked["resource_passed"] is False and blocked["groups"]["Foundry"]["status"] == "ready"
     assert blocked["groups"]["Harbor"]["actual"]["parts"] == 2
     assert blocked["diagnosis"]["group"] == "Harbor" and not (work / "Denied").exists()
+    refused = run("watch", "inputs", "--groups", "--audit", "hosts.json", "--once", code=1)
+    assert refused["status"] == "blocked" and refused["diagnosis"]["group"] == "Harbor"
+    assert "sync" not in refused and not (work / "Revisions/r000004").exists()
     (work / "blocked.json").write_text(json.dumps(blocked))
     explained = run("explain", "blocked.json")
     assert explained["reported_status"] == "blocked" and explained["shared_measured"]
@@ -189,6 +289,12 @@ def check(exe, work):
             (folder / f"item-{i:03}.glb").write_bytes(triangle(png(150, 100, 60)))
     configure(limits)
     run("optimize", "inputs", "--plan", code=2)
+    run("audit", "inputs", code=2)
+    run("watch", "inputs", "--plan", code=2)
+    inventory = run("audit", "inputs", "--groups")
+    assert len({a["id"] for a in inventory["assets"]}) == 512
+    planned = run("watch", "inputs", "--groups", "--out", "Large", "--plan")
+    assert len(planned["build"]["assets"]) == 512 and not (work / "Large").exists()
     maximum = run(*args, "Max")
     assert maximum["summary"]["ready"] == 512 and maximum["fit_calls"] == 1
     report = maximum["delivery"]["report"]
@@ -204,4 +310,5 @@ def check(exe, work):
     assert aliases["glbs"] == 512 and len(aliases["changes"]["added"]) == 510
     assert {row[0] for row in aliases["rows"][1:]} == {row["id"] for row in maximum["assets"]}
     (root / "Harbor/item-065.glb").touch()
+    reject_local()
     assert "64 models" in run("-", request=spec, code=2)["error"]

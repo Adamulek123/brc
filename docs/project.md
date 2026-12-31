@@ -36,7 +36,7 @@ Check the folder's `result.status` is `ready` and review each asset's advisories
 
 Save a complete [Studio inventory](studio-audit.md) locally as `scan.json`. Run `brc audit scan.json --json` to validate it, or `brc audit scan.json --input Props --json` to join sources. Input is a single `brc.studio-audit.v1` report or a `brc.studio-handoff.v1` object containing `reports` (an array of such reports) and `placements` (an array of `{"id":"Oak_aabbccddeeff","path":"Workspace/Grove/Oak[2]"}` records). The latter matches exact BRCAsset IDs to source paths. Repeated IDs are allowed on distinct hosts. Unmatched placements have null `source`.
 
-The Studio Audit plugin can export up to 2 MiB. For `brc audit`, the complete UTF-8 file must fit within **1 MiB**, including all reports and placements. If the combined chunks exceed that limit, select a smaller area in Studio and export a fresh scan. Keep every chunk in order.
+The Studio Audit plugin and `brc audit` accept up to **2 MiB** (2,097,152 bytes) for a raw report or complete handoff, including all reports, placements, UTF-8 encoding and any byte order mark. Concatenate every chunk in order without separators. For larger exports, scan a smaller area. Sync manifests and indexes keep their separate 1 MiB limit.
 
 For ordinary numeric asset IDs, add an optional top-level `bindings` object beside `profiles` in version 1 `brc.json`. Use only mappings you have confirmed from project records.
 
@@ -54,11 +54,33 @@ Follow [BRC Sync placement checks](../studio/Sync/README.md#associate-templates-
 
 ### Watch revisions
 
-Run `brc watch Props --out Revisions --json` to continue until Ctrl+C. Each settled change produces one JSON line with its own `exit` and `result` or `error`. Use `--once` for one check with the usual process exit code. The watcher polls file sizes and modification times and waits for 500 ms of quiet by default (`--debounce-ms 50` to `60000`). It skips `.git` and `runs`. Keep all outputs outside the source tree. Use `--once` after tools that preserve size and timestamps.
+Run `brc watch Props --out Revisions --json` until Ctrl+C, or use `--once` for one check with the usual process exit code. The first check and each settled input change produce a JSON line with its own `exit` and `result` or `error`. The watcher polls file sizes and modification times, then waits for 500 ms of quiet by default (`--debounce-ms 50` to `60000`). It skips `.git` and `runs`. Keep outputs outside the input tree.
 
-The watcher compares source and image hashes, names, compiler, settings and policy. Pass the same `--profile` or `--target`, `--combined`, `--format` and `--multi-angle` choices as the folder build. Each change runs scored folder optimization with all shared limits. An unchanged restart verifies the previous delivery and returns `unchanged`. A blocked build keeps its diagnostics and cannot advance the comparison base.
+A tool can replace a file while preserving its size and timestamp. After each check and every **3 seconds** while idle, Watch schedules a SHA-256 pass over the models, declared external images, `brc.json` and supplied settings or audit file. Allow time for polling (up to 250 ms), reading those bytes, debounce and processing on top of that interval. Idle checks do no fitting, rendering or writing. Repeated reads can be costly on large or networked projects. Use `--once` in a save hook to control when they run.
 
-Use one writer and a dedicated directory. Each completed revision has `complete`, `revision.json`, `report.json`, `handoff.json`, delivered files and, if there are GLBs, `sync.json`. Only use a completed revision after a successful response. `result.changes` compares added, removed, changed and unchanged IDs by output format and digest with the previous complete revision. A null comparison means the first build. Inspect `result.build.assets` and the saved report before opening `result.sync.index` in Sync. Start a new history at 10,000 revisions. Interrupted directories remain available for diagnosis.
+Use the same `--profile` or `--target`, `--combined`, `--format` and `--multi-angle` choices as the folder build. Add `--cache-dir FitCache` to reuse verified scored fits under matching limits. Keep that directory separate from the input, history and `runs`. Cache location does not affect the revision fingerprint. Budget redistribution can require new fits for unedited files. Retain the referenced `runs` evidence.
+
+#### Review changed placements
+
+Save the [Studio Audit handoff](studio-audit.md) as `studio.json` with stable placement IDs. From the project root, establish a baseline and repeat the same check after editing a prop. Omit `--once` to keep listening.
+
+```sh
+brc watch Props --out Revisions --cache-dir FitCache --audit studio.json --plan --json
+brc watch Props --out Revisions --cache-dir FitCache --audit studio.json --once --json
+# Edit a source, then run again
+brc watch Props --out Revisions --cache-dir FitCache --audit studio.json --once --json
+```
+
+- `--audit` enables `--compare`. Use `--compare` alone for visual review without placement mapping. Ordinary Watch still runs the scored folder build without extra renders. A plan writes nothing.
+- The first reviewed build of a fresh history records a **baseline**. It makes no five-view claims or update proposals. Later revisions compare added or edited sources and changed deliveries against their current source GLBs, even if an edit produced the same output bytes. A settings-only revision with no visual changes reports `no_comparisons`.
+- Open `result.review.html` for the affected IDs, exact host paths and links to the five CPU views and heatmaps. Read `result.review.report` for hashes and per-item verdicts. Each comparison uses [the GLB comparison defaults](asset-report.md#compare-two-glb-files) and writes its own HTML and JSON. These views cannot establish Studio appearance or performance. Allow time and space proportional to the changed set.
+- For a successful reviewed batch, `result.review.proposal.index` points to `updates.json` when a changed, verified GLB has matching hosts. This checked `brc-sync-1` subset includes one row per affected ID. Sample paths and mesh or texture bindings never authorize an update. A raw audit without host IDs cannot produce a proposal. Review removed IDs manually. A full `sync.json` can include unchanged and unmeasured items.
+- Confirm the new template hashes and intended hosts in [BRC Sync](../studio/Sync/README.md#associate-templates-and-placements). Preview the subset and explicitly approve before applying. Watch cannot identify templates in Studio, upload assets, modify placements or confirm an approval.
+- A failed visual gate or unsupported change (such as a module or external image) blocks the batch with exit 1. Errors such as a changed input during review require a fresh check. Inspect retained diagnostics. Never use an incomplete directory or a nested folder build's status as approval.
+
+Use one writer per dedicated history. Each completed revision has an empty `complete` marker, `revision.json`, its SHA-256 checksum, `report.json`, `handoff.json`, delivered files and, for GLBs, `sync.json`. Check the **top-level** status and exit before using a revision. `result.changes` compares IDs by output format and digest with the previous complete revision. A null comparison means the first build. Watch verifies the latest delivery, scored fit evidence, review files and indexes even when inputs have changed. Checksums detect corruption in a trusted local project. Preserve failed attempts and start a fresh history if existing evidence is lost or damaged, or after 10,000 revisions.
+
+On an unchanged restart, `--once`, `--plan` and continuous Watch return `status: "unchanged"` with the existing revision, manifest, report, Sync index and any review file references. The response omits `changes` and `review.proposal`. The original receipt and any `updates.json` stay intact for historical review. Only treat a proposal on a new `ready` event as a new request for approval. Continuous Watch stays silent while idle.
 
 ## Deliver a folder for Studio
 
@@ -162,9 +184,24 @@ Use project-relative paths and 1–8 direct children, each with 1–64 GLBs incl
 
 Read `result.groups[name]` for totals, limits, rounds and diagnostics. The flat `assets` list uses paths relative to `inputs`. For example, `Foundry/item-001.glb` and `Harbor/item-001.glb` keep different IDs, exactly as in a single build rooted at `inputs`. If any group fails, BRC withholds the entire delivery and keeps fit evidence. On success, the files sit beside one verified `handoff.json`. Use `--brief` with `--compact-reply` for large projects. The saved detailed report is limited to 8 MiB and the manifest to 1 MiB.
 
-Optional audit `bindings` can coexist with `groups`. Use the same common-root paths, including the group name. The ordinary Audit and Watch commands still have a 64-model limit. Sync accepts the whole grouped manifest.
-
 Use `fit_calls` and `cache.hits` to distinguish searches from revalidation. A policy edit can cause new searches even if output bytes stay identical. With `--against`, `manifest_changes` compares the previous manifest's IDs, formats and digests, and `visual_changes` lists the new and changed outputs with their existing fit metrics, advisories and evidence paths. This comparison reads the earlier manifest only. Run `brc handoff` separately to recheck the earlier files.
+
+### Audit and watch a grouped project
+
+Use the same input root and `--groups` for Audit, Watch and folder optimization. Without that flag each command keeps the ordinary 64-model limit. Optional `bindings` can coexist with `groups` in `brc.json`. Use common-root paths such as `Harbor/item-001.glb`. The two inventory commands below use the same IDs. The second joins an exported Studio handoff to the inventory. Its `result.groups` still describes Studio mesh and texture matches.
+
+```sh
+brc audit inputs --groups --json
+brc audit studio.json --input inputs --groups --json
+brc watch inputs --groups --profile standard --format glb --cache-dir Cache --audit studio.json --plan --json
+brc watch inputs --groups --profile standard --format glb --cache-dir Cache --audit studio.json --once --json
+# Continue watching the same history while editing props
+brc watch inputs --groups --profile standard --format glb --cache-dir Cache --audit studio.json --json
+```
+
+Watch uses the same bounded scanner, per-model profile and independent group budgets as `optimize --groups`. Omit `--combined`. Keep the cache, handoff and revision history outside `inputs`. A malformed policy or unexpected directory entry blocks the scan. A failed group withholds the entire update. Preserve `runs`, the cache and the complete revision folders. Cache reuse is opt-in. An unchanged restart verifies the previous evidence with zero fits. On a source edit, inspect `result.build.cache`, `result.build.fit_calls` and `result.build.groups[name]` to see which groups needed work. A policy change can invalidate all cached fits.
+
+On the next successful build, use `brc explain Revisions/r000002/report.json --json` with the actual `result.report` path to inspect costs. The saved report includes `manifest_changes` and `visual_changes` against the previous complete delivery. For [visual and placement review](#review-changed-placements), open `result.review.html`. Only exact changed IDs with matching hosts and passing comparisons enter `updates.json`. Repeated hosts share one Sync row. The full `sync.json` can cover all 512 IDs. Neither index applies changes automatically.
 
 ## Choose detail
 

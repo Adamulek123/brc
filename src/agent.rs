@@ -215,9 +215,11 @@ pub(super) fn capabilities(worker: bool) -> Value {
         .push(json!("profiles"));
     caps["project"]["list"] = json!({"op":"profiles"});
     caps["project"]["local_cli"] = json!({
-        "audit":"brc audit DIR|REPORT.json [--input DIR] --json",
+        "audit":"brc audit DIR|REPORT.json [--input DIR] [--groups] --json",
         "sync":"brc sync MANIFEST --out DIR [--plan] [--against MANIFEST] --json",
-        "watch":"brc watch DIR --out HISTORY [--plan | --once] --json",
+        "watch":"brc watch DIR --out HISTORY [--groups | --combined FILE] [--cache-dir DIR] [--compare] [--audit REPORT.json] [--plan | --once] --json",
+        "audit_max_bytes":2 << 20,
+        "watch_reconcile_seconds":crate::ops::local::RECONCILE_SECONDS,
         "studio":"manual preview and apply only"
     });
     caps["doctor"] = json!({"probe_cli":crate::automation::doctor::PROBE_CLI,

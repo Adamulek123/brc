@@ -2,6 +2,12 @@ use super::*;
 use crate::{hash, ops, scene};
 use std::time::{Duration, Instant, SystemTime};
 
+mod history;
+mod review;
+use history::{History, history};
+
+pub(crate) const RECONCILE_SECONDS: u64 = 3;
+
 #[derive(clap::Args, Serialize)]
 pub(crate) struct Watch {
     /// Static GLB input directory.
@@ -10,6 +16,15 @@ pub(crate) struct Watch {
     /// Dedicated local history directory, outside the input tree.
     #[arg(long, default_value = "Revisions")]
     out: PathBuf,
+    /// Reuse scored fits and verify their evidence before delivery.
+    #[arg(long, value_name = "DIR")]
+    cache_dir: Option<PathBuf>,
+    /// Compare changed static GLBs to their sources in five views.
+    #[arg(long)]
+    compare: bool,
+    /// Map affected placements from a Studio audit handoff. Implies --compare.
+    #[arg(long, value_name = "REPORT.json")]
+    audit: Option<PathBuf>,
     /// Check once without writing.
     #[arg(long, alias = "dry-run")]
     plan: bool,
@@ -25,6 +40,9 @@ pub(crate) struct Watch {
     target: Option<String>,
     #[arg(long)]
     combined: Option<PathBuf>,
+    /// Apply independent brc.json limits for each child directory.
+    #[arg(long, conflicts_with = "combined")]
+    groups: bool,
     #[arg(long)]
     multi_angle: bool,
     /// Require one format for the entire folder (default auto).
@@ -34,46 +52,23 @@ pub(crate) struct Watch {
     studs_per_meter: f64,
 }
 
-struct History {
-    next: PathBuf,
-    last: Option<PathBuf>,
+type Digests = BTreeMap<PathBuf, String>;
+
+fn signature(path: &Path, limit: u64) -> Result<String> {
+    project::check_path(path)?;
+    if project::regular(path)?.len() > limit {
+        return Ok("oversized".into());
+    }
+    scene::digest_file(path)
 }
 
-fn history(root: &Path) -> Result<History> {
-    let (mut highest, mut complete) = (0, 0);
-    if root.try_exists()? {
-        project::check_path(root)?;
-        for entry in fs::read_dir(root)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let number: u32 = name
-                .to_str()
-                .and_then(|s| s.strip_prefix('r'))
-                .and_then(|s| s.parse().ok())
-                .context("use a dedicated revision directory")?;
-            let dir = entry.path();
-            ensure!(
-                number > 0
-                    && name == format!("r{number:06}").as_str()
-                    && project::regular(&dir)?.is_dir(),
-                "unexpected revision entry"
-            );
-            highest = highest.max(number);
-            let marker = dir.join("complete");
-            if marker.try_exists()? {
-                ensure!(
-                    project::regular(&marker)?.is_file(),
-                    "invalid revision marker"
-                );
-                complete = complete.max(number);
-            }
+fn changed(files: &Digests) -> Result<bool> {
+    for (path, digest) in files {
+        if digest != "oversized" && signature(path, 256 << 20)? != *digest {
+            return Ok(true);
         }
     }
-    ensure!(highest < 10000, "start a new history after 10000 revisions");
-    Ok(History {
-        next: root.join(format!("r{:06}", highest + 1)),
-        last: (complete > 0).then(|| root.join(format!("r{complete:06}"))),
-    })
+    Ok(false)
 }
 
 type Stamp = BTreeMap<PathBuf, (u64, SystemTime)>;
@@ -158,12 +153,18 @@ impl Watch {
     // The full content check below decides whether an edit actually needs a build.
     fn stamp(&self) -> Result<Stamp> {
         let mut files = Stamp::new();
-        project::scan(&self.input, |path, meta| {
+        let visit = |path: &Path, meta: &fs::Metadata| {
             files.insert(path.to_owned(), (meta.len(), meta.modified()?));
             Ok(())
-        })?;
+        };
         let policy = Path::new("brc.json");
-        for path in self.combined.iter().map(PathBuf::as_path).chain([policy]) {
+        if self.groups {
+            let config = ops::Policy::parse(&ops::read_policy(policy)?)?;
+            project::scan_groups(&self.input, &config.groups, visit)?;
+        } else {
+            project::scan(&self.input, visit)?;
+        }
+        for path in self.settings() {
             if path == policy
                 && path
                     .symlink_metadata()
@@ -190,81 +191,122 @@ impl Watch {
         if let Some(path) = &self.combined {
             job["combined"] = json!(path);
         }
+        if self.groups {
+            job["groups"] = json!(true);
+        }
         if let Some(format) = self.format {
             job["format"] = json!(format);
+        }
+        if let Some(dir) = &self.cache_dir {
+            job["cache_dir"] = json!(dir);
         }
         job
     }
 
-    fn update(&self, before: &Stamp, compiler: &str) -> Result<Value> {
-        let History { next, last } = history(&self.out)?;
+    fn update(
+        &self,
+        before: &Stamp,
+        compiler: &str,
+        snapshot: &mut Option<Digests>,
+    ) -> Result<Value> {
+        // A failed read can leave metadata unchanged. Retry on the next idle
+        // pass instead of comparing against a partial set of digests.
+        *snapshot = None;
+        let mut tracked = Digests::new();
+        for path in self.settings().filter(|p| before.contains_key(*p)) {
+            let limit = if self.audit.as_deref() == Some(path) {
+                2 << 20
+            } else {
+                65536
+            };
+            tracked.insert(path.to_owned(), signature(path, limit)?);
+        }
+        let history = history(&self.out)?;
         let mut job = self.request();
         let plan = ops::run(&job)?;
+        // Reuse hashes the planner already computed. Keep failed sources in
+        // the idle check so a same-size repair can recover without a restart.
+        for row in plan["assets"].as_array().context("missing assets")? {
+            let model = self
+                .input
+                .join(row["path"].as_str().context("missing model")?);
+            let digest = match row["source_sha256"].as_str() {
+                Some(sha) => sha.to_owned(),
+                None => signature(&model, 256 << 20)?,
+            };
+            tracked.insert(model.clone(), digest);
+            if let Some(images) = row["external_images"].as_object() {
+                for (name, sha) in images {
+                    tracked.insert(
+                        model.parent().unwrap().join(name),
+                        sha.as_str().context("missing image digest")?.to_owned(),
+                    );
+                }
+            } else if row["status"] == "failed" && row["source_sha256"].is_string() {
+                // Identification hashed the model but failed before finishing
+                // its images. Preserve the blocked plan and retry the scan.
+                return Ok(plan);
+            }
+        }
+        let tracked = snapshot.insert(tracked);
         if crate::quality_exit(&plan) != 0 {
             return Ok(plan);
         }
-        let key = hash(&serde_json::to_vec(&(
-            compiler,
-            &job,
+        ensure!(
+            plan["policy"]["sha256"] == json!(tracked.get(Path::new("brc.json")))
+                && plan["policy"]["combined"]["sha256"]
+                    == json!(self.combined.as_ref().and_then(|p| tracked.get(p))),
+            "configuration changed during planning"
+        );
+        let hosts = if let Some(path) = &self.audit {
+            audit::placements(path, tracked.get(path).context("missing audit input")?)?
+        } else {
+            BTreeMap::new()
+        };
+        let audit_sha = self.audit.as_ref().and_then(|path| tracked.get(path));
+        let mut options = job.clone();
+        options.as_object_mut().unwrap().remove("cache_dir");
+        let semantic = (
+            &compiler,
+            &options,
             &plan["policy"],
             self.studs_per_meter,
             inputs(&plan)?,
-        ))?);
-        let mut old = None;
-        if let Some(dir) = &last {
-            let receipt = read_json(&dir.join("revision.json"))?;
-            let manifest = dir.join("handoff.json");
+        );
+        let key = if self.compare || self.audit.is_some() {
+            hash(&serde_json::to_vec(&(semantic, "compare", audit_sha))?)
+        } else {
+            hash(&serde_json::to_vec(&semantic)?)
+        };
+        let prior = history.previous(self.studs_per_meter)?;
+        let History { next, last, .. } = &history;
+        if let Some((receipt, _)) = &prior
+            && receipt["fingerprint"] == key
+        {
             ensure!(
-                receipt["schema"] == "brc.revision.v1"
-                    && receipt["fingerprint"].as_str().is_some_and(|s| hex(s, 64))
-                    && project::regular(&manifest)?.is_file()
-                    && manifest.metadata()?.len() <= 1 << 20
-                    && receipt["manifest_sha256"] == scene::digest_file(&manifest)?,
-                "previous revision manifest changed"
+                receipt["compiler_sha256"] == compiler,
+                "previous compiler identity changed"
             );
-            ensure!(
-                receipt["scale"]
-                    .as_str()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    == Some(self.studs_per_meter),
-                "keep studs per meter fixed within a revision history"
-            );
-            if receipt["fingerprint"] == key {
-                let mut index = sync::prepare(&manifest, self.studs_per_meter)?;
-                if index.summary["glbs"] != 0 {
-                    let path = dir.join("sync.json");
-                    ensure!(
-                        project::regular(&path)?.is_file()
-                            && path.metadata()?.len() <= 1 << 20
-                            && fs::read(&path)? == serde_json::to_vec(&index.data)?,
-                        "previous Sync index changed"
-                    );
-                    index.summary["index"] = json!(path);
-                } else {
-                    index.summary["next"] = json!("Module delivery only. No Sync templates.");
+            self.stable(before, tracked)?;
+            // The receipt describes a past build. Return stable references
+            // without replaying its changes, visual verdict or Sync proposal.
+            let mut result = json!({
+                "status":"unchanged", "revision":last, "fingerprint":key,
+                "manifest":receipt["sync"]["manifest"], "sync":receipt["sync"],
+                "report":receipt["report"]
+            });
+            result["sync"]["next"] = json!("No changes. No update proposed.");
+            if let Some(review) = receipt.get("review") {
+                for field in ["html", "report", "html_sha256", "report_sha256"] {
+                    result["review"][field] = review[field].clone();
                 }
-                let report = dir.join("report.json");
-                let meta = project::regular(&report)?;
-                ensure!(
-                    meta.is_file()
-                        && meta.len() <= 8 << 20
-                        && receipt["report_sha256"] == scene::digest_file(&report)?,
-                    "previous delivery report changed"
-                );
-                ensure!(
-                    &self.stamp()? == before,
-                    "inputs changed during verification"
-                );
-                return Ok(
-                    json!({"status":"unchanged","revision":dir,"fingerprint":key,
-                    "manifest":manifest,"sync":index.summary,"report":report}),
-                );
             }
-            old = Some(manifest);
+            return Ok(result);
         }
         if self.plan {
             return Ok(
-                json!({"status":"planned","revision":next,"previous":last,"fingerprint":key,"build":plan}),
+                json!({"status":"planned","revision":next,"previous":last,"fingerprint":key,
+               "compare":self.compare || self.audit.is_some(),"audit_sha256":audit_sha,"build":plan}),
             );
         }
         if !self.out.try_exists()? {
@@ -273,6 +315,11 @@ impl Watch {
         job["plan"] = json!(false);
         job["out"] = json!(next);
         job["compact_reply"] = json!(true);
+        if self.groups
+            && let Some(previous) = last
+        {
+            job["against"] = json!(previous.join("handoff.json"));
+        }
         let build = ops::run(&job)?;
         if crate::quality_exit(&build) != 0 {
             return Ok(build);
@@ -283,17 +330,59 @@ impl Watch {
                 && build["resource_passed"] == true,
             "no verified delivery"
         );
-        check_build(&plan, &read_json_mib(&next.join("report.json"), 8)?)?;
+        let path = next.join("report.json");
+        let report_sha = history::digest(&path, 8)?;
+        let report = read_json_mib(&path, 8)?;
+        check_build(&plan, &report)?;
         let manifest = next.join("handoff.json");
-        let sync::Index { data, mut summary } = sync::prepare(&manifest, self.studs_per_meter)?;
-        let changes = old
-            .as_deref()
-            .map(|p| sync::changes(p, &manifest))
+        let manifest_sha = history::digest(&manifest, 1)?;
+        let proof = history::proof(&report, &manifest)?;
+        let changes = last
+            .as_ref()
+            .map(|p| sync::changes(&p.join("handoff.json"), &manifest))
             .transpose()?;
+        if self.groups {
+            ensure!(
+                report.get("manifest_changes") == changes.as_ref(),
+                "grouped delivery delta changed"
+            );
+        }
+        let sync::Index { data, mut summary } = sync::prepare(&manifest, self.studs_per_meter)?;
+        let mut review = None;
+        if self.compare || self.audit.is_some() {
+            let result = review::run(next, &report, prior.as_ref().map(|(_, r)| r), &data, hosts)?;
+            if result.exit != 0 {
+                return Ok(
+                    json!({"status":"blocked","project_exit":result.exit,"revision":next,
+                    "previous":last,"changes":changes,"review":result.summary,"report":path}),
+                );
+            }
+            review = Some(result);
+        }
+        // A fit or comparison can take long enough for the previous evidence
+        // to be replaced. Confirm the same verified base before publishing.
+        if let Some((receipt, _)) = &prior {
+            let (verified, _) = history
+                .previous(self.studs_per_meter)?
+                .context("missing comparison base")?;
+            ensure!(*receipt == verified, "comparison base changed");
+        }
+        if let Some(result) = &review {
+            review::verify_files(next, &result.summary)?;
+        }
+        // Even without comparisons, checking the base can outlast a change
+        // to the new delivery. The manifest alone cannot verify those bytes.
         ensure!(
-            &self.stamp()? == before,
-            "inputs changed during build, discard incomplete revision"
+            data == sync::prepare(&manifest, self.studs_per_meter)?.data
+                && proof == history::proof(&report, &manifest)?,
+            "delivery changed during verification"
         );
+        ensure!(
+            report_sha == history::digest(&path, 8)?
+                && manifest_sha == history::digest(&manifest, 1)?,
+            "delivery changed during verification"
+        );
+        self.stable(before, tracked)?;
         if summary["glbs"] != 0 {
             let path = next.join("sync.json");
             write_json(&path, &data)?;
@@ -301,24 +390,56 @@ impl Watch {
         } else {
             summary["next"] = json!("Module delivery only. No Sync templates.");
         }
-        let receipt = json!({"schema":"brc.revision.v1","fingerprint":key,"compiler_sha256":compiler,
-            "revision":next,"previous":last,"changes":changes,"manifest_sha256":scene::digest_file(&manifest)?,
-            "scale":self.studs_per_meter.to_string(),"sync":summary,"report":build["delivery"]["report"],
-            "report_sha256":scene::digest_file(&next.join("report.json"))?});
+        let mut receipt = json!({"schema":"brc.revision.v1","fingerprint":key,"compiler_sha256":compiler,
+            "revision":next,"previous":last,"changes":changes,"manifest_sha256":manifest_sha,
+            "scale":self.studs_per_meter.to_string(),"sync":summary,"report":path,
+            "report_sha256":report_sha,"proof_sha256":proof});
+        if let Some(review) = review {
+            if let Some(rows) = review.updates {
+                write_json(&next.join("updates.json"), &rows)?;
+            }
+            receipt["review"] = review.summary;
+            receipt["audit_sha256"] = json!(audit_sha);
+        }
         write_json(&next.join("revision.json"), &receipt)?;
-        // Interrupted directories remain evidence and never become the comparison base.
+        let seal = hash(&serde_json::to_vec(&receipt)?);
+        fs::File::create_new(next.join("revision.sha256"))?.write_all(seal.as_bytes())?;
         fs::File::create_new(next.join("complete"))?;
-        let mut result = receipt;
-        result["status"] = json!("ready");
-        result["build"] = build;
-        Ok(result)
+        receipt["status"] = json!("ready");
+        receipt["build"] = build;
+        Ok(receipt)
+    }
+
+    fn settings(&self) -> impl Iterator<Item = &Path> {
+        self.combined
+            .iter()
+            .chain(&self.audit)
+            .map(PathBuf::as_path)
+            .chain([Path::new("brc.json")])
+    }
+
+    fn stable(&self, before: &Stamp, tracked: &Digests) -> Result<()> {
+        ensure!(
+            &self.stamp()? == before && !changed(tracked)?,
+            "inputs changed during verification, discard incomplete revision"
+        );
+        Ok(())
     }
 
     pub(crate) fn run(self) -> Result<Value> {
         local(&self.input)?;
+        if self.groups {
+            project::grouped_path(&self.out)?;
+        }
         project::check_path(&self.input)?;
         ensure!(self.input.is_dir(), "watch requires a directory");
         let dest = destination(&self.out)?;
+        let dest = if dest.try_exists()? {
+            project::check_path(&self.out)?;
+            dest.canonicalize()?
+        } else {
+            dest
+        };
         let input = self.input.canonicalize()?;
         ensure!(
             !dest.starts_with(&input) && !input.starts_with(&dest),
@@ -328,32 +449,74 @@ impl Watch {
             self.studs_per_meter.is_finite() && self.studs_per_meter > 0.,
             "invalid studs per meter"
         );
-        if let Some(path) = &self.combined {
+        let cache = self
+            .cache_dir
+            .as_ref()
+            .map(|dir| project::cache::directory(dir, &self.input, Some(&self.out)))
+            .transpose()?;
+        for path in self.settings() {
             local(path)?;
+            if path.try_exists()? {
+                project::check_path(path)?;
+                let resolved = path.canonicalize()?;
+                ensure!(
+                    !resolved.starts_with(&dest)
+                        && cache.as_ref().is_none_or(|c| !resolved.starts_with(c)),
+                    "keep settings and audit files outside history and cache"
+                );
+            }
         }
+        let mut tracked = None;
         let compiler = scene::digest_file(&std::env::current_exe()?)?;
         if self.once || self.plan {
-            return self.update(&self.stamp()?, &compiler);
+            return self.update(&self.stamp()?, &compiler, &mut tracked);
         }
         history(&self.out)?;
         let delay = Duration::from_millis(self.debounce_ms);
         let mut pending = None;
         let mut observed = None;
+        let mut reconciled = Instant::now();
+        let mut quiet = false;
+        let mut last_scan_error = None;
         loop {
             let current = self.stamp().map_err(|e| format!("{e:#}"));
             if observed.as_ref() != Some(&current) {
+                last_scan_error = None;
                 pending = Some(Instant::now());
                 observed = Some(current);
             } else if pending.is_some_and(|t| t.elapsed() >= delay) {
                 let result = match &current {
-                    Ok(stamp) => self.update(stamp, &compiler),
+                    Ok(stamp) => self.update(stamp, &compiler, &mut tracked),
                     Err(message) => Err(anyhow::anyhow!("{message}")),
                 };
-                let mut out = std::io::stdout().lock();
-                serde_json::to_writer(&mut out, &crate::envelope(result))?;
-                writeln!(out)?;
-                out.flush()?;
+                // A persistent lock should not emit the same error on every retry.
+                let scan_error = match &result {
+                    Err(e) if tracked.is_none() => Some(format!("{e:#}")),
+                    Ok(plan) if tracked.is_none() => Some(hash(&serde_json::to_vec(plan)?)),
+                    _ => None,
+                };
+                let repeated = scan_error.is_some() && scan_error == last_scan_error;
+                last_scan_error = scan_error;
+                if !repeated && (!quiet || !matches!(&result,Ok(v) if v["status"]=="unchanged")) {
+                    quiet = matches!(&result,Ok(v) if crate::quality_exit(v)==0);
+                    let mut out = std::io::stdout().lock();
+                    serde_json::to_writer(&mut out, &crate::envelope(result))?;
+                    writeln!(out)?;
+                    out.flush()?;
+                }
                 pending = None;
+                reconciled = Instant::now();
+            } else if pending.is_none()
+                && current.is_ok()
+                && reconciled.elapsed() >= Duration::from_secs(RECONCILE_SECONDS)
+            {
+                if tracked
+                    .as_ref()
+                    .is_none_or(|files| changed(files).unwrap_or(true))
+                {
+                    pending = Some(Instant::now());
+                }
+                reconciled = Instant::now();
             }
             std::thread::sleep(delay.min(Duration::from_millis(250)));
         }
