@@ -4,7 +4,7 @@ Use **BRC Audit** in Edit mode to find a costly area, select the objects behind 
 
 ## Review a local copy
 
-1. From a checkout run `rojo build studio/Audit -o BRCAudit.rbxmx` with Rojo 7.6.1. Open Studio's **Plugins Folder**, close Studio, copy the trusted file there and restart Studio. Keep it outside the place. To uninstall, close Studio and remove that file.
+1. [Install the prebuilt plugin](distribution.md#install-a-prebuilt-plugin) from `plugins/BRCAudit.rbxmx` in the 0.3.0 kit. To rebuild from a checkout, run `rojo build studio/Audit -o BRCAudit.rbxmx` with Rojo 7.6.1.
 2. Open a disposable local copy and choose **BRC Audit → Audit**. Enter whole review limits in triangles and MiB of decoded RGBA8 maps. The initial 16,000 triangles and 16 MiB are examples. They do not read or change project limits. Scan **Workspace**, or select up to 1,000 Workspace descendants in Explorer and click **Selection**. An ancestor includes its selected descendants once. Multiple independent roots share a virtual folder called `Selection`, counted in `visited`.
 3. Click **All** and choose **Areas**. Each direct Model or Folder with parts shows a breakdown when clicked. The click selects that area. Click **Selection** to recompute budgets and recommendations for it. To compare several areas, select their roots together in Explorer. These are hierarchy boundaries, independent of visibility and physics queries.
 4. Click a finding to select its objects and read the suggested check below. Amber highlights individual overages, collidable candidates and duplicate local content. The panel ranks individual overages first, then collision and duplicate reviews, costs and areas, other checks and reuse. **Previous** and **Next** page through ten rows at a time. Groups select up to the first 100 examples. Narrow the scope to inspect the rest.
@@ -35,6 +35,8 @@ Choose **Raw JSON** for the unchanged `brc.studio-audit.v1` format or **CLI hand
 ```sh
 brc audit studio.json --input Props --json
 ```
+
+For a [grouped project](project.md#audit-and-watch-a-grouped-project), use the same common root and add `--groups` to both Audit commands. For example, use `brc audit inputs --groups --json` for the inventory and `brc audit studio.json --input inputs --groups --json` for the join. Give Watch the **CLI handoff** with `--audit studio.json` to review affected placements.
 
 Inspect unmatched IDs and review the reported costs. A placement path is a snapshot hint. Never use one to apply edits by name.
 

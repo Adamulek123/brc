@@ -9,10 +9,12 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Goal | Guide |
 | --- | --- |
 | Preview without uploading | [Offline image or local play preview](local-preview.md) |
-| Build optional plugins from the installed kit | [BRC Pivots and BRC Sync](distribution.md#build-local-studio-plugins) |
+| Install optional plugins from the kit | [BRC Audit, BRC Sync and BRC Pivots](distribution.md#install-a-prebuilt-plugin) |
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
 | Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
+| Deliver folders with separate budgets | [Grouped builds and reports](project.md#deliver-several-budgeted-groups-together) · [Reuse verified fits](project.md#rebuild-changed-props) |
+| Review edits against existing placements | [Grouped Audit and Watch](project.md#audit-and-watch-a-grouped-project) · [Review the proposed updates](project.md#review-changed-placements) |
 | Add an Auto / Low / Medium / High menu | [Experimental prop variants](fit-glb.md#switch-prop-quality-during-play) |
 | Keep GLB pivots and hierarchy | [Hinges and mesh links](glb-structure.md) · [Restore imported Studio pivots](glb-structure.md#restore-imported-studio-pivots) |
 | Check a static GLB | [Compare two GLB files](asset-report.md#compare-two-glb-files) · [Five angles during fitting](fit-glb.md#check-five-source-views) · [Independent Blender review](verify-asset.md) |
@@ -20,6 +22,7 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Understand a failure | [Optimize failures](optimize-failures.md) · [Diagnostics](automation.md) · [Packet limits](project.md#packet-limits) |
 | Check or recover a delivery | [Verify a manifest](automation.md#verify-a-manifest) · [Sync existing Studio templates](../studio/Sync/README.md) |
 | Check animation timing or compare placements | [Timeline](scenes.md) · [Pack revisions](pack.md#preview-a-revision) |
+| Try a lighthouse revision, cloth and animated gulls | [Beacon Reach](../examples/showcase/README.md) (requires Python and Blender) |
 
 ## When a model looks wrong
 

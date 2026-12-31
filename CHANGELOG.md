@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0-alpha (unreleased)
+
+### Upgrading from 0.2.2
+
+- Both the unsigned Windows x64 kit and Linux x64 test kit include [prebuilt Studio plugins](docs/distribution.md#install-a-prebuilt-plugin) in `plugins/`. Copy the desired files manually with Studio closed. Updating BRC leaves installed plugins alone. No Python or Rojo is needed for the plugins or native Sync index preparation.
+- `optimize` still prefers a static GLB. Keep `--format module` or `"format":"module"` for callers that require `selected.module`. Keep the project limits, inspect advisories and verify each selected file. A successful build alone cannot certify a Studio import.
+- For an existing place, review costs and preview eligible shadow changes with [Audit](docs/studio-audit.md), update placements from matching templates with [Sync](studio/Sync/README.md) or restore compatible [Model pivots](docs/glb-structure.md#restore-imported-studio-pivots). Work in a local copy. The 3D Importer can create cloud assets even with **Upload to Roblox** unchecked.
+
+### Review and revise assets
+
+- [Compare two supported static GLBs](docs/asset-report.md#compare-two-glb-files) with `brc compare original.glb Scene.glb --out Views1 --json`. The CLI writes a five-view CPU report with a heatmap and optional region checks. Keep the fit and verification results. The PNG comparison interface is unchanged.
+- [Audit a project](docs/project.md#run-a-local-project) with `brc audit Props --json`. For a verified delivery with GLBs, `brc sync Import1/handoff.json --out Review1 --json` writes a compatible `sync.json`. Applying it in Studio is a separate manual step. [Studio Edit tests](docs/release-readiness.md#studio-import-and-local-plugins) covered Audit cancellation and Sync Undo and Redo through modules. Check the installed controls and file transfers separately.
+- [Reuse verified folder fits](docs/project.md#rebuild-changed-props) with `--cache-dir .brc-cache`. Keep the cache and run evidence separate from inputs and fresh delivery folders. Each folder must still pass its checks.
+- [Deliver several groups together](docs/project.md#deliver-several-budgeted-groups-together) with `brc optimize inputs --groups --out Import1 --brief --compact-reply --json`. Configure up to eight groups of up to 64 GLBs each in `brc.json`. Every group has its own budget. A failed group blocks the whole delivery. Use `brc explain` on the detailed report to identify group overruns.
+- [Audit and watch the same groups](docs/project.md#audit-and-watch-a-grouped-project) with `--groups`. Watch can reuse verified fits with `--cache-dir`. Add `--compare` for five CPU views or `--audit studio.json` to also match placement IDs. In an [offline 500-model test](docs/release-readiness.md#offline-watch-check), three edits produced three proposed updates for four recorded placements. Watch leaves the place untouched. Preview and approve updates in Sync.
+- [Build optional quality tiers](docs/fit-glb.md#switch-prop-quality-during-play) with `brc variants Props --json`. Native import of quality tiers remains experimental and unverified. Check every tier for [visible defects found in local Play](docs/release-readiness.md#local-quality-tier-checks). All imported templates replicate. Start with one optimized native mesh per prop and Automatic render fidelity. The [Studio results](docs/studio-residency.md#december-30-studio-results) establish neither an adaptive memory saving nor an FPS gain. Phone performance remains unverified.
+- Build [Beacon Reach](examples/showcase/README.md) from the source checkout with Python and Blender to compare two lighthouse builds, inspect a paint revision and try cloth and wing motion.
+
+[Hollow tinted glass](docs/release-readiness.md#hollow-tinted-glass) remains outside strict visual acceptance. All three hollow vessels failed the offline comparison. Native Glass failed all six amber and jade view checks and lost the transparent backing.
+
 ## 0.2.2-alpha
 
 ### Upgrading from 0.2.1

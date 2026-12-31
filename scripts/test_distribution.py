@@ -15,11 +15,15 @@ import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath
-from unittest.mock import patch
 
 from audit_snapshot import unexpected_artifact
-from package import ROOT, VERSION, bootstrap, contents, kit_file, plugin_files, windows_contents
+from package import ROOT, bootstrap, contents, kit_file, plugin_files, windows_contents
 from release import ARCHIVE, LINUX_ARCHIVE, TAG, linux_notes, notes, verify, verify_linux
+
+WATCH_COMMAND = (
+    "brc watch inputs --groups --profile standard --format glb "
+    "--cache-dir Cache --audit studio.json --json"
+)
 
 
 def check_sources(work):
@@ -79,17 +83,12 @@ def check_plugin_inputs(work):
         raise AssertionError("Accepted invalid Studio project")
 
     audit = studio / "Audit/default.project.json"
-    if audit.exists():
-        spec = audit.read_bytes()
-        audit.unlink()
-        rejected()
-        audit.write_bytes(spec)
-    else:
-        with patch("package.VERSION", "0.3.0"):
-            rejected()
-        audit.write_text("{}")
-        rejected()
-        audit.unlink()
+    spec = audit.read_bytes()
+    audit.unlink()
+    rejected()
+    audit.write_text("{}")
+    rejected()
+    audit.write_bytes(spec)
 
     project = studio / "Sync/default.project.json"
     original = project.read_bytes()
@@ -123,12 +122,13 @@ def check_plugin_inputs(work):
 def check_studio_files(kit):
     # Check the kit independently of the packager's allowlist and of Rojo.
     expected = {
-        "Audit/Audit.luau", "Audit/report.schema.json", "Motion/WindSign.luau",
+        "Audit/report.schema.json", "Motion/WindSign.luau",
         "Sync/prepare.py", "Sync/README.md",
     }
-    plugins = {"Sync": ("Sync",), "Pivots": ("Hierarchy", "Pivots")}
-    if VERSION != "0.2.2" or (ROOT / "studio/Audit/default.project.json").exists():
-        plugins["Audit"] = ("Audit", "Findings", "Shadows")
+    plugins = {
+        "Sync": ("Sync",), "Pivots": ("Hierarchy", "Pivots"),
+        "Audit": ("Audit", "Findings", "Shadows"),
+    }
     assert {p.name for p in (kit / "plugins").iterdir()} == {
         f"BRC{plugin}.rbxmx" for plugin in plugins
     }
@@ -196,18 +196,16 @@ def check_sync_index(kit, work):
     assert {row[0]: row[1] for row in rows} == {key: item["sha256"] for key, item in entries.items()}
     assert all(len(row) == 9 and row[2] == 1 for row in rows)
     caps = json.loads(run(exe, "--capabilities", "--json"))["result"]
-    sync = "sync" in caps["project"].get("local_cli", {})
-    assert sync or VERSION == "0.2.2"
-    if sync:
-        command = (exe, "sync", manifest, "--out", "Native", "--json")
-        run(*command, "--plan")
-        assert not (project / "Native").exists()
-        run(*command)
-        native, *items = json.loads((project / "Native/sync.json").read_bytes())
-        assert native == header and len(items) == len(rows)
-        for item, row in zip(sorted(items), sorted(rows)):
-            assert item[:3] == row[:3]
-            assert struct.pack("<6f", *item[3:]) == struct.pack("<6f", *row[3:])
+    assert "sync" in caps["project"]["local_cli"]
+    command = (exe, "sync", manifest, "--out", "Native", "--json")
+    run(*command, "--plan")
+    assert not (project / "Native").exists()
+    run(*command)
+    native, *items = json.loads((project / "Native/sync.json").read_bytes())
+    assert native == header and len(items) == len(rows)
+    for item, row in zip(sorted(items), sorted(rows)):
+        assert item[:3] == row[:3]
+        assert struct.pack("<6f", *item[3:]) == struct.pack("<6f", *row[3:])
     changed = (project / next(iter(entries.values()))["path"]).resolve()
     assert changed.is_relative_to(project) and changed.suffix == ".glb"
     with changed.open("ab") as file:
@@ -217,16 +215,49 @@ def check_sync_index(kit, work):
     )
     assert failed.returncode == 1 and b"digest mismatch" in failed.stderr, failed
     assert not (project / "Review2").exists()
-    if sync:
-        failed = subprocess.run(
-            [exe, "sync", manifest, "--out", "Bad", "--json"], cwd=project, timeout=90,
-            capture_output=True,
-        )
-        assert failed.returncode and not (project / "Bad").exists()
+    failed = subprocess.run(
+        [exe, "sync", manifest, "--out", "Bad", "--json"], cwd=project, timeout=90,
+        capture_output=True,
+    )
+    assert failed.returncode and not (project / "Bad").exists()
+
+
+def check_link(root, doc, url):
+    path, _, anchor = url.partition("#")
+    target = (doc.parent / path).resolve() if path else doc
+    assert target.is_relative_to(root) and target.is_file(), (doc, url)
+    if anchor:
+        headings = re.findall(r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.MULTILINE)
+        assert anchor in {
+            re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings
+        }, (doc, url)
+
+
+def check_studio_evidence(kit):
+    limits = (kit / "docs/release-readiness.md").read_text(encoding="utf-8")
+    studio = limits.split("## Studio import and local plugins\n", 1)[1].split("## Candidate checks", 1)[0]
+    for evidence in (
+        "9,701 placements", "4,100 findings", "no partial list",
+        "32 selected door placements", "Native Undo restored", "Redo reapplied",
+        "clipboard transfer remain unverified",
+        "Native import of quality tiers remains experimental and unverified",
+        "14 swaps", "EditableMesh", "EditableImage", "zero measured pivot drift",
+        "unlit source base color", "fully opaque alpha", "device performance",
+    ):
+        assert evidence in studio, evidence
 
 
 def check_kit(kit):
     check_studio_files(kit)
+    check_studio_evidence(kit)
+    project = (kit / "docs/project.md").read_text(encoding="utf-8")
+    grouped = project.split("## Deliver several budgeted groups together\n", 1)[1].split("\n## ", 1)[0]
+    for example in (
+        "brc explain Import1/report.json --json", "brc explain blocked.json --json",
+        "brc audit inputs --groups --json", "brc audit studio.json --input inputs --groups --json",
+        WATCH_COMMAND, "brc explain Revisions/r000002/report.json --json",
+    ):
+        assert example in grouped, example
     legal = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
     licenses = [
         p.relative_to(ROOT) for p in (ROOT / "notices").rglob("*") if p.is_file()
@@ -267,7 +298,10 @@ import production_views
     index = (kit / "docs/README.md").read_text(encoding="utf-8")
     for guide in (
         "glb-structure.md", "optimize-failures.md", "studio-audit.md", "wind-sign.md",
-        "distribution.md#build-local-studio-plugins", "../studio/Sync/README.md",
+        "distribution.md#install-a-prebuilt-plugin", "../studio/Sync/README.md",
+        "project.md#deliver-several-budgeted-groups-together", "project.md#rebuild-changed-props",
+        "project.md#audit-and-watch-a-grouped-project", "project.md#review-changed-placements",
+        "asset-report.md#compare-two-glb-files", "fit-glb.md#switch-prop-quality-during-play",
         "production-props.md", "studio-residency.md#december-30-studio-results",
     ):
         assert f"]({guide})" in index, guide
@@ -276,7 +310,7 @@ import production_views
         assert "unsigned alpha" in start.read_text(encoding="utf-8")
     assert "](docs/project.md)" in start.read_text(encoding="utf-8")
     assert "](docs/asset-report.md)" in start.read_text(encoding="utf-8")
-    assert "](docs/distribution.md#build-local-studio-plugins)" in start.read_text(encoding="utf-8")
+    assert "](docs/distribution.md#install-a-prebuilt-plugin)" in start.read_text(encoding="utf-8")
     assert "result.asset_report" in (kit / "docs/asset-report.md").read_text(encoding="utf-8")
     for doc in (
         start,
@@ -289,17 +323,7 @@ import production_views
         for url in re.findall(r"\]\(([^)\n]+)\)", doc.read_text(encoding="utf-8")):
             if url.startswith(("https://", "http:", "mailto:")):
                 continue
-            path, _, anchor = url.partition("#")
-            target = (doc.parent / path).resolve() if path else doc
-            assert target.is_relative_to(kit) and target.is_file(), (doc, url)
-            if anchor:
-                headings = re.findall(
-                    r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.MULTILINE
-                )
-                assert anchor in {
-                    re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-")
-                    for h in headings
-                }, (doc, url)
+            check_link(kit, doc, url)
 
 
 def check_installer(work):
@@ -360,6 +384,39 @@ def damaged_plugins(files):
     yield [*files.items(), ("plugins/brcsync.rbxmx", data)]
 
 
+def check_notes(body):
+    # Check each platform's draft independently, including links outside the kit.
+    prefix = f"https://github.com/owner/project/blob/{TAG}/"
+    for url in re.findall(r"\]\(([^)\n]+)\)", body):
+        if url.startswith(f"https://github.com/owner/project/releases/download/{TAG}/"):
+            continue
+        assert url.startswith(prefix), url
+        check_link(ROOT, ROOT / "README.md", url.removeprefix(prefix))
+    body = " ".join(body.split())
+    for required in (
+        "unsigned alpha", "brc doctor --json", "result.selected.glb_sha256",
+        "brc compare", "brc audit", "examples/showcase/README.md",
+        "docs/project.md#deliver-several-budgeted-groups-together",
+        "brc optimize inputs --groups", "brc explain Import1/report.json --json",
+        "docs/project.md#audit-and-watch-a-grouped-project", WATCH_COMMAND,
+        "docs/release-readiness.md#offline-watch-check", "result.review.html", "updates.json",
+        "500 GLBs", "three fits and reused 497", "15 CPU views passed",
+        "three IDs for four recorded placements", "No Studio changes were applied",
+        "BRCAudit.rbxmx", "BRCSync.rbxmx", "BRCPivots.rbxmx", "plugins/",
+        "docs/distribution.md#install-a-prebuilt-plugin", "Plugins Folder",
+        "restart Studio", "no Python or Rojo", "existing templates", "brc sync",
+        "Upload to Roblox", "all three hollow vessels", "all six amber and jade",
+        "docs/release-readiness.md#studio-import-and-local-plugins",
+        "installed toolbar, file picker and clipboard transfer",
+        "docs/release-readiness.md#local-quality-tier-checks",
+        "Native import of quality tiers remains experimental and unverified",
+        "clock dials stayed black", "faceting, a seam and color bleed",
+        "did not establish an adaptive memory or FPS advantage",
+    ):
+        assert required in body, required
+    assert "Rojo 7.6.1" not in body
+
+
 def check_release(directory):
     kit = directory / ARCHIVE
     checksum = directory / (kit.name + ".sha256")
@@ -390,6 +447,7 @@ def check_release(directory):
     build()
     kits = verify(TAG, directory)
     body = notes("owner/project", TAG, kits)
+    check_notes(body)
     assert list(kits) == [ARCHIVE]
     assert (
         f"/owner/project/releases/download/{TAG}/{ARCHIVE}' '{kits[ARCHIVE]}'" in body
@@ -464,6 +522,9 @@ def check_linux_release(directory, exe):
     digest = build(files)
     assert verify_linux(TAG, directory, exe) == digest
     body = linux_notes("owner/project", TAG, digest)
+    check_notes(body)
+    assert "Linux x64 test kit" in body and "sha256sum -c -" in body
+    assert 'export PATH="${BRC_HOME:-$HOME/.brc}/bin:$PATH"' in body
     assert digest in body and f"/{TAG}/{kit.name}" in body and f"/{TAG}/get.sh" in body
     exe.write_bytes(binary + b"changed")
     rejected()

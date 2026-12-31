@@ -10,13 +10,34 @@ Hollow tinted glass remains experimental and outside strict visual acceptance. B
 
 The [uniform transparency fix](scenes.md#uniform-transparency) in #194 makes fractional opacity visible for single-texel Scene and Pack maps. It does not reproduce tinted transmission, refraction or overlapping transparent layers. Inspect those effects against both light and dark backgrounds before accepting a prop.
 
+## Offline Watch check
+
+The [grouped Watch example](project.md#audit-and-watch-a-grouped-project) was tested on Windows at development commit `0c89b558` with 500 Blender-exported GLBs across eight groups and a local Audit handoff. The first revision used 500 fits. After three source edits, Watch ran three fits and reused 497 verified fits. One edit preserved both file size and modification time. All 500 asset IDs stayed stable, both handoffs verified and all eight groups met their budgets.
+
+All 15 CPU views of the three changed GLBs passed. The review matched four recorded placement paths and proposed three IDs in `updates.json` because two placements shared one asset. An unchanged restart produced no new build or proposal. The test did not open Studio, apply updates or measure device performance. Cache reuse depends on the inputs, settings and budgets. A budget change can require new fits for unedited assets.
+
 ## Studio import and local plugins
 
 One native double-door import created four meshes and one image with **Upload to Roblox** unchecked. Both hinges turned about the center. The leaves shared a mesh reference, while the two grips had different references. A verified [structured GLB](glb-structure.md) establishes the hierarchy in the file. Check what survived the import separately.
 
 The [local Pivots plugin](distribution.md#build-local-studio-plugins) changes nested Model pivots on [compatible existing imports](glb-structure.md#restore-imported-studio-pivots). The Studio Edit replay for #195 at `98ef379` reconstructed session-only geometry with the real captured poses. Seven pivots changed, all five parts kept their transforms and each 70° swing had zero measured hinge drift. Undo failed when fixture setup was unrecorded. Recording setup separately and allowing it to settle produced a passing native Undo and Redo check. The replay did not repeat the cloud import. Pivots leaves split mesh references as they are.
 
-[Sync](../studio/Sync/README.md) requires matching templates that already exist in the local place. The helper checks file hashes and bounds. It cannot prove the identity of an existing Studio mesh. Check template provenance, materials and placement before applying a revision. The module checks do not establish toolbar behavior, file picking, persistence after reopening a place or published asset permissions.
+[Sync](../studio/Sync/README.md) requires matching templates that already exist in the local place. The helper checks file hashes and bounds. It cannot prove the identity of an existing Studio mesh. Check template provenance, materials and placement before applying a revision.
+
+Two additional Studio Edit checks exercised modules in local fixtures.
+
+- **Audit (#199).** A scan of 9,701 placements produced 4,100 findings. Interrupting the ranking step published no partial list and left the scene unchanged. A repeat scan returned 4,100 findings and passed the ordering checks. Check the selection and any unknown costs before acting on a finding.
+- **Sync (#205 at `c77fe70`).** The packaged controller updated 32 selected door placements using session-only meshes. Native Undo restored the previous revision and Redo reapplied the update. A separate control stayed unchanged. The controller refused joints on a template and a visual, including a change after preview. Keep gameplay joints on the host and preview again after edits.
+
+The installed plugin toolbars, file pickers and clipboard transfer remain unverified. Try the controls and check the complete transferred data in a disposable copy. The module checks do not establish persistence after reopening a place or published asset permissions.
+
+## Local quality tier checks
+
+**Native import of quality tiers remains experimental and unverified.** Start with one optimized mesh per prop and Automatic render fidelity. If you use the optional quality menu, inspect scale, pivot alignment, seams, labels and transparency at every tier under your own lighting. Only use the 3D Importer with permission to create cloud assets.
+
+In local Studio Play (#174 at `82c10a2`, Studio 0.751.0.7511608), Studio copied the menu script from `StarterPlayerScripts` to `PlayerScripts` and the controls appeared in `PlayerGui`. The client recorded 14 swaps across two rotated clock anchors, including the initial mounts. Auto selected Medium. Low, Medium and High all showed zero measured pivot drift. The fixture combined the three primitives of each tier into one `EditableMesh` and used a local `EditableImage`. Face UVs matched within tolerance and base-color pixel readbacks matched byte for byte.
+
+Both dials stayed black at every tier. The unlit source base color also showed a black cover. Its glass material declares `BLEND`, but the RGB JPEG decodes with fully opaque alpha. On Low, the rims and bells showed faceting, a seam crossed the casing and color bled near the bezel. The two rotated front views do not establish readability, full material fidelity, transparency, frame rate or device performance.
 
 ## Candidate checks
 

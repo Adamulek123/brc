@@ -15,7 +15,7 @@ $asset = 'My prop.glb'
 & $brc inspect $asset --json
 ```
 
-Check that `result.version` matches your kit (`0.2.2` for v0.2.2-alpha) and `native_glb` is `true`. Missing Blender is fine. Check inspection issues even on exit 0. If either command fails, correct the diagnostic before continuing.
+Check that `result.version` matches your kit (`0.2.2` for the published download or `0.3.0` for the preview) and `native_glb` is `true`. Missing Blender is fine. Check inspection issues even on exit 0. If either command fails, correct the diagnostic before continuing.
 
 Run this block in the same window. After verification, it prints limits, actual costs, advisories and the full path.
 
@@ -51,7 +51,7 @@ Run this block in the same window. After verification, it prints limits, actual 
 
 Follow each true review flag even if `risks` is empty. Check other angles, zoom in on fine details and inspect transparency against light and dark backgrounds as indicated.
 
-When `result.asset_report` is present, open the [local comparison report](asset-report.md) in a browser to see costs, warnings and measured views. BRC 0.2.2 writes it for single-file CLI builds, including refusals. JSON requests on stdin omit it.
+When `result.asset_report` is present, open the [local comparison report](asset-report.md) in a browser to see costs, warnings and measured views. Single-file CLI builds include this report even on refusals. JSON requests on stdin omit it.
 
 Keep the same working directory. Repeated builds get new paths. Never pick the newest file in `runs/`.
 
@@ -59,7 +59,9 @@ Keep the same working directory. Repeated builds get new paths. Never pick the n
 
 **Skip Studio’s 3D Importer for local work.** It can create cloud assets even with **Upload to Roblox** unchecked.
 
-For existing imports or templates, the 0.2.2 kit includes [optional local plugins](distribution.md#build-local-studio-plugins) for pivot repair and prop updates.
+For a supported static GLB in 0.3.0, [compare the two files](asset-report.md#compare-two-glb-files) with `brc compare "My prop.glb" "PATH" --out Views1 --json`. Replace `PATH` with the verified GLB path and choose a fresh folder. Inspect all five CPU views in `Views1/index.html`. If Compare returns exit 1, keep its report and stop.
+
+The 0.3.0 kits include [prebuilt local plugins](distribution.md#install-a-prebuilt-plugin) for reviewing costs, updating placements from existing templates and repairing pivots. For 0.2.2, [build Sync and Pivots from source](distribution.md#build-from-a-source-project).
 
 - **Static GLB** · With permission to create cloud assets, [import Scene.glb once in Studio](fit-glb.md#export-a-static-glb), check scale, pivot and shading, then duplicate it. No BRC script is required. For optional behavior such as turning a prop, add your own Luau controller to the imported model.
 - **Runtime mesh** · Features such as transparency can select `Scene.rbxmx`. Read `result.format_reason`. The module creates meshes when mounted.
@@ -70,7 +72,7 @@ The default check covers one CPU view. Verification checks the file. For a modul
 
 ## If the build stops
 
-**Exit 1** means no candidate passed. Read `result.diagnosis` when available. For each entry in `result.candidates`, compare `actual` and `violations` with `result.limits`.
+**Exit 1** from a single-prop build means no candidate passed. Read `result.diagnosis` when available. For each entry in `result.candidates`, compare `actual` and `violations` with `result.limits`.
 
 A candidate can meet every resource limit and still fail the visual check. If `visual_passed` is false, compare `metrics.color` with the maximum `result.thresholds.color` and `metrics.iou` with the minimum `result.thresholds.iou`. Keep the limits and checks. A null score is unmeasured.
 
@@ -85,7 +87,7 @@ The single-file CLI prefers GLB. Require `--format glb` for a native file or `--
 Use `--fast` only for an unchecked draft. It keeps all resource limits and skips visual checks. A draft's null `gate_passed` prevents the verification block above from treating it as a scored build.
 
 - **Older v0.2.1-alpha kits** · Adding a target or profile changes the default to a module. Add `--format auto` to keep the GLB preference. Outside a project, single-file JSON optimize accepts `"format":"auto"` without a target. Omitting both fields gives exit 2.
-- **v0.2.2-alpha** · Optimize prefers GLB across targets, profiles, [JSON and MCP](agents.md). Without a project or target, JSON uses the same built-in limits as the CLI. Check `result.optimize.format.default` in `brc --capabilities --json` to distinguish builds that report the same version.
+- **0.2.2 and 0.3.0** · Optimize prefers GLB across targets, profiles, [JSON and MCP](agents.md). Without a project or target, JSON uses the same built-in limits as the CLI. Check `result.optimize.format.default` in `brc --capabilities --json`.
 
 `--json` requests JSON output. For JSON input, send this mobile request to `brc --json -` on stdin. The explicit target and format work on both builds.
 

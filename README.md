@@ -31,6 +31,18 @@ On exit 0, use the path in **this reply's** `result.selected`. The [quick start]
 
 For a saved frame, use a trusted `.blend` with Blender 4.5. For motion, use a [frame range](docs/scenes.md). Check other angles, glass and fine detail in Studio before shipping.
 
+## Try the 0.3.0-alpha preview from source
+
+The published download above is 0.2.2. For the [new workflows](CHANGELOG.md), use a [source build](docs/distribution.md#install-from-source) and check that `brc doctor --json` reports `0.3.0`.
+
+- **Review one prop.** After verifying a supported static GLB, [compare it with the original](docs/asset-report.md#compare-two-glb-files) in five CPU views. Open the local report to inspect the underside or zoom in on a label.
+- **Update a folder.** [Audit the sources and prepare a verified Sync index](docs/project.md#run-a-local-project). Both kits include [Audit, Sync and Pivots](docs/distribution.md#install-a-prebuilt-plugin) for manual installation in Studio.
+- **Keep separate budgets.** [Configure groups](docs/project.md#deliver-several-budgeted-groups-together) and run `brc optimize inputs --groups --out Import1 --brief --compact-reply --json`. Run `brc explain` on the detailed report to see which group exceeded a limit.
+- **Review edits.** [Watch a grouped project](docs/project.md#audit-and-watch-a-grouped-project) to compare changed GLBs in five CPU views and find affected placements from a saved Audit handoff. Preview and approve changes separately in Sync.
+- **Try an original example.** [Beacon Reach](examples/showcase/README.md) takes a lighthouse through a mobile build and a paint revision, with a wind-driven pennant and animated gulls. Building this example requires Python and Blender.
+
+For repeated props, start with optimized native meshes and Automatic render fidelity. The [quality menu](docs/fit-glb.md#switch-prop-quality-during-play) was tested with [local textured meshes](docs/release-readiness.md#local-quality-tier-checks). Native import of quality tiers remains experimental and unverified. The [desktop measurements](docs/studio-residency.md#december-30-studio-results) do not establish phone performance or an adaptive memory or FPS gain.
+
 ## Four models, four workflows
 
 [![Build time, peak process memory and total output triangles for BRC, BRC fast mode, gltfpack then BRC, and Blender Decimate then BRC.](docs/showcase/workflows.svg)](docs/showcase/mobile.md#timing)
