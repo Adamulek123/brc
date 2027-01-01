@@ -1,6 +1,6 @@
 # Optimize and verify your first prop
 
-Start with a trusted, opaque static GLB. The [Windows x64 kit](distribution.md#windows-x64) handles it without Blender or admin rights. If scripts are blocked, [verify and extract the portable ZIP](distribution.md#portable-install-on-restricted-windows-machines). Keep the kit together and stop after setting `$brc`.
+Start with a trusted, opaque static GLB. The [Windows x64 kit](distribution.md#windows-x64) and [Linux x64 test kit](distribution.md#linux-x64-test-kit) handle it without Blender or admin rights. If Windows blocks scripts, [verify and extract the portable ZIP](distribution.md#portable-install-on-restricted-windows-machines). Keep the kit together and stop after setting `$brc`.
 
 In any shell, run `brc optimize "My prop.glb" --json` in your asset folder. On exit 0, take the file path from this reply’s `result.selected`. For a GLB run `brc verify "PATH" --sha256 "DIGEST" --json` with `glb` and `glb_sha256`. For a module run `brc verify "PATH" --json` with `module`. The PowerShell steps below do this for you.
 
@@ -15,7 +15,7 @@ $asset = 'My prop.glb'
 & $brc inspect $asset --json
 ```
 
-Check that `result.version` matches your kit (`0.2.2` for the published download or `0.3.0` for the preview) and `native_glb` is `true`. Missing Blender is fine. Check inspection issues even on exit 0. If either command fails, correct the diagnostic before continuing.
+For v0.3.0-alpha, check that `result.version` is `0.3.0` and `result.native_glb` is `true`. Missing Blender is fine. Check inspection issues even on exit 0. If either command fails, correct the diagnostic before continuing.
 
 Run this block in the same window. After verification, it prints limits, actual costs, advisories and the full path.
 
@@ -61,7 +61,7 @@ Keep the same working directory. Repeated builds get new paths. Never pick the n
 
 For a supported static GLB in 0.3.0, [compare the two files](asset-report.md#compare-two-glb-files) with `brc compare "My prop.glb" "PATH" --out Views1 --json`. Replace `PATH` with the verified GLB path and choose a fresh folder. Inspect all five CPU views in `Views1/index.html`. If Compare returns exit 1, keep its report and stop.
 
-The 0.3.0 kits include [prebuilt local plugins](distribution.md#install-a-prebuilt-plugin) for reviewing costs, updating placements from existing templates and repairing pivots. For 0.2.2, [build Sync and Pivots from source](distribution.md#build-from-a-source-project).
+The 0.3.0 kits include [prebuilt local plugins](distribution.md#install-a-prebuilt-plugin) for reviewing costs, updating placements from existing templates and repairing pivots. With Studio closed, copy the plugins you need into its Plugins Folder. No Python or Rojo is required. If you use 0.2.2, [build Sync and Pivots from source](distribution.md#build-from-a-source-project).
 
 - **Static GLB** · With permission to create cloud assets, [import Scene.glb once in Studio](fit-glb.md#export-a-static-glb), check scale, pivot and shading, then duplicate it. No BRC script is required. For optional behavior such as turning a prop, add your own Luau controller to the imported model.
 - **Runtime mesh** · Features such as transparency can select `Scene.rbxmx`. Read `result.format_reason`. The module creates meshes when mounted.
@@ -89,7 +89,7 @@ Use `--fast` only for an unchecked draft. It keeps all resource limits and skips
 - **Older v0.2.1-alpha kits** · Adding a target or profile changes the default to a module. Add `--format auto` to keep the GLB preference. Outside a project, single-file JSON optimize accepts `"format":"auto"` without a target. Omitting both fields gives exit 2.
 - **0.2.2 and 0.3.0** · Optimize prefers GLB across targets, profiles, [JSON and MCP](agents.md). Without a project or target, JSON uses the same built-in limits as the CLI. Check `result.optimize.format.default` in `brc --capabilities --json`.
 
-`--json` requests JSON output. For JSON input, send this mobile request to `brc --json -` on stdin. The explicit target and format work on both builds.
+`--json` requests JSON output. For JSON input, send this mobile request to `brc --json -` on stdin. The explicit target and format work on all three versions above.
 
 ```json
 {"op":"optimize","input":"My prop.glb","target":"roblox-mobile","format":"auto"}

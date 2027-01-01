@@ -5,13 +5,13 @@ description: Use BRC for 3D asset optimization for Roblox. Fit a trusted static 
 
 # Optimize a Roblox asset
 
-Work in a trusted, writable asset directory. Use the installed `brc` binary or its absolute path. Keep inputs and dependencies stable. Check `brc doctor --json` for the installed version and native GLB support. Check `brc --capabilities --json` for `result.operations`, `result.fit.schema`, `result.optimize.single_file_cli` and supported formats and targets. For GLB, run `brc inspect prop.glb --json` and review issues even on exit 0.
+Work in a trusted, writable asset directory. Use the installed `brc` binary or its absolute path. Keep inputs and dependencies stable. Check `brc doctor --json` for the installed version and native GLB support. For v0.3.0-alpha, expect `result.version` to be `0.3.0` and `result.native_glb` to be `true`. Check `brc --capabilities --json` for `result.operations`, `result.fit.schema`, `result.optimize.single_file_cli` and supported formats and targets. For GLB, run `brc inspect prop.glb --json` and review issues even on exit 0.
 
 GLBs use the native importer. A trusted .blend needs the bundled bridge and Blender 4.5 (`BLENDER` can specify its executable). Auto-execution is disabled, but linked files may be read outside the workspace. Fit evaluates one saved frame. For animation or cloth playback, use a frame-range export and test motion separately.
 
 ## Choose the output
 
-- Use `brc optimize "prop.glb" --json` for one prop. The CLI prefers a static GLB. Read `result.format_reason` for a module fallback. Check `result.optimize.format.default` in capabilities. BRC 0.2.2 uses `auto` across targets, profiles, JSON and MCP. The older v0.2.1-alpha kit defaults to `module` with targets or profiles. Request `--format auto` to keep the GLB preference across versions. Low-level `fit` defaults to a module.
+- Use `brc optimize "prop.glb" --json` for one prop. The CLI prefers a static GLB. Read `result.format_reason` for a module fallback. Check `result.optimize.format.default` in capabilities. BRC 0.3.0 and 0.2.2 use `auto` across targets, profiles, JSON and MCP. The older v0.2.1-alpha kit defaults to `module` with targets or profiles. Request `--format auto` to keep the GLB preference across versions. Low-level `fit` defaults to a module.
 - For a script-free Studio import require `--format glb`. Verify with `brc verify "PATH" --sha256 "DIGEST" --json` using `selected.glb` and `selected.glb_sha256`. Report `selected.glb_bytes` separately from the packet budget. Check scale, pivot and shading after import. A developer can add an optional Luau controller to the imported model. BRC does not generate one for GLBs.
 - For a runtime mesh require `--format module`. Verify `selected.module` before preview. Mounting the module builds geometry at runtime.
 - `--json` formats CLI output. For JSON input in a fresh directory without `brc.json`, send `{"op":"optimize","input":"prop.glb","target":"roblox-mobile","format":"auto","plan":true}` to `brc --json -` on stdin for a mobile plan. Remove `plan` to build. For MCP use `brc_optimize` with the same fields except `op`. Preserve project budgets and explicit caps.
@@ -38,6 +38,10 @@ For a visual review of a verified module built from a self-contained static GLB,
 - **Exit 0** — For a scored build require `resource_passed`, `gate_passed` and the requested `selected.module` or `selected.glb` under `result`. Null means unmeasured. Use the current reply’s exact path relative to the build directory. Never reuse an earlier selection. Verify the GLB with its digest or run `brc verify "PATH" --json` for a module. Require verification exit 0. Report actual costs from `selected.actual`, visual method and metrics, material warnings, verification status and only the selected file path. Structural verification cannot prove visual fidelity or device performance.
 
 ## MCP and Studio
+
+Both v0.3.0-alpha kits include `plugins/BRCAudit.rbxmx`, `plugins/BRCSync.rbxmx` and `plugins/BRCPivots.rbxmx` beside the executable. Only copy trusted plugins into the Plugins Folder with Studio closed. No Python or Rojo is required.
+
+For a verified GLB delivery with matching templates already in the place, check `result.project.local_cli.sync` in capabilities. If available, run `brc sync Import1/handoff.json --out Review1 --json`. Use a fresh output directory. In a local place copy, preview `Review1/sync.json` in Sync and require approval before applying changes.
 
 Use `tools/list` on the local `brc mcp --root /absolute/workspace` server. Pass relative paths and explicit limits to `brc_fit` or `brc_fit_blend`, for example `{"input":"prop.glb","triangles":3000,"texture_bytes":524288,"packet_bytes":1600000,"parts":12,"plan":true}`. Read `structuredContent.exit` even on `isError`. Use `brc_verify` on the selection.
 

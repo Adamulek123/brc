@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0-alpha (unreleased)
+## 0.3.0-alpha
 
 ### Upgrading from 0.2.2
 

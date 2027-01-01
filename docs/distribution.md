@@ -1,14 +1,14 @@
 # Install BRC
 
-Download [BRC v0.2.2-alpha](https://github.com/Adamulek123/brc/releases/tag/v0.2.2-alpha). If a download is unavailable, [build from source](#install-from-source).
+Download [BRC v0.3.0-alpha](https://github.com/Adamulek123/brc/releases/tag/v0.3.0-alpha). If a download is unavailable, [build from source](#install-from-source).
 
-The download commands below install 0.2.2. For the 0.3.0-alpha preview, [build from source](#install-from-source). Choose Windows x64 for a local Studio workflow. The Linux x64 test kit can prepare and verify files offline for transfer to a Studio machine.
+Choose Windows x64 for a local Studio workflow. The Linux x64 test kit can prepare and verify files offline for transfer to a Studio machine.
 
 The kits are unsigned. Run only installers you trust, as a regular user. Static GLBs need only the kit. For trusted `.blend` files, install Blender 4.5 too. Review the [known limitations](release-readiness.md).
 
 ## Windows x64
 
-Download [brc-setup.ps1](https://github.com/Adamulek123/brc/releases/download/v0.2.2-alpha/brc-setup.ps1). It includes the entire kit and works offline. Run it from its folder in Windows PowerShell 5.1 or PowerShell 7. If scripts are blocked, use the [portable ZIP](#portable-install-on-restricted-windows-machines).
+Download [brc-setup.ps1](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/brc-setup.ps1). It includes the entire kit and works offline. Run it from its folder in Windows PowerShell 5.1 or PowerShell 7. If scripts are blocked, use the [portable ZIP](#portable-install-on-restricted-windows-machines).
 
 ```powershell
 .\brc-setup.ps1
@@ -17,7 +17,7 @@ Download [brc-setup.ps1](https://github.com/Adamulek123/brc/releases/download/v0
 Alternatively, this command downloads and runs the installer immediately.
 
 ```powershell
-irm https://github.com/Adamulek123/brc/releases/download/v0.2.2-alpha/get.ps1 | iex
+irm https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/get.ps1 | iex
 ```
 
 Both installers add `brc` to your user PATH and the current PowerShell session.
@@ -27,15 +27,17 @@ Both installers add `brc` to your user PATH and the current PowerShell session.
 Use `curl` and standard Ubuntu tools including GNU tar, gzip, diff and sha256sum. The first line downloads and runs the installer. Add the second line to your shell profile for future sessions.
 
 ```sh
-curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.2.2-alpha/get.sh | sh
+curl -fsSL https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/get.sh | sh
 export PATH="$HOME/.brc/bin:$PATH"
 ```
 
-For portable use, verify the archive with `sha256sum`, extract it into a new folder and run `./brc` there.
+For portable use, download [`brc-0.3.0-linux-x86_64.tar.gz`](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/brc-0.3.0-linux-x86_64.tar.gz), check its [SHA-256](#offline-installs-and-updates) with `sha256sum` and extract it into a new folder. Use the absolute path to `brc` from your asset project.
 
 ## Check the installation
 
-Run `brc doctor --json` from your asset project. Expect `result.version` to be `0.2.2` for the published kit or `0.3.0` for the preview, and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
+Run `brc doctor --json` from your asset project. For v0.3.0-alpha, expect `result.version` to be `0.3.0` and `result.native_glb` to be `true`. A missing Blender executable is fine for static GLBs. To test a build, [convert and verify a model](quickstart.md).
+
+The bundled guides still describe 0.3.0 as a preview. For a fresh install, use the [v0.3.0-alpha release page](https://github.com/Adamulek123/brc/releases/tag/v0.3.0-alpha) instead of the older 0.2.2 links in those guides.
 
 For an [MCP host](agents.md), use the absolute native executable path the installer prints. That path stays on the same version across upgrades.
 
@@ -43,12 +45,12 @@ For an [MCP host](agents.md), use the absolute native executable path the instal
 
 Before updating a script, check the [changelog](../CHANGELOG.md). After installation, update any [MCP host](agents.md) that should use the new native executable and restart its BRC process.
 
-For an offline install with the smaller scripts, keep both files from the same kit together. Compare their SHA-256 hashes with a trusted copy of [SHA256SUMS](https://github.com/Adamulek123/brc/releases/download/v0.2.2-alpha/SHA256SUMS).
+For an offline install with the smaller scripts, keep both files from the same kit together. Compare their SHA-256 hashes with a trusted copy of [SHA256SUMS](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/SHA256SUMS).
 
 | Platform | Files | Run in that folder |
 | --- | --- | --- |
-| Windows x64 | `get.ps1` and `brc-0.2.2-windows-x86_64.zip` | `.\get.ps1` in Windows PowerShell 5.1 or PowerShell 7 |
-| Linux x64 | `get.sh` and `brc-0.2.2-linux-x86_64.tar.gz` | `sh get.sh` |
+| Windows x64 | [`get.ps1`](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/get.ps1) and [`brc-0.3.0-windows-x86_64.zip`](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/brc-0.3.0-windows-x86_64.zip) | `.\get.ps1` in Windows PowerShell 5.1 or PowerShell 7 |
+| Linux x64 | [`get.sh`](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/get.sh) and [`brc-0.3.0-linux-x86_64.tar.gz`](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/brc-0.3.0-linux-x86_64.tar.gz) | `sh get.sh` |
 
 Each installer checks the archive against its built-in SHA-256, tests the executable and activates it under `~/.brc/bin`. The checksum detects a mismatched archive. It cannot authenticate the installer itself.
 
@@ -58,7 +60,7 @@ For a separate installation, set `BRC_HOME` to an absolute, private folder. With
 
 ## Portable install on restricted Windows machines
 
-Download the **separate Windows ZIP** from the prerelease and confirm its SHA-256 with the maintainer through a trusted channel. You can also use a trusted offline copy. Leave the execution policy unchanged.
+Download the separate Windows ZIP, [`brc-0.3.0-windows-x86_64.zip`](https://github.com/Adamulek123/brc/releases/download/v0.3.0-alpha/brc-0.3.0-windows-x86_64.zip), and confirm its SHA-256 with the maintainer through a trusted channel. You can also use a trusted offline copy. Leave the execution policy unchanged.
 
 Put just one BRC Windows x64 ZIP in the download folder and open PowerShell there. Replace the placeholder with the 64-digit hash and paste the entire block. It uses Windows `tar.exe` and creates a fresh folder only after the checksum matches.
 
@@ -97,7 +99,7 @@ Use the same executable for [verification and preview](quickstart.md). Neither n
 
 ### Install a prebuilt plugin
 
-Both 0.3.0 kits carry local Studio plugins in `plugins/` beside the native executable. For a managed install, open the executable's folder printed by setup. The launcher lives separately in `bin/`. The published 0.2.2 archives have [source projects only](#build-from-a-source-project).
+Both 0.3.0 kits carry local Studio plugins in `plugins/` beside the native executable. For a managed install, open the executable's folder printed by setup. The launcher lives separately in `bin/`. If you still use 0.2.2, [build Pivots and Sync from their source projects](#build-from-a-source-project).
 
 1. Check the [archive digest](#offline-installs-and-updates) and use a fresh extraction. Plugins run code in the editor. Only use files from a trusted kit.
 2. Pick the `.rbxmx` files you need below. From Linux, transfer those files to the Studio machine. You can compare SHA-256 before and after transfer with `sha256sum` and PowerShell's `Get-FileHash`.
@@ -106,13 +108,13 @@ Both 0.3.0 kits carry local Studio plugins in `plugins/` beside the native execu
 
 - **BRCAudit.rbxmx** opens a [local asset review](studio-audit.md) from **BRC Audit → Audit**. Check unknown costs and inspect the selection before applying any shadow change.
 - **BRCPivots.rbxmx** needs an existing compatible import and the original [structured GLB](glb-structure.md#restore-imported-studio-pivots). Verify the file and digest first. Select the outer Model, choose **Preview pivots** and pick that file. Match the printed SHA-256, inspect Output, then choose **Apply pivots**. Preview again and check Undo. This changes nested Model pivots only. It cannot merge split mesh references.
-- **BRCSync.rbxmx** needs existing templates and a [verified delivery](project.md#deliver-a-folder-for-studio). With native Sync support, run `brc sync Import1/handoff.json --out Review1 --json` in the asset project, then use `Review1/sync.json`. Follow the [index and placement checks](../studio/Sync/README.md#prepare-a-local-index). Missing templates block the operation.
+- **BRCSync.rbxmx** needs existing templates and a [verified delivery](project.md#deliver-a-folder-for-studio). In 0.3.0, run `brc sync Import1/handoff.json --out Review1 --json` in the asset project, then use `Review1/sync.json`. Follow the [index and placement checks](../studio/Sync/README.md#prepare-a-local-index). Missing templates block the operation.
 
 Skip Studio's 3D Importer for these workflows. It can create cloud assets even with **Upload to Roblox** unchecked. The kit also includes the [wind sign example](wind-sign.md) and standalone client profilers under `review/`. Managed capture scripts and developer test fixtures require the source checkout.
 
 ### Build from a source project
 
-For the published 0.2.2 kits or to rebuild [Pivots](../studio/Pivots/default.project.json) and [Sync](../studio/Sync/default.project.json), have Rojo 7.6.1 on PATH before going offline. Older kits without `brc sync` use Python 3.11+ for [index preparation](../studio/Sync/prepare.py).
+Both 0.3.0 kits also include source projects for [Audit](../studio/Audit/default.project.json), [Pivots](../studio/Pivots/default.project.json) and [Sync](../studio/Sync/default.project.json). To rebuild them, have Rojo 7.6.1 on PATH before going offline. The older 0.2.2 kits include only the Pivots and Sync projects and require Python 3.11+ for [Sync index preparation](../studio/Sync/prepare.py).
 
 Work in a writable folder outside the kit. Replace the placeholder with the folder containing the **native executable** and `studio`. For a managed installation, use the parent of the executable path printed during installation. The launcher in `bin` is separate. Pick a fresh output folder to keep the installed files intact.
 
@@ -134,7 +136,7 @@ mkdir BRCPlugins &&
   rojo build "$kit/studio/Sync" -o BRCPlugins/BRCSync.rbxmx
 ```
 
-If `studio/Audit/default.project.json` is present, use the same command with `studio/Audit` and `BRCAudit.rbxmx`. Check each build's exit status. [Install](#install-a-prebuilt-plugin) only successful builds.
+For Audit in 0.3.0, run `rojo build "$kit/studio/Audit" -o BRCPlugins/BRCAudit.rbxmx` in either shell. Check each build's exit status. [Install](#install-a-prebuilt-plugin) only successful builds.
 
 For a release check, compare each rebuilt file with the same name under `plugins/` using SHA-256. The packager reads the exact flat script layout from the allowlisted sources and emits Rojo 7.6.1 XML using the Python standard library. The [candidate checks](#verify-a-local-candidate) inspect the installed script tree and compare every embedded source with the checkout.
 
@@ -240,7 +242,7 @@ The workflow audits the tracked tree and runs `scripts/release.py` on each platf
 
 Before publishing, get owner approval for the exact commit and visibility. Review the unsigned warning, notices and test results. Check each inner archive's SHA-256 against its sidecar. Retest clean installs on both platforms using the tag artifacts. Combine the two generated drafts (`release-notes.md` and `release-notes-linux.md`) with upgrade guidance and known failures. Keep Linux labeled as a test kit.
 
-Prepare the same eleven attachments as the [previous alpha](https://github.com/Adamulek123/brc/releases/tag/v0.2.2-alpha). Include the common plugin instructions and safety limits once when combining the two drafts.
+Prepare the same eleven attachments as [v0.2.2-alpha](https://github.com/Adamulek123/brc/releases/tag/v0.2.2-alpha). Include the common plugin instructions and safety limits once when combining the two drafts.
 
 - Take the ZIP, tarball, both `.sha256` files, `get.ps1`, `get.sh`, `brc-setup.ps1`, `install.ps1` and `install.sh` from the successful tag run.
 - Create `validation.json` from that run. Include the tag, commit, workflow URL, archive and binary hashes, report hashes, measured results, failures and scope of local checks. Exclude private paths and raw captures.
