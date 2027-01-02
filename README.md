@@ -47,6 +47,8 @@ For repeated props, start with optimized native meshes and Automatic render fide
 
 ## Four models, four workflows
 
+For native GLB output, see the [independent 30-prop comparison](docs/competitive.md). Blender Decimate and gltfpack each passed the common resource and visual checks on 28 props. BRC passed 25, rejected four materials and withheld one visual fit. These measurements cover desktop preparation and Blender reimport.
+
 [![Build time, peak process memory and total output triangles for BRC, BRC fast mode, gltfpack then BRC, and Blender Decimate then BRC.](docs/showcase/workflows.svg)](docs/showcase/mobile.md#timing)
 
 Each workflow produces four Roblox modules. Blender and gltfpack simplify the originals before BRC packages them. Peak RAM measures the build process on Windows.

@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 from competitive import LIMITS, PINS, ROOT, measure, read_glb, resize, view_bytes
-from competitive_report import ORDER, read_image, score, summarize
+from competitive_report import ORDER, matches_manifest, read_image, score, summarize
 from test_source import encode_glb
 
 
@@ -22,6 +22,16 @@ class ComparisonTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir=scratch)
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
+
+    def test_manifest_line_endings(self):
+        manifest = self.work / "pins.json"
+        lf = b'{"a":1}\n'
+        crlf = b'{"a":1}\r\n'
+        for data in (lf, crlf):
+            manifest.write_bytes(data)
+            for other in (lf, crlf):
+                self.assertTrue(matches_manifest(manifest, hashlib.sha256(other).hexdigest()))
+            self.assertFalse(matches_manifest(manifest, hashlib.sha256(b'{"a":2}\n').hexdigest()))
 
     def test_texture_allocation_and_instances(self):
         # Image first so the geometry view must move when pixels are resized.

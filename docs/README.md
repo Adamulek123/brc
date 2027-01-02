@@ -41,6 +41,9 @@ To find missing wires, blurred labels or color changes that whole-view averages 
 | Did a sampled frame regress? | [Preview suite and Windows timings](preview-benchmarks.md) · [Studio capture](studio.md) |
 | How well do glass, alpha and emission survive? | [Offline material benchmark and measured limitations](../scripts/material_fidelity/README.md) |
 | Which budget caused a refusal? | [Four textured models](mobile-benchmark.md) · [200 models at three budgets](mobile-matrix.md) |
+| How do native GLBs compare with Blender and gltfpack? | [30-prop comparison, costs and failed views](competitive.md) |
+| Does an agent discover BRC on its own? | [Matched local sessions](../evals/fleet/README.md#unprompted-tool-discovery) |
+| How do I preview a source revision on specific hosts? | [Selection-bound replacement review](studio-audit.md#preview-optimized-replacements-on-the-audited-hosts) |
 | Did a dense model lose detail? | [24-scene benchmark](production.md) · [Results and misses](production-results.md) · [Visual comparisons](gallery/README.md) |
 | Which props failed the mobile checks? | [30-model lighting and close-up screen](release-readiness.md#mobile-visual-reliability-on-windows) · [Separate 30-prop first-use set](production-props.md) |
 | What ran on a client? | [Desktop Studio results](production-results.md#studio-client-checks-on-the-previous-build) · [Phone probe](phone-probe.md) |

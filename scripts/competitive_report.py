@@ -19,6 +19,14 @@ IOU = 0.95
 MAE = 0.06
 
 
+def matches_manifest(pins, expected):
+    # Git normalizes the source manifest to LF. Also recognize raw Windows
+    # captures, without accepting any other edits or changing the build log.
+    lf = pins.read_bytes().replace(b"\r\n", b"\n")
+    return expected in {hashlib.sha256(data).hexdigest()
+                        for data in (lf, lf.replace(b"\n", b"\r\n"))}
+
+
 def read_image(path):
     with Image.open(path) as im:
         require(im.size == (256, 256) and im.mode == "RGBA", f"bad frame: {path}")
@@ -244,7 +252,7 @@ def main():
     root = args.out.resolve()
     report = json.loads((root / "builds.json").read_bytes())
     pins = json.loads(PINS.read_bytes())["models"]
-    require(report["pins_sha256"] == sha(PINS) and report["limits"] == LIMITS, "policy/input drift")
+    require(matches_manifest(PINS, report["pins_sha256"]) and report["limits"] == LIMITS, "policy/input drift")
     require([m["asset"] for m in report["models"]] == [p["asset"] for p in pins], "partial run")
     for model, pin in zip(report["models"], pins, strict=True):
         require(model["rows"]["original"]["costs"]["sha256"] == pin["sha256"], "source changed")
