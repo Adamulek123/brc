@@ -19,6 +19,8 @@ brc doctor --json
 brc optimize "prop.glb" --json
 ```
 
+**Building from source?** Run [`brc optimize Props`](docs/project.md#deliver-a-folder-for-studio) on a folder of trusted GLBs. It chooses a fresh delivery directory, verifies the copies and prints the path to a local comparison report. A failed asset or shared budget withholds the entire folder. For the published 0.3.0 kit specify `--out Import1 --json` and check the handoff separately. Agents can check [`start_here`](docs/agents.md#first-conversion) in capabilities for the new decision fields.
+
 On exit 0, use the path in **this reply's** `result.selected`. The [quick start](docs/quickstart.md) verifies it directly from the JSON. On exit 1, check failed candidates. On exit 2, read the diagnostic.
 
 | What you need | What to use |

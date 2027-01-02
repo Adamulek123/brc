@@ -11,6 +11,8 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Preview without uploading | [Offline image or local play preview](local-preview.md) |
 | Install optional plugins from the kit | [BRC Audit, BRC Sync and BRC Pivots](distribution.md#install-a-prebuilt-plugin) |
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
+| Process a folder in one command | [Verified copies and visual review](project.md#deliver-a-folder-for-studio) |
+| Decide what an agent can deliver | [Build, verification and handoff decisions](agents.md#read-a-build-decision) |
 | Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
 | Deliver folders with separate budgets | [Grouped builds and reports](project.md#deliver-several-budgeted-groups-together) · [Reuse verified fits](project.md#rebuild-changed-props) |

@@ -1793,6 +1793,11 @@ fn execute(
     }
     match args.command.take() {
         Some(Command::Tool(tool)) => {
+            if matches!(&tool, ops::Tool::Optimize { input, out, plan: false, fast: false, .. }
+                if input.is_dir() && (!json || out.is_some()))
+            {
+                return tool.execute_folder(report);
+            }
             if matches!(&tool, ops::Tool::Optimize { input, plan: false, .. } if !input.is_dir()) {
                 return report.optimize(|| tool.execute());
             }
@@ -1898,6 +1903,9 @@ pub fn cli() -> ExitCode {
         {
             report.discard();
             return ExitCode::from(2);
+        }
+        if !json && let Some(message) = value["folder_review"]["message"].as_str() {
+            let _ = writeln!(io::stderr().lock(), "{message}");
         }
     }
     ExitCode::from(code)

@@ -31,9 +31,7 @@ impl Pending {
     pub(crate) fn optimize(&mut self, fit: impl FnOnce() -> Result<Value>) -> Result<Value> {
         let (result, captures) = observe(fit);
         // In particular, never create runs/ for a policy or input error.
-        let result = result?;
-        let mut reply = json!({"exit":crate::quality_exit(&result)});
-        reply["result"] = result;
+        let mut reply = crate::envelope(Ok(result?));
         let published = captures.publish(&reply);
         Ok(self.attach(reply["result"].take(), published))
     }
