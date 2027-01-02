@@ -1,4 +1,5 @@
 """Replay the agent's next operation across transports without changing policy."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -6,6 +7,7 @@ import sys
 import tempfile
 
 from test_kit import fixture, runner
+from test_pack import grid
 from test_worker import ask, mcp_server, text_worker
 
 
@@ -40,6 +42,25 @@ def check(exe, root):
         assert checked["checks"]["files"] and checked["checks"]["visual"] is None
         mismatch = call(**dict(verify, sha256="0" * 64), code=1)
         assert mismatch["status"] == "blocked" and mismatch["next"]["action"] == "withhold"
+        (root / "other.glb").write_bytes(grid(4))
+        other = run("optimize", "other.glb", "--format", "module")["selected"]
+        substitute = (root / other["module"]).read_bytes()
+        for build in (dict(op="optimize", input=source, format="module"),
+                      dict(op="pack", assets=[dict(input=source)], triangles=6000, parts=24,
+                           texture_bytes=1310720, packet_bytes=3200000)):
+            reply = ask(worker, build)
+            selected = reply["selected"]
+            path = root / selected["module"]
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            pinned = dict(op="verify", input=selected["module"], sha256=digest)
+            assert selected["module_sha256"] == digest
+            assert reply["decision"]["next"] == dict(action="verify_selection", request=pinned)
+            assert call(**pinned)["checks"]["files"]
+            path.write_bytes(substitute)
+            blocked = ask(worker, pinned, 1)["decision"]
+            assert blocked["status"] == "blocked" and blocked["checks"]["files"] is False
+            assert blocked["next"]["action"] == "withhold"
+            assert call("verify", input=selected["module"])["checks"]["files"]
         folder = root / "assets"
         folder.mkdir()
         fixture(folder / source)

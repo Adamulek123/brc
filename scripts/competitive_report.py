@@ -5,6 +5,7 @@ from collections import Counter
 import hashlib
 import html
 import json
+import math
 import statistics
 import subprocess
 from pathlib import Path
@@ -17,6 +18,20 @@ from competitive import LIMITS, METHODS, PINS, ROOT, require, save, sha, tools, 
 ORDER = ["original", *METHODS]
 IOU = 0.95
 MAE = 0.06
+# Fixed independently of the renderer so a camera change invalidates a replay.
+DIRECTIONS = [[1, -2, 1], [-2, 1, 1], [1, 2, -1]]
+
+
+def check_camera(camera):
+    def finite(value):
+        return type(value) in (float, int) and math.isfinite(value)
+
+    directions = camera.get("directions")
+    require(directions == DIRECTIONS and all(finite(v) for row in directions for v in row),
+            "unexpected camera directions")
+    center, diameter = camera.get("center"), camera.get("diameter")
+    require(isinstance(center, list) and len(center) == 3 and all(map(finite, center))
+            and finite(diameter) and diameter > 0, "invalid camera framing")
 
 
 def matches_manifest(pins, expected):
@@ -32,8 +47,10 @@ def read_image(path):
         require(im.size == (256, 256) and im.mode == "RGBA", f"bad frame: {path}")
         pixels = np.array(im, dtype=np.float64) / 255
     alpha = pixels[:, :, 3]
-    require((alpha >= 0.5).any(), f"empty frame: {path}")
-    return alpha >= 0.5, pixels[:, :, :3] * alpha[:, :, None]
+    mask = alpha >= 0.5
+    require(mask.any(), f"empty frame: {path}")
+    require(not mask.all(), f"frame has no background: {path}")
+    return mask, pixels[:, :, :3] * alpha[:, :, None]
 
 
 def score(reference, actual):
@@ -210,7 +227,7 @@ def evaluate(root, report):
     for model in report["models"]:
         folder = root / model["asset"]
         model["camera"] = camera = json.loads((folder / "camera.json").read_bytes())
-        require(len(camera["directions"]) == 3, "missing camera")
+        check_camera(camera)
         refs = []
         for method in ORDER:
             row = model["rows"][method]

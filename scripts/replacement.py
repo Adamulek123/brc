@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -57,6 +58,19 @@ def checked_hosts(snapshot):
     return rows
 
 
+def check_runs():
+    # Single-file optimize writes evidence here even with an explicit --out.
+    path = Path("runs")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    require(stat.S_ISDIR(info.st_mode)
+            and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and path.resolve(strict=True) == Path.cwd().resolve(strict=True) / "runs",
+            "Expected a local runs directory without links or junctions")
+
+
 def review(args):
     out = args.out
     require(re.fullmatch(r"[a-zA-Z0-9_-]+", out.name) and out.parent == Path(".")
@@ -64,6 +78,7 @@ def review(args):
     require(args.input.is_dir() and args.input.resolve() != Path.cwd(), "Choose a project input folder")
     snapshot = read(args.snapshot, 2 << 20)
     hosts = checked_hosts(snapshot)
+    check_runs()
     out.mkdir()
     handoff = out / "studio.json"
     save(handoff, snapshot["handoff"], 2 << 20)
@@ -109,6 +124,7 @@ def review(args):
             cmd = ("optimize", src, *flags, "--format", "glb", "--preserve-structure",
                    "--multi-angle", "--out", folder / "GLB")
             plan = cli(f"{sku}/plan", *cmd, "--plan")
+            check_runs()
             build = cli(f"{sku}/build", *cmd)
             fit = build["selected"]
             require(build["limits"] == plan["limits"] and build["policy"] == plan["policy"]

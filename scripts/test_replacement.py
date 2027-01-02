@@ -3,9 +3,11 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 from lifecycle_door import source
 from test_glb_structure import chunks, encode_glb, read
@@ -94,12 +96,12 @@ def test(args):
         subprocess.run([args.lune, "run", "studio/Sync/tests/sync.luau", package, work],
                        cwd=root, check=True, timeout=120)
 
-    def prepare(out, snapshot="snapshot.json", rejected=None):
+    def prepare(out, snapshot="snapshot.json", rejected=None, project=work):
         cmd = [sys.executable, "-B", root / "scripts/replacement.py", snapshot, "--out", out, "--brc", exe]
-        run = subprocess.run(cmd, cwd=work, capture_output=True, timeout=180, text=True)
+        run = subprocess.run(cmd, cwd=project, capture_output=True, timeout=180, text=True)
         if rejected:
             assert run.returncode != 0 and rejected in run.stderr, run.stderr
-            assert not (work / out / "replacement.json").exists()
+            assert not (project / out / "replacement.json").exists()
             (work / f"{out}.log").write_text(run.stderr, encoding="utf-8")
         else:
             assert run.returncode == 0, run.stderr
@@ -131,6 +133,25 @@ def test(args):
 
     budget = dict(triangles=600, texture_bytes=1310720, packet_bytes=3200000, parts=24)
     save(work / "brc.json", dict(version=1, profiles=dict(standard=budget)))
+    with tempfile.TemporaryDirectory(dir=work) as temp:
+        project, outside = Path(temp) / "project", Path(temp) / "outside"
+        shutil.copytree(work / "Props", project / "Props")
+        for name in ("snapshot.json", "brc.json"):
+            shutil.copyfile(work / name, project / name)
+        outside.mkdir()
+        runs = project / "runs"
+        runs.write_bytes(b"keep")
+        prepare("WrongType", rejected="local runs directory", project=project)
+        assert runs.read_bytes() == b"keep"
+        runs.unlink()
+        if sys.platform == "win32":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(runs))
+        else:
+            runs.symlink_to(outside, target_is_directory=True)
+        prepare("Redirected", rejected="local runs directory", project=project)
+        assert not list(outside.iterdir())
+        assert not (project / "Redirected").exists()
     prop.write_bytes(source(1))
     prepare("Changed", rejected="Source changed")
     prop.write_bytes(original)

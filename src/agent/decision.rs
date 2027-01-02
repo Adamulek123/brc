@@ -64,13 +64,40 @@ pub(crate) fn summarize(report: &mut Value) {
             } else {
                 "module"
             };
-            let mut request = json!({"op":"verify","input":selected[field]});
-            if let Some(hash) = selected[format!("{field}_sha256")].as_str() {
-                request["sha256"] = json!(hash);
+            if let Some(hash) = selected[format!("{field}_sha256")].as_str()
+                && hash.len() == 64
+                && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                json!({"action":"verify_selection",
+                    "request":{"op":"verify","input":selected[field],"sha256":hash}})
+            } else {
+                decision["status"] = json!("blocked");
+                decision["blockers"] = json!(["selection_digest"]);
+                json!({"action":"withhold","reason":"missing_or_invalid_selection_digest"})
             }
-            json!({"action":"verify_selection","request":request})
         }
         _ => json!({"action":"score_before_delivery"}),
     };
     report["decision"] = decision;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_or_invalid_pin_never_suggests_unpinned_verification() {
+        for selected in [
+            json!({"module":"Scene.rbxmx"}),
+            json!({"glb":"Scene.glb","glb_sha256":"z".repeat(64)}),
+        ] {
+            let mut report = json!({"fit":true,"gate_passed":true,
+                "resource_passed":true,"selected":selected});
+            summarize(&mut report);
+            let decision = &report["decision"];
+            assert_eq!(decision["status"], "blocked");
+            assert_eq!(decision["next"]["action"], "withhold");
+            assert!(decision["next"].get("request").is_none());
+        }
+    }
 }

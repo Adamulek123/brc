@@ -94,6 +94,7 @@ impl Candidate {
                     data.as_bytes(),
                 )?;
                 row["module"] = json!(dir.join("Scene.rbxmx"));
+                row["module_sha256"] = json!(digest_file(&dir.join("Scene.rbxmx"))?);
                 manifest["game_module"] = row["module"].clone();
             }
             Output::Glb(scene) => {

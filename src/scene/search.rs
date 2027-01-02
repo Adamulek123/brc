@@ -590,6 +590,9 @@ pub(crate) fn fit_profiles(
         }
         if !scratch.delivery.glb() {
             row["module"] = result["game_module"].take();
+            if let Some(path) = row["module"].as_str() {
+                row["module_sha256"] = json!(digest_file(Path::new(path))?);
+            }
         }
         row["evidence"] = result["evidence"].take();
         row["source_triangles"] = result["source_triangles"].take();

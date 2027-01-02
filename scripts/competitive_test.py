@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 from competitive import LIMITS, PINS, ROOT, measure, read_glb, resize, view_bytes
-from competitive_report import ORDER, matches_manifest, read_image, score, summarize
+from competitive_report import ORDER, check_camera, matches_manifest, read_image, score, summarize
 from test_source import encode_glb
 
 
@@ -76,6 +76,24 @@ class ComparisonTests(unittest.TestCase):
         Image.new("RGBA", (256, 256)).save(blank)
         with self.assertRaisesRegex(ValueError, "empty frame"):
             read_image(blank)
+        Image.new("RGBA", (256, 256), (0, 0, 0, 255)).save(blank)
+        with self.assertRaisesRegex(ValueError, "no background"):
+            read_image(blank)
+
+    def test_frozen_cameras(self):
+        directions = [[1, -2, 1], [-2, 1, 1], [1, 2, -1]]
+        camera = dict(directions=directions, center=[-1.0, 0, 1], diameter=2.5)
+        check_camera(camera)
+        for bad in ([directions[0]] * 3, directions[::-1], directions[:2],
+                    [[True, -2, 1], *directions[1:]]):
+            with self.assertRaisesRegex(ValueError, "directions"):
+                check_camera(dict(camera, directions=bad))
+        for center in (None, [0, 1], [0, 0, float("nan")], [0, 1, False]):
+            with self.assertRaisesRegex(ValueError, "framing"):
+                check_camera(dict(camera, center=center))
+        for diameter in (None, 0, -1, float("inf"), float("nan"), True):
+            with self.assertRaisesRegex(ValueError, "framing"):
+                check_camera(dict(camera, diameter=diameter))
 
     def test_refusal_counts_as_attempt(self):
         rows = {k: dict(status="refused", ms=10, passed=False) for k in ORDER}
