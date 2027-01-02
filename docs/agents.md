@@ -4,6 +4,15 @@ Give the agent the executable path, asset project and delivery requirements. Kee
 
 ## First conversion
 
+On a source build with `start_here` in `brc --capabilities --json`, begin with one operation. Use `optimize` for one model or a folder with project budgets. Choose `fit` for explicit numerical caps. To require a script-free GLB, include `format: "glb"`. For project defaults send these requests separately to the JSON worker, checking the plan before building.
+
+```jsonl
+{"op":"optimize","input":"Props","format":"glb","plan":true,"out":"Import1"}
+{"op":"optimize","input":"Props","format":"glb","out":"Import1"}
+```
+
+Choose a fresh output directory outside the inputs. The project budget also covers the combined folder unless you supply shared limits. Read [the decision](#read-a-build-decision) and keep the original reply. The published 0.3.0 kits have a smaller MCP-only decision, so check capabilities before using the fields below.
+
 Follow the [quick start](quickstart.md) for a mobile build. Report the verified file, actual costs against limits, warnings and views checked. For modules, use `brc preview PATH --json` to create a [local Studio place](runtime.md) when requested.
 
 `optimize` defaults to `auto` across CLI, JSON, workers and MCP, including targets and profiles. Check `result.optimize.format.default` in capabilities. For each [static Studio import](fit-glb.md#export-a-static-glb), verify `selected.glb` with `selected.glb_sha256` and report `selected.glb_bytes` separately from the packet budget. On fallback report `result.format_reason` and verify `selected.module`.
@@ -134,6 +143,13 @@ BRC writes local files. Studio’s 3D Importer can create cloud mesh and image a
 Use one release binary per checkout. A worker runs locally with the caller's filesystem permissions. Only send it trusted local input. Start a new worker after updating the binary.
 
 ### Read a build decision
+
+On builds with `start_here`, CLI, JSON Lines, embedded and MCP responses share `result.decision`. For a fit batch inspect each row's `result.decision`. On an invalid request with no result, read the original error. A partial project with an execution failure may have both a result and exit 2. Withhold the entire delivery.
+
+- `scope` identifies the operation being judged. A passing `build` evaluates requested limits and scoring. A passing `verify` checks a file and any supplied digest. A passing `handoff` checks the manifest under the supplied rules. Inspect individual verdicts including exclusions and duplicates.
+- `checks` distinguishes false from null (unmeasured). `delivery_files` applies to the copies verified during export. Studio import and device performance stay null. An artifact can change after a check.
+- `next.action` describes the next local step. For `verify_selection` and `check_handoff`, inspect `next.request` and send it unchanged to the same worker. For MCP call the corresponding `brc_verify` or `brc_handoff` with the remaining fields after removing `op`. Keep the working directory and input files fixed. Preserve the build's visual advisories after verification.
+- For `withhold`, keep the limits and scoring mode. Read `next.reason` when available. It gives one measured example or execution diagnostic. Inspect the other candidates, per-asset evidence and group limits separately. A `review_option` points to a probe, never an approved delivery. A draft requires a scored build before delivery.
 
 For `brc_optimize`, `brc_fit`, `brc_fit_blend` and `brc_pack`, read `result.decision` in the MCP response. For `brc_fit_batch`, read each job's `result.decision` inside `result.fits`. Invalid requests keep their exit-2 error. Read the error before looking for a result.
 

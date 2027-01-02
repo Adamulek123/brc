@@ -1717,7 +1717,8 @@ fn run_request(args: Args, blender: Option<&mut scene::Blender>) -> Result<serde
 
 fn envelope(result: Result<serde_json::Value>) -> serde_json::Value {
     match result {
-        Ok(report) => {
+        Ok(mut report) => {
+            agent::summarize(&mut report);
             let mut reply = serde_json::json!({"exit":quality_exit(&report)});
             reply["result"] = report;
             reply
@@ -1792,6 +1793,11 @@ fn execute(
     }
     match args.command.take() {
         Some(Command::Tool(tool)) => {
+            if matches!(&tool, ops::Tool::Optimize { input, out, plan: false, fast: false, .. }
+                if input.is_dir() && (!json || out.is_some()))
+            {
+                return tool.execute_folder(report);
+            }
             if matches!(&tool, ops::Tool::Optimize { input, plan: false, .. } if !input.is_dir()) {
                 return report.optimize(|| tool.execute());
             }
@@ -1876,7 +1882,8 @@ pub fn cli() -> ExitCode {
         (reply["exit"].as_u64().unwrap() as u8, reply)
     } else {
         match result {
-            Ok(report) => {
+            Ok(mut report) => {
+                agent::summarize(&mut report);
                 if let Some(message) = diagnosis::message(&report) {
                     // A broken diagnostic sink must not discard the stdout report.
                     let _ = writeln!(io::stderr().lock(), "{message}");
@@ -1896,6 +1903,9 @@ pub fn cli() -> ExitCode {
         {
             report.discard();
             return ExitCode::from(2);
+        }
+        if !json && let Some(message) = value["folder_review"]["message"].as_str() {
+            let _ = writeln!(io::stderr().lock(), "{message}");
         }
     }
     ExitCode::from(code)

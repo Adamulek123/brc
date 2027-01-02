@@ -55,6 +55,8 @@ jobs:
           python scripts/test_local_preview.py target/debug/brc
           python scripts/test_glb_structure.py target/debug/brc
           python scripts/test_mcp.py target/debug/brc
+          python scripts/test_decision.py target/debug/brc
+          python scripts/test_folder_review.py target/debug/brc
           python scripts/test_handoff.py target/debug/brc
           python -B scripts/material_fidelity/test_compiler.py target/debug/brc
           ./target/debug/brc --brief --scores-only --against baselines/preview.json --name ci --json

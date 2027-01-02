@@ -5,6 +5,8 @@ description: Use BRC for 3D asset optimization for Roblox. Fit a trusted static 
 
 # Optimize a Roblox asset
 
+Start with `brc optimize` or `brc_optimize` for project budgets. Use fit for explicit caps. If capabilities include `start_here`, check `result.decision.scope`, `checks` and `next` after each operation. Follow a local verification request in the same project. Withhold blocked results and keep the requested limits and scoring. A file check cannot clear visual warnings or establish Studio or device performance.
+
 Work in a trusted, writable asset directory. Use the installed `brc` binary or its absolute path. Keep inputs and dependencies stable. Check `brc doctor --json` for the installed version and native GLB support. For v0.3.0-alpha, expect `result.version` to be `0.3.0` and `result.native_glb` to be `true`. Check `brc --capabilities --json` for `result.operations`, `result.fit.schema`, `result.optimize.single_file_cli` and supported formats and targets. For GLB, run `brc inspect prop.glb --json` and review issues even on exit 0.
 
 GLBs use the native importer. A trusted .blend needs the bundled bridge and Blender 4.5 (`BLENDER` can specify its executable). Auto-execution is disabled, but linked files may be read outside the workspace. Fit evaluates one saved frame. For animation or cloth playback, use a frame-range export and test motion separately.

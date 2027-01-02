@@ -36,7 +36,7 @@ frame.BackgroundColor3 = Color3.fromRGB(26, 30, 36)
 local note = control("TextLabel", frame, 10, 4, -20, 52, "Existing templates only · Studio import may upload meshes and textures even with Upload to Roblox off.")
 note.BackgroundTransparency = 1
 note.TextSize = 15
-local load = control("TextButton", frame, 10, 60, -20, 34, "1   Open sync.json")
+local load = control("TextButton", frame, 10, 60, -20, 34, "1   Open sync.json or replacement.json")
 local bind = control("TextBox", frame, 10, 102, -20, 34, "")
 bind.ClearTextOnFocus = false
 bind.PlaceholderText = "Optional asset ID for new placements"
@@ -131,7 +131,7 @@ end
 action(load, function()
 	discard()
 	index = nil
-	show("Choose sync.json")
+	show("Choose sync.json or replacement.json")
 	local file = studio:PromptImportFileAsync({"json"})
 	if not file then show("No file loaded.") return end
 	assert(file.Size <= 1024 * 1024, "Index exceeds 1 MiB")
@@ -139,22 +139,35 @@ action(load, function()
 	local names = {}
 	for id in index.ids do table.insert(names, id) end
 	table.sort(names)
-	bind.Text = if #names == 1 then names[1] else ""
-	report("Loaded GLB IDs\nLeave the field blank for existing bindings. Enter one ID to bind new placements.", names)
+	bind.Text = if #names == 1 and not index.hosts then names[1] else ""
+	if index.hosts then
+		for i, id in names do
+			local source = index.sources[id]
+			names[i] = ("%s\nSource → GLB · %d → %d triangles\n%s"):format(id, source.triangles,
+				source.output_triangles, source.sha256)
+		end
+		report(("Select the %d audited hosts · Leave binding blank"):format(index.count), names)
+	else
+		report("Loaded GLB IDs\nLeave the field blank for existing bindings. Enter one ID to bind new placements.", names)
+	end
 end)
 
 action(preview, function()
 	discard()
-	assert(index, "Open sync.json first")
+	assert(index, "Open sync.json or replacement.json first")
 	local plan = Sync.preview(index, storage, workspace, selection:Get(), bind.Text)
 	local lines = {}
 	local header = ("%d changes · %d unchanged\nOnly BRCVisual is disposable. New bindings set BRCAsset.")
 		:format(plan.changes, #plan.rows - plan.changes)
+	if index.hosts then
+		header = ("Audited hosts · %d replacements · %d unchanged\nCheck BRCPlacement, pivot and template hashes.")
+			:format(plan.changes, #plan.rows - plan.changes)
+	end
 	for i, row in plan.rows do
 		local file = row.file
 		local size = (file.hi - file.lo) * row.scale
 		table.insert(lines, ("\n%d  %s  %s\n%s  ×%g  at %s\n%s → %s  ·  %d meshes  ·  %.3g × %.3g × %.3g studs")
-			:format(i, row.action, row.path, row.id, row.scale, tostring(row.pivot.Position),
+			:format(i, row.action, if row.key then row.key .. " · " .. row.path else row.path, row.id, row.scale, tostring(row.pivot.Position),
 				if row.from then row.from else "new", file.sha, file.count, size.X, size.Y, size.Z))
 	end
 	report(header, lines)

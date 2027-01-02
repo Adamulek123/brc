@@ -27,7 +27,7 @@ local function boundsValid(lo, hi)
 		and lo.X <= hi.X and lo.Y <= hi.Y and lo.Z <= hi.Z and (hi - lo).Magnitude > 0
 end
 
-function Sync.index(data)
+local function glbIndex(data)
 	assert(type(data) == "table" and data[1] == "brc-sync-1" and #data >= 2 and #data <= 513,
 		"Choose sync.json from prepare.py")
 	local ids, files = {}, {}
@@ -56,6 +56,32 @@ function Sync.index(data)
 		ids[id] = files[name]
 	end
 	return {ids = ids, files = files}
+end
+
+function Sync.index(data)
+	if type(data) ~= "table" or data.schema == nil then return glbIndex(data) end
+	assert(data.schema == "brc.replacement.v1", "Expected a prepared replacement.json")
+	local index = glbIndex(data.sync)
+	local hosts, sources = data.hosts, data.sources
+	assert(type(hosts) == "table" and #hosts >= 1 and #hosts <= 1000 and type(sources) == "table",
+		"Invalid replacement batch")
+	index.hosts, index.count, index.sources = {}, #hosts, sources
+	local covered = {}
+	for i = 1, #hosts do
+		local row = hosts[i]
+		local key = row.key
+		local source = sources[row.id]
+		assert(type(key) == "string" and #key <= 64 and key:match("^[%w_%-]+$") and not index.hosts[key]
+			and index.ids[row.id] and digest(row.from) and digest(row.content)
+			and source and source.content == row.content and source.sha256 == index.ids[row.id].sha
+			and finite(source.triangles) and finite(source.output_triangles)
+			and finite(row.scale) and type(row.pivot) == "table" and #row.pivot == 12,
+			"Invalid or duplicate replacement host")
+		for n = 1, 12 do assert(finite(row.pivot[n]), "Invalid audited pivot") end
+		index.hosts[key], covered[row.id] = row, true
+	end
+	for id in index.ids do assert(covered[id], "Unreviewed ID in Sync index") end
+	return index
 end
 
 local function rigid(cf)
@@ -246,9 +272,13 @@ local function previous(old, id, pivot, scale, watched, workspace)
 	return info
 end
 
-local function checkReferences(container, removed, watched)
+local function checkReferences(container, removed, watched, placements)
 	local replacing = next(removed) ~= nil
 	for _, node in container:GetDescendants() do
+		if placements then
+			local key = node:GetAttribute("BRCPlacement")
+			assert(not placements[key] or placements[key] == node, "Duplicate BRCPlacement in Workspace")
+		end
 		-- An externally parented joint need not be active or fully connected.
 		-- Check both endpoints even for ADD and KEEP batches.
 		if node:IsA("JointInstance") or node:IsA("WeldConstraint") or node:IsA("NoCollisionConstraint") then
@@ -272,8 +302,23 @@ local function checkReferences(container, removed, watched)
 	end
 end
 
+local function checkHost(index, row, placements)
+	local key = row.target:GetAttribute("BRCPlacement")
+	local host = index.hosts[key]
+	assert(host and not placements[key] and host.id == row.current and row.from
+		and (row.from == host.from or row.from == row.file.sha), "Selection or visual differs from audit")
+	assert(math.abs(row.scale - host.scale) <= 1e-6, "Scale differs from audit")
+	local components = {row.pivot:GetComponents()}
+	for i = 1, 12 do
+		assert(math.abs(components[i] - host.pivot[i]) <= 1e-5, "Pivot differs from audit")
+	end
+	placements[key], row.key = row.target, key
+	return host.from ~= row.file.sha
+end
+
 function Sync.preview(index, storage, workspace, selection, bind)
 	assert(#selection > 0 and #selection <= 1000, "Select 1–1000 placements")
+	assert(not index.hosts or (#selection == index.count and bind == ""), "Select exactly the audited hosts. Leave binding blank.")
 	local plan = {rows = {}, changes = 0, watched = {}, selected = {}, index = index, bind = bind}
 	local models = templates(index, storage, plan.watched)
 	local removed, cost, existing = {}, 0, 0
@@ -316,7 +361,16 @@ function Sync.preview(index, storage, workspace, selection, bind)
 			action = action, pivot = pivot, scale = scale, before = before,
 		})
 	end
-	checkReferences(workspace, removed, plan.watched)
+	local placements
+	if index.hosts then
+		placements = {}
+		local expected = 0
+		for _, row in plan.rows do
+			if checkHost(index, row, placements) then expected += 1 end
+		end
+		assert(plan.changes == 0 or plan.changes == expected, "Partial replacement. Audit again.")
+	end
+	checkReferences(workspace, removed, plan.watched, placements)
 	checkReferences(storage, removed, plan.watched)
 	return plan
 end
@@ -360,7 +414,7 @@ function Sync.apply(plan, storage, workspace, selection, history)
 	for key in now.watched do assert(plan.watched[key], stale) end
 	local changes = {}
 	for i, row in now.rows do
-		for _, key in {"target", "path", "anchor", "current", "id", "template", "old", "from", "action", "pivot", "scale"} do
+		for _, key in {"target", "path", "anchor", "current", "id", "key", "template", "old", "from", "action", "pivot", "scale"} do
 			assert(row[key] == plan.rows[i][key], stale)
 		end
 		if row.action ~= "KEEP" then
@@ -380,6 +434,7 @@ function Sync.apply(plan, storage, workspace, selection, history)
 			assert(old == row.old and anchor == row.anchor and scale == row.scale and pivot == row.pivot,
 				"Placement changed during apply")
 			assert(row.target:GetAttribute("BRCAsset") == row.current, stale)
+			if row.key then assert(row.target:GetAttribute("BRCPlacement") == row.key, stale) end
 			if old then
 				local nodes = {}
 				local live = previous(old, row.id, pivot, scale, nodes, workspace)
@@ -404,6 +459,15 @@ function Sync.apply(plan, storage, workspace, selection, history)
 		end
 		checkReferences(workspace, removed, now.watched)
 		checkReferences(storage, removed, now.watched)
+		if plan.index.hosts then
+			local after = Sync.preview(plan.index, storage, workspace, selection, "")
+			assert(after.changes == 0, stale)
+			for i, live in after.rows do
+				local row = now.rows[i]
+				assert(live.key == row.key and live.anchor == row.anchor and live.old == (row.copy or row.old)
+					and live.pivot == row.pivot and live.scale == row.scale, stale)
+			end
+		end
 		history:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end)
 	if not ok then

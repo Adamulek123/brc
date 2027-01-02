@@ -31,12 +31,12 @@ pub(crate) fn outputs(root: &Path) -> Result<()> {
 const TOOLS: &[(&str, &str, bool)] = &[
     (
         "fit",
-        "Fit a trusted GLB into a mobile Roblox module or static GLB. Use plan=true before building. Report decision.visual_risks separately from the gate.",
+        "Use for explicit numerical caps on one GLB. For default or project budgets start with brc_optimize. Plan first. Disclose decision.visual_risks.",
         false,
     ),
     (
         "optimize",
-        "Optimize a prop or folder under shared limits. Auto prefers GLB per model and reports format_reason on module fallback. Use plan=true to check inputs, out for verified delivery. Read decision.status and per-asset advisories.",
+        "Start here to prepare a trusted GLB, saved Blender frame or folder for Roblox. Check project budgets with plan=true, then build with a fresh out directory for verified copies. Prefer GLB, or require format=glb to forbid runtime modules. Follow decision.next and disclose advisories. Local only.",
         false,
     ),
     (
@@ -439,26 +439,6 @@ pub(crate) fn build_decision(report: &Value) -> Value {
     decision
 }
 
-fn summarize_build(op: &str, reply: &mut Value) {
-    // Invalid requests keep the original exit-2 error without a fabricated result.
-    let Some(report) = reply.get_mut("result") else {
-        return;
-    };
-    match op {
-        "fit" | "fit_blend" | "optimize" | "pack" => {
-            report["decision"] = build_decision(report);
-        }
-        "fit_batch" => {
-            if let Some(rows) = report["fits"].as_array_mut() {
-                for row in rows {
-                    summarize_build("fit", row);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Reply {
@@ -509,6 +489,7 @@ fn handle(root: &Path, state: &mut State, mut msg: Value) -> Option<Reply> {
             };
             *state = State::Pending;
             json!({"protocolVersion":if VERSIONS.contains(&version){version}else{VERSIONS[0]},
+                "instructions":"Prepare static 3D assets for Roblox locally. Start with brc_optimize for a GLB, folder or saved Blender frame. For explicit triangle, texture, part and packet limits use brc_fit on a GLB. Check the plan first, preserve caps and scoring, and follow decision.next. Never deliver a blocked build or infer Studio or device results.",
                 "capabilities":{"tools":{}},"serverInfo":{"name":"brc","version":env!("CARGO_PKG_VERSION")}})
         }
         _ if !matches!(state, State::Ready) => {
@@ -547,8 +528,7 @@ fn handle(root: &Path, state: &mut State, mut msg: Value) -> Option<Reply> {
             let Some(args) = args.as_object() else {
                 return Some(error(&id, -32602, "Expected named arguments"));
             };
-            let mut reply = envelope(call(root, op, args));
-            summarize_build(op, &mut reply);
+            let reply = envelope(call(root, op, args));
             json!({"isError":reply["exit"]!=0,"structuredContent":reply,
                 "content":[{"type":"text","text":reply.to_string()}]})
         }

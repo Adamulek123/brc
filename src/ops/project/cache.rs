@@ -147,9 +147,6 @@ impl Cache {
         row["cache"] = json!("miss");
         let mut fit = build()?;
         if !fit["selected"].is_null() {
-            if let Some(path) = fit["selected"]["module"].as_str() {
-                fit["selected"]["module_sha256"] = json!(scene::digest_file(Path::new(path))?);
-            }
             let evidence = verify(&fit, row, budget)?;
             let entry = Entry { key, fit, evidence };
             let bytes = serde_json::to_vec(&entry)?;

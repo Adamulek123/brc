@@ -1,6 +1,7 @@
 //! Independent assets for a directory, with a shared deployment budget.
 pub(super) mod cache;
 mod groups;
+pub(super) mod review;
 
 use super::{Budget, Job, parse, read};
 use crate::{
@@ -29,6 +30,8 @@ pub(super) fn capabilities() -> Value {
         "glb requires static export for every model. auto prefers GLB per model and reports fit.format_reason for module fallbacks. Blender scenes require manual review."
     );
     json!({"models":["glb"],"manual_review":["blend"],"recursive":true,
+        "cli":{"default_delivery":"plain scored optimize DIR chooses the first unused Import1, Import2, ...",
+            "folder_review":"folder_review.html for plain scored CLI or positional --json with --out"},
         "format":format,
         "groups":{"policy":"brc.json groups keyed by exact child name","max_groups":groups::MAX_GROUPS,
             "max_models_per_group":MAX_MODELS,"conflicts":["fast","combined"],
@@ -310,7 +313,13 @@ fn allocate(
         .collect()
 }
 
-pub(super) fn run(job: &Job, limits: Budget, mut policy: Value, groups: &Groups) -> Result<Value> {
+pub(super) fn run(
+    job: &Job,
+    limits: Budget,
+    mut policy: Value,
+    groups: &Groups,
+    review: Option<&mut review::Gallery>,
+) -> Result<Value> {
     let start = Instant::now();
     ensure!(job.reference.is_none(), "reference requires a single model");
     ensure!(
@@ -319,7 +328,7 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value, groups: &Groups)
     );
     mcp::outputs(&std::env::current_dir()?.canonicalize()?)?;
     if job.groups {
-        return groups::run(job, limits, policy, groups);
+        return groups::run(job, limits, policy, groups, review);
     }
     let models = discover(&job.input)?;
     let mut priorities: BTreeMap<String, u64> = BTreeMap::new();
@@ -346,7 +355,15 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value, groups: &Groups)
         serde_json::from_value(serde_json::to_value(limits)?)?
     };
     let mut disk = cache::Cache::open(job, &policy, limits)?;
-    let mut report = fit_folder(job, limits, &models, combined, &priorities, &mut disk)?;
+    let mut report = fit_folder(
+        job,
+        limits,
+        &models,
+        combined,
+        &priorities,
+        &mut disk,
+        review,
+    )?;
     report["policy"] = policy;
     if let Some(disk) = disk {
         report["cache"] = disk.summary();
@@ -362,6 +379,7 @@ fn fit_folder(
     combined: Costs,
     priorities: &BTreeMap<String, u64>,
     disk: &mut Option<cache::Cache>,
+    mut review: Option<&mut review::Gallery>,
 ) -> Result<Value> {
     let weights: Vec<_> = models
         .keys()
@@ -412,7 +430,10 @@ fn fit_folder(
                         if !job.groups || !job.plan {
                             calls += 1;
                         }
-                        job.fit(path, budget)
+                        match review.as_deref_mut() {
+                            Some(gallery) => gallery.capture(|| job.fit(path, budget)),
+                            None => job.fit(path, budget),
+                        }
                     };
                     row["fit"] = match disk {
                         Some(disk) => disk.fit(&key, budget, &mut row, build)?,

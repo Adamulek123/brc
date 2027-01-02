@@ -360,10 +360,11 @@ fn build(
             let stage = dir.join("pack-stage");
             fs::create_dir(&stage)?;
             studio::game_module(&stage, PLAYER, &digest, &packet)?;
+            let module_sha256 = scene::digest_file(&stage.join("Scene.rbxmx"))?;
             fs::rename(stage.join("Scene.rbxmx"), dir.join("Scene.rbxmx"))?;
             fs::remove_dir(&stage)?;
             report["selected"] = json!({"module":dir.join("Scene.rbxmx"),"actual":actual,
-                "statistics":stats,"studio_key":format!("model/1-{digest}")});
+                "module_sha256":module_sha256,"statistics":stats,"studio_key":format!("model/1-{digest}")});
             break;
         }
         report["resource_passed"] = json!(false);

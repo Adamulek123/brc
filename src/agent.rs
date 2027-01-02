@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod decision;
+pub(super) use decision::summarize;
+
 // Keep inline batches as JSON until the ordinary batch parser runs. This
 // preserves duplicate-key rejection and avoids a recursive Args tree or DOM.
 #[derive(Clone)]
@@ -236,6 +239,15 @@ pub(super) fn capabilities(worker: bool) -> Value {
     caps["pack_preview_cli"] = json!("brc pack SPEC [--plan] [--against PREVIOUS_SPEC] --json");
 
     caps["optimize"] = crate::ops::optimize_capabilities();
+    caps["start_here"] = json!({
+        "operation":"optimize","mcp":"brc_optimize",
+        "plan":{"op":"optimize","input":"prop.glb","plan":true},
+        "build":{"op":"optimize","input":"prop.glb","out":"Import1"},
+        "input":"Trusted static GLB, saved Blender frame or GLB folder. Use a fresh out directory.",
+        "budget":"Project standard or built-in mobile. Use fit for explicit caps.",
+        "decision":"Read result.decision.next. For fits read each row's result.decision.",
+        "scope":"Local files only. No Studio import, device test or release approval."
+    });
     if !worker {
         caps["optimize"]["directory"]
             .as_object_mut()

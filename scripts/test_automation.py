@@ -569,8 +569,13 @@ def exercise(exe, root):
         packet_digest = sha(root / large["evidence"] / "model/1.json")
         assert large_check["packet_sha256"] == packet_digest
         wrong_pin = ask(1, op="verify", input=module, sha256=packet_digest)
+        assert large_check["decision"]["status"] == "passed"
         assert wrong_pin == dict(
-            large_check, expected_sha256=packet_digest, gate_passed=False
+            large_check, expected_sha256=packet_digest, gate_passed=False,
+            decision=dict(
+                large_check["decision"], status="blocked", next={"action": "withhold"},
+                checks=dict(large_check["decision"]["checks"], files=False),
+            ),
         )
         raw = (root / module).read_bytes()
         chunk = b'<string name="Name">1</string>'

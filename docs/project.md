@@ -86,13 +86,31 @@ On an unchanged restart, `--once`, `--plan` and continuous Watch return `status:
 
 ## Deliver a folder for Studio
 
-Run these commands from the same project directory. Use a fresh destination each time.
+From the project directory, with your trusted static GLBs in a child folder called `assets`, run one command.
+
+```sh
+brc optimize assets
+```
+
+The plain scored CLI picks the first unused name from `Import1` through `Import10000` in the current directory. It honors the local `brc.json` or uses the built-in mobile limits. Every asset and the shared totals must pass. BRC then copies the final selections, checks their SHA-256 digests and verifies the delivered files. It prints a short summary on stderr after the detailed JSON on stdout. Use the printed destination and manifest paths. An existing file or folder is never replaced.
+
+Open the printed `runs/.../folder-report.html` locally. Select a category, then a source path to see its comparison, triangle and file size changes, limits, and output path or reason for refusal.
+
+- **Ready for import** lists verified GLBs without review flags. Confirm appearance in Studio and obtain permission before importing.
+- **Review** lists verified modules and GLBs with advisories or material blockers. Inspect those details and follow the [module workflow](runtime.md) for `.rbxmx` files.
+- **Blocked** means no delivery. Even a passing fit is withheld if another source or a shared limit blocks the folder. Inspect the reported failure, correct the inputs and rerun. A policy or path error can stop the command before a report exists.
+
+These are CPU comparisons. Each fresh fit can show one matching control and candidate pair, including the failed angle when captured. A cached fit, a refusal before scoring or a missing capture may have no image. Encoded images are limited to 24 MiB per invocation. Rerun without the cache to capture fresh views. File sizes exclude external images. Cost totals charge every source path, even when outputs share a file.
+
+For automation, choose the destination explicitly. Run the following example in a fresh project or substitute a new directory name throughout.
 
 ```sh
 brc optimize assets --plan --json
 brc optimize assets --out Import1 --json
 brc handoff Import1/handoff.json --json
 ```
+
+The positional CLI with `--json --out DIR` also returns `result.folder_review` with `counts`, `verified` and the `html` path or a report error. This summary appears in the CLI reply after delivery processing. A missing HTML report does not change the fit verdict. With `--json` alone, a folder fit keeps its original behavior without delivery or HTML. JSON requests, workers and MCP still require explicit `out` for delivery and skip the CLI report.
 
 `--out` works on one file or a directory. It copies and verifies the final selections only after the entire build passes. A plan writes nothing, a rejected build keeps its evidence under `runs`, and fast drafts cannot be delivered. Choose a new relative folder outside the input tree with an existing parent.
 

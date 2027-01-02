@@ -128,6 +128,13 @@ local function apply(plan, list)
 	return Sync.apply(plan, storage, workspace, list or {tree}, history)
 end
 
+if process.args[2] then
+	model:Destroy()
+	tree:Destroy()
+	require("./replacement")(process.args[2], Sync, workspace, storage, history, new, scales, blocked)
+	return
+end
+
 blocked("Missing GLB", function() preview() end)
 local function first() return preview(nil, a, oak) end
 do
@@ -577,5 +584,15 @@ click("3", "Placements updated locally · 1")
 click("2", "0 changes")
 assert(not buttons["3"].Active and tree.BRCVisual:GetAttribute("BRCSyncDigest") == b)
 assert(gameplay.Parent == tree and gameplay.Part0 == tree and gameplay.Part1 == tree.Handle)
+tree:SetAttribute("BRCPlacement", "north")
+manifest = serde.encode("json", {
+	schema = "brc.replacement.v1", sync = {version, row(oak, b)},
+	sources = {[oak] = {content = a, sha256 = b, triangles = 100, output_triangles = 50}},
+	hosts = {{id = oak, key = "north", content = a, from = a, pivot = {tree:GetPivot():GetComponents()},
+		scale = tree:GetAttribute("BRCScale")}},
+})
+click("1", "Select the 1 audited hosts")
+click("2", "0 replacements · 1 unchanged")
+assert(output.Text:find("north") and not buttons["3"].Active)
 plugin.Unloading:fire()
 print("Offline plugin fixture passed: file, paging, invalidation, Edit guard, apply, repeat")

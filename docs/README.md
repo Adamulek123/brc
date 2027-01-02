@@ -11,6 +11,8 @@ Run `brc optimize prop.glb --json` from your asset project. Verify `result.selec
 | Preview without uploading | [Offline image or local play preview](local-preview.md) |
 | Install optional plugins from the kit | [BRC Audit, BRC Sync and BRC Pivots](distribution.md#install-a-prebuilt-plugin) |
 | Automate a build | [Agent workflow and JSON](agents.md) · [MCP](agents.md#mcp-and-studio) |
+| Process a folder in one command | [Verified copies and visual review](project.md#deliver-a-folder-for-studio) |
+| Decide what an agent can deliver | [Build, verification and handoff decisions](agents.md#read-a-build-decision) |
 | Find shared meshes and textures | [Studio asset audit](studio-audit.md) |
 | Control geometry and textures | [Project budgets](project.md) · [Single asset](fit-glb.md) · [Scene packs](pack.md) |
 | Deliver folders with separate budgets | [Grouped builds and reports](project.md#deliver-several-budgeted-groups-together) · [Reuse verified fits](project.md#rebuild-changed-props) |
@@ -39,6 +41,9 @@ To find missing wires, blurred labels or color changes that whole-view averages 
 | Did a sampled frame regress? | [Preview suite and Windows timings](preview-benchmarks.md) · [Studio capture](studio.md) |
 | How well do glass, alpha and emission survive? | [Offline material benchmark and measured limitations](../scripts/material_fidelity/README.md) |
 | Which budget caused a refusal? | [Four textured models](mobile-benchmark.md) · [200 models at three budgets](mobile-matrix.md) |
+| How do native GLBs compare with Blender and gltfpack? | [30-prop comparison, costs and failed views](competitive.md) |
+| Does an agent discover BRC on its own? | [Matched local sessions](../evals/fleet/README.md#unprompted-tool-discovery) |
+| How do I preview a source revision on specific hosts? | [Selection-bound replacement review](studio-audit.md#preview-optimized-replacements-on-the-audited-hosts) |
 | Did a dense model lose detail? | [24-scene benchmark](production.md) · [Results and misses](production-results.md) · [Visual comparisons](gallery/README.md) |
 | Which props failed the mobile checks? | [30-model lighting and close-up screen](release-readiness.md#mobile-visual-reliability-on-windows) · [Separate 30-prop first-use set](production-props.md) |
 | What ran on a client? | [Desktop Studio results](production-results.md#studio-client-checks-on-the-previous-build) · [Phone probe](phone-probe.md) |

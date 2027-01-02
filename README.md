@@ -19,6 +19,8 @@ brc doctor --json
 brc optimize "prop.glb" --json
 ```
 
+**Building from source?** Run [`brc optimize Props`](docs/project.md#deliver-a-folder-for-studio) on a folder of trusted GLBs. It chooses a fresh delivery directory, verifies the copies and prints the path to a local comparison report. A failed asset or shared budget withholds the entire folder. For the published 0.3.0 kit specify `--out Import1 --json` and check the handoff separately. Agents can check [`start_here`](docs/agents.md#first-conversion) in capabilities for the new decision fields.
+
 On exit 0, use the path in **this reply's** `result.selected`. The [quick start](docs/quickstart.md) verifies it directly from the JSON. On exit 1, check failed candidates. On exit 2, read the diagnostic.
 
 | What you need | What to use |
@@ -44,6 +46,8 @@ Check that `brc doctor --json` reports `0.3.0`. If you’re upgrading, review th
 For repeated props, start with optimized native meshes and Automatic render fidelity. The [quality menu](docs/fit-glb.md#switch-prop-quality-during-play) was tested with [local textured meshes](docs/release-readiness.md#local-quality-tier-checks). Native import of quality tiers remains experimental and unverified. The [desktop measurements](docs/studio-residency.md#december-30-studio-results) do not establish phone performance or an adaptive memory or FPS gain.
 
 ## Four models, four workflows
+
+For native GLB output, see the [independent 30-prop comparison](docs/competitive.md). Blender Decimate and gltfpack each passed the common resource and visual checks on 28 props. BRC passed 25, rejected four materials and withheld one visual fit. These measurements cover desktop preparation and Blender reimport.
 
 [![Build time, peak process memory and total output triangles for BRC, BRC fast mode, gltfpack then BRC, and Blender Decimate then BRC.](docs/showcase/workflows.svg)](docs/showcase/mobile.md#timing)
 
