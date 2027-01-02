@@ -168,6 +168,8 @@ pub(super) enum Tool {
         #[arg(long)]
         preserve_structure: bool,
         /// Copy verified final selections and a handoff manifest to a new project folder.
+        /// Plain scored optimize DIR defaults to the first unused Import1, Import2, ...
+        /// Use --out with --json to include delivery and the folder report.
         #[arg(long, value_name = "DIR", conflicts_with = "fast")]
         #[serde(skip_serializing_if = "Option::is_none")]
         out: Option<PathBuf>,
@@ -249,6 +251,14 @@ pub(super) fn pack_spec(input: &Path) -> Result<Value> {
 }
 
 impl Tool {
+    pub(super) fn execute_folder(self, pending: &mut asset_report::Pending) -> Result<Value> {
+        let mut request = serde_json::to_value(self)?;
+        if request.get("out").is_none() {
+            request["out"] = json!(project::review::destination()?);
+        }
+        policy(&request, Some(pending))
+    }
+
     pub fn execute(self) -> Result<Value> {
         match self {
             // Only the CLI can safely re-run current_exe(). Embedded hosts and MCP stay read-only.
@@ -609,7 +619,7 @@ impl Job {
     }
 }
 
-fn policy(request: &Value) -> Result<Value> {
+fn policy(request: &Value, pending: Option<&mut asset_report::Pending>) -> Result<Value> {
     ensure!(
         !request.as_object().unwrap().values().any(Value::is_null),
         "omit unused options instead of passing null"
@@ -689,8 +699,17 @@ fn policy(request: &Value) -> Result<Value> {
             "fast conflicts with multi_angle"
         );
         let previous = job.against.as_deref().map(delivery::previous).transpose()?;
-        let mut result = project::run(&job, limits, policy, &groups)?;
+        let mut review = pending
+            .as_ref()
+            .map(|_| project::review::Gallery::default());
+        let mut result = project::run(&job, limits, policy, &groups, review.as_mut())?;
+        // Compact delivery replaces the fit rows. Retain only the measurements
+        // needed for review and wait for verification before claiming success.
+        let review = review.map(|gallery| gallery.prepare(&result));
         delivery::publish(&job, &mut result, previous)?;
+        if let (Some(review), Some(pending)) = (review, pending) {
+            review.finish(&mut result, pending);
+        }
         return Ok(result);
     }
     let mut result = job.fit(&job.input, limits)?;
@@ -722,7 +741,7 @@ pub(super) fn run(request: &Value) -> Result<Value> {
             );
             init()
         }
-        Some("optimize" | "estimate") => policy(request),
+        Some("optimize" | "estimate") => policy(request, None),
         _ => automation::run(request, None),
     }
 }

@@ -1,4 +1,4 @@
-//! Offline reports for positional single-file optimize builds. Pixels come
+//! Offline reports for positional optimize builds. Pixels come
 //! from scoring and never feed back into candidate selection.
 use anyhow::{Result, ensure};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
@@ -16,6 +16,18 @@ use std::{
 pub(crate) struct Pending(Option<PathBuf>);
 
 impl Pending {
+    pub(crate) fn folder(&mut self, page: &str) -> Result<PathBuf> {
+        crate::mcp::outputs(&std::env::current_dir()?.canonicalize()?)?;
+        let dir = crate::output_dir(None)?;
+        let path = dir.join("folder-report.html");
+        if let Err(e) = write_page(&path, page) {
+            let _ = std::fs::remove_dir(dir);
+            return Err(e);
+        }
+        self.0 = Some(path.clone());
+        Ok(path)
+    }
+
     pub(crate) fn optimize(&mut self, fit: impl FnOnce() -> Result<Value>) -> Result<Value> {
         let (result, captures) = observe(fit);
         // In particular, never create runs/ for a policy or input error.
@@ -67,7 +79,7 @@ struct Pair {
 }
 
 #[derive(Default)]
-struct Captures {
+pub(crate) struct Captures {
     trials: Vec<Trial>,
 }
 
@@ -75,8 +87,8 @@ thread_local! {
     static ACTIVE: RefCell<Option<Captures>> = const { RefCell::new(None) };
 }
 
-/// Only for a synchronous single-file fit. Keep worker, MCP and batch calls outside.
-fn observe<T>(fit: impl FnOnce() -> T) -> (T, Captures) {
+/// Observe one synchronous fit at a time. Keep worker, MCP and batch calls outside.
+pub(crate) fn observe<T>(fit: impl FnOnce() -> T) -> (T, Captures) {
     struct Reset(Option<Captures>);
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -188,6 +200,26 @@ fn subject(reply: &Value) -> (Option<usize>, &Value) {
 }
 
 impl Captures {
+    // One pair per folder fit. Never substitute a different view or candidate
+    // when the diagnosis names a failed angle that was not captured.
+    pub(crate) fn comparison(&self, row: &Value, direction: &Value) -> Result<Option<[String; 2]>> {
+        let Some(trial) = self.trials.iter().find(|t| row["evidence"] == t.evidence) else {
+            return Ok(None);
+        };
+        let Some(pair) = trial
+            .pairs
+            .iter()
+            .find(|p| json!(p.direction) == *direction)
+        else {
+            return Ok(None);
+        };
+        let angle = pair.direction.is_some();
+        Ok(Some([
+            png_data(&pair.before, angle)?,
+            png_data(&pair.after, angle)?,
+        ]))
+    }
+
     fn publish(&self, reply: &Value) -> Result<PathBuf> {
         let result = &reply["result"];
         let selected = &result["selected"];
@@ -310,14 +342,18 @@ impl Captures {
         output_bytes: Option<u64>,
     ) -> Result<()> {
         let page = self.html(reply, input_bytes, output_bytes)?;
-        let mut file = File::create_new(path)?;
-        if let Err(e) = file.write_all(page.as_bytes()).and_then(|_| file.flush()) {
-            drop(file);
-            let _ = std::fs::remove_file(path);
-            return Err(e.into());
-        }
-        Ok(())
+        write_page(path, &page)
     }
+}
+
+fn write_page(path: &Path, page: &str) -> Result<()> {
+    let mut file = File::create_new(path)?;
+    if let Err(e) = file.write_all(page.as_bytes()).and_then(|_| file.flush()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

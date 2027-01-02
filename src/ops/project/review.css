@@ -1,0 +1,47 @@
+* { box-sizing:border-box }
+body { margin:0; color:#203344; background:#edf2f6; font:16px/1.45 "Segoe UI",system-ui,sans-serif; font-variant-numeric:tabular-nums }
+main { margin:auto; max-width:1100px; padding:24px; overflow-wrap:anywhere }
+header,.bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
+header strong { background:#173857; color:white; padding:5px 10px; font-size:19px; letter-spacing:-.5px }
+header span:last-child { margin-left:auto; font-weight:650 }
+.bar { margin:20px 0 0; gap:0 }
+button { font:inherit; border:0; background:none; cursor:pointer; padding:12px 16px; color:inherit; text-align:left }
+button:hover:enabled { background:#dae6ee }
+button:focus-visible { outline:3px solid #347ac5; outline-offset:-3px }
+.bar button { border-bottom:3px solid transparent; font-weight:650 }
+button:disabled { color:#607281; cursor:default }
+button[aria-pressed=true] { border-color:currentColor; background:white }
+.blocked { color:#a12539 }
+.ready_for_import { color:#096248 }
+.review { color:#84510a }
+.work { display:grid; grid-template-columns: minmax(160px,24%) 1fr; background:white; align-items:start }
+nav { max-height:72vh; overflow:auto; position:sticky; top:0; background:#f6fafc }
+nav button { width:100%; display:block; border-bottom:1px solid #dee6ec }
+nav button[aria-current] { background:#d6e6f4; color:#113d64; font-weight:650 }
+section { padding:18px 26px; min-width:0 }
+h1 { margin:0; font-size:24px; line-height:1.2 }
+p { margin:.4em 0 }
+.file { color:#405c73 }
+.note { font-weight:550; font-size:15px }
+.pair,.tables { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:16px 0 }
+figure { margin:0; background:#182635; color:#e7f1f8; padding:12px; border-radius:4px; text-align:center }
+img { width:min(100%,256px); aspect-ratio:1; vertical-align:middle; object-fit:contain; background:#8295a7 }
+figcaption { margin-top:8px; font-size:14px }
+.caption { color:#516478; text-align:center; font-size:14px; padding:4px 0 }
+table { border-collapse:collapse; text-align:right; width:100%; font-size:14px }
+caption { text-align:left; font-size:16px; font-weight:650 }
+th,td { border-bottom:1px solid #dee6ec; padding:5px 4px }
+th { color:#536677; font-weight:500 }
+th:first-child,td:first-child { text-align:left }
+small,footer { display:block; color:#516478; font-size:14px; margin-top:6px }
+footer { margin-top:16px }
+@media(max-width:940px) { .tables { grid-template-columns:1fr } }
+@media(max-width:720px) {
+    main { padding:10px }
+    .work { grid-template-columns:100% }
+    nav { position:static; max-height:145px }
+    section { padding:16px 10px }
+    .bar button { padding:8px; font-size:14px }
+    figure { padding:6px }
+    table { table-layout:fixed; font-size:13px }
+}

@@ -112,7 +112,13 @@ fn gate(reports: &BTreeMap<String, Value>, field: &str) -> Value {
     }
 }
 
-pub(super) fn run(job: &Job, limits: Budget, mut policy: Value, groups: &Groups) -> Result<Value> {
+pub(super) fn run(
+    job: &Job,
+    limits: Budget,
+    mut policy: Value,
+    groups: &Groups,
+    mut review: Option<&mut review::Gallery>,
+) -> Result<Value> {
     let start = Instant::now();
     let models = super::scan_groups(&job.input, groups, |_, _| Ok(()))?;
     let mut partitions = BTreeMap::<_, BTreeMap<_, _>>::new();
@@ -138,6 +144,7 @@ pub(super) fn run(job: &Job, limits: Budget, mut policy: Value, groups: &Groups)
             groups[&name],
             &BTreeMap::new(),
             &mut disk,
+            review.as_deref_mut(),
         )?;
         let code = crate::quality_exit(&report);
         if code > exit {
