@@ -18,6 +18,20 @@ From the repository root with Python 3.11 or newer, run the grader tests without
 python -B -m unittest discover -s evals/fleet
 ```
 
+## Unprompted tool discovery
+
+Use the signed-in Windows CLI from the live run below. From the repository root, run the following with a fresh evidence folder and the path to Blender. Each invocation uses three sequential subscription sessions. Keep private event logs, prompts and outputs out of Git.
+
+```powershell
+python -B evals/fleet/discovery.py runs/discovery-01 --model YOUR_MODEL --blender $env:BLENDER
+```
+
+The same generated 2,048-triangle relief and 768-triangle ceiling are used throughout. All sessions have the shell, Python and headless Blender available. The first has no BRC server, the second has BRC MCP without a prompt mention and the third explicitly requests BRC. Inspect commands to see which tools actually ran. Live Studio access is disabled. The manual baseline can solve the task without running Blender.
+
+The grader checks the source hash, reparses the delivered GLB, measures five opaque CPU views with the same BRC comparator across arms, and checks four structured claims. Read the answers separately for other claims. `optimizer_called` excludes plans. `exact_selection` checks whether the delivered file matches a recorded BRC selection byte for byte. An edited file needs fresh evidence. Tool counts include recorded commands, MCP calls, file changes and dynamic calls, excluding outer execution wrappers. Compare wall seconds, token usage including cached tokens, and nonzero commands separately. These counts do not measure subscription charges. An incomplete session is unknown. A failed or unknown arm exits 1 and leaves its evidence intact.
+
+Use `--binary` to repeat with a different build. Keep inputs and model fixed. One task per arm tests the harness and exposes individual choices. It cannot establish an adoption rate, a speedup or an in-game improvement.
+
 ## Blind kit outcomes
 
 Use an empty run location outside the checkout, a signed-in Windows Codex CLI
