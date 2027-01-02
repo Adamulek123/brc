@@ -124,7 +124,7 @@ end
 
 function Findings.scan(audit, shadows, world, picked, index, caps, tick)
 	local root, virtual = scope(world, picked)
-	local entries, placements, bindings, ancestors = {}, {}, {}, {}
+	local entries, placements, bindings, ancestors, hosts = {}, {}, {}, {}, {}
 	local areas, areaOf, sources, collisions, unknown, casters = {}, {}, {}, {}, {}, {}
 	local raw, mesh, texture
 	local totals = {triangles = 0, bytes = 0, unknownMeshes = 0, unknownImages = 0,
@@ -188,6 +188,9 @@ function Findings.scan(audit, shadows, world, picked, index, caps, tick)
 			return
 		end
 		table.insert(placements, {id = id, path = path})
+		-- Replacement is limited to 1,000 selected roots. Larger inventories
+		-- need only the ordinary handoff rows.
+		if picked and #hosts < #picked then table.insert(hosts, node) end
 		collect(sources, id, node)
 	end
 
@@ -336,8 +339,33 @@ function Findings.scan(audit, shadows, world, picked, index, caps, tick)
 			totals.matched, #placements, budget(totals.sourceTriangles, caps.triangles, "tris"),
 			budget(totals.sourceBytes, caps.bytes, "B"), totals.unknownSources)
 	end
-	return {entries = entries, summary = summary, totals = totals, raw = report,
+	return {entries = entries, summary = summary, totals = totals, raw = report, hosts = hosts,
 		handoff = {schema = "brc.studio-handoff.v1", reports = {report}, placements = placements}}
+end
+
+-- Capture only explicitly selected, already managed hosts. Keep the CLI handoff
+-- unchanged. Its path hints are never used to locate a target for a write.
+function Findings.replacement(result, index, picked, world)
+	assert(#picked > 0 and #picked <= 1000 and #picked == #result.handoff.placements,
+		"Select only bound placement roots")
+	local hosts, seen = {}, {}
+	for i, node in picked do
+		local row = result.handoff.placements[i]
+		assert(node == result.hosts[i] and node:IsDescendantOf(world) and node:GetAttribute("BRCAsset") == row.id,
+			"Select each placement directly and scan again")
+		local source = assert(index[row.id], "Missing project source for " .. row.id)
+		local key = node:GetAttribute("BRCPlacement")
+		assert(type(key) == "string" and #key <= 64 and key:match("^[%w_%-]+$") and not seen[key],
+			"Expected a unique BRCPlacement string on each host")
+		seen[key] = true
+		local old = node:FindFirstChild("BRCVisual")
+		assert(old and old:GetAttribute("BRCSyncNode") == 1 and old:GetAttribute("BRCSyncId") == row.id
+			and digest(old:GetAttribute("BRCSyncDigest")), "Expected an existing Sync visual on " .. key)
+		hosts[i] = {key = key, id = row.id, content = source.content_sha256,
+			from = old:GetAttribute("BRCSyncDigest"), pivot = {node:GetPivot():GetComponents()},
+			scale = if node:IsA("Model") then node:GetScale() else node:GetAttribute("BRCScale") or 1}
+	end
+	return {schema = "brc.replacement-audit.v1", handoff = result.handoff, hosts = hosts}
 end
 
 -- Keep each text box well below Studio's string limit. Never split a UTF-8 code point.
