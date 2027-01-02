@@ -202,7 +202,7 @@ Times include all attempts. Visual counts include over-budget outputs.</p>
                     sheet.paste(thumb, (x + 18, y + 20), thumb)
         page.append("</table></article>")
     (root / "index.html").write_text("\n".join(page), encoding="utf8")
-    sheet.save(root / "overview.jpg", quality=90)
+    sheet.save(root / "overview.png")
 
 
 def evaluate(root, report):

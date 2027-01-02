@@ -2,7 +2,7 @@
 
 Blender Decimate and gltfpack each cleared the common resource and image checks on **28 of 30** props. BRC cleared **25 of 30**. It wrote 25 verified GLBs, rejected four materials and declined one visual fit. All 30 unmodified originals exceeded the decoded texture budget.
 
-[Per-asset measurements, hashes and warnings](../assets/competitive/measurements.json) · [All 30 props](../assets/competitive/overview.jpg) · [Sources and credits](../assets/competitive/polyhaven.json)
+[Per-asset measurements, hashes and warnings](../assets/competitive/measurements.json) · [All 30 props](../assets/competitive/overview.png) · [Sources and credits](../assets/competitive/polyhaven.json)
 
 | Workflow | GLBs | In budget | Passed all views | Both / 30 | Median prep ms | Total prep s |
 |---|---:|---:|---:|---:|---:|---:|
